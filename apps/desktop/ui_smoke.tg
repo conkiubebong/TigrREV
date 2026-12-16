@@ -15,6 +15,10 @@ state.cfg_lines = [
     "block_4120 -> 4140",
     "block_4140 -> (return/indirect)",
 ]
+state.call_lines = [
+    "4096 -> 8192 [direct]",
+    "8192 -> unknown [indirect]",
+]
 ui.begin_frame(inp)
 shell_frame(ui, state)
 ui.end_frame()

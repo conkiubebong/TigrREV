@@ -98,6 +98,59 @@ def cfg_graph(ui: Ui, lines: list[str]) -> None:
                       ui.style.col_text)
 
 
+def call_graph(ui: Ui, lines: list[str]) -> None:
+    ui.label("[Call Graph]")
+    ui.allocate(760, 170)
+    origin_x: int = ui.ax
+    origin_y: int = ui.ay
+    node_ids: list[int] = []
+    for line in lines:
+        arrow: int = line.find(" -> ")
+        if arrow >= 0:
+            caller: int = int(line[:arrow])
+            if not cfg_has(node_ids, caller) and len(node_ids) < 12:
+                node_ids.append(caller)
+            target_end: int = line.find(" [", arrow + 4)
+            if target_end < 0:
+                target_end = len(line)
+            target_text: str = line[arrow + 4:target_end]
+            if target_text != "unknown":
+                target: int = int(target_text)
+                if not cfg_has(node_ids, target) and len(node_ids) < 12:
+                    node_ids.append(target)
+    node_x: list[int] = []
+    node_y: list[int] = []
+    for index in range(len(node_ids)):
+        node_x.append(origin_x + (index % 3) * 240 + 8)
+        node_y.append(origin_y + (index // 3) * 52 + 8)
+    for line in lines:
+        arrow = line.find(" -> ")
+        if arrow < 0:
+            continue
+        caller = int(line[:arrow])
+        target_end = line.find(" [", arrow + 4)
+        if target_end < 0:
+            target_end = len(line)
+        target_text = line[arrow + 4:target_end]
+        if target_text == "unknown":
+            continue
+        target = int(target_text)
+        if not cfg_has(node_ids, caller) or not cfg_has(node_ids, target):
+            continue
+        caller_index: int = node_ids.index(caller)
+        target_index: int = node_ids.index(target)
+        ui.paint_line(node_x[caller_index] + 108,
+                      node_y[caller_index] + 14,
+                      node_x[target_index], node_y[target_index] + 14,
+                      1, 0, ui.style.col_accent)
+    for index in range(len(node_ids)):
+        ui.paint_rrect(node_x[index], node_y[index], 108, 28, 5,
+                       ui.style.col_panel)
+        ui.paint_text(node_x[index] + 6, node_y[index] + 7,
+                      "C" + str(node_ids[index]), ui.font,
+                      ui.style.col_text)
+
+
 def shell_frame(ui: Ui, state: ShellState) -> int:
     ui.label("TigrRev  |  Native Reverse Engineering Workspace")
     ui.begin_row()
@@ -165,6 +218,7 @@ def shell_frame(ui: Ui, state: ShellState) -> int:
     shell_panel(ui, "Sections", section_lines)
     ui.end_row()
     cfg_graph(ui, cfg_lines)
+    call_graph(ui, call_lines)
     ui.label("Tab: Assembly | Pseudocode | Hex | CFG | Call Graph")
     ui.label("Status: " + state.status)
     return selected_address
