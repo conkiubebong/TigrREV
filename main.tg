@@ -5,6 +5,7 @@ import fs
 from engine.binary import BinaryInfo, inspect_bytes
 from engine.callgraph import build_call_graph
 from engine.diff import BinaryDiff, diff_bytes
+from sdk.plugin import PluginOutput, plugin_descriptors, run_plugin
 from engine.cfg import build_cfg
 from engine.functions import (FunctionInfo, add_function, add_symbol_functions,
                               discover_functions)
@@ -26,6 +27,27 @@ def usage() -> None:
     print("       tigrrev analyze FILE OFFSET COUNT [ADDRESS]")
     print("       tigrrev decompile FILE ADDRESS")
     print("       tigrrev diff LEFT RIGHT")
+    print("       tigrrev plugins")
+    print("       tigrrev plugin FILE NAME")
+
+
+def list_plugins() -> int:
+    for descriptor in plugin_descriptors():
+        print("plugin=" + descriptor.name + " version=" + descriptor.version
+              + " description=" + descriptor.description)
+    return 0
+
+
+def run_plugin_file(path: str, name: str) -> int:
+    data: list[int] = fs.read_bytes(path)
+    output: PluginOutput = run_plugin(name, data)
+    if not output.ok:
+        print("error=" + output.error)
+        return 1
+    print("plugin=" + name + " lines=" + str(len(output.lines)))
+    for line in output.lines:
+        print(line)
+    return 0
 
 
 def diff_file(left_path: str, right_path: str) -> int:
@@ -329,6 +351,10 @@ def main() -> None:
         sys.exit(decompile_file(args[base + 1], args[base + 2]))
     if count == 3 and args[base] == "diff":
         sys.exit(diff_file(args[base + 1], args[base + 2]))
+    if count == 1 and args[base] == "plugins":
+        sys.exit(list_plugins())
+    if count == 3 and args[base] == "plugin":
+        sys.exit(run_plugin_file(args[base + 1], args[base + 2]))
     usage()
     sys.exit(2)
 

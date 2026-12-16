@@ -1,0 +1,13 @@
+"""Built-in section metadata plugin implementation."""
+
+from engine.binary import BinaryInfo
+
+
+def section_lines(info: BinaryInfo) -> list[str]:
+    result: list[str] = []
+    for section in info.sections:
+        if section.size > 0:
+            result.append(section.name + " address=" + str(section.address)
+                          + " size=" + str(section.size)
+                          + " file=" + str(section.file_offset))
+    return result

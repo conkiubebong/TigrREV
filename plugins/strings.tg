@@ -1,0 +1,21 @@
+"""Built-in strings plugin implementation."""
+
+
+def extract_strings(data: list[int]) -> list[str]:
+    result: list[str] = []
+    current: str = ""
+    for value in data:
+        printable: bool = value >= 32 and value <= 126
+        if printable:
+            current = current + chr(value)
+            if len(current) > 256:
+                current = current[:256]
+        else:
+            if len(current) >= 4:
+                result.append(current)
+                if len(result) >= 4096:
+                    return result
+            current = ""
+    if len(current) >= 4 and len(result) < 4096:
+        result.append(current)
+    return result

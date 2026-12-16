@@ -1,0 +1,52 @@
+"""Small read-only TigrRev plugin registry and execution contract."""
+
+from engine.binary import inspect_bytes
+from plugins.sections import section_lines
+from plugins.strings import extract_strings
+
+
+class PluginDescriptor:
+    name: str
+    version: str
+    description: str
+
+    def __init__(self, name: str, version: str, description: str) -> None:
+        self.name = name
+        self.version = version
+        self.description = description
+
+
+class PluginOutput:
+    ok: bool
+    lines: list[str]
+    error: str
+
+    def __init__(self) -> None:
+        self.ok = False
+        self.lines = []
+        self.error = ""
+
+
+def plugin_descriptors() -> list[PluginDescriptor]:
+    return [
+        PluginDescriptor("strings", "0.1", "Extract printable byte strings"),
+        PluginDescriptor("sections", "0.1", "Report bounded binary sections"),
+    ]
+
+
+def run_plugin(name: str, data: list[int]) -> PluginOutput:
+    result: PluginOutput = PluginOutput()
+    if name == "strings":
+        result.lines = extract_strings(data)
+        result.ok = True
+        return result
+    if name == "sections":
+        info = inspect_bytes(data)
+        if info.format == "unknown":
+            result.error = "unsupported or malformed binary"
+            return result
+        result.lines = section_lines(info)
+        result.ok = True
+        return result
+    result.error = "plugin not found: " + name
+    return result

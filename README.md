@@ -56,6 +56,9 @@ renderer.
 `tigrrev diff LEFT RIGHT` compares defined named ELF symbols and reports
 added, removed, changed, and unchanged address/size records deterministically.
 
+The plugin contract is in `sdk/plugin.tg`. Built-in Tigr plugins can be listed
+with `tigrrev plugins` and run read-only with `tigrrev plugin FILE NAME`.
+
 The first DaoMaiUI desktop shell is in `apps/desktop/`. Run its headless smoke
 frame with `daomai run --strict --path . apps\desktop\ui_smoke.tg`, or build the
 native Win32 shell with `daomai build --release apps\desktop\main.tg --path .
