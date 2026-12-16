@@ -97,8 +97,36 @@ def test_fixture_rotate_alias() -> None:
     assert "rotate_right" in rendered
 
 
+def test_fixture_condition_and_multiply() -> None:
+    data: list[int] = []
+    put_u32(data, 0x1A9F17E8)
+    put_u32(data, 0x71000694)
+    put_u32(data, 0x1B092E6B)
+    put_u32(data, 0xCAC91508)
+    cset = decode_one(data, 0, 0x154CF4)
+    subs = decode_one(data, 4, 0x154D70)
+    madd = decode_one(data, 8, 0x154F44)
+    eor_rotate = decode_one(data, 12, 0x154F84)
+    assert cset.mnemonic == "cset"
+    assert cset.operands == "w8, eq"
+    assert subs.mnemonic == "subs"
+    assert "w20" in subs.operands
+    assert madd.mnemonic == "madd"
+    assert madd.operands == "w11, w19, w9, w11"
+    assert eor_rotate.mnemonic == "eor"
+    assert eor_rotate.operands == "x8, x8, x9, ror #5"
+    lifted = lift_arm64_block([cset, subs, madd, eor_rotate])
+    assert lifted[0].opcode == "reg.cset"
+    assert lifted[1].opcode == "reg.sub_imm"
+    assert "sets_flags" in lifted[1].effects
+    assert lifted[2].opcode == "reg.madd"
+    assert lifted[3].opcode == "reg.eor"
+    assert "rotate=5" in lifted[3].effects
+
+
 test_fixture_words()
 test_fixture_pair_words()
 test_fixture_scalar_memory_and_mask()
 test_fixture_rotate_alias()
+test_fixture_condition_and_multiply()
 print("ARM64 fixture instruction tests: ok")

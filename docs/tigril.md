@@ -18,6 +18,7 @@ branches, calls, returns, and page-address formation are normalized into the
 same contract. AArch64 W-register aliases and logical shifts such as `lsr`
 and `ror` are preserved as ordinary register/shift IR rather than discarded.
 Logical immediate masks and register-offset byte/word loads are also lifted.
+`cset`, flag-setting `subs`, and `madd/msub` retain explicit IR operations.
 Unknown
 instructions remain explicit `unknown`, `data.byte`,
 or `data.word` operations; the lifter does not invent semantics. Later

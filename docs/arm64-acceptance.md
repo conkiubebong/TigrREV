@@ -35,4 +35,6 @@ coverage in `tests/arm64_real_fixture_test.tg` verifies `str w`, `ldr w`,
 same `.so`. SIMD encodings that are not yet lifted remain explicit unknown
 words rather than being assigned incorrect scalar semantics. Scalar logical
 immediates, register-offset byte loads/stores, and `ror` aliases are also
-covered by the fixture regression test.
+covered by the fixture regression test. The same test covers conditional
+`cset`, flag-setting `subs`, and `madd` so their data-flow effects are retained
+in TigrIL.

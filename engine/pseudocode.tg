@@ -34,6 +34,17 @@ def render_instruction(instruction: SsaInstruction) -> str:
     if instruction.opcode == "reg.ror":
         return destination + " = rotate_right(" + source + ", " \
             + str(instruction.immediate) + ");"
+    if instruction.opcode == "reg.cset":
+        return destination + " = condition(" + instruction.condition + ");"
+    if instruction.opcode == "reg.madd" or instruction.opcode == "reg.msub":
+        right_multiply: str = second(instruction.reads, "unknown")
+        accumulator: str = "unknown"
+        if len(instruction.reads) >= 3:
+            accumulator = instruction.reads[2]
+        multiply_operation: str = "+" if instruction.opcode == "reg.madd" \
+            else "-"
+        return destination + " = " + source + " * " + right_multiply \
+            + " " + multiply_operation + " " + accumulator + ";"
     if instruction.opcode == "reg.add_reg" or instruction.opcode == "reg.sub_reg":
         operation: str = "+" if instruction.opcode == "reg.add_reg" else "-"
         right: str = second(instruction.reads, "unknown")
@@ -53,6 +64,9 @@ def render_instruction(instruction: SsaInstruction) -> str:
         for effect_logic in instruction.effects:
             if effect_logic.startswith("immediate="):
                 right_logic = "#" + effect_logic[10:]
+            elif effect_logic.startswith("rotate="):
+                right_logic = "rotate_right(" + right_logic + ", " \
+                    + effect_logic[7:] + ")"
         return destination + " = " + source + " " + operation_logic + " " \
             + right_logic + ";"
     if instruction.opcode == "reg.tst":

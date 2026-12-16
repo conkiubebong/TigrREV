@@ -177,9 +177,12 @@ def decode_one(data: list[int], offset: int, address: int) -> Instruction:
         source_add: int = (word >> 5) & 0x1F
         destination_add: int = word & 0x1F
         is64_add: bool = (word & 0x80000000) != 0
-        mnemonic_add: str = "add" if (word & 0x40000000) == 0 \
-            else "sub"
-        if (word & 0x20000000) != 0 and destination_add == 31:
+        is_sub_immediate: bool = (word & 0x40000000) != 0
+        sets_flags_immediate: bool = (word & 0x20000000) != 0
+        mnemonic_add: str = "sub" if is_sub_immediate else "add"
+        if sets_flags_immediate and destination_add != 31:
+            mnemonic_add = "subs" if is_sub_immediate else "adds"
+        if sets_flags_immediate and destination_add == 31:
             mnemonic_add = "cmp"
             return Instruction(address, 4, mnemonic_add,
                 reg_name_width(source_add, is64_add, True) + ", #"
@@ -278,6 +281,11 @@ def decode_one(data: list[int], offset: int, address: int) -> Instruction:
         logical_text: str = reg_name_width(logical_destination, logical_is64) \
             + ", " + reg_name_width(logical_first, logical_is64) + ", " \
             + reg_name_width(logical_second, logical_is64)
+        logical_shift_type: int = (word >> 22) & 0x3
+        logical_shift_amount: int = (word >> 10) & 0x3F
+        if logical_shift_type == 3 and logical_shift_amount != 0:
+            logical_text = logical_text + ", ror #" \
+                + str(logical_shift_amount)
         if logical_mnemonic == "mov":
             logical_text = reg_name_width(logical_destination, logical_is64) \
                 + ", " + reg_name_width(logical_second, logical_is64)
@@ -318,6 +326,28 @@ def decode_one(data: list[int], offset: int, address: int) -> Instruction:
             reg_name_width(word & 0x1F, logical_imm_is64) + ", "
             + reg_name_width((word >> 5) & 0x1F, logical_imm_is64) + ", #"
             + str(logical_imm_value))
+
+    # CSET is the CSINC W/XZR,W/XZR, inverted-condition alias.
+    conditional_select_class: int = word & 0x1FE007E0
+    if conditional_select_class == 0x1A8007E0 \
+            and ((word >> 16) & 0x1F) == 31:
+        cset_is64: bool = (word & 0x80000000) != 0
+        cset_condition: int = ((word >> 12) & 0xF) ^ 1
+        return Instruction(address, 4, "cset",
+            reg_name_width(word & 0x1F, cset_is64) + ", "
+            + condition_name(cset_condition))
+
+    # MADD/MSUB integer multiply-add/subtract.
+    multiply_add_class: int = word & 0x1F000000
+    if multiply_add_class == 0x1B000000:
+        multiply_is64: bool = (word & 0x80000000) != 0
+        multiply_mnemonic: str = "msub" if (word & 0x00800000) != 0 \
+            else "madd"
+        return Instruction(address, 4, multiply_mnemonic,
+            reg_name_width(word & 0x1F, multiply_is64) + ", "
+            + reg_name_width((word >> 5) & 0x1F, multiply_is64) + ", "
+            + reg_name_width((word >> 16) & 0x1F, multiply_is64) + ", "
+            + reg_name_width((word >> 10) & 0x1F, multiply_is64))
 
     # UBFM aliases used heavily by optimized AArch64 code.  Recognize the
     # common LSR form for W/X registers and retain other bounded UBFM words.
