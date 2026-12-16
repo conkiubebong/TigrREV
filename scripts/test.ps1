@@ -1,0 +1,39 @@
+param(
+    [switch]$IncludeTargetSpecific
+)
+
+$repoRoot = Split-Path -Parent $PSScriptRoot
+Push-Location $repoRoot
+try {
+    $skipped = @(
+        "linux_memory_test.tg",
+        "linux_register_compile_test.tg",
+        "android_memory_compile_test.tg",
+        "android_register_compile_test.tg"
+    )
+    $failed = $false
+    $testFiles = Get-ChildItem tests\*.tg | Sort-Object Name
+    foreach ($testFile in $testFiles) {
+        if (-not $IncludeTargetSpecific -and $skipped -contains $testFile.Name) {
+            continue
+        }
+        Write-Host ("[test] " + $testFile.Name)
+        & daomai run --strict --path . $testFile.FullName
+        if ($LASTEXITCODE -ne 0) {
+            $failed = $true
+        }
+    }
+    & daomai run --strict --path . apps\desktop\model_smoke.tg
+    if ($LASTEXITCODE -ne 0) { $failed = $true }
+    & daomai run --strict --path . apps\desktop\ui_smoke.tg
+    if ($LASTEXITCODE -ne 0) { $failed = $true }
+    & daomai build --release main.tg --path . -o out\tigrrev.exe
+    if ($LASTEXITCODE -ne 0) { $failed = $true }
+    if ($failed) {
+        exit 1
+    }
+    Write-Host "TigrRev portable suite: ok"
+}
+finally {
+    Pop-Location
+}

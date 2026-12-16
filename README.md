@@ -89,13 +89,15 @@ entry point for `windows-x64`, `linux-x64`, or `android-arm64`; commands are
 explicitly scoped to `read`, `maps` (Linux/Android), or `regs` for an approved
 PID/TID.
 
-Run the strict tests and native build with:
+Run the portable strict suite and native build with:
 
 ```powershell
-daomai run --strict --path . tests\binary_test.tg
-daomai build --release main.tg --path . -o out\tigrrev.exe
+.\scripts\test.ps1
 .\out\tigrrev.exe inspect path\to\program.exe
 ```
+
+The Linux/Android process-memory tests require their matching runtime and can
+be included explicitly with `.\scripts\test.ps1 -IncludeTargetSpecific`.
 
 ## Repository layout
 
