@@ -1,0 +1,12 @@
+"""Android ARM64 compile smoke test for the bionic memory backend."""
+
+from platform.android_memory import ReadResult, current_pid, read_process
+
+
+def main() -> None:
+    result: ReadResult = read_process(current_pid(), 0, 1)
+    assert not result.ok
+    print("android memory compile path: ok")
+
+
+main()

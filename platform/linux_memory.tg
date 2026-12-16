@@ -1,0 +1,75 @@
+"""Linux process-memory reader using an explicit process_vm_readv request."""
+
+import mem
+import fs
+from engine.memory import MemoryRange, parse_maps
+
+
+@extern("C", dll="libc.so.6", name="getpid")
+def getpid() -> i32:
+    pass
+
+
+@extern("C", dll="libc.so.6", name="process_vm_readv")
+def process_vm_readv(pid: i32, local_iov: int, local_count: int,
+                     remote_iov: int, remote_count: int, flags: int) -> int:
+    pass
+
+
+@extern("C", dll="libc.so.6", name="__errno_location")
+def errno_location() -> int:
+    pass
+
+
+class ReadResult:
+    ok: bool
+    data: list[int]
+    transferred: int
+    error: int
+
+    def __init__(self) -> None:
+        self.ok = False
+        self.data = []
+        self.transferred = 0
+        self.error = 0
+
+
+def current_pid() -> int:
+    return int(getpid())
+
+
+def read_process(pid: int, address: int, length: int) -> ReadResult:
+    result: ReadResult = ReadResult()
+    if pid <= 0 or address < 0 or length <= 0 or length > 16777216:
+        result.error = 22
+        return result
+    local_buffer: int = mem.alloc(length)
+    local_iov: int = mem.alloc(16)
+    remote_iov: int = mem.alloc(16)
+    mem.write_u64(local_iov, local_buffer)
+    mem.write_u64(local_iov + 8, length)
+    mem.write_u64(remote_iov, address)
+    mem.write_u64(remote_iov + 8, length)
+    transferred: int = process_vm_readv(i32(pid), local_iov, 1, remote_iov, 1, 0)
+    result.transferred = transferred if transferred > 0 else 0
+    if transferred < 0:
+        result.error = int(mem.read_i32(errno_location()))
+    elif transferred == length:
+        result.data.resize(transferred)
+        for i in range(transferred):
+            result.data[i] = int(mem.read_u8(local_buffer + i))
+        result.ok = True
+    mem.free(remote_iov)
+    mem.free(local_iov)
+    mem.free(local_buffer)
+    return result
+
+
+def readable_maps(pid: int) -> list[MemoryRange]:
+    """Read /proc maps for pid; callers still authorize each range."""
+    if pid <= 0:
+        return []
+    path: str = "/proc/" + str(pid) + "/maps"
+    if not fs.exists(path):
+        return []
+    return parse_maps(fs.read_text(path))

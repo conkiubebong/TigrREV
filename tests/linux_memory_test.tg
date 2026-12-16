@@ -1,0 +1,22 @@
+"""Linux native smoke test for process_vm_readv."""
+
+import mem
+from platform.linux_memory import ReadResult, current_pid, read_process
+
+
+def main() -> None:
+    source: int = mem.alloc(4)
+    mem.write_u8(source, 0x54)
+    mem.write_u8(source + 1, 0x49)
+    mem.write_u8(source + 2, 0x47)
+    mem.write_u8(source + 3, 0x52)
+    result: ReadResult = read_process(current_pid(), source, 4)
+    assert result.ok
+    assert result.transferred == 4
+    assert result.data[0] == 0x54
+    assert result.data[3] == 0x52
+    mem.free(source)
+    print("linux memory tests: ok")
+
+
+main()

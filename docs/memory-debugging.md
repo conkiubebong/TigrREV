@@ -65,3 +65,10 @@ x86-64 `GetThreadContext` reader is now present as well; it returns named
 general-purpose registers and `rip`, and reports an explicit error when the
 thread cannot be opened, suspended, or queried. Its invalid-thread smoke test
 is `tests/windows_register_test.tg`.
+
+The Linux reader is in `platform/linux_memory.tg` and uses one explicit
+`process_vm_readv` request. `tests/linux_memory_test.tg` is intended to be
+compiled for `linux-x64` and run in WSL. The Android ARM64 counterpart uses
+bionic `libc.so` in `platform/android_memory.tg`; it requires a debuggable or
+otherwise authorized target process and must be verified on an Android target,
+not inferred from a Linux host build.
