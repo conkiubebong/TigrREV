@@ -3,10 +3,12 @@
 import sys
 import fs
 from engine.binary import BinaryInfo, inspect_bytes
+from architectures.x86_64 import Instruction, decode_block
 
 
 def usage() -> None:
     print("usage: tigrrev inspect FILE")
+    print("       tigrrev disasm FILE OFFSET COUNT")
 
 
 def inspect_file(path: str) -> int:
@@ -29,12 +31,31 @@ def inspect_file(path: str) -> int:
     return 0
 
 
+def disasm_file(path: str, offset_text: str, count_text: str) -> int:
+    offset: int = int(offset_text)
+    count: int = int(count_text)
+    if offset < 0 or count < 0:
+        print("offset and count must be non-negative")
+        return 2
+    data: list[int] = fs.read_bytes(path)
+    instructions: list[Instruction] = decode_block(data, offset, offset, count)
+    for instruction in instructions:
+        text: str = str(instruction.address) + ": " + instruction.mnemonic
+        if instruction.operands != "":
+            text = text + " " + instruction.operands
+        print(text)
+    return 0
+
+
 def main() -> None:
     args: list[str] = sys.argv
-    if len(args) != 3 or args[1] != "inspect":
+    if len(args) == 3 and args[1] == "inspect":
+        sys.exit(inspect_file(args[2]))
+    if len(args) == 5 and args[1] == "disasm":
+        sys.exit(disasm_file(args[2], args[3], args[4]))
+    else:
         usage()
         sys.exit(2)
-    sys.exit(inspect_file(args[2]))
 
 
 main()

@@ -1,0 +1,35 @@
+"""Decoder tests for common x86-64 prologue and branch instructions."""
+
+from architectures.x86_64 import Instruction, decode_block, decode_one
+
+
+def test_prologue() -> None:
+    code: list[int] = [
+        0x55,
+        0x48, 0x89, 0xE5,
+        0x48, 0x83, 0xEC, 0x20,
+        0x31, 0xC0,
+        0xE8, 0x01, 0x00, 0x00, 0x00,
+        0xC3,
+    ]
+    instructions: list[Instruction] = decode_block(code, 0, 0x1000, 8)
+    assert len(instructions) == 6
+    assert instructions[0].mnemonic == "push"
+    assert instructions[1].operands == "rbp, rsp"
+    assert instructions[2].operands == "rsp, 32"
+    assert instructions[3].mnemonic == "xor"
+    assert instructions[4].mnemonic == "call"
+    assert instructions[4].operands == "4112"
+    assert instructions[5].mnemonic == "ret"
+
+
+def test_unknown_and_truncated() -> None:
+    unknown: Instruction = decode_one([0xF1], 0, 0x2000)
+    assert unknown.mnemonic == "db"
+    truncated: Instruction = decode_one([0xE8, 0x00], 0, 0x2000)
+    assert truncated.size == 0
+
+
+test_prologue()
+test_unknown_and_truncated()
+print("x86-64 tests: ok")

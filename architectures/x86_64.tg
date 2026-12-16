@@ -1,0 +1,131 @@
+"""Small, bounded x86-64 decoder used by the first TigrRev disassembler."""
+
+
+class Instruction:
+    address: int
+    size: int
+    mnemonic: str
+    operands: str
+
+    def __init__(self, address: int, size: int, mnemonic: str,
+                 operands: str) -> None:
+        self.address = address
+        self.size = size
+        self.mnemonic = mnemonic
+        self.operands = operands
+
+
+def invalid(address: int) -> Instruction:
+    return Instruction(address, 0, "invalid", "")
+
+
+def byte_at(data: list[int], offset: int) -> int:
+    if offset < 0 or offset >= len(data):
+        return -1
+    return data[offset]
+
+
+def u32(data: list[int], offset: int) -> int:
+    if offset < 0 or offset + 4 > len(data):
+        return -1
+    return (data[offset] + data[offset + 1] * 256
+            + data[offset + 2] * 65536 + data[offset + 3] * 16777216)
+
+
+def u64(data: list[int], offset: int) -> int:
+    low: int = u32(data, offset)
+    high: int = u32(data, offset + 4)
+    if low < 0 or high < 0:
+        return -1
+    return low + high * 4294967296
+
+
+def signed8(value: int) -> int:
+    return value - 256 if value >= 128 else value
+
+
+def signed32(value: int) -> int:
+    return value - 4294967296 if value >= 2147483648 else value
+
+
+def decode_one(data: list[int], offset: int, address: int) -> Instruction:
+    op: int = byte_at(data, offset)
+    if op < 0:
+        return invalid(address)
+    if op == 0x90:
+        return Instruction(address, 1, "nop", "")
+    if op == 0x55:
+        return Instruction(address, 1, "push", "rbp")
+    if op == 0x5D:
+        return Instruction(address, 1, "pop", "rbp")
+    if op == 0xC3:
+        return Instruction(address, 1, "ret", "")
+    if op == 0xC9:
+        return Instruction(address, 1, "leave", "")
+    if op == 0xCC:
+        return Instruction(address, 1, "int3", "")
+    if op == 0x31 and byte_at(data, offset + 1) == 0xC0:
+        return Instruction(address, 2, "xor", "eax, eax")
+    if op == 0xB8:
+        value: int = u32(data, offset + 1)
+        if value < 0:
+            return invalid(address)
+        return Instruction(address, 5, "mov", "eax, " + str(value))
+    if op == 0xE8 or op == 0xE9:
+        displacement: int = u32(data, offset + 1)
+        if displacement < 0:
+            return invalid(address)
+        target: int = address + 5 + signed32(displacement)
+        mnemonic: str = "call" if op == 0xE8 else "jmp"
+        return Instruction(address, 5, mnemonic, str(target))
+    if op == 0x74 or op == 0x75:
+        displacement8: int = byte_at(data, offset + 1)
+        if displacement8 < 0:
+            return invalid(address)
+        target8: int = address + 2 + signed8(displacement8)
+        mnemonic8: str = "je" if op == 0x74 else "jne"
+        return Instruction(address, 2, mnemonic8, str(target8))
+    if op == 0x0F:
+        branch: int = byte_at(data, offset + 1)
+        if branch == 0x84 or branch == 0x85:
+            displacement2: int = u32(data, offset + 2)
+            if displacement2 < 0:
+                return invalid(address)
+            target2: int = address + 6 + signed32(displacement2)
+            mnemonic2: str = "je" if branch == 0x84 else "jne"
+            return Instruction(address, 6, mnemonic2, str(target2))
+    if op == 0x48:
+        op2: int = byte_at(data, offset + 1)
+        op3: int = byte_at(data, offset + 2)
+        if op2 == 0x89 and op3 == 0xE5:
+            return Instruction(address, 3, "mov", "rbp, rsp")
+        if op2 == 0x83 and (op3 == 0xEC or op3 == 0xC4):
+            value8: int = byte_at(data, offset + 3)
+            if value8 < 0:
+                return invalid(address)
+            mnemonic3: str = "sub" if op3 == 0xEC else "add"
+            return Instruction(address, 4, mnemonic3, "rsp, " + str(value8))
+        if op2 == 0xB8:
+            value64: int = u64(data, offset + 2)
+            if value64 < 0:
+                return invalid(address)
+            return Instruction(address, 10, "mov", "rax, " + str(value64))
+    return Instruction(address, 1, "db", str(op))
+
+
+def decode_block(data: list[int], offset: int, address: int,
+                count: int) -> list[Instruction]:
+    result: list[Instruction] = []
+    cursor: int = offset
+    pc: int = address
+    for _i in range(count):
+        if cursor >= len(data):
+            break
+        instruction: Instruction = decode_one(data, cursor, pc)
+        if instruction.size == 0:
+            break
+        step: int = instruction.size
+        cursor += step
+        pc += step
+        result.append(instruction)
+    return result
