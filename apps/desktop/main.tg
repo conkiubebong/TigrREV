@@ -4,8 +4,10 @@ from daomaiui.core.context import Ui
 from daomaiui.core.types import UiInput
 from daomaiui.platform.win32 import UiWindow
 from daomaiui.render.raster import UiFramebuffer
+import fs
 from apps.desktop.shell import ShellState, shell_frame
 from apps.desktop.model import AnalysisSnapshot, snapshot_from_file
+from engine.project import ProjectState, parse_project
 import sys
 
 
@@ -33,7 +35,14 @@ else:
     args: list[str] = sys.argv
     if len(args) > 1:
         binary_path = args[1]
-        snapshot: AnalysisSnapshot = snapshot_from_file(binary_path)
+        requested_address: int = 0
+        if binary_path.find(".tigrproj") >= 0 and fs.exists(binary_path):
+            project: ProjectState = parse_project(fs.read_text(binary_path))
+            if project.valid:
+                binary_path = project.binary_path
+                requested_address = project.selected_address
+        snapshot: AnalysisSnapshot = snapshot_from_file(binary_path,
+                                                         requested_address)
         apply_snapshot(snapshot)
     while win.poll(inp, 16):
         ui.begin_frame(inp)

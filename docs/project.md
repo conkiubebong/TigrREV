@@ -11,3 +11,7 @@ Commands:
 tigrrev project-save FILE PROJECT ADDRESS NAME
 tigrrev project-show PROJECT
 ```
+
+The native desktop entry point also accepts a `.tigrproj` path. It resolves the
+manifest's binary and restores its selected virtual address before populating
+the Assembly, Pseudocode, CFG, Call Graph, and Hex panes.
