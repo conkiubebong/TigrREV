@@ -2,7 +2,7 @@
 
 import mem
 import fs
-from engine.memory import MemoryRange, parse_maps
+from engine.memory import MemoryRange, can_read, parse_maps
 
 
 @extern("C", dll="libc.so", name="getpid")
@@ -42,6 +42,12 @@ def read_process(pid: int, address: int, length: int) -> ReadResult:
     result: ReadResult = ReadResult()
     if pid <= 0 or address < 0 or length <= 0 or length > 16777216:
         result.error = 22
+        return result
+    # Require an entirely readable /proc mapping before calling bionic.
+    # Android policy failures remain explicit errors; an empty map is not
+    # treated as permission to probe arbitrary process memory.
+    if not can_read(readable_maps(pid), address, length):
+        result.error = 14
         return result
     local_buffer: int = mem.alloc(length)
     local_iov: int = mem.alloc(16)

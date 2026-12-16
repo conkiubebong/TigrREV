@@ -67,8 +67,9 @@ general-purpose registers and `rip`, and reports an explicit error when the
 thread cannot be opened, suspended, or queried. Its invalid-thread smoke test
 is `tests/windows_register_test.tg`.
 
-The Linux reader is in `platform/linux_memory.tg` and uses one explicit
-`process_vm_readv` request. `platform/linux_registers.tg` attaches only to the
+The Linux reader is in `platform/linux_memory.tg` and first verifies that the
+requested range is wholly contained in a readable `/proc/<pid>/maps` entry,
+then uses one explicit `process_vm_readv` request. `platform/linux_registers.tg` attaches only to the
 requested TID, waits for the stop, reads the x86-64 `user_regs_struct`, and
 detaches on every path. `tests/linux_memory_test.tg` and the register compile
 smoke are intended for `linux-x64` in WSL. The Android ARM64 counterparts use
@@ -77,6 +78,9 @@ bionic `libc.so` in `platform/android_memory.tg` and
 `PTRACE_GETREGSET`. Both require a debuggable or otherwise authorized target
 process and must be verified on an Android target, not inferred from a Linux
 host build.
+
+The Android reader applies the same preflight map check before calling
+`process_vm_readv`; an unavailable or denied map is an explicit read error.
 
 The target-specific CLI entry points expose the same read-only operations:
 `apps/cli/windows_memory.tg` supports `read` and `regs`, while
