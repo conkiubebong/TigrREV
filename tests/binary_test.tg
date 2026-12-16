@@ -83,8 +83,43 @@ def test_unsupported_elf_endian() -> None:
     assert info.format == "unknown"
 
 
+def test_wasm_sections() -> None:
+    image: list[int] = [0, 0x61, 0x73, 0x6D, 1, 0, 0, 0,
+                        1, 1, 0, 2, 1, 0]
+    info: BinaryInfo = inspect_bytes(image)
+    assert info.format == "WASM"
+    assert info.machine == "wasm32"
+    assert len(info.sections) == 2
+    assert info.sections[0].name == "section#1"
+
+
+def test_macho64_header() -> None:
+    image: list[int] = zeroes(96)
+    image[0] = 0xCF
+    image[1] = 0xFA
+    image[2] = 0xED
+    image[3] = 0xFE
+    image[4] = 7
+    image[7] = 1
+    image[16] = 1
+    image[20] = 24
+    image[32] = 0x28
+    image[33] = 0
+    image[34] = 0
+    image[35] = 0x80
+    image[36] = 24
+    image[40] = 0x40
+    info: BinaryInfo = inspect_bytes(image)
+    assert info.format == "Mach-O"
+    assert info.bits == 64
+    assert info.machine == "x86-64"
+    assert info.entry == 0x40
+
+
 test_unknown_and_truncated()
 test_minimal_pe64()
 test_malformed_pe_section()
 test_unsupported_elf_endian()
+test_wasm_sections()
+test_macho64_header()
 print("binary tests: ok")

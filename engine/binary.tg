@@ -60,6 +60,23 @@ def read_u64(data: list[int], offset: int) -> int:
     return low + high * 4294967296
 
 
+def read_uleb(data: list[int], offset: int, limit: int) -> int:
+    """Read a bounded unsigned LEB128 value, or -1 when malformed."""
+    if offset < 0 or limit <= 0 or offset >= len(data):
+        return -1
+    result: int = 0
+    shift: int = 0
+    cursor: int = offset
+    while cursor < len(data) and cursor < offset + limit and shift <= 63:
+        byte: int = data[cursor]
+        result = result + (byte & 0x7F) * (2 ** shift)
+        cursor = cursor + 1
+        if byte & 0x80 == 0:
+            return result
+        shift = shift + 7
+    return -1
+
+
 def read_ascii(data: list[int], offset: int, width: int) -> str:
     result: str = ""
     for i in range(width):
@@ -217,9 +234,124 @@ def inspect_elf(data: list[int]) -> BinaryInfo:
     return BinaryInfo("ELF", bits, machine, entry, sections)
 
 
+def inspect_wasm(data: list[int]) -> BinaryInfo:
+    if len(data) < 8 or data[0] != 0 or data[1] != 0x61 \
+            or data[2] != 0x73 or data[3] != 0x6D \
+            or data[4] != 1 or data[5] != 0 or data[6] != 0 or data[7] != 0:
+        return unknown()
+    sections: list[SectionInfo] = []
+    cursor: int = 8
+    while cursor < len(data):
+        section_start: int = cursor
+        section_id: int = data[cursor]
+        payload_size: int = read_uleb(data, cursor + 1, 10)
+        if payload_size < 0:
+            return unknown()
+        size_cursor: int = cursor + 1
+        while size_cursor < len(data) and data[size_cursor] & 0x80 != 0:
+            size_cursor = size_cursor + 1
+        size_cursor = size_cursor + 1
+        payload_start: int = size_cursor
+        if payload_start < 0 or payload_start + payload_size > len(data):
+            return unknown()
+        name: str = "section#" + str(section_id)
+        if section_id == 0:
+            name_size: int = read_uleb(data, payload_start, 5)
+            name_cursor: int = payload_start
+            while name_cursor < len(data) and data[name_cursor] & 0x80 != 0:
+                name_cursor = name_cursor + 1
+            name_cursor = name_cursor + 1
+            if name_size >= 0 and name_size <= payload_size \
+                    and name_cursor + name_size <= len(data):
+                parsed_name: str = read_ascii(data, name_cursor, name_size)
+                if parsed_name != "":
+                    name = parsed_name
+        sections.append(SectionInfo(name, 0, payload_size,
+                                    section_start, payload_size, section_id))
+        cursor = payload_start + payload_size
+    return BinaryInfo("WASM", 32, "wasm32", 0, sections)
+
+
+def inspect_macho(data: list[int]) -> BinaryInfo:
+    if len(data) < 28:
+        return unknown()
+    is64: bool = data[0] == 0xCF and data[1] == 0xFA \
+        and data[2] == 0xED and data[3] == 0xFE
+    is32: bool = data[0] == 0xCE and data[1] == 0xFA \
+        and data[2] == 0xED and data[3] == 0xFE
+    if not is64 and not is32:
+        return unknown()
+    bits: int = 64 if is64 else 32
+    cpu: int = read_u32(data, 4)
+    machine: str = "unknown"
+    if cpu == 0x01000007:
+        machine = "x86-64"
+    elif cpu == 0x0100000C:
+        machine = "arm64"
+    elif cpu == 7:
+        machine = "x86"
+    elif cpu == 12:
+        machine = "arm"
+    command_count: int = read_u32(data, 16)
+    command_size: int = read_u32(data, 20)
+    command_cursor: int = 32 if is64 else 28
+    if command_count < 0 or command_count > 4096 or command_size < 0 \
+            or command_cursor + command_size > len(data):
+        return unknown()
+    entry: int = 0
+    sections: list[SectionInfo] = []
+    for _i in range(command_count):
+        if command_cursor + 8 > len(data):
+            return unknown()
+        command: int = read_u32(data, command_cursor)
+        command_bytes: int = read_u32(data, command_cursor + 4)
+        if command_bytes < 8 or command_cursor + command_bytes > len(data):
+            return unknown()
+        if command == 0x80000028 and command_bytes >= 24:
+            entry = read_u64(data, command_cursor + 8)
+        if is64 and command == 0x19 and command_bytes >= 72:
+            segment_name: str = read_ascii(data, command_cursor + 8, 16)
+            vmaddr: int = read_u64(data, command_cursor + 24)
+            vmsize: int = read_u64(data, command_cursor + 32)
+            file_offset: int = read_u64(data, command_cursor + 40)
+            file_size: int = read_u64(data, command_cursor + 48)
+            protections: int = read_u32(data, command_cursor + 56)
+            if file_offset < 0 or file_size < 0 \
+                    or file_offset + file_size > len(data):
+                return unknown()
+            if segment_name == "":
+                segment_name = "segment"
+            sections.append(SectionInfo(segment_name, vmaddr, vmsize,
+                                        file_offset, file_size, protections))
+        elif not is64 and command == 1 and command_bytes >= 56:
+            segment_name = read_ascii(data, command_cursor + 8, 16)
+            vmaddr = read_u32(data, command_cursor + 24)
+            vmsize = read_u32(data, command_cursor + 28)
+            file_offset = read_u32(data, command_cursor + 32)
+            file_size = read_u32(data, command_cursor + 36)
+            protections = read_u32(data, command_cursor + 44)
+            if file_offset < 0 or file_size < 0 \
+                    or file_offset + file_size > len(data):
+                return unknown()
+            if segment_name == "":
+                segment_name = "segment"
+            sections.append(SectionInfo(segment_name, vmaddr, vmsize,
+                                        file_offset, file_size, protections))
+        command_cursor = command_cursor + command_bytes
+    return BinaryInfo("Mach-O", bits, machine, entry, sections)
+
+
 def inspect_bytes(data: list[int]) -> BinaryInfo:
     if len(data) >= 2 and data[0] == 0x4D and data[1] == 0x5A:
         return inspect_pe(data)
     if len(data) >= 4 and data[0] == 0x7F and data[1] == 0x45 and data[2] == 0x4C and data[3] == 0x46:
         return inspect_elf(data)
+    if len(data) >= 4 and data[0] == 0 and data[1] == 0x61 \
+            and data[2] == 0x73 and data[3] == 0x6D:
+        return inspect_wasm(data)
+    if len(data) >= 4 and ((data[0] == 0xCF and data[1] == 0xFA
+            and data[2] == 0xED and data[3] == 0xFE)
+            or (data[0] == 0xCE and data[1] == 0xFA
+            and data[2] == 0xED and data[3] == 0xFE)):
+        return inspect_macho(data)
     return unknown()
