@@ -58,11 +58,11 @@ an explicit backend error rather than being confused with an empty snapshot.
 
 The Windows byte-reader is now present in `platform/windows_memory.tg`. It is
 explicitly PID-scoped, limits one read to 16 MiB, requests only query/read
-access, closes its process handle, and has a native self-buffer smoke test in
-`tests/windows_memory_test.tg`. It does not yet expose `VirtualQueryEx` maps or
-thread register contexts; those remain separate capabilities so a failed map
-or context query cannot be mistaken for a successful byte read. A Windows
-x86-64 `GetThreadContext` reader is now present as well; it returns named
+access, checks the requested range with `VirtualQueryEx` for committed and
+readable protection (rejecting `PAGE_NOACCESS`/`PAGE_GUARD`), closes its process
+handle, and has a native self-buffer smoke test in
+`tests/windows_memory_test.tg`. A Windows x86-64 `GetThreadContext` reader is
+now present as well; it returns named
 general-purpose registers and `rip`, and reports an explicit error when the
 thread cannot be opened, suspended, or queried. Its invalid-thread smoke test
 is `tests/windows_register_test.tg`.

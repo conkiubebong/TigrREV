@@ -21,6 +21,12 @@ def ReadProcessMemory(process: int, address: int, buffer: int,
 
 
 @extern("C", dll="kernel32.dll")
+def VirtualQueryEx(process: int, address: int, buffer: int,
+                   length: int) -> int:
+    pass
+
+
+@extern("C", dll="kernel32.dll")
 def CloseHandle(handle: int) -> i32:
     pass
 
@@ -58,6 +64,10 @@ THREAD_QUERY_INFORMATION: int = 0x40
 CONTEXT_AMD64: int = 0x100000
 CONTEXT_INTEGER: int = 0x2
 CONTEXT_CONTROL: int = 0x1
+MEM_COMMIT: int = 0x1000
+PAGE_NOACCESS: int = 0x01
+PAGE_GUARD: int = 0x100
+MEMORY_BASIC_INFORMATION_SIZE: int = 48
 
 
 class ReadResult:
@@ -86,6 +96,31 @@ class RegisterResult:
 
 def current_pid() -> int:
     return int(GetCurrentProcessId())
+
+
+def readable_process_range(process: int, address: int, length: int) -> bool:
+    if address < 0 or length <= 0 \
+            or address > 9223372036854775807 - length:
+        return False
+    query: int = mem.alloc(MEMORY_BASIC_INFORMATION_SIZE)
+    queried: int = VirtualQueryEx(process, address, query,
+                                  MEMORY_BASIC_INFORMATION_SIZE)
+    if queried == 0:
+        mem.free(query)
+        return False
+    base: int = int(mem.read_u64(query))
+    region_size: int = int(mem.read_u64(query + 24))
+    state: int = int(mem.read_u32(query + 32))
+    protect: int = int(mem.read_u32(query + 36))
+    mem.free(query)
+    if state != MEM_COMMIT or region_size <= 0:
+        return False
+    basic_protection: int = protect & 0xFF
+    if basic_protection == PAGE_NOACCESS or (protect & PAGE_GUARD) != 0:
+        return False
+    if address < base or address > 9223372036854775807 - length:
+        return False
+    return address + length <= base + region_size
 
 
 def read_thread_registers(thread_id: int) -> RegisterResult:
@@ -132,6 +167,10 @@ def read_process(pid: int, address: int, length: int) -> ReadResult:
                               i32(0), u32(pid))
     if handle == 0:
         result.error = int(GetLastError())
+        return result
+    if not readable_process_range(handle, address, length):
+        result.error = 998
+        CloseHandle(handle)
         return result
     buffer: int = mem.alloc(length)
     transferred: int = mem.alloc(8)
