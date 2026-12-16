@@ -1,6 +1,7 @@
 """Synthetic ELF64 symbol-table parser tests."""
 
 from engine.symbols import SymbolInfo, parse_symbols
+from engine.binary import BinaryInfo, inspect_bytes
 
 
 def put_u16(data: list[int], offset: int, value: int) -> None:
@@ -48,6 +49,7 @@ def test_elf64_symbols() -> None:
     image[66] = ord("o")
     image[67] = ord("o")
     image[68] = 0
+    put_u32(image, 256 + 64, 1)
     put_u32(image, 256 + 64 + 4, 3)
     put_u64(image, 256 + 64 + 24, 64)
     put_u64(image, 256 + 64 + 32, 5)
@@ -62,6 +64,8 @@ def test_elf64_symbols() -> None:
     put_u64(image, 80 + 24 + 8, 0x1000)
     put_u64(image, 80 + 24 + 16, 12)
     symbols: list[SymbolInfo] = parse_symbols(image)
+    info: BinaryInfo = inspect_bytes(image)
+    assert info.sections[1].name == "foo"
     foo: SymbolInfo = find_symbol(symbols, "foo")
     assert foo.kind == "func"
     assert foo.binding == "global"

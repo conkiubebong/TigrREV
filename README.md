@@ -24,7 +24,7 @@ after this foundation is stable.
 
 V0.1 has a working `tigrrev inspect FILE` command. It safely identifies
 little-endian PE and ELF headers, reports bitness, normalized machine name,
-entry point, and file size, and returns `unknown` for malformed or unsupported
+entry point, named section metadata, and file size, and returns `unknown` for malformed or unsupported
 input. The core inspection logic is separate from the CLI in
 `engine/binary.tg`.
 

@@ -72,6 +72,15 @@ def read_ascii(data: list[int], offset: int, width: int) -> str:
     return result
 
 
+def elf_section_name(data: list[int], string_offset: int,
+                     string_size: int, name_offset: int) -> str:
+    if string_offset < 0 or string_size <= 0 or name_offset < 0 \
+            or name_offset >= string_size:
+        return ""
+    return read_ascii(data, string_offset + name_offset,
+                      string_size - name_offset)
+
+
 def pe_sections_valid(data: list[int], table: int, count: int,
                       entry: int) -> bool:
     entry_ok: bool = False
@@ -165,13 +174,30 @@ def inspect_elf(data: list[int]) -> BinaryInfo:
     section_offset: int = read_u64(data, 40) if bits == 64 else read_u32(data, 32)
     section_entry_size: int = read_u16(data, 58) if bits == 64 else read_u16(data, 46)
     section_count: int = read_u16(data, 60) if bits == 64 else read_u16(data, 48)
+    string_table_index: int = read_u16(data, 62) if bits == 64 else read_u16(data, 50)
     if section_offset < 0 or section_entry_size < 40 or section_count < 0:
         return unknown()
     if section_offset + section_entry_size * section_count > len(data):
         return unknown()
+    string_offset: int = -1
+    string_size: int = -1
+    if string_table_index >= 0 and string_table_index < section_count:
+        string_header: int = section_offset \
+            + string_table_index * section_entry_size
+        if bits == 64:
+            string_offset = read_u64(data, string_header + 24)
+            string_size = read_u64(data, string_header + 32)
+        else:
+            string_offset = read_u32(data, string_header + 16)
+            string_size = read_u32(data, string_header + 20)
+        if string_offset < 0 or string_size < 0 \
+                or string_offset + string_size > len(data):
+            string_offset = -1
+            string_size = -1
     sections: list[SectionInfo] = []
     for i in range(section_count):
         header: int = section_offset + i * section_entry_size
+        section_name_offset: int = read_u32(data, header)
         if bits == 64:
             address: int = read_u64(data, header + 16)
             size: int = read_u64(data, header + 32)
@@ -182,7 +208,11 @@ def inspect_elf(data: list[int]) -> BinaryInfo:
             size = read_u32(data, header + 20)
             file_offset = read_u32(data, header + 16)
             flags = read_u32(data, header + 8)
-        sections.append(SectionInfo("section#" + str(i), address, size,
+        name: str = elf_section_name(data, string_offset, string_size,
+                                     section_name_offset)
+        if name == "":
+            name = "section#" + str(i)
+        sections.append(SectionInfo(name, address, size,
             file_offset, size, flags))
     return BinaryInfo("ELF", bits, machine, entry, sections)
 
