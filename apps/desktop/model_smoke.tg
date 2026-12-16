@@ -1,0 +1,12 @@
+"""Engine-to-UI model smoke test using the authorized Android fixture."""
+
+from apps.desktop.model import AnalysisSnapshot, snapshot_from_file
+
+
+snapshot: AnalysisSnapshot = snapshot_from_file(
+    "E:\\REA_APP\\workspace\\comv\\libnzxkjmfw.so")
+assert snapshot.format == "ELF"
+assert snapshot.machine == "arm64"
+assert len(snapshot.section_lines) > 0
+assert len(snapshot.function_lines) > 0
+print("TigrRev UI model smoke: ok")

@@ -8,12 +8,18 @@ class ShellState:
     active_tab: int
     selected_function: str
     status: str
+    machine: str
+    section_lines: list[str]
+    function_lines: list[str]
 
     def __init__(self) -> None:
         self.file_name = "No binary opened"
         self.active_tab = 0
         self.selected_function = "JNI_OnLoad"
         self.status = "Ready — analysis is read-only"
+        self.machine = "unknown"
+        self.section_lines = []
+        self.function_lines = []
 
 
 def shell_panel(ui: Ui, title: str, lines: list[str]) -> None:
@@ -32,14 +38,22 @@ def shell_frame(ui: Ui, state: ShellState) -> None:
     if ui.button("Export pseudocode"):
         state.status = "Pseudocode export requested"
     ui.end_row()
-    ui.label("File: " + state.file_name)
+    ui.label("File: " + state.file_name + "  [" + state.machine + "]")
+    function_lines: list[str] = []
+    for line in state.function_lines:
+        function_lines.append(line)
+    if len(function_lines) == 0:
+        function_lines = [
+            "No symbols loaded",
+            "Use Open binary to analyze a file",
+        ]
+    section_lines: list[str] = []
+    for line in state.section_lines:
+        section_lines.append(line)
+    if len(section_lines) == 0:
+        section_lines = ["No section metadata"]
     ui.begin_row()
-    shell_panel(ui, "Function Explorer", [
-        "JNI_OnLoad   [ARM64]",
-        "JNI_OnUnload [ARM64]",
-        "sub_12232848 [medium confidence]",
-        "sub_11970944 [direct call]",
-    ])
+    shell_panel(ui, "Function Explorer", function_lines)
     shell_panel(ui, "Assembly", [
         "1394216  sub sp, sp, #80",
         "1394220  stp x29, x30, [sp, #64]",
@@ -57,6 +71,7 @@ def shell_frame(ui: Ui, state: ShellState) -> None:
         "FF 83 00 D1 E0 0B 00 F9",
         "C0 03 5F D6",
     ])
+    shell_panel(ui, "Sections", section_lines)
     ui.end_row()
     ui.label("Tab: Assembly | Pseudocode | Hex | CFG | Call Graph")
     ui.label("Status: " + state.status)

@@ -1,0 +1,50 @@
+"""Small UI-facing analysis snapshot built from the TigrRev engine."""
+
+import fs
+from engine.binary import BinaryInfo, inspect_bytes
+from engine.symbols import SymbolInfo, parse_symbols
+
+
+class AnalysisSnapshot:
+    file_name: str
+    format: str
+    machine: str
+    bits: int
+    section_lines: list[str]
+    function_lines: list[str]
+    status: str
+
+    def __init__(self) -> None:
+        self.file_name = "No binary opened"
+        self.format = "unknown"
+        self.machine = "unknown"
+        self.bits = 0
+        self.section_lines = []
+        self.function_lines = []
+        self.status = "Ready — analysis is read-only"
+
+
+def snapshot_from_file(path: str) -> AnalysisSnapshot:
+    result: AnalysisSnapshot = AnalysisSnapshot()
+    result.file_name = path
+    data: list[int] = fs.read_bytes(path)
+    info: BinaryInfo = inspect_bytes(data)
+    if info.format == "unknown":
+        result.status = "Unsupported or malformed binary"
+        return result
+    result.format = info.format
+    result.machine = info.machine
+    result.bits = info.bits
+    for section in info.sections:
+        if section.size > 0:
+            result.section_lines.append(section.name + "  "
+                + str(section.address) + "  size=" + str(section.size))
+    symbols: list[SymbolInfo] = parse_symbols(data)
+    for symbol in symbols:
+        if symbol.kind == "func" and symbol.defined and symbol.name != "":
+            result.function_lines.append(symbol.name + "  @"
+                + str(symbol.address))
+        if len(result.function_lines) >= 64:
+            break
+    result.status = "Loaded " + info.format + " / " + info.machine
+    return result

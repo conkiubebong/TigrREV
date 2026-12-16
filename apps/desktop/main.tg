@@ -5,6 +5,8 @@ from daomaiui.core.types import UiInput
 from daomaiui.platform.win32 import UiWindow
 from daomaiui.render.raster import UiFramebuffer
 from apps.desktop.shell import ShellState, shell_frame
+from apps.desktop.model import AnalysisSnapshot, snapshot_from_file
+import sys
 
 
 win = UiWindow()
@@ -15,6 +17,14 @@ else:
     inp = UiInput()
     fb = UiFramebuffer()
     state = ShellState()
+    args: list[str] = sys.argv
+    if len(args) > 1:
+        snapshot: AnalysisSnapshot = snapshot_from_file(args[1])
+        state.file_name = snapshot.file_name
+        state.machine = snapshot.machine
+        state.section_lines = snapshot.section_lines
+        state.function_lines = snapshot.function_lines
+        state.status = snapshot.status
     while win.poll(inp, 16):
         ui.begin_frame(inp)
         shell_frame(ui, state)
