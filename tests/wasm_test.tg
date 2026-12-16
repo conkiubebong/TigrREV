@@ -1,0 +1,22 @@
+"""WebAssembly bytecode decoder tests."""
+
+from architectures.wasm import decode_block
+
+
+code: list[int] = [
+    0x41, 0x01,
+    0x20, 0x00,
+    0x41, 0x02,
+    0x6A,
+    0x10, 0x03,
+    0x28, 0x02, 0x08,
+    0x0F,
+]
+instructions = decode_block(code, 0, 0, 8)
+assert instructions[0].mnemonic == "i32.const"
+assert instructions[1].mnemonic == "local.get"
+assert instructions[3].mnemonic == "i32.add"
+assert instructions[4].mnemonic == "call"
+assert instructions[5].operands == "offset=8"
+assert instructions[6].mnemonic == "return"
+print("wasm tests: ok")

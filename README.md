@@ -41,6 +41,9 @@ returns; unsupported words remain explicit `word` records.
 The RISC-V baseline covers RV32/RV64 base arithmetic, loads/stores, branches,
 jumps, calls, returns, and bounded recognition of compressed halfwords.
 
+The WASM baseline decodes common control, local, constant, call, arithmetic,
+and i32 memory instructions from bounded module byte ranges.
+
 `tigrrev analyze FILE OFFSET COUNT [ADDRESS]` lifts the selected instruction
 window and reports deterministic function seeds from the entry point and
 direct calls that land in executable sections.
