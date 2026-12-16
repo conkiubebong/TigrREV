@@ -3,10 +3,22 @@
 from apps.desktop.model import AnalysisSnapshot, snapshot_from_file
 
 
+def has_line(lines: list[str], needle: str) -> bool:
+    for line in lines:
+        if line.find(needle) >= 0:
+            return True
+    return False
+
+
 snapshot: AnalysisSnapshot = snapshot_from_file(
     "E:\\REA_APP\\workspace\\comv\\libnzxkjmfw.so")
 assert snapshot.format == "ELF"
 assert snapshot.machine == "arm64"
 assert len(snapshot.section_lines) > 0
 assert len(snapshot.function_lines) > 0
+assert len(snapshot.assembly_lines) > 0
+assert len(snapshot.pseudocode_lines) > 0
+assert has_line(snapshot.function_lines, "JNI_OnLoad")
+assert has_line(snapshot.pseudocode_lines, "Function: JNI_OnLoad")
+assert has_line(snapshot.pseudocode_lines, "reconstructed")
 print("TigrRev UI model smoke: ok")

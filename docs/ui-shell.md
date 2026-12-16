@@ -16,8 +16,10 @@ each frame:
 `apps/desktop/ui_smoke.tg` is the headless render check. `apps/desktop/main.tg`
 is the native Win32 entry point. Panels currently use fixture text; the next UI
 wave binds the file/machine/section/function panels to
-`apps/desktop/model.tg`, which uses the real loader and ELF symbol parser.
-Assembly, CFG, and pseudocode panes remain the next engine-to-UI binding wave.
+`apps/desktop/model.tg`, which uses the real loader and ELF symbol parser. The
+Assembly and Pseudocode panes now decode the first sized function through
+TigrIL, CFG, SSA, and semantic rendering; CFG/call-graph visualization remains
+the next UI binding wave.
 
 Asset triage for this shell is intentionally conservative: no proprietary
 brand images or fonts are vendored. DaoMaiUI's system/fallback font path is

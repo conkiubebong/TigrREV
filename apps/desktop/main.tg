@@ -24,6 +24,8 @@ else:
         state.machine = snapshot.machine
         state.section_lines = snapshot.section_lines
         state.function_lines = snapshot.function_lines
+        state.assembly_lines = snapshot.assembly_lines
+        state.pseudocode_lines = snapshot.pseudocode_lines
         state.status = snapshot.status
     while win.poll(inp, 16):
         ui.begin_frame(inp)

@@ -2,7 +2,13 @@
 
 import fs
 from engine.binary import BinaryInfo, inspect_bytes
+from engine.cfg import build_cfg
+from engine.ir import IrInstruction, lift_arm64_block, lift_block
+from engine.pseudocode import render_function
+from engine.ssa import SsaFunction, build_ssa
 from engine.symbols import SymbolInfo, parse_symbols
+from architectures.x86_64 import Instruction, decode_block
+from architectures.arm64 import decode_block as decode_arm64_block
 
 
 class AnalysisSnapshot:
@@ -12,6 +18,8 @@ class AnalysisSnapshot:
     bits: int
     section_lines: list[str]
     function_lines: list[str]
+    assembly_lines: list[str]
+    pseudocode_lines: list[str]
     status: str
 
     def __init__(self) -> None:
@@ -21,6 +29,8 @@ class AnalysisSnapshot:
         self.bits = 0
         self.section_lines = []
         self.function_lines = []
+        self.assembly_lines = []
+        self.pseudocode_lines = []
         self.status = "Ready — analysis is read-only"
 
 
@@ -46,5 +56,58 @@ def snapshot_from_file(path: str) -> AnalysisSnapshot:
                 + str(symbol.address))
         if len(result.function_lines) >= 64:
             break
+    selected_address: int = 0
+    selected_size: int = 0
+    selected_name: str = ""
+    for symbol in symbols:
+        if symbol.kind == "func" and symbol.defined and symbol.size > 0:
+            selected_address = symbol.address
+            selected_size = symbol.size
+            selected_name = symbol.name
+            break
+    file_offset: int = -1
+    for section in info.sections:
+        if selected_address >= section.address \
+                and selected_address < section.address + section.size:
+            delta: int = selected_address - section.address
+            if delta < section.file_size:
+                file_offset = section.file_offset + delta
+    if file_offset >= 0 and selected_size > 0 \
+            and (info.machine == "arm64" or info.machine == "x86-64"):
+        if info.machine == "arm64":
+            decoded_arm64 = decode_arm64_block(data, file_offset,
+                                               selected_address,
+                                               selected_size // 4)
+            lifted_arm64: list[IrInstruction] = lift_arm64_block(
+                decoded_arm64)
+            function_ssa: SsaFunction = build_ssa(build_cfg(lifted_arm64),
+                                                   lifted_arm64)
+            for arm_instruction in decoded_arm64:
+                arm_text: str = str(arm_instruction.address) + ": " \
+                    + arm_instruction.mnemonic
+                if arm_instruction.operands != "":
+                    arm_text = arm_text + " " + arm_instruction.operands
+                result.assembly_lines.append(arm_text)
+        else:
+            decoded_x86: list[Instruction] = decode_block(data, file_offset,
+                                                           selected_address,
+                                                           selected_size)
+            lifted_x86: list[IrInstruction] = lift_block(decoded_x86)
+            function_ssa = build_ssa(build_cfg(lifted_x86), lifted_x86)
+            for x86_instruction in decoded_x86:
+                x86_text: str = str(x86_instruction.address) + ": " \
+                    + x86_instruction.mnemonic
+                if x86_instruction.operands != "":
+                    x86_text = x86_text + " " + x86_instruction.operands
+                result.assembly_lines.append(x86_text)
+        rendered: str = render_function(function_ssa)
+        result.pseudocode_lines.append("Function: " + selected_name)
+        rendered_lines: list[str] = rendered.split("\n")
+        for line in rendered_lines:
+            result.pseudocode_lines.append(line)
+        if len(result.assembly_lines) > 40:
+            result.assembly_lines = result.assembly_lines[:40]
+        if len(result.pseudocode_lines) > 40:
+            result.pseudocode_lines = result.pseudocode_lines[:40]
     result.status = "Loaded " + info.format + " / " + info.machine
     return result
