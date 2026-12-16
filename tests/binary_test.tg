@@ -116,10 +116,41 @@ def test_macho64_header() -> None:
     assert info.entry == 0x40
 
 
+def put32(data: list[int], offset: int, value: int) -> None:
+    data[offset] = value & 0xFF
+    data[offset + 1] = (value // 256) & 0xFF
+    data[offset + 2] = (value // 65536) & 0xFF
+    data[offset + 3] = (value // 16777216) & 0xFF
+
+
+def test_dex_header_and_tables() -> None:
+    image: list[int] = zeroes(160)
+    image[0] = 0x64
+    image[1] = 0x65
+    image[2] = 0x78
+    image[3] = 0x0A
+    image[4] = 0x30
+    image[5] = 0x33
+    image[6] = 0x35
+    put32(image, 32, 160)
+    put32(image, 36, 112)
+    put32(image, 40, 0x12345678)
+    put32(image, 56, 1)
+    put32(image, 60, 112)
+    put32(image, 104, 44)
+    put32(image, 108, 116)
+    info: BinaryInfo = inspect_bytes(image)
+    assert info.format == "DEX"
+    assert info.machine == "dex"
+    assert len(info.sections) == 2
+    assert info.sections[0].name == "string_ids"
+
+
 test_unknown_and_truncated()
 test_minimal_pe64()
 test_malformed_pe_section()
 test_unsupported_elf_endian()
 test_wasm_sections()
 test_macho64_header()
+test_dex_header_and_tables()
 print("binary tests: ok")

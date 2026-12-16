@@ -1,0 +1,7 @@
+"""DEX format entry point; inspection is shared with engine.binary."""
+
+from engine.binary import BinaryInfo, inspect_dex
+
+
+def inspect(data: list[int]) -> BinaryInfo:
+    return inspect_dex(data)

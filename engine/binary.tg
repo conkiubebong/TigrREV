@@ -341,6 +341,89 @@ def inspect_macho(data: list[int]) -> BinaryInfo:
     return BinaryInfo("Mach-O", bits, machine, entry, sections)
 
 
+def dex_range_valid(offset: int, size: int, file_size: int) -> bool:
+    return offset >= 0 and size >= 0 and offset <= file_size \
+        and size <= file_size - offset
+
+
+def inspect_dex(data: list[int]) -> BinaryInfo:
+    if len(data) < 112 or data[0] != 0x64 or data[1] != 0x65 \
+            or data[2] != 0x78 or data[3] != 0x0A \
+            or data[4] < 0x30 or data[4] > 0x39 \
+            or data[5] < 0x30 or data[5] > 0x39 \
+            or data[6] < 0x30 or data[6] > 0x39 or data[7] != 0:
+        return unknown()
+    file_size: int = read_u32(data, 32)
+    header_size: int = read_u32(data, 36)
+    endian_tag: int = read_u32(data, 40)
+    if file_size < 112 or file_size > len(data) or header_size != 112 \
+            or endian_tag != 0x12345678:
+        return unknown()
+    sections: list[SectionInfo] = []
+    string_count: int = read_u32(data, 56)
+    string_offset: int = read_u32(data, 60)
+    string_size: int = string_count * 4
+    if string_count > file_size // 4 \
+            or not dex_range_valid(string_offset, string_size, file_size):
+        return unknown()
+    if string_count > 0:
+        sections.append(SectionInfo("string_ids", string_offset, string_size,
+                                   string_offset, string_size, 0))
+    type_count: int = read_u32(data, 64)
+    type_offset: int = read_u32(data, 68)
+    type_size: int = type_count * 4
+    if type_count > file_size // 4 \
+            or not dex_range_valid(type_offset, type_size, file_size):
+        return unknown()
+    if type_count > 0:
+        sections.append(SectionInfo("type_ids", type_offset, type_size,
+                                   type_offset, type_size, 0))
+    proto_count: int = read_u32(data, 72)
+    proto_offset: int = read_u32(data, 76)
+    proto_size: int = proto_count * 12
+    if proto_count > file_size // 12 \
+            or not dex_range_valid(proto_offset, proto_size, file_size):
+        return unknown()
+    if proto_count > 0:
+        sections.append(SectionInfo("proto_ids", proto_offset, proto_size,
+                                   proto_offset, proto_size, 0))
+    field_count: int = read_u32(data, 80)
+    field_offset: int = read_u32(data, 84)
+    field_size: int = field_count * 8
+    if field_count > file_size // 8 \
+            or not dex_range_valid(field_offset, field_size, file_size):
+        return unknown()
+    if field_count > 0:
+        sections.append(SectionInfo("field_ids", field_offset, field_size,
+                                   field_offset, field_size, 0))
+    method_count: int = read_u32(data, 88)
+    method_offset: int = read_u32(data, 92)
+    method_size: int = method_count * 8
+    if method_count > file_size // 8 \
+            or not dex_range_valid(method_offset, method_size, file_size):
+        return unknown()
+    if method_count > 0:
+        sections.append(SectionInfo("method_ids", method_offset, method_size,
+                                   method_offset, method_size, 0))
+    class_count: int = read_u32(data, 96)
+    class_offset: int = read_u32(data, 100)
+    class_size: int = class_count * 32
+    if class_count > file_size // 32 \
+            or not dex_range_valid(class_offset, class_size, file_size):
+        return unknown()
+    if class_count > 0:
+        sections.append(SectionInfo("class_defs", class_offset, class_size,
+                                   class_offset, class_size, 0))
+    data_size: int = read_u32(data, 104)
+    data_offset: int = read_u32(data, 108)
+    if not dex_range_valid(data_offset, data_size, file_size):
+        return unknown()
+    if data_size > 0:
+        sections.append(SectionInfo("data", data_offset, data_size,
+                                   data_offset, data_size, 0))
+    return BinaryInfo("DEX", 32, "dex", 0, sections)
+
+
 def inspect_bytes(data: list[int]) -> BinaryInfo:
     if len(data) >= 2 and data[0] == 0x4D and data[1] == 0x5A:
         return inspect_pe(data)
@@ -349,6 +432,9 @@ def inspect_bytes(data: list[int]) -> BinaryInfo:
     if len(data) >= 4 and data[0] == 0 and data[1] == 0x61 \
             and data[2] == 0x73 and data[3] == 0x6D:
         return inspect_wasm(data)
+    if len(data) >= 4 and data[0] == 0x64 and data[1] == 0x65 \
+            and data[2] == 0x78 and data[3] == 0x0A:
+        return inspect_dex(data)
     if len(data) >= 4 and ((data[0] == 0xCF and data[1] == 0xFA
             and data[2] == 0xED and data[3] == 0xFE)
             or (data[0] == 0xCE and data[1] == 0xFA

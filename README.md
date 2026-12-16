@@ -28,9 +28,10 @@ entry point, named section metadata, and file size, and returns `unknown` for ma
 input. The core inspection logic is separate from the CLI in
 `engine/binary.tg`.
 
-The bounded loader also recognizes little-endian Mach-O 32/64 headers and
-WASM version 1 modules, reporting load-command/segment or module-section
-metadata without treating malformed length fields as valid input.
+The bounded loader also recognizes little-endian Mach-O 32/64 headers, WASM
+version 1 modules, and DEX 035-style headers/tables, reporting load-command,
+module-section, or ID/data metadata without treating malformed length fields
+as valid input.
 
 `tigrrev disasm FILE OFFSET COUNT [ADDRESS]` selects the x86-64 or ARM64
 decoder from the binary header. ARM64 coverage currently targets common
