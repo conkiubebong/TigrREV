@@ -1,0 +1,187 @@
+"""Bounded ELF symbol-table parsing for function and data provenance."""
+
+from engine.binary import BinaryInfo, inspect_bytes, read_u16, read_u32, read_u64
+
+
+class SymbolInfo:
+    name: str
+    address: int
+    size: int
+    kind: str
+    binding: str
+    defined: bool
+
+    def __init__(self, name: str, address: int, size: int, kind: str,
+                 binding: str, defined: bool) -> None:
+        self.name = name
+        self.address = address
+        self.size = size
+        self.kind = kind
+        self.binding = binding
+        self.defined = defined
+
+
+class ElfSection:
+    section_type: int
+    offset: int
+    size: int
+    link: int
+    entry_size: int
+
+    def __init__(self, section_type: int, offset: int, size: int,
+                 link: int, entry_size: int) -> None:
+        self.section_type = section_type
+        self.offset = offset
+        self.size = size
+        self.link = link
+        self.entry_size = entry_size
+
+
+def read_cstring(data: list[int], offset: int, size: int) -> str:
+    if offset < 0 or size < 0 or offset >= len(data):
+        return ""
+    result: str = ""
+    limit: int = size
+    if offset + limit > len(data):
+        limit = len(data) - offset
+    for i in range(limit):
+        value: int = data[offset + i]
+        if value == 0:
+            return result
+        if value < 32 or value > 126:
+            return result
+        result = result + chr(value)
+    return result
+
+
+def symbol_kind(value: int) -> str:
+    kind: int = value & 0xF
+    if kind == 0:
+        return "notype"
+    if kind == 1:
+        return "object"
+    if kind == 2:
+        return "func"
+    if kind == 3:
+        return "section"
+    if kind == 4:
+        return "file"
+    if kind == 6:
+        return "tls"
+    return "other"
+
+
+def symbol_binding(value: int) -> str:
+    binding: int = (value >> 4) & 0xF
+    if binding == 0:
+        return "local"
+    if binding == 1:
+        return "global"
+    if binding == 2:
+        return "weak"
+    return "other"
+
+
+def elf_sections(data: list[int], info: BinaryInfo) -> list[ElfSection]:
+    if info.format != "ELF":
+        return []
+    if info.bits == 64:
+        section_offset: int = read_u64(data, 40)
+        entry_size: int = read_u16(data, 58)
+        count: int = read_u16(data, 60)
+    elif info.bits == 32:
+        section_offset = read_u32(data, 32)
+        entry_size = read_u16(data, 46)
+        count = read_u16(data, 48)
+    else:
+        return []
+    if section_offset < 0 or entry_size < 40 or count < 0 or count > 4096:
+        return []
+    if section_offset + entry_size * count > len(data):
+        return []
+    result: list[ElfSection] = []
+    for i in range(count):
+        header: int = section_offset + i * entry_size
+        section_type: int = read_u32(data, header + 4)
+        if info.bits == 64:
+            offset: int = read_u64(data, header + 24)
+            size: int = read_u64(data, header + 32)
+            link: int = read_u32(data, header + 40)
+            symbol_entry_size: int = read_u64(data, header + 56)
+        else:
+            offset = read_u32(data, header + 16)
+            size = read_u32(data, header + 20)
+            link = read_u32(data, header + 24)
+            symbol_entry_size = read_u32(data, header + 36)
+        if section_type < 0 or offset < 0 or size < 0 or link < 0 \
+                or symbol_entry_size < 0:
+            return []
+        if offset + size > len(data) and section_type != 8:
+            return []
+        result.append(ElfSection(section_type, offset, size, link,
+                                 symbol_entry_size))
+    return result
+
+
+def duplicate_symbol(symbols: list[SymbolInfo], candidate: SymbolInfo) -> bool:
+    for symbol in symbols:
+        if symbol.name == candidate.name and symbol.address == candidate.address \
+                and symbol.kind == candidate.kind:
+            return True
+    return False
+
+
+def parse_symbol_section(data: list[int], info: BinaryInfo,
+                         sections: list[ElfSection], section_index: int,
+                         symbols: list[SymbolInfo]) -> None:
+    table: ElfSection = sections[section_index]
+    if table.section_type != 2 and table.section_type != 11:
+        return
+    if table.link < 0 or table.link >= len(sections):
+        return
+    strings: ElfSection = sections[table.link]
+    if strings.section_type != 3 or strings.offset + strings.size > len(data):
+        return
+    if table.entry_size == 0 or table.offset + table.size > len(data):
+        return
+    if info.bits == 64 and table.entry_size < 24:
+        return
+    if info.bits == 32 and table.entry_size < 16:
+        return
+    count: int = table.size // table.entry_size
+    if count > 1000000:
+        return
+    for i in range(count):
+        entry: int = table.offset + i * table.entry_size
+        if info.bits == 64:
+            name_offset: int = read_u32(data, entry)
+            kind_binding: int = data[entry + 4]
+            section_index_value: int = read_u16(data, entry + 6)
+            address: int = read_u64(data, entry + 8)
+            size: int = read_u64(data, entry + 16)
+        else:
+            name_offset = read_u32(data, entry)
+            address = read_u32(data, entry + 4)
+            size = read_u32(data, entry + 8)
+            kind_binding = data[entry + 12]
+            section_index_value = read_u16(data, entry + 14)
+        if name_offset < 0 or address < 0 or size < 0 \
+                or section_index_value < 0:
+            continue
+        name: str = read_cstring(data, strings.offset + name_offset,
+                                 strings.size - name_offset)
+        candidate: SymbolInfo = SymbolInfo(name, address, size,
+                                            symbol_kind(kind_binding),
+                                            symbol_binding(kind_binding),
+                                            section_index_value != 0)
+        if not duplicate_symbol(symbols, candidate):
+            symbols.append(candidate)
+
+
+def parse_symbols(data: list[int]) -> list[SymbolInfo]:
+    info: BinaryInfo = inspect_bytes(data)
+    sections: list[ElfSection] = elf_sections(data, info)
+    result: list[SymbolInfo] = []
+    for i in range(len(sections)):
+        parse_symbol_section(data, info, sections, i, result)
+    return result

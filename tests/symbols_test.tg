@@ -1,0 +1,81 @@
+"""Synthetic ELF64 symbol-table parser tests."""
+
+from engine.symbols import SymbolInfo, parse_symbols
+
+
+def put_u16(data: list[int], offset: int, value: int) -> None:
+    data[offset] = value & 255
+    data[offset + 1] = (value >> 8) & 255
+
+
+def put_u32(data: list[int], offset: int, value: int) -> None:
+    for i in range(4):
+        data[offset + i] = (value >> (8 * i)) & 255
+
+
+def put_u64(data: list[int], offset: int, value: int) -> None:
+    for i in range(8):
+        data[offset + i] = (value >> (8 * i)) & 255
+
+
+def find_symbol(symbols: list[SymbolInfo], name: str) -> SymbolInfo:
+    for symbol in symbols:
+        if symbol.name == name:
+            result: SymbolInfo = SymbolInfo(symbol.name, symbol.address,
+                                            symbol.size, symbol.kind,
+                                            symbol.binding, symbol.defined)
+            return result
+    missing: SymbolInfo = SymbolInfo("", 0, 0, "unknown", "unknown", False)
+    return missing
+
+
+def test_elf64_symbols() -> None:
+    image: list[int] = []
+    for _i in range(512):
+        image.append(0)
+    image[0] = 0x7F
+    image[1] = 0x45
+    image[2] = 0x4C
+    image[3] = 0x46
+    image[4] = 2
+    image[5] = 1
+    put_u64(image, 40, 256)
+    put_u16(image, 58, 64)
+    put_u16(image, 60, 3)
+    put_u16(image, 62, 1)
+    image[64] = 0
+    image[65] = ord("f")
+    image[66] = ord("o")
+    image[67] = ord("o")
+    image[68] = 0
+    put_u32(image, 256 + 64 + 4, 3)
+    put_u64(image, 256 + 64 + 24, 64)
+    put_u64(image, 256 + 64 + 32, 5)
+    put_u32(image, 256 + 128 + 4, 2)
+    put_u64(image, 256 + 128 + 24, 80)
+    put_u64(image, 256 + 128 + 32, 48)
+    put_u32(image, 256 + 128 + 40, 1)
+    put_u64(image, 256 + 128 + 56, 24)
+    put_u32(image, 80 + 24, 1)
+    image[80 + 24 + 4] = 0x12
+    put_u16(image, 80 + 24 + 6, 1)
+    put_u64(image, 80 + 24 + 8, 0x1000)
+    put_u64(image, 80 + 24 + 16, 12)
+    symbols: list[SymbolInfo] = parse_symbols(image)
+    foo: SymbolInfo = find_symbol(symbols, "foo")
+    assert foo.kind == "func"
+    assert foo.binding == "global"
+    assert foo.defined
+    assert foo.address == 0x1000
+    assert foo.size == 12
+
+
+def test_truncated_symbols() -> None:
+    data: list[int] = [0x7F, 0x45, 0x4C, 0x46]
+    symbols: list[SymbolInfo] = parse_symbols(data)
+    assert len(symbols) == 0
+
+
+test_elf64_symbols()
+test_truncated_symbols()
+print("symbol tests: ok")

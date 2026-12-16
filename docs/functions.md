@@ -27,3 +27,9 @@ whole-file coverage.
 The same command also prints direct and indirect call edges. An indirect edge
 uses `callee=unknown` until register/data-flow or relocation evidence resolves
 it.
+
+For symbol evidence, use:
+
+```text
+tigrrev symbols FILE
+```

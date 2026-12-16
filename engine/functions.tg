@@ -2,6 +2,7 @@
 
 from engine.binary import SectionInfo
 from engine.ir import IrInstruction
+from engine.symbols import SymbolInfo
 
 
 class FunctionInfo:
@@ -63,3 +64,15 @@ def discover_functions(instructions: list[IrInstruction],
                 and executable_address(sections, instruction.target):
             add_function(result, instruction.target, "direct-call", "high")
     return result
+
+
+def add_symbol_functions(functions: list[FunctionInfo],
+                         symbols: list[SymbolInfo],
+                         sections: list[SectionInfo]) -> None:
+    for symbol in symbols:
+        if symbol.kind == "func" and symbol.defined \
+                and executable_address(sections, symbol.address):
+            if symbol.name != "" and not contains_function(functions,
+                                                            symbol.address):
+                functions.append(FunctionInfo(symbol.address, symbol.name,
+                                               "symbol", "high"))

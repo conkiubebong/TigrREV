@@ -4,14 +4,16 @@ import sys
 import fs
 from engine.binary import BinaryInfo, inspect_bytes
 from engine.callgraph import build_call_graph
-from engine.functions import FunctionInfo, discover_functions
+from engine.functions import FunctionInfo, add_symbol_functions, discover_functions
 from engine.ir import IrInstruction, lift_arm64_block, lift_block
+from engine.symbols import SymbolInfo, parse_symbols
 from architectures.x86_64 import Instruction, decode_block
 from architectures.arm64 import decode_block as decode_arm64_block
 
 
 def usage() -> None:
     print("usage: tigrrev inspect FILE")
+    print("       tigrrev symbols FILE")
     print("       tigrrev disasm FILE OFFSET COUNT [ADDRESS]")
     print("       tigrrev analyze FILE OFFSET COUNT [ADDRESS]")
 
@@ -33,6 +35,22 @@ def inspect_file(path: str) -> int:
               + " size=" + str(section.size) + " file=" + str(section.file_offset)
               + " raw=" + str(section.file_size) + " flags=" + str(section.flags))
     print("size=" + str(len(data)))
+    return 0
+
+
+def symbols_file(path: str) -> int:
+    data: list[int] = fs.read_bytes(path)
+    info: BinaryInfo = inspect_bytes(data)
+    symbols: list[SymbolInfo] = parse_symbols(data)
+    if info.format == "unknown":
+        print("format=unknown")
+        return 1
+    print("symbols=" + str(len(symbols)))
+    for symbol in symbols:
+        print("symbol=" + symbol.name + " address=" + str(symbol.address)
+              + " size=" + str(symbol.size) + " kind=" + symbol.kind
+              + " binding=" + symbol.binding
+              + " defined=" + str(symbol.defined))
     return 0
 
 
@@ -68,10 +86,12 @@ def disasm_file(path: str, offset_text: str, count_text: str,
 
 
 def print_function_seeds(instructions: list[IrInstruction],
-                         info: BinaryInfo) -> None:
+                         info: BinaryInfo,
+                         symbols: list[SymbolInfo]) -> None:
     functions: list[FunctionInfo] = discover_functions(instructions,
                                                         info.sections,
                                                         info.entry)
+    add_symbol_functions(functions, symbols, info.sections)
     print("functions=" + str(len(functions)))
     for function in functions:
         print("function=" + function.name + " address=" + str(function.address)
@@ -95,16 +115,17 @@ def analyze_file(path: str, offset_text: str, count_text: str,
         return 2
     data: list[int] = fs.read_bytes(path)
     info: BinaryInfo = inspect_bytes(data)
+    symbols: list[SymbolInfo] = parse_symbols(data)
     if info.machine == "arm64":
         decoded_arm64 = decode_arm64_block(data, offset, address, count)
         lifted_arm64: list[IrInstruction] = lift_arm64_block(decoded_arm64)
-        print_function_seeds(lifted_arm64, info)
+        print_function_seeds(lifted_arm64, info, symbols)
         return 0
     if info.machine == "x86-64":
         decoded_x86: list[Instruction] = decode_block(data, offset, address,
                                                        count)
         lifted_x86: list[IrInstruction] = lift_block(decoded_x86)
-        print_function_seeds(lifted_x86, info)
+        print_function_seeds(lifted_x86, info, symbols)
         return 0
     print("unsupported machine=" + info.machine)
     return 1
@@ -114,6 +135,8 @@ def main() -> None:
     args: list[str] = sys.argv
     if len(args) == 3 and args[1] == "inspect":
         sys.exit(inspect_file(args[2]))
+    if len(args) == 3 and args[1] == "symbols":
+        sys.exit(symbols_file(args[2]))
     if len(args) == 5 and args[1] == "disasm":
         sys.exit(disasm_file(args[2], args[3], args[4], ""))
     if len(args) == 6 and args[1] == "disasm":

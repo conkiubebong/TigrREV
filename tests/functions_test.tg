@@ -3,7 +3,9 @@
 from architectures.arm64 import decode_block
 from engine.binary import SectionInfo
 from engine.functions import FunctionInfo, discover_functions
+from engine.functions import add_symbol_functions
 from engine.ir import IrInstruction, lift_arm64_block
+from engine.symbols import SymbolInfo
 
 
 def test_function_seeds() -> None:
@@ -36,6 +38,18 @@ def test_outside_executable_section() -> None:
     assert functions[0].address == 0x2000
 
 
+def test_named_symbol_seed() -> None:
+    functions: list[FunctionInfo] = []
+    sections: list[SectionInfo] = [SectionInfo(".text", 0x3000, 0x100,
+                                               0, 0x100, 0x6)]
+    symbols: list[SymbolInfo] = [SymbolInfo("real_name", 0x3010, 16,
+                                            "func", "global", True)]
+    add_symbol_functions(functions, symbols, sections)
+    assert len(functions) == 1
+    assert functions[0].name == "real_name"
+
+
 test_function_seeds()
 test_outside_executable_section()
+test_named_symbol_seed()
 print("function discovery tests: ok")

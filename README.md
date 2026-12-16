@@ -37,6 +37,10 @@ returns; unsupported words remain explicit `word` records.
 window and reports deterministic function seeds from the entry point and
 direct calls that land in executable sections.
 
+`tigrrev symbols FILE` lists bounded ELF symbol-table records from `.dynsym`
+and `.symtab`, retaining names, addresses, sizes, kind, binding, and defined
+state.
+
 Run the strict tests and native build with:
 
 ```powershell
