@@ -1,0 +1,113 @@
+"""Control-flow graph construction from TigrIL instructions."""
+
+from engine.ir import IrInstruction
+
+
+class BasicBlock:
+    start: int
+    addresses: list[int]
+    successors: list[int]
+    predecessors: list[int]
+
+    def __init__(self, start: int) -> None:
+        self.start = start
+        self.addresses = []
+        self.successors = []
+        self.predecessors = []
+
+
+class ControlFlowGraph:
+    entry: int
+    blocks: list[BasicBlock]
+
+    def __init__(self, entry: int) -> None:
+        self.entry = entry
+        self.blocks = []
+
+
+class EdgeInfo:
+    opcode: str
+    target: int
+
+    def __init__(self, opcode: str, target: int) -> None:
+        self.opcode = opcode
+        self.target = target
+
+
+def contains(values: list[int], value: int) -> bool:
+    for item in values:
+        if item == value:
+            return True
+    return False
+
+
+def add_leader(leaders: list[int], value: int) -> None:
+    if not contains(leaders, value):
+        leaders.append(value)
+
+
+def is_branch(opcode: str) -> bool:
+    return opcode == "control.branch_zero" or opcode == "control.branch_nonzero"
+
+
+def is_terminal(opcode: str) -> bool:
+    return opcode == "control.jump" or opcode == "control.return"
+
+
+def block_index(graph: ControlFlowGraph, start: int) -> int:
+    for i in range(len(graph.blocks)):
+        if graph.blocks[i].start == start:
+            return i
+    return -1
+
+
+def add_successor(graph: ControlFlowGraph, block: BasicBlock, target: int) -> None:
+    if block_index(graph, target) >= 0 and not contains(block.successors, target):
+        block.successors.append(target)
+
+
+def instruction_at(instructions: list[IrInstruction], address: int) -> EdgeInfo:
+    for instruction in instructions:
+        if instruction.address == address:
+            return EdgeInfo(instruction.opcode, instruction.target)
+    return EdgeInfo("unknown", 0)
+
+
+def build_cfg(instructions: list[IrInstruction]) -> ControlFlowGraph:
+    if len(instructions) == 0:
+        return ControlFlowGraph(0)
+    leaders: list[int] = [instructions[0].address]
+    for i in range(len(instructions)):
+        instruction: IrInstruction = instructions[i]
+        if instruction.opcode == "control.jump" or is_branch(instruction.opcode):
+            add_leader(leaders, instruction.target)
+            if i + 1 < len(instructions):
+                add_leader(leaders, instructions[i + 1].address)
+        elif instruction.opcode == "control.return":
+            if i + 1 < len(instructions):
+                add_leader(leaders, instructions[i + 1].address)
+    graph: ControlFlowGraph = ControlFlowGraph(instructions[0].address)
+    for instruction in instructions:
+        if len(graph.blocks) == 0 or contains(leaders, instruction.address):
+            graph.blocks.append(BasicBlock(instruction.address))
+        graph.blocks[len(graph.blocks) - 1].addresses.append(instruction.address)
+    for i in range(len(graph.blocks)):
+        block: BasicBlock = graph.blocks[i]
+        if len(block.addresses) == 0:
+            continue
+        last_address: int = block.addresses[len(block.addresses) - 1]
+        last: EdgeInfo = instruction_at(instructions, last_address)
+        if last.opcode == "control.jump":
+            add_successor(graph, block, last.target)
+        elif is_branch(last.opcode):
+            add_successor(graph, block, last.target)
+            if i + 1 < len(graph.blocks):
+                add_successor(graph, block, graph.blocks[i + 1].start)
+        elif last.opcode != "control.return" and i + 1 < len(graph.blocks):
+            add_successor(graph, block, graph.blocks[i + 1].start)
+    for block in graph.blocks:
+        for target in block.successors:
+            target_index: int = block_index(graph, target)
+            if target_index >= 0 and not contains(graph.blocks[target_index].predecessors, block.start):
+                graph.blocks[target_index].predecessors.append(block.start)
+    return graph

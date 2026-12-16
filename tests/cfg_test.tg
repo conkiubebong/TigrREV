@@ -1,0 +1,25 @@
+"""CFG tests for conditional fall-through and return blocks."""
+
+from architectures.x86_64 import decode_block
+from engine.cfg import ControlFlowGraph, build_cfg
+from engine.ir import IrInstruction, lift_block
+
+
+def test_branch_cfg() -> None:
+    # 1000: jne 1003; 1002: nop; 1003: ret
+    code: list[int] = [0x75, 0x01, 0x90, 0xC3]
+    decoded = decode_block(code, 0, 0x1000, 4)
+    lifted: list[IrInstruction] = lift_block(decoded)
+    graph: ControlFlowGraph = build_cfg(lifted)
+    assert len(graph.blocks) == 3
+    assert graph.entry == 0x1000
+    assert len(graph.blocks[0].addresses) == 1
+    assert len(graph.blocks[0].successors) == 2
+    assert graph.blocks[0].successors[0] == 0x1003
+    assert graph.blocks[0].successors[1] == 0x1002
+    assert graph.blocks[2].predecessors[0] == 0x1000
+    assert graph.blocks[2].predecessors[1] == 0x1002
+
+
+test_branch_cfg()
+print("CFG tests: ok")
