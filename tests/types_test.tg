@@ -1,0 +1,27 @@
+"""Type-recovery tests based on register semantics."""
+
+from architectures.x86_64 import decode_block
+from engine.cfg import build_cfg
+from engine.ir import IrInstruction, lift_block
+from engine.ssa import build_ssa
+from engine.types import TypeFact, infer_types
+
+
+def find(facts: list[TypeFact], value: str) -> TypeFact:
+    for fact in facts:
+        if fact.value == value:
+            return TypeFact(fact.value, fact.type_name, fact.confidence, fact.provenance)
+    return TypeFact("", "unknown", "low", "missing")
+
+
+def test_types() -> None:
+    code: list[int] = [0x48, 0x83, 0xEC, 0x20, 0xB8, 1, 0, 0, 0, 0xC3]
+    decoded = decode_block(code, 0, 0x1000, 3)
+    lifted: list[IrInstruction] = lift_block(decoded)
+    facts: list[TypeFact] = infer_types(build_ssa(build_cfg(lifted), lifted))
+    assert find(facts, "rsp#1").type_name == "ptr"
+    assert find(facts, "eax#1").type_name == "u32"
+
+
+test_types()
+print("type recovery tests: ok")

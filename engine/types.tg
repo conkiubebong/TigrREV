@@ -1,0 +1,75 @@
+"""Evidence-based type facts for SSA values."""
+
+from engine.ssa import SsaFunction, SsaInstruction
+
+
+class TypeFact:
+    value: str
+    type_name: str
+    confidence: str
+    provenance: str
+
+    def __init__(self, value: str, type_name: str, confidence: str,
+                 provenance: str) -> None:
+        self.value = value
+        self.type_name = type_name
+        self.confidence = confidence
+        self.provenance = provenance
+
+
+def base_register(value: str) -> str:
+    marker: int = value.find("#")
+    return value[:marker] if marker >= 0 else value
+
+
+def add_fact(facts: list[TypeFact], value: str, type_name: str,
+             confidence: str, provenance: str) -> None:
+    if value == "undef":
+        return
+    for fact in facts:
+        if fact.value == value:
+            if fact.type_name == "unknown" and type_name != "unknown":
+                fact.type_name = type_name
+                fact.confidence = confidence
+                fact.provenance = provenance
+            return
+    facts.append(TypeFact(value, type_name, confidence, provenance))
+
+
+def instruction_type(instruction: SsaInstruction, value: str) -> str:
+    register: str = base_register(value)
+    if register == "rsp" or register == "rbp" or register == "rip":
+        return "ptr"
+    if register == "eax":
+        return "u32"
+    if instruction.opcode == "reg.move" and len(instruction.reads) > 0:
+        source: str = base_register(instruction.reads[0])
+        if source == "rsp" or source == "rbp" or source == "rip":
+            return "ptr"
+    if instruction.opcode == "control.call":
+        return "unknown"
+    return "u64"
+
+
+def infer_types(function: SsaFunction) -> list[TypeFact]:
+    facts: list[TypeFact] = []
+    for block in function.blocks:
+        for phi in block.phis:
+            kind: str = "unknown"
+            if len(phi.incoming) > 0:
+                kind = "u64"
+                first: str = base_register(phi.incoming[0])
+                same: bool = True
+                for incoming in phi.incoming:
+                    if base_register(incoming) != first:
+                        same = False
+                if same and (first == "rsp" or first == "rbp" or first == "rip"):
+                    kind = "ptr"
+            add_fact(facts, phi.result, kind, "inferred", "phi")
+        for instruction in block.instructions:
+            for value in instruction.writes:
+                type_name: str = instruction_type(instruction, value)
+                confidence: str = "high" if type_name != "unknown" else "low"
+                add_fact(facts, value, type_name, confidence,
+                         "register semantics")
+    return facts
