@@ -1,0 +1,11 @@
+# Semantic pseudocode
+
+`engine/pseudocode.tg` renders the current SSA subset into readable C-like
+text. It intentionally uses generated names and explicit markers such as
+`flags_zero`, `stack_push`, and `unknown` when the decoded evidence is not
+enough to recover high-level source structure.
+
+This output is a semantic reconstruction artifact, not a claim that it is the
+original source. Future passes can replace SSA names with inferred locals,
+recover structured loops/conditions, attach types, and lower stack/memory
+effects while retaining the original address provenance.

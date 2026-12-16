@@ -1,0 +1,21 @@
+"""Semantic pseudocode rendering tests."""
+
+from architectures.x86_64 import decode_block
+from engine.cfg import build_cfg
+from engine.ir import IrInstruction, lift_block
+from engine.pseudocode import render_function
+from engine.ssa import build_ssa
+
+
+def test_render() -> None:
+    code: list[int] = [0xB8, 1, 0, 0, 0, 0x48, 0x83, 0xC4, 8, 0xC3]
+    decoded = decode_block(code, 0, 0x1000, 3)
+    lifted: list[IrInstruction] = lift_block(decoded)
+    text: str = render_function(build_ssa(build_cfg(lifted), lifted))
+    assert text.find("eax#1 = 1;") >= 0
+    assert text.find("rsp#1 = undef + 8;") >= 0
+    assert text.find("return;") >= 0
+
+
+test_render()
+print("pseudocode tests: ok")

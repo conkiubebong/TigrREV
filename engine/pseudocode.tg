@@ -1,0 +1,57 @@
+"""Semantic-equivalent C-like rendering from TigrRev SSA."""
+
+from engine.ssa import SsaBlock, SsaFunction, SsaInstruction
+
+
+def first(values: list[str], fallback: str) -> str:
+    return values[0] if len(values) > 0 else fallback
+
+
+def render_instruction(instruction: SsaInstruction) -> str:
+    destination: str = first(instruction.writes, "unknown")
+    source: str = first(instruction.reads, "unknown")
+    if instruction.opcode == "reg.move":
+        if len(instruction.reads) == 0:
+            return destination + " = " + str(instruction.immediate) + ";"
+        return destination + " = " + source + ";"
+    if instruction.opcode == "reg.add_imm":
+        return destination + " = " + source + " + " + str(instruction.immediate) + ";"
+    if instruction.opcode == "reg.sub_imm":
+        return destination + " = " + source + " - " + str(instruction.immediate) + ";"
+    if instruction.opcode == "reg.xor":
+        return destination + " = xor(" + source + ");"
+    if instruction.opcode == "stack.push":
+        return "stack_push(" + source + ");"
+    if instruction.opcode == "stack.pop":
+        return destination + " = stack_pop();"
+    if instruction.opcode == "stack.leave":
+        return "stack_leave();"
+    if instruction.opcode == "control.call":
+        return "call sub_" + str(instruction.target) + "();"
+    if instruction.opcode == "control.jump":
+        return "goto block_" + str(instruction.target) + ";"
+    if instruction.opcode == "control.branch_zero":
+        return "if (flags_zero) goto block_" + str(instruction.target) + ";"
+    if instruction.opcode == "control.branch_nonzero":
+        return "if (flags_nonzero) goto block_" + str(instruction.target) + ";"
+    if instruction.opcode == "control.return":
+        return "return;"
+    if instruction.opcode == "data.byte":
+        return "data_byte(" + str(instruction.immediate) + ");"
+    return "/* unknown " + instruction.opcode + " */"
+
+
+def render_block(block: SsaBlock, lines: list[str]) -> None:
+    lines.append("block_" + str(block.start) + ":")
+    for phi in block.phis:
+        lines.append("    " + phi.result + " = phi(" + ", ".join(phi.incoming) + ");")
+    for instruction in block.instructions:
+        lines.append("    " + render_instruction(instruction))
+
+
+def render_function(function: SsaFunction) -> str:
+    lines: list[str] = ["void reconstructed() {"]
+    for block in function.blocks:
+        render_block(block, lines)
+    lines.append("}")
+    return "\n".join(lines)

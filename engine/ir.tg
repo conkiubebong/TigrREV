@@ -63,6 +63,8 @@ def lift_instruction(instruction: Instruction) -> IrInstruction:
             else:
                 if "[" in parts[1]:
                     ir.effects.append("read_memory")
+                else:
+                    ir.immediate = int(parts[1])
     elif instruction.mnemonic == "add" or instruction.mnemonic == "sub":
         ir.opcode = "reg.add_imm" if instruction.mnemonic == "add" else "reg.sub_imm"
         if len(parts) >= 1 and is_register(parts[0]):
