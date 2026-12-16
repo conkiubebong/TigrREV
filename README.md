@@ -105,5 +105,5 @@ docs/          Design notes and development roadmap
 
 ## License
 
-TigrRev is intended to be distributed under MIT and Apache-2.0. License files
-will be added before the first public release.
+TigrRev is dual-licensed under the MIT license and Apache License 2.0. See
+`LICENSE-MIT` and `LICENSE-APACHE`.
