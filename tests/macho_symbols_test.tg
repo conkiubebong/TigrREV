@@ -1,0 +1,62 @@
+"""Bounded little-endian Mach-O LC_SYMTAB parser tests."""
+
+from engine.symbols import SymbolInfo, parse_symbols
+
+
+def put_u32(data: list[int], offset: int, value: int) -> None:
+    for i in range(4):
+        data[offset + i] = (value >> (8 * i)) & 255
+
+
+def put_u64(data: list[int], offset: int, value: int) -> None:
+    for i in range(8):
+        data[offset + i] = (value >> (8 * i)) & 255
+
+
+def test_macho64_symtab() -> None:
+    image: list[int] = []
+    for _i in range(160):
+        image.append(0)
+    # MH_MAGIC_64, x86-64, one LC_SYMTAB command.
+    image[0] = 0xCF
+    image[1] = 0xFA
+    image[2] = 0xED
+    image[3] = 0xFE
+    put_u32(image, 4, 0x01000007)
+    put_u32(image, 16, 1)
+    put_u32(image, 20, 24)
+    put_u32(image, 32, 2)
+    put_u32(image, 36, 24)
+    put_u32(image, 40, 64)
+    put_u32(image, 44, 1)
+    put_u32(image, 48, 80)
+    put_u32(image, 52, 5)
+    # nlist_64: string index 1, N_EXT|N_SECT, section 1, address.
+    put_u32(image, 64, 1)
+    image[68] = 0x0F
+    image[69] = 1
+    put_u64(image, 72, 0x1000)
+    image[80] = 0
+    image[81] = ord("_" )
+    image[82] = ord("m")
+    image[83] = ord("a")
+    image[84] = ord("i")
+    image[85] = 0
+    symbols: list[SymbolInfo] = parse_symbols(image)
+    assert len(symbols) == 1
+    assert symbols[0].name == "_mai"
+    assert symbols[0].kind == "func"
+    assert symbols[0].binding == "global"
+    assert symbols[0].defined
+    assert symbols[0].address == 0x1000
+
+
+def test_macho_truncated_symtab() -> None:
+    data: list[int] = [0xCF, 0xFA, 0xED, 0xFE]
+    symbols: list[SymbolInfo] = parse_symbols(data)
+    assert len(symbols) == 0
+
+
+test_macho64_symtab()
+test_macho_truncated_symtab()
+print("Mach-O symbol tests: ok")

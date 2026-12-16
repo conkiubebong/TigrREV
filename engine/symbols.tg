@@ -82,6 +82,12 @@ def symbol_binding(value: int) -> str:
     return "other"
 
 
+def macho_symbol_binding(value: int) -> str:
+    if value & 0x01 != 0:
+        return "global"
+    return "local"
+
+
 def elf_sections(data: list[int], info: BinaryInfo) -> list[ElfSection]:
     if info.format != "ELF":
         return []
@@ -178,10 +184,67 @@ def parse_symbol_section(data: list[int], info: BinaryInfo,
             symbols.append(candidate)
 
 
+def parse_macho_symbols(data: list[int], symbols: list[SymbolInfo]) -> None:
+    """Read the bounded LC_SYMTAB/nlist table from little-endian Mach-O."""
+    info: BinaryInfo = inspect_bytes(data)
+    if info.format != "Mach-O":
+        return
+    is64: bool = info.bits == 64
+    command_cursor: int = 32 if is64 else 28
+    command_count: int = read_u32(data, 16)
+    command_size: int = read_u32(data, 20)
+    if command_count < 0 or command_count > 4096 \
+            or command_cursor + command_size > len(data):
+        return
+    for _i in range(command_count):
+        if command_cursor + 8 > len(data):
+            return
+        command: int = read_u32(data, command_cursor)
+        command_bytes: int = read_u32(data, command_cursor + 4)
+        if command_bytes < 8 or command_cursor + command_bytes > len(data):
+            return
+        if command == 2 and command_bytes >= 24:
+            symbol_offset: int = read_u32(data, command_cursor + 8)
+            symbol_count: int = read_u32(data, command_cursor + 12)
+            string_offset: int = read_u32(data, command_cursor + 16)
+            string_size: int = read_u32(data, command_cursor + 20)
+            entry_size: int = 16 if is64 else 12
+            if symbol_count > 1000000 \
+                    or symbol_offset + symbol_count * entry_size > len(data) \
+                    or string_offset + string_size > len(data):
+                return
+            for symbol_index in range(symbol_count):
+                entry: int = symbol_offset + symbol_index * entry_size
+                name_offset: int = read_u32(data, entry)
+                kind_binding: int = data[entry + 4]
+                if is64:
+                    address: int = read_u64(data, entry + 8)
+                else:
+                    address = read_u32(data, entry + 8)
+                # N_SECT denotes a symbol defined in a section.  Undefined,
+                # debugging and indirect entries are not useful function seeds.
+                if kind_binding & 0x0E != 0x0E or name_offset >= string_size \
+                        or address <= 0:
+                    continue
+                name: str = read_cstring(data, string_offset + name_offset,
+                                         string_size - name_offset)
+                if name == "":
+                    continue
+                candidate: SymbolInfo = SymbolInfo(
+                    name, address, 0, "func", macho_symbol_binding(kind_binding),
+                    True)
+                if not duplicate_symbol(symbols, candidate):
+                    symbols.append(candidate)
+        command_cursor = command_cursor + command_bytes
+
+
 def parse_symbols(data: list[int]) -> list[SymbolInfo]:
     info: BinaryInfo = inspect_bytes(data)
     sections: list[ElfSection] = elf_sections(data, info)
     result: list[SymbolInfo] = []
+    if info.format == "Mach-O":
+        parse_macho_symbols(data, result)
+        return result
     for i in range(len(sections)):
         parse_symbol_section(data, info, sections, i, result)
     return result
