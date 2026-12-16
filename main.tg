@@ -12,7 +12,7 @@ from engine.functions import (FunctionInfo, add_function, add_symbol_functions,
 from engine.ir import (IrInstruction, lift_arm64_block, lift_block,
                        lift_riscv_block)
 from engine.ranges import FunctionRange, infer_ranges
-from engine.pseudocode import render_function
+from engine.pseudocode import render_function_typed
 from engine.ssa import SsaFunction, build_ssa
 from engine.symbols import SymbolInfo, parse_symbols
 from architectures.x86_64 import Instruction, decode_block
@@ -323,7 +323,7 @@ def decompile_file(path: str, address_text: str) -> int:
     print("function=" + selected.name + " start=" + str(selected.start)
           + " end=" + str(selected.end) + " confidence="
           + selected.confidence)
-    print(render_function(function_ssa))
+    print(render_function_typed(function_ssa))
     return 0
 
 

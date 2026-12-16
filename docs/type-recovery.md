@@ -14,6 +14,11 @@ facts using ABI arguments, symbol/debug metadata, memory access widths, JNI
 signatures, and user annotations without replacing an uncertain type with a
 guess.
 
+The CLI and desktop pseudocode views emit these facts as comments containing
+the inferred type, confidence, and provenance. They remain separate from the
+semantic expressions so an inferred type is not mistaken for a recovered
+source declaration.
+
 `engine/stack.tg` now records rbp-relative stack-slot stores and loads. The
 current facts are intentionally address-based; alias analysis and value
 propagation across calls are later SSA/data-flow work.

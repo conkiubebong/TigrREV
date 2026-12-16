@@ -1,6 +1,7 @@
 """Semantic-equivalent C-like rendering from TigrRev SSA."""
 
 from engine.ssa import SsaBlock, SsaFunction, SsaInstruction
+from engine.types import TypeFact, infer_types
 
 
 def first(values: list[str], fallback: str) -> str:
@@ -126,5 +127,27 @@ def render_function(function: SsaFunction) -> str:
     lines: list[str] = ["void reconstructed() {"]
     for block in function.blocks:
         render_block(block, lines)
+    lines.append("}")
+    return "\n".join(lines)
+
+
+def render_function_typed(function: SsaFunction) -> str:
+    lines: list[str] = ["void reconstructed() {"]
+    facts: list[TypeFact] = infer_types(function)
+    type_count: int = 0
+    for fact in facts:
+        if type_count >= 12:
+            break
+        lines.append("    /* type " + fact.value + " = " + fact.type_name
+                     + " [" + fact.confidence + "; " + fact.provenance + "] */")
+        type_count = type_count + 1
+    if len(facts) > type_count:
+        lines.append("    /* additional type facts omitted from compact view */")
+    for block in function.blocks:
+        lines.append("block_" + str(block.start) + ":")
+        for phi in block.phis:
+            lines.append("    " + phi.result + " = phi(" + ", ".join(phi.incoming) + ");")
+        for instruction in block.instructions:
+            lines.append("    " + render_instruction(instruction))
     lines.append("}")
     return "\n".join(lines)
