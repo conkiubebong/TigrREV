@@ -53,6 +53,9 @@ state.
 the selected bytes through TigrIL, CFG, SSA, and the semantic pseudocode
 renderer.
 
+`tigrrev diff LEFT RIGHT` compares defined named ELF symbols and reports
+added, removed, changed, and unchanged address/size records deterministically.
+
 The first DaoMaiUI desktop shell is in `apps/desktop/`. Run its headless smoke
 frame with `daomai run --strict --path . apps\desktop\ui_smoke.tg`, or build the
 native Win32 shell with `daomai build --release apps\desktop\main.tg --path .

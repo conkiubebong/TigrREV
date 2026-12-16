@@ -4,6 +4,7 @@ import sys
 import fs
 from engine.binary import BinaryInfo, inspect_bytes
 from engine.callgraph import build_call_graph
+from engine.diff import BinaryDiff, diff_bytes
 from engine.cfg import build_cfg
 from engine.functions import (FunctionInfo, add_function, add_symbol_functions,
                               discover_functions)
@@ -24,6 +25,24 @@ def usage() -> None:
     print("       tigrrev disasm FILE OFFSET COUNT [ADDRESS]")
     print("       tigrrev analyze FILE OFFSET COUNT [ADDRESS]")
     print("       tigrrev decompile FILE ADDRESS")
+    print("       tigrrev diff LEFT RIGHT")
+
+
+def diff_file(left_path: str, right_path: str) -> int:
+    left_data: list[int] = fs.read_bytes(left_path)
+    right_data: list[int] = fs.read_bytes(right_path)
+    diff: BinaryDiff = diff_bytes(left_data, right_data)
+    if diff.left.format == "unknown" or diff.right.format == "unknown":
+        print("format=unknown")
+        return 1
+    print("left=" + diff.left.format + "/" + diff.left.machine)
+    print("right=" + diff.right.format + "/" + diff.right.machine)
+    print("entries=" + str(len(diff.entries)))
+    for entry in diff.entries:
+        print("change=" + entry.status + " name=" + entry.name
+              + " address=" + str(entry.address) + " left_size="
+              + str(entry.left_size) + " right_size=" + str(entry.right_size))
+    return 0
 
 
 def inspect_file(path: str) -> int:
@@ -306,6 +325,8 @@ def main() -> None:
         sys.exit(analyze_file(args[base + 1], args[base + 2], args[base + 3], args[base + 4]))
     if count == 3 and args[base] == "decompile":
         sys.exit(decompile_file(args[base + 1], args[base + 2]))
+    if count == 3 and args[base] == "diff":
+        sys.exit(diff_file(args[base + 1], args[base + 2]))
     usage()
     sys.exit(2)
 

@@ -1,0 +1,14 @@
+"""Deterministic binary diff model tests."""
+
+from engine.diff import DiffEntry, BinaryDiff
+from engine.binary import BinaryInfo
+
+
+left: BinaryInfo = BinaryInfo("ELF", 64, "arm64", 0, [])
+right: BinaryInfo = BinaryInfo("ELF", 64, "arm64", 0, [])
+diff: BinaryDiff = BinaryDiff(left, right)
+diff.entries.append(DiffEntry("JNI_OnLoad", 1394216, 196, 204, "changed"))
+assert diff.entries[0].status == "changed"
+assert diff.entries[0].left_size == 196
+assert diff.entries[0].right_size == 204
+print("diff tests: ok")

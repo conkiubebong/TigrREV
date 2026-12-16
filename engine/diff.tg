@@ -1,0 +1,89 @@
+"""Deterministic symbol-level binary diff for authorized analysis."""
+
+from engine.binary import BinaryInfo, inspect_bytes
+from engine.symbols import SymbolInfo, parse_symbols
+
+
+class DiffEntry:
+    name: str
+    address: int
+    left_size: int
+    right_size: int
+    status: str
+
+    def __init__(self, name: str, address: int, left_size: int,
+                 right_size: int, status: str) -> None:
+        self.name = name
+        self.address = address
+        self.left_size = left_size
+        self.right_size = right_size
+        self.status = status
+
+
+class BinaryDiff:
+    left: BinaryInfo
+    right: BinaryInfo
+    entries: list[DiffEntry]
+
+    def __init__(self, left: BinaryInfo, right: BinaryInfo) -> None:
+        self.left = left
+        self.right = right
+        self.entries = []
+
+
+def symbol_key(symbol: SymbolInfo) -> str:
+    if symbol.name != "":
+        return "name:" + symbol.name
+    return "address:" + str(symbol.address)
+
+
+def find_symbol(symbols: list[SymbolInfo], key: str) -> SymbolInfo:
+    for symbol in symbols:
+        if symbol_key(symbol) == key and symbol.defined:
+            return symbol
+    return SymbolInfo("", 0, 0, "", "", False)
+
+
+def has_key(keys: list[str], value: str) -> bool:
+    for key in keys:
+        if key == value:
+            return True
+    return False
+
+
+def diff_bytes(left_data: list[int], right_data: list[int]) -> BinaryDiff:
+    left_info: BinaryInfo = inspect_bytes(left_data)
+    right_info: BinaryInfo = inspect_bytes(right_data)
+    result: BinaryDiff = BinaryDiff(left_info, right_info)
+    left_symbols: list[SymbolInfo] = parse_symbols(left_data)
+    right_symbols: list[SymbolInfo] = parse_symbols(right_data)
+    keys: list[str] = []
+    for symbol in left_symbols:
+        if symbol.defined and symbol.name != "" and not has_key(keys, symbol_key(symbol)):
+            keys.append(symbol_key(symbol))
+    for symbol in right_symbols:
+        if symbol.defined and symbol.name != "" and not has_key(keys, symbol_key(symbol)):
+            keys.append(symbol_key(symbol))
+    for key in keys:
+        left_symbol: SymbolInfo = find_symbol(left_symbols, key)
+        right_symbol: SymbolInfo = find_symbol(right_symbols, key)
+        if left_symbol.name == "":
+            result.entries.append(DiffEntry(right_symbol.name,
+                                            right_symbol.address, 0,
+                                            right_symbol.size, "added"))
+        elif right_symbol.name == "":
+            result.entries.append(DiffEntry(left_symbol.name,
+                                            left_symbol.address,
+                                            left_symbol.size, 0, "removed"))
+        elif left_symbol.address != right_symbol.address \
+                or left_symbol.size != right_symbol.size:
+            result.entries.append(DiffEntry(left_symbol.name,
+                                            right_symbol.address,
+                                            left_symbol.size,
+                                            right_symbol.size, "changed"))
+        else:
+            result.entries.append(DiffEntry(left_symbol.name,
+                                            left_symbol.address,
+                                            left_symbol.size,
+                                            right_symbol.size, "unchanged"))
+    return result
