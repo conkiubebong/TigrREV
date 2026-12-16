@@ -50,6 +50,21 @@ def test_named_symbol_seed() -> None:
     assert functions[0].size == 16
 
 
+def test_symbol_overrides_inferred_seed() -> None:
+    sections: list[SectionInfo] = [SectionInfo(".text", 0x5000, 0x100,
+                                               0, 0x100, 0x6)]
+    functions: list[FunctionInfo] = []
+    functions.append(FunctionInfo(0x5010, "sub_20496", "prologue", "medium"))
+    symbols: list[SymbolInfo] = [SymbolInfo("JNI_OnLoad", 0x5010, 48,
+                                            "func", "global", True)]
+    add_symbol_functions(functions, symbols, sections)
+    assert len(functions) == 1
+    assert functions[0].name == "JNI_OnLoad"
+    assert functions[0].source == "symbol"
+    assert functions[0].confidence == "high"
+    assert functions[0].size == 48
+
+
 def test_prologue_seed() -> None:
     hint: IrInstruction = IrInstruction(0x4000, 4, "hint")
     functions: list[FunctionInfo] = discover_functions(
@@ -62,5 +77,6 @@ def test_prologue_seed() -> None:
 test_function_seeds()
 test_outside_executable_section()
 test_named_symbol_seed()
+test_symbol_overrides_inferred_seed()
 test_prologue_seed()
 print("function discovery tests: ok")

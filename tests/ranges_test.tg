@@ -21,5 +21,21 @@ def test_symbol_and_inferred_ranges() -> None:
     assert ranges[1].confidence == "low"
 
 
+def test_nested_inferred_seed_is_suppressed() -> None:
+    owner: FunctionInfo = FunctionInfo(0x2000, "JNI_OnLoad", "symbol",
+                                        "high")
+    owner.size = 0x40
+    nested: FunctionInfo = FunctionInfo(0x2010, "sub_8208", "prologue",
+                                        "medium")
+    functions: list[FunctionInfo] = [owner, nested]
+    sections: list[SectionInfo] = [SectionInfo(".text", 0x2000, 0x100,
+                                               0, 0x100, 0x6)]
+    ranges: list[FunctionRange] = infer_ranges(functions, sections)
+    assert len(ranges) == 1
+    assert ranges[0].name == "JNI_OnLoad"
+    assert ranges[0].end == 0x2040
+
+
 test_symbol_and_inferred_ranges()
+test_nested_inferred_seed_is_suppressed()
 print("function range tests: ok")

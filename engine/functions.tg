@@ -90,10 +90,21 @@ def add_symbol_functions(functions: list[FunctionInfo],
     for symbol in symbols:
         if symbol.kind == "func" and symbol.defined \
                 and executable_address(sections, symbol.address):
-            if symbol.name != "" and not contains_function(functions,
-                                                            symbol.address):
-                function: FunctionInfo = FunctionInfo(symbol.address,
-                                                      symbol.name, "symbol",
-                                                      "high")
+            found: bool = False
+            for item in functions:
+                if item.address == symbol.address:
+                    found = True
+                    # A real symbol is stronger evidence than a prologue or
+                    # direct-call seed discovered from the instruction stream.
+                    if symbol.name != "":
+                        item.name = symbol.name
+                        item.source = "symbol"
+                        item.confidence = "high"
+                    if symbol.size > 0:
+                        item.size = symbol.size
+                    break
+            if not found and symbol.name != "":
+                function = FunctionInfo(symbol.address, symbol.name,
+                                        "symbol", "high")
                 function.size = symbol.size
                 functions.append(function)

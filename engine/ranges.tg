@@ -37,11 +37,26 @@ def executable_end(sections: list[SectionInfo], address: int) -> int:
     return 0
 
 
+def covered_by_sized_function(functions: list[FunctionInfo],
+                              address: int) -> bool:
+    for owner in functions:
+        if owner.size > 0 and address > owner.address \
+                and address < owner.address + owner.size:
+            return True
+    return False
+
+
 def infer_ranges(functions: list[FunctionInfo],
                  sections: list[SectionInfo]) -> list[FunctionRange]:
     result: list[FunctionRange] = []
     for function in functions:
         if not executable_address(sections, function.address):
+            continue
+        if function.size == 0 and covered_by_sized_function(functions,
+                                                             function.address):
+            # Prologue/call evidence inside a symbol-sized function is not a
+            # new function boundary; retaining it would create overlapping
+            # ranges and corrupt the selected decompilation window.
             continue
         if function.size > 0:
             result.append(FunctionRange(function.address,

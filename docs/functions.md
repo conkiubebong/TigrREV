@@ -35,5 +35,7 @@ tigrrev symbols FILE
 ```
 
 `analyze` also prints inferred function ranges and their confidence. Symbol
-sizes are exact evidence; ranges derived from neighboring seeds or section
-ends are labeled medium or low confidence.
+sizes are exact evidence. A defined symbol overrides a lower-confidence
+prologue/direct-call seed at the same address, preserving its name and known
+size. Ranges derived from neighboring seeds or section ends are labeled medium
+or low confidence.
