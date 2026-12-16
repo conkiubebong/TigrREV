@@ -1,0 +1,17 @@
+"""Headless DaoMaiUI smoke frame for the TigrRev desktop shell."""
+
+from daomaiui.core.context import Ui
+from daomaiui.core.types import UiInput
+from apps.desktop.shell import ShellState, shell_frame
+
+
+ui = Ui()
+inp = UiInput()
+inp.screen_w = 1280
+inp.screen_h = 800
+state = ShellState()
+ui.begin_frame(inp)
+shell_frame(ui, state)
+ui.end_frame()
+inp.frame_done()
+print("TigrRev UI smoke: ok")

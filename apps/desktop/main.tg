@@ -1,0 +1,25 @@
+"""Native Windows DaoMaiUI shell entry point."""
+
+from daomaiui.core.context import Ui
+from daomaiui.core.types import UiInput
+from daomaiui.platform.win32 import UiWindow
+from daomaiui.render.raster import UiFramebuffer
+from apps.desktop.shell import ShellState, shell_frame
+
+
+win = UiWindow()
+if not win.open("TigrRev", 1280, 800):
+    print("TigrRev: unable to open native window")
+else:
+    ui = Ui()
+    inp = UiInput()
+    fb = UiFramebuffer()
+    state = ShellState()
+    while win.poll(inp, 16):
+        ui.begin_frame(inp)
+        shell_frame(ui, state)
+        ui.end_frame()
+        inp.frame_done()
+        win.apply(ui.out)
+        win.render_and_present(fb, ui.draw)
+    win.close()

@@ -45,6 +45,11 @@ state.
 the selected bytes through TigrIL, CFG, SSA, and the semantic pseudocode
 renderer.
 
+The first DaoMaiUI desktop shell is in `apps/desktop/`. Run its headless smoke
+frame with `daomai run --strict --path . apps\desktop\ui_smoke.tg`, or build the
+native Win32 shell with `daomai build --release apps\desktop\main.tg --path .
+-o out\tigrrev-desktop.exe`.
+
 Run the strict tests and native build with:
 
 ```powershell

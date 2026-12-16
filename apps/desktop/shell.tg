@@ -1,0 +1,62 @@
+"""Immediate-mode DaoMaiUI shell for the TigrRev analysis workspace."""
+
+from daomaiui.core.context import Ui
+
+
+class ShellState:
+    file_name: str
+    active_tab: int
+    selected_function: str
+    status: str
+
+    def __init__(self) -> None:
+        self.file_name = "No binary opened"
+        self.active_tab = 0
+        self.selected_function = "JNI_OnLoad"
+        self.status = "Ready — analysis is read-only"
+
+
+def shell_panel(ui: Ui, title: str, lines: list[str]) -> None:
+    ui.label("[" + title + "]")
+    for line in lines:
+        ui.label(line)
+
+
+def shell_frame(ui: Ui, state: ShellState) -> None:
+    ui.label("TigrRev  |  Native Reverse Engineering Workspace")
+    ui.begin_row()
+    if ui.button("Open binary"):
+        state.status = "Open command is ready for the project controller"
+    if ui.button("Analyze"):
+        state.status = "Analysis requested"
+    if ui.button("Export pseudocode"):
+        state.status = "Pseudocode export requested"
+    ui.end_row()
+    ui.label("File: " + state.file_name)
+    ui.begin_row()
+    shell_panel(ui, "Function Explorer", [
+        "JNI_OnLoad   [ARM64]",
+        "JNI_OnUnload [ARM64]",
+        "sub_12232848 [medium confidence]",
+        "sub_11970944 [direct call]",
+    ])
+    shell_panel(ui, "Assembly", [
+        "1394216  sub sp, sp, #80",
+        "1394220  stp x29, x30, [sp, #64]",
+        "1394224  add x29, sp, #48",
+        "1394228  mrs x19, system",
+    ])
+    shell_panel(ui, "Pseudocode", [
+        "x8#2 = address(1394760);",
+        "x9#3 = x8#1;  /* stack slot */",
+        "compare(x8#4, x9#3);",
+        "if (compare_not_equal) goto ...;",
+    ])
+    shell_panel(ui, "Hex", [
+        "FD 7B BF A9 FD 03 00 91",
+        "FF 83 00 D1 E0 0B 00 F9",
+        "C0 03 5F D6",
+    ])
+    ui.end_row()
+    ui.label("Tab: Assembly | Pseudocode | Hex | CFG | Call Graph")
+    ui.label("Status: " + state.status)
