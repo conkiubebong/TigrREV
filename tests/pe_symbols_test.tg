@@ -1,0 +1,72 @@
+"""Synthetic PE export-table parser tests."""
+
+from engine.symbols import SymbolInfo, parse_symbols
+
+
+def put_u16(data: list[int], offset: int, value: int) -> None:
+    data[offset] = value & 255
+    data[offset + 1] = (value >> 8) & 255
+
+
+def put_u32(data: list[int], offset: int, value: int) -> None:
+    for i in range(4):
+        data[offset + i] = (value >> (8 * i)) & 255
+
+
+def test_pe_exports() -> None:
+    image: list[int] = []
+    for _i in range(1024):
+        image.append(0)
+    image[0] = 0x4D
+    image[1] = 0x5A
+    put_u32(image, 0x3C, 0x80)
+    put_u32(image, 0x80, 0x00004550)
+    put_u16(image, 0x84, 0x8664)
+    put_u16(image, 0x86, 1)
+    put_u16(image, 0x94, 0xF0)
+    optional: int = 0x98
+    put_u16(image, optional, 0x20B)
+    put_u32(image, optional + 16, 0x1000)
+    put_u32(image, optional + 112, 0x1000)
+    put_u32(image, optional + 116, 0x80)
+    section: int = optional + 0xF0
+    image[section] = ord(".")
+    image[section + 1] = ord("e")
+    image[section + 2] = ord("d")
+    image[section + 3] = ord("a")
+    image[section + 4] = ord("t")
+    image[section + 5] = ord("a")
+    put_u32(image, section + 8, 0x200)
+    put_u32(image, section + 12, 0x1000)
+    put_u32(image, section + 16, 0x200)
+    put_u32(image, section + 20, 0x200)
+    put_u32(image, section + 36, 0x60000020)
+    put_u32(image, 0x200 + 24, 1)
+    put_u32(image, 0x200 + 28, 0x1050)
+    put_u32(image, 0x200 + 32, 0x1040)
+    put_u32(image, 0x200 + 36, 0x1048)
+    put_u32(image, 0x240, 0x1060)
+    put_u16(image, 0x248, 0)
+    put_u32(image, 0x250, 0x1100)
+    image[0x260] = ord("d")
+    image[0x261] = ord("e")
+    image[0x262] = ord("m")
+    image[0x263] = ord("o")
+    image[0x264] = 0
+    symbols: list[SymbolInfo] = parse_symbols(image)
+    assert len(symbols) == 1
+    assert symbols[0].name == "demo"
+    assert symbols[0].address == 0x1100
+    assert symbols[0].kind == "func"
+    assert symbols[0].defined
+
+
+def test_pe_truncated_export() -> None:
+    data: list[int] = [0x4D, 0x5A]
+    symbols: list[SymbolInfo] = parse_symbols(data)
+    assert len(symbols) == 0
+
+
+test_pe_exports()
+test_pe_truncated_export()
+print("PE symbol tests: ok")

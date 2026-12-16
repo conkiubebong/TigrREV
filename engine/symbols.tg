@@ -238,10 +238,74 @@ def parse_macho_symbols(data: list[int], symbols: list[SymbolInfo]) -> None:
         command_cursor = command_cursor + command_bytes
 
 
+def pe_rva_offset(data: list[int], info: BinaryInfo, rva: int,
+                  size: int) -> int:
+    if rva < 0 or size < 0:
+        return -1
+    for section in info.sections:
+        if rva >= section.address and rva < section.address + section.size:
+            delta: int = rva - section.address
+            if delta <= section.file_size and size <= section.file_size - delta:
+                offset: int = section.file_offset + delta
+                if offset >= 0 and offset + size <= len(data):
+                    return offset
+    return -1
+
+
+def parse_pe_symbols(data: list[int], symbols: list[SymbolInfo]) -> None:
+    """Read bounded named exports from a little-endian PE image."""
+    info: BinaryInfo = inspect_bytes(data)
+    if info.format != "PE":
+        return
+    pe_offset: int = read_u32(data, 0x3C)
+    optional: int = pe_offset + 24
+    directory_offset: int = optional + (112 if info.bits == 64 else 96)
+    if directory_offset < 0 or directory_offset + 8 > len(data):
+        return
+    export_rva: int = read_u32(data, directory_offset)
+    export_size: int = read_u32(data, directory_offset + 4)
+    export_offset: int = pe_rva_offset(data, info, export_rva, 40)
+    if export_offset < 0 or export_size <= 0:
+        return
+    name_count: int = read_u32(data, export_offset + 24)
+    functions_rva: int = read_u32(data, export_offset + 28)
+    names_rva: int = read_u32(data, export_offset + 32)
+    ordinals_rva: int = read_u32(data, export_offset + 36)
+    if name_count > 1000000:
+        return
+    functions_offset: int = pe_rva_offset(data, info, functions_rva,
+                                           name_count * 4)
+    names_offset: int = pe_rva_offset(data, info, names_rva, name_count * 4)
+    ordinals_offset: int = pe_rva_offset(data, info, ordinals_rva,
+                                         name_count * 2)
+    if functions_offset < 0 or names_offset < 0 or ordinals_offset < 0:
+        return
+    for i in range(name_count):
+        name_rva: int = read_u32(data, names_offset + i * 4)
+        name_offset: int = pe_rva_offset(data, info, name_rva, 1)
+        ordinal: int = read_u16(data, ordinals_offset + i * 2)
+        if name_offset < 0 or ordinal < 0 or ordinal >= name_count:
+            continue
+        function_rva: int = read_u32(data, functions_offset + ordinal * 4)
+        name: str = read_cstring(data, name_offset, len(data) - name_offset)
+        # An RVA inside the export directory is a forwarder string, not code.
+        is_forwarder: bool = function_rva >= export_rva \
+            and function_rva < export_rva + export_size
+        if name == "" or function_rva <= 0 or is_forwarder:
+            continue
+        candidate: SymbolInfo = SymbolInfo(name, function_rva, 0, "func",
+                                            "global", True)
+        if not duplicate_symbol(symbols, candidate):
+            symbols.append(candidate)
+
+
 def parse_symbols(data: list[int]) -> list[SymbolInfo]:
     info: BinaryInfo = inspect_bytes(data)
     sections: list[ElfSection] = elf_sections(data, info)
     result: list[SymbolInfo] = []
+    if info.format == "PE":
+        parse_pe_symbols(data, result)
+        return result
     if info.format == "Mach-O":
         parse_macho_symbols(data, result)
         return result
