@@ -1,0 +1,32 @@
+"""Stack-slot and memory access facts from lifted machine instructions."""
+
+from engine.ir import IrInstruction
+
+
+class StackFact:
+    slot: str
+    operation: str
+    address: int
+    source: str
+
+    def __init__(self, slot: str, operation: str, address: int,
+                 source: str) -> None:
+        self.slot = slot
+        self.operation = operation
+        self.address = address
+        self.source = source
+
+
+def first(values: list[str]) -> str:
+    return values[0] if len(values) > 0 else "unknown"
+
+
+def analyze_stack(instructions: list[IrInstruction]) -> list[StackFact]:
+    result: list[StackFact] = []
+    for instruction in instructions:
+        for slot in instruction.memory_writes:
+            result.append(StackFact(slot, "store", instruction.address,
+                                    first(instruction.reads)))
+        for slot in instruction.memory_reads:
+            result.append(StackFact(slot, "load", instruction.address, "memory"))
+    return result

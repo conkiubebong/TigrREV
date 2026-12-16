@@ -12,3 +12,7 @@ Every fact carries confidence and provenance. Later passes can refine these
 facts using ABI arguments, symbol/debug metadata, memory access widths, JNI
 signatures, and user annotations without replacing an uncertain type with a
 guess.
+
+`engine/stack.tg` now records rbp-relative stack-slot stores and loads. The
+current facts are intentionally address-based; alias analysis and value
+propagation across calls are later SSA/data-flow work.

@@ -10,6 +10,8 @@ class IrInstruction:
     reads: list[str]
     writes: list[str]
     effects: list[str]
+    memory_reads: list[str]
+    memory_writes: list[str]
     immediate: int
     target: int
 
@@ -20,6 +22,8 @@ class IrInstruction:
         self.reads = []
         self.writes = []
         self.effects = []
+        self.memory_reads = []
+        self.memory_writes = []
         self.immediate = 0
         self.target = 0
 
@@ -40,6 +44,15 @@ def is_register(text: str) -> bool:
         or text == "rip" or text == "eax"
 
 
+def memory_slot(text: str) -> str:
+    if "[rbp" in text:
+        start: int = text.find("[rbp")
+        end: int = text.find("]", start)
+        if end >= 0:
+            return "stack" + text[start + 4:end]
+    return "memory"
+
+
 def lift_instruction(instruction: Instruction) -> IrInstruction:
     ir: IrInstruction = IrInstruction(instruction.address, instruction.size, "unknown")
     parts: list[str] = operand_parts(instruction.operands)
@@ -56,15 +69,25 @@ def lift_instruction(instruction: Instruction) -> IrInstruction:
     elif instruction.mnemonic == "mov":
         ir.opcode = "reg.move"
         if len(parts) == 2:
-            if is_register(parts[0]):
+            if "[" in parts[0]:
+                ir.opcode = "memory.store"
+                ir.memory_writes.append(memory_slot(parts[0]))
+                ir.effects.append("write_memory")
+            elif is_register(parts[0]):
                 ir.writes.append(parts[0])
-            if is_register(parts[1]):
+            if "[" in parts[1]:
+                ir.opcode = "memory.load"
+                ir.memory_reads.append(memory_slot(parts[1]))
+                ir.effects.append("read_memory")
+            elif is_register(parts[1]):
                 ir.reads.append(parts[1])
             else:
                 if "[" in parts[1]:
                     ir.effects.append("read_memory")
                 else:
                     ir.immediate = int(parts[1])
+            if ir.opcode == "memory.store" and is_register(parts[1]):
+                ir.reads.append(parts[1])
     elif instruction.mnemonic == "add" or instruction.mnemonic == "sub":
         ir.opcode = "reg.add_imm" if instruction.mnemonic == "add" else "reg.sub_imm"
         if len(parts) >= 1 and is_register(parts[0]):

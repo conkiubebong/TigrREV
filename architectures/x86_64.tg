@@ -48,6 +48,14 @@ def signed32(value: int) -> int:
     return value - 4294967296 if value >= 2147483648 else value
 
 
+def memory_operand(base: str, displacement: int) -> str:
+    if displacement == 0:
+        return "[" + base + "]"
+    if displacement < 0:
+        return "[" + base + "-" + str(-displacement) + "]"
+    return "[" + base + "+" + str(displacement) + "]"
+
+
 def decode_one(data: list[int], offset: int, address: int) -> Instruction:
     op: int = byte_at(data, offset)
     if op < 0:
@@ -99,6 +107,33 @@ def decode_one(data: list[int], offset: int, address: int) -> Instruction:
         op3: int = byte_at(data, offset + 2)
         if op2 == 0x89 and op3 == 0xE5:
             return Instruction(address, 3, "mov", "rbp, rsp")
+        if op2 == 0x89 and op3 == 0x45:
+            if byte_at(data, offset + 3) < 0:
+                return invalid(address)
+            displacement_mem: int = signed8(byte_at(data, offset + 3))
+            return Instruction(address, 4, "mov",
+                memory_operand("rbp", displacement_mem) + ", rax")
+        if op2 == 0x8B and op3 == 0x45:
+            if byte_at(data, offset + 3) < 0:
+                return invalid(address)
+            displacement_load: int = signed8(byte_at(data, offset + 3))
+            return Instruction(address, 4, "mov", "rax, "
+                + memory_operand("rbp", displacement_load))
+        if op2 == 0x8D and op3 == 0x4D:
+            if byte_at(data, offset + 3) < 0:
+                return invalid(address)
+            displacement_lea: int = signed8(byte_at(data, offset + 3))
+            return Instruction(address, 4, "lea", "rcx, "
+                + memory_operand("rbp", displacement_lea))
+        if op2 == 0xC7 and op3 == 0x45:
+            if byte_at(data, offset + 3) < 0:
+                return invalid(address)
+            displacement_store: int = signed8(byte_at(data, offset + 3))
+            value_store: int = u32(data, offset + 4)
+            if value_store < 0:
+                return invalid(address)
+            return Instruction(address, 8, "mov",
+                memory_operand("rbp", displacement_store) + ", " + str(value_store))
         if op2 == 0x83 and (op3 == 0xEC or op3 == 0xC4):
             value8: int = byte_at(data, offset + 3)
             if value8 < 0:

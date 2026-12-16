@@ -1,0 +1,25 @@
+"""Stack-slot data-flow tests for rbp-relative memory operands."""
+
+from architectures.x86_64 import decode_block
+from engine.ir import IrInstruction, lift_block
+from engine.stack import StackFact, analyze_stack
+
+
+def test_stack_slots() -> None:
+    code: list[int] = [
+        0x48, 0x89, 0x45, 0xF8,
+        0x48, 0x8B, 0x45, 0xF8,
+        0xC3,
+    ]
+    decoded = decode_block(code, 0, 0x1000, 3)
+    lifted: list[IrInstruction] = lift_block(decoded)
+    facts: list[StackFact] = analyze_stack(lifted)
+    assert len(facts) == 2
+    assert facts[0].slot == "stack-8"
+    assert facts[0].operation == "store"
+    assert facts[1].slot == "stack-8"
+    assert facts[1].operation == "load"
+
+
+test_stack_slots()
+print("stack data-flow tests: ok")

@@ -30,6 +30,25 @@ def test_unknown_and_truncated() -> None:
     assert truncated.size == 0
 
 
+def test_memory_operands() -> None:
+    code: list[int] = [
+        0x48, 0x89, 0x45, 0xF8,
+        0x48, 0x8B, 0x45, 0xF8,
+        0x48, 0xC7, 0x45, 0xFC, 0x2A, 0x00, 0x00, 0x00,
+    ]
+    instructions = decode_block(code, 0, 0x2000, 3)
+    assert instructions[0].operands == "[rbp-8], rax"
+    assert instructions[1].operands == "rax, [rbp-8]"
+    assert instructions[2].operands == "[rbp-4], 42"
+
+
+def test_truncated_memory() -> None:
+    assert decode_one([0x48, 0x89, 0x45], 0, 0x3000).size == 0
+    assert decode_one([0x48, 0xC7, 0x45, 0xF8, 0x01], 0, 0x3000).size == 0
+
+
 test_prologue()
 test_unknown_and_truncated()
+test_memory_operands()
+test_truncated_memory()
 print("x86-64 tests: ok")
