@@ -4,9 +4,13 @@ import sys
 import fs
 from engine.binary import BinaryInfo, inspect_bytes
 from engine.callgraph import build_call_graph
-from engine.functions import FunctionInfo, add_symbol_functions, discover_functions
+from engine.cfg import build_cfg
+from engine.functions import (FunctionInfo, add_function, add_symbol_functions,
+                              discover_functions)
 from engine.ir import IrInstruction, lift_arm64_block, lift_block
 from engine.ranges import FunctionRange, infer_ranges
+from engine.pseudocode import render_function
+from engine.ssa import SsaFunction, build_ssa
 from engine.symbols import SymbolInfo, parse_symbols
 from architectures.x86_64 import Instruction, decode_block
 from architectures.arm64 import decode_block as decode_arm64_block
@@ -17,6 +21,7 @@ def usage() -> None:
     print("       tigrrev symbols FILE")
     print("       tigrrev disasm FILE OFFSET COUNT [ADDRESS]")
     print("       tigrrev analyze FILE OFFSET COUNT [ADDRESS]")
+    print("       tigrrev decompile FILE ADDRESS")
 
 
 def inspect_file(path: str) -> int:
@@ -139,6 +144,115 @@ def analyze_file(path: str, offset_text: str, count_text: str,
     return 1
 
 
+def section_file_offset(info: BinaryInfo, address: int) -> int:
+    for section in info.sections:
+        if section.size > 0 and address >= section.address \
+                and address < section.address + section.size:
+            delta: int = address - section.address
+            if delta < section.file_size:
+                return section.file_offset + delta
+    return -1
+
+
+def find_range(ranges: list[FunctionRange], address: int) -> FunctionRange:
+    for item in ranges:
+        if item.start == address:
+            result: FunctionRange = FunctionRange(item.start, item.end,
+                                                   item.name, item.source,
+                                                   item.confidence)
+            return result
+    missing: FunctionRange = FunctionRange(0, 0, "", "", "unknown")
+    return missing
+
+
+def merge_function_seeds(functions: list[FunctionInfo],
+                         candidates: list[FunctionInfo]) -> None:
+    for candidate in candidates:
+        add_function(functions, candidate.address, candidate.source,
+                     candidate.confidence)
+
+
+def decompile_file(path: str, address_text: str) -> int:
+    address: int = int(address_text)
+    data: list[int] = fs.read_bytes(path)
+    info: BinaryInfo = inspect_bytes(data)
+    if info.format == "unknown":
+        print("format=unknown")
+        return 1
+    symbols: list[SymbolInfo] = parse_symbols(data)
+    functions: list[FunctionInfo] = []
+    add_symbol_functions(functions, symbols, info.sections)
+    requested_known: bool = False
+    for function in functions:
+        if function.address == address:
+            requested_known = True
+    if not requested_known:
+        add_function(functions, address, "requested", "low")
+    ranges: list[FunctionRange] = infer_ranges(functions, info.sections)
+    selected: FunctionRange = find_range(ranges, address)
+    if selected.start == 0:
+        print("function not found at address=" + str(address))
+        return 1
+    offset: int = section_file_offset(info, selected.start)
+    if offset < 0 or selected.end <= selected.start:
+        print("function has no readable file range")
+        return 1
+    exact_symbol: bool = False
+    for function in functions:
+        if function.address == address and function.size > 0:
+            exact_symbol = True
+    if not exact_symbol:
+        probe_size: int = selected.end - selected.start
+        if probe_size > 4096:
+            probe_size = 4096
+        probe_offset: int = section_file_offset(info, selected.start)
+        if info.machine == "arm64":
+            probe_count: int = probe_size // 4
+            probe_decoded_arm64 = decode_arm64_block(data, probe_offset,
+                                                       selected.start,
+                                                       probe_count)
+            probe_lifted_arm64: list[IrInstruction] = lift_arm64_block(
+                probe_decoded_arm64)
+            merge_function_seeds(functions, discover_functions(
+                probe_lifted_arm64, info.sections, 0))
+        elif info.machine == "x86-64":
+            probe_decoded_x86: list[Instruction] = decode_block(
+                data, probe_offset, selected.start, probe_size)
+            probe_lifted_x86: list[IrInstruction] = lift_block(
+                probe_decoded_x86)
+            merge_function_seeds(functions, discover_functions(
+                probe_lifted_x86, info.sections, 0))
+        ranges = infer_ranges(functions, info.sections)
+        selected = find_range(ranges, address)
+        if selected.start == 0:
+            print("function boundary could not be inferred")
+            return 1
+        offset = section_file_offset(info, selected.start)
+        byte_size = selected.end - selected.start
+    byte_size = selected.end - selected.start
+    if info.machine == "arm64":
+        count_arm64: int = byte_size // 4
+        decoded_arm64 = decode_arm64_block(data, offset, selected.start,
+                                           count_arm64)
+        lifted_arm64: list[IrInstruction] = lift_arm64_block(decoded_arm64)
+        function_ssa: SsaFunction = build_ssa(build_cfg(lifted_arm64),
+                                              lifted_arm64)
+    elif info.machine == "x86-64":
+        decoded_x86: list[Instruction] = decode_block(data, offset,
+                                                       selected.start,
+                                                       byte_size)
+        lifted_x86: list[IrInstruction] = lift_block(decoded_x86)
+        function_ssa = build_ssa(build_cfg(lifted_x86), lifted_x86)
+    else:
+        print("unsupported machine=" + info.machine)
+        return 1
+    print("function=" + selected.name + " start=" + str(selected.start)
+          + " end=" + str(selected.end) + " confidence="
+          + selected.confidence)
+    print(render_function(function_ssa))
+    return 0
+
+
 def main() -> None:
     args: list[str] = sys.argv
     if len(args) == 3 and args[1] == "inspect":
@@ -153,6 +267,8 @@ def main() -> None:
         sys.exit(analyze_file(args[2], args[3], args[4], ""))
     if len(args) == 6 and args[1] == "analyze":
         sys.exit(analyze_file(args[2], args[3], args[4], args[5]))
+    if len(args) == 4 and args[1] == "decompile":
+        sys.exit(decompile_file(args[2], args[3]))
     else:
         usage()
         sys.exit(2)

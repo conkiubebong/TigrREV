@@ -65,7 +65,23 @@ def discover_functions(instructions: list[IrInstruction],
         if instruction.opcode == "control.call" and instruction.target > 0 \
                 and executable_address(sections, instruction.target):
             add_function(result, instruction.target, "direct-call", "high")
+        elif instruction.opcode == "stack.save" \
+                or instruction.opcode == "stack.push" \
+                or instruction.opcode == "hint":
+            if executable_address(sections, instruction.address):
+                add_function(result, instruction.address, "prologue", "medium")
+        elif instruction.opcode == "reg.sub_imm" \
+                and contains_value(instruction.writes, "sp"):
+            if executable_address(sections, instruction.address):
+                add_function(result, instruction.address, "prologue", "medium")
     return result
+
+
+def contains_value(values: list[str], value: str) -> bool:
+    for item in values:
+        if item == value:
+            return True
+    return False
 
 
 def add_symbol_functions(functions: list[FunctionInfo],

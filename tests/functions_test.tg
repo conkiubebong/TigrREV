@@ -50,7 +50,17 @@ def test_named_symbol_seed() -> None:
     assert functions[0].size == 16
 
 
+def test_prologue_seed() -> None:
+    hint: IrInstruction = IrInstruction(0x4000, 4, "hint")
+    functions: list[FunctionInfo] = discover_functions(
+        [hint], [SectionInfo(".text", 0x4000, 0x40, 0, 0x40, 0x6)], 0)
+    assert len(functions) == 1
+    assert functions[0].source == "prologue"
+    assert functions[0].confidence == "medium"
+
+
 test_function_seeds()
 test_outside_executable_section()
 test_named_symbol_seed()
+test_prologue_seed()
 print("function discovery tests: ok")

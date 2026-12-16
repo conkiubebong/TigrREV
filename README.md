@@ -41,6 +41,10 @@ direct calls that land in executable sections.
 and `.symtab`, retaining names, addresses, sizes, kind, binding, and defined
 state.
 
+`tigrrev decompile FILE ADDRESS` uses a symbol/range when available and runs
+the selected bytes through TigrIL, CFG, SSA, and the semantic pseudocode
+renderer.
+
 Run the strict tests and native build with:
 
 ```powershell
