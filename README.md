@@ -38,6 +38,10 @@ RISC-V decoder from the binary header. ARM64 coverage currently targets common
 Android function prologues, stack memory operations, calls, branches, and
 returns; unsupported words remain explicit `word` records.
 
+The ARM64 decoder also recognizes common W-register forms (`ldr/str`,
+`add/sub`, `mov`, and `lsr`) used by optimized Android libraries; unknown
+encodings remain explicit `word` records.
+
 The RISC-V baseline covers RV32/RV64 base arithmetic, loads/stores, branches,
 jumps, calls, returns, and bounded recognition of compressed halfwords.
 

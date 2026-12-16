@@ -43,6 +43,13 @@ def reg_name(number: int, sp_allowed: bool = False) -> str:
     return "x" + str(number)
 
 
+def reg_name_width(number: int, is64: bool, sp_allowed: bool = False) -> str:
+    if number == 31 and sp_allowed:
+        return "sp"
+    prefix: str = "x" if is64 else "w"
+    return prefix + str(number)
+
+
 def memory(base: str, displacement: int, writeback: str = "") -> str:
     text: str = "[" + base
     if displacement > 0:
@@ -118,18 +125,27 @@ def decode_one(data: list[int], offset: int, address: int) -> Instruction:
         return Instruction(address, 4, mnemonic_cb,
                            reg_name(register_cb) + ", " + str(target_cb))
 
-    # ADD/SUB (immediate), including the usual stack-pointer prologue.
-    add_sub: int = word & 0xFF000000
-    if add_sub == 0x91000000 or add_sub == 0xD1000000:
+    # ADD/SUB (immediate), for both W and X forms.  The flag-setting form
+    # with WZR/XZR as destination is rendered as CMP.
+    add_sub: int = word & 0x1F000000
+    if add_sub == 0x11000000:
         immediate12: int = (word >> 10) & 0xFFF
         if (word & 0x00400000) != 0:
             immediate12 = immediate12 << 12
         source_add: int = (word >> 5) & 0x1F
         destination_add: int = word & 0x1F
-        mnemonic_add: str = "add" if add_sub == 0x91000000 else "sub"
+        is64_add: bool = (word & 0x80000000) != 0
+        mnemonic_add: str = "add" if (word & 0x40000000) == 0 \
+            else "sub"
+        if (word & 0x20000000) != 0 and destination_add == 31:
+            mnemonic_add = "cmp"
+            return Instruction(address, 4, mnemonic_add,
+                reg_name_width(source_add, is64_add, True) + ", #"
+                + str(immediate12))
         return Instruction(address, 4, mnemonic_add,
-            reg_name(destination_add, True) + ", "
-            + reg_name(source_add, True) + ", " + str(immediate12))
+            reg_name_width(destination_add, is64_add, True) + ", "
+            + reg_name_width(source_add, is64_add, True) + ", "
+            + str(immediate12))
 
     # ADR Xd, address and ADRP Xd, page: enough for cross-reference recovery.
     if (word & 0x9F000000) == 0x10000000:
@@ -186,18 +202,20 @@ def decode_one(data: list[int], offset: int, address: int) -> Instruction:
         register_first: int = (word >> 5) & 0x1F
         register_second: int = (word >> 16) & 0x1F
         register_shift: int = (word >> 10) & 0x3F
+        register_is64: bool = (word & 0x80000000) != 0
         if register_sets_flags and register_destination == 31:
             register_mnemonic: str = "cmp"
         else:
             register_mnemonic = "sub" if register_sub else "add"
-        register_text: str = reg_name(register_destination) + ", " \
-            + reg_name(register_first) + ", " \
-            + reg_name(register_second)
+        register_text: str = reg_name_width(register_destination,
+                                            register_is64) + ", " \
+            + reg_name_width(register_first, register_is64) + ", " \
+            + reg_name_width(register_second, register_is64)
         if register_shift != 0:
             register_text = register_text + ", lsl #" + str(register_shift)
         if register_mnemonic == "cmp":
-            register_text = reg_name(register_first) + ", " \
-                + reg_name(register_second)
+            register_text = reg_name_width(register_first, register_is64) \
+                + ", " + reg_name_width(register_second, register_is64)
         return Instruction(address, 4, register_mnemonic, register_text)
 
     # Logical shifted-register operations. ANDS with XZR is the TST alias.
@@ -214,14 +232,16 @@ def decode_one(data: list[int], offset: int, address: int) -> Instruction:
         logical_destination: int = word & 0x1F
         logical_first: int = (word >> 5) & 0x1F
         logical_second: int = (word >> 16) & 0x1F
-        logical_text: str = reg_name(logical_destination) + ", " \
-            + reg_name(logical_first) + ", " + reg_name(logical_second)
+        logical_is64: bool = (word & 0x80000000) != 0
+        logical_text: str = reg_name_width(logical_destination, logical_is64) \
+            + ", " + reg_name_width(logical_first, logical_is64) + ", " \
+            + reg_name_width(logical_second, logical_is64)
         if logical_mnemonic == "mov":
-            logical_text = reg_name(logical_destination) + ", " \
-                + reg_name(logical_second)
+            logical_text = reg_name_width(logical_destination, logical_is64) \
+                + ", " + reg_name_width(logical_second, logical_is64)
         elif logical_mnemonic == "tst":
-            logical_text = reg_name(logical_first) + ", " \
-                + reg_name(logical_second)
+            logical_text = reg_name_width(logical_first, logical_is64) + ", " \
+                + reg_name_width(logical_second, logical_is64)
         return Instruction(address, 4, logical_mnemonic, logical_text)
 
     # Common register MOV alias (ORR with the zero register).
@@ -238,6 +258,24 @@ def decode_one(data: list[int], offset: int, address: int) -> Instruction:
         second_cmp: int = (word >> 16) & 0x1F
         return Instruction(address, 4, "cmp",
                            reg_name(source_cmp) + ", " + reg_name(second_cmp))
+
+    # UBFM aliases used heavily by optimized AArch64 code.  Recognize the
+    # common LSR form for W/X registers and retain other bounded UBFM words.
+    bitfield_class: int = word & 0x1F800000
+    if bitfield_class == 0x13000000:
+        bitfield_is64: bool = (word & 0x80000000) != 0
+        bitfield_width: int = 64 if bitfield_is64 else 32
+        rotate: int = (word >> 16) & 0x3F
+        mask: int = (word >> 10) & 0x3F
+        if mask == bitfield_width - 1:
+            return Instruction(address, 4, "lsr",
+                reg_name_width(word & 0x1F, bitfield_is64) + ", "
+                + reg_name_width((word >> 5) & 0x1F, bitfield_is64)
+                + ", #" + str(rotate))
+        return Instruction(address, 4, "ubfm",
+            reg_name_width(word & 0x1F, bitfield_is64) + ", "
+            + reg_name_width((word >> 5) & 0x1F, bitfield_is64)
+            + ", #" + str(rotate) + ", #" + str(mask))
 
     # LDR literal: signed imm19 points at a nearby constant or pointer.
     literal_class: int = word & 0x3B000000
@@ -266,19 +304,17 @@ def decode_one(data: list[int], offset: int, address: int) -> Instruction:
         return Instruction(address, 4, "mrs",
                            reg_name(destination_mrs) + ", system")
 
-    # Signed immediate 64-bit LDR/STR, including offset/pre/post-index forms.
-    signed_load_store: int = word & 0xFFC00C00
-    if signed_load_store == 0xF8000000 or signed_load_store == 0xF8400000 \
-            or signed_load_store == 0xF8000C00 \
-            or signed_load_store == 0xF8400C00 \
-            or signed_load_store == 0xF8000400 \
-            or signed_load_store == 0xF8400400:
+    # Signed immediate LDR/STR family, including byte/word and offset,
+    # pre-indexed, and post-indexed forms.
+    signed_load_store: int = word & 0x3FC00C00
+    signed_base: int = signed_load_store & 0x3F000000
+    if signed_base == 0x38000000:
         immediate_signed: int = signed_bits((word >> 12) & 0x1FF, 9)
         base_signed: str = reg_name((word >> 5) & 0x1F, True)
-        register_signed: str = reg_name(word & 0x1F)
-        is_load_signed: bool = (signed_load_store == 0xF8400000
-            or signed_load_store == 0xF8400C00
-            or signed_load_store == 0xF8400400)
+        signed_size: int = (word >> 30) & 0x3
+        signed_is64: bool = signed_size == 3
+        register_signed: str = reg_name_width(word & 0x1F, signed_is64)
+        is_load_signed: bool = (word & 0x00400000) != 0
         mnemonic_signed: str = "ldr" if is_load_signed else "str"
         mode_signed: int = signed_load_store & 0xC00
         if mode_signed == 0xC00:
@@ -291,19 +327,26 @@ def decode_one(data: list[int], offset: int, address: int) -> Instruction:
         return Instruction(address, 4, mnemonic_signed,
                            register_signed + ", " + memory_signed)
 
-    # Unsigned-immediate 64-bit LDR/STR: imm12 is scaled by eight.
-    load_store: int = word & 0xFFC00000
-    if load_store == 0xF9000000 or load_store == 0xF9400000:
-        immediate_ls: int = ((word >> 10) & 0xFFF) * 8
+    # Unsigned-immediate LDR/STR for byte, word, and doubleword forms.
+    load_store: int = word & 0x3FC00000
+    if (load_store & 0x3F000000) == 0x39000000:
+        load_size: int = (word >> 30) & 0x3
+        scale_ls: int = 0
+        if load_size == 2:
+            scale_ls = 2
+        elif load_size == 3:
+            scale_ls = 3
+        immediate_ls: int = ((word >> 10) & 0xFFF) << scale_ls
         source_ls: int = (word >> 5) & 0x1F
         register_ls: int = word & 0x1F
         base_ls: str = reg_name(source_ls, True)
         memory_ls: str = memory(base_ls, immediate_ls)
-        if load_store == 0xF9000000:
+        if (word & 0x00400000) == 0:
             return Instruction(address, 4, "str",
-                reg_name(register_ls) + ", " + memory_ls)
+                reg_name_width(register_ls, load_size == 3) + ", "
+                + memory_ls)
         return Instruction(address, 4, "ldr",
-            reg_name(register_ls) + ", " + memory_ls)
+            reg_name_width(register_ls, load_size == 3) + ", " + memory_ls)
 
     # 64-bit register pair stack saves/restores, including pre/post-index.
     pair_class: int = word & 0xFFC00000

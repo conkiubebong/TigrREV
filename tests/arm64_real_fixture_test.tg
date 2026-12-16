@@ -1,0 +1,40 @@
+"""Regression coverage for instruction words observed in the Android .so."""
+
+from architectures.arm64 import decode_one
+
+
+def put_u32(data: list[int], value: int) -> None:
+    data.append(value & 255)
+    data.append((value >> 8) & 255)
+    data.append((value >> 16) & 255)
+    data.append((value >> 24) & 255)
+
+
+def test_fixture_words() -> None:
+    data: list[int] = []
+    # sturb w8, [x29, #-72], lsr w17, w10, #24, ldr w11, [sp, #56],
+    # add w10, w7, w25, and mov w22, w25.
+    put_u32(data, 0x381B83A8)
+    put_u32(data, 0x53187D51)
+    put_u32(data, 0xB9403BEB)
+    put_u32(data, 0x0B1900EA)
+    put_u32(data, 0x2A1903F6)
+    first = decode_one(data, 0, 0x153D88)
+    second = decode_one(data, 4, 0x153D8C)
+    third = decode_one(data, 8, 0x153D90)
+    fourth = decode_one(data, 12, 0x153D94)
+    fifth = decode_one(data, 16, 0x153D98)
+    assert first.mnemonic == "str"
+    assert "w8" in first.operands
+    assert second.mnemonic == "lsr"
+    assert second.operands == "w17, w10, #24"
+    assert third.mnemonic == "ldr"
+    assert "w11" in third.operands
+    assert fourth.mnemonic == "add"
+    assert "w10" in fourth.operands
+    assert fifth.mnemonic == "mov"
+    assert fifth.operands == "w22, w25"
+
+
+test_fixture_words()
+print("ARM64 fixture instruction tests: ok")

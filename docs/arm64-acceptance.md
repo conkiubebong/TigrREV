@@ -28,3 +28,7 @@ the function must retain the observed `eor`, `and`, `neg`, shifted `add`,
 stack memory operations, indirect call, comparison, and conditional branch.
 Register names and formatting may differ from objdump, but an unsupported
 instruction must not silently become a fabricated high-level operation.
+
+The fixture also contains optimized 32-bit register sequences. Regression
+coverage in `tests/arm64_real_fixture_test.tg` verifies `str w`, `ldr w`,
+`add w`, `lsr w`, and `mov w` encodings observed in the same `.so`.
