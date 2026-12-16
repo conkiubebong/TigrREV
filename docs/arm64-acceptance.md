@@ -1,0 +1,30 @@
+# ARM64 acceptance fixture
+
+The authorized Android shared-library fixture is used as a decoder and
+semantic-lifting acceptance case:
+
+```text
+E:\REA_APP\workspace\comv\libnzxkjmfw.so
+SHA-256: AD10EA46930FA48E19DCF55E90F4980B8DDB98EF2137B03FC72CA5B1CAE04541
+```
+
+The first sized symbol is `JNI_OnLoad`, address `1394216`, size `196`. The
+independent reference command used during development is:
+
+```text
+aarch64-linux-gnu-objdump -d -j .text \
+  --start-address=0x154628 --stop-address=0x1546ec \
+  libnzxkjmfw.so
+```
+
+The TigrRev equivalent is:
+
+```text
+tigrrev decompile libnzxkjmfw.so 1394216
+```
+
+The acceptance check is intentionally semantic rather than text-identical:
+the function must retain the observed `eor`, `and`, `neg`, shifted `add`,
+stack memory operations, indirect call, comparison, and conditional branch.
+Register names and formatting may differ from objdump, but an unsupported
+instruction must not silently become a fabricated high-level operation.

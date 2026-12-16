@@ -10,6 +10,10 @@ def has_line(lines: list[str], needle: str) -> bool:
     return False
 
 
+def lacks_line(lines: list[str], needle: str) -> bool:
+    return not has_line(lines, needle)
+
+
 snapshot: AnalysisSnapshot = snapshot_from_file(
     "E:\\REA_APP\\workspace\\comv\\libnzxkjmfw.so")
 assert snapshot.format == "ELF"
@@ -25,6 +29,10 @@ assert len(snapshot.hex_lines) > 0
 assert has_line(snapshot.function_lines, "JNI_OnLoad")
 assert has_line(snapshot.pseudocode_lines, "Function: JNI_OnLoad")
 assert has_line(snapshot.pseudocode_lines, "reconstructed")
+assert has_line(snapshot.pseudocode_lines, " ^ ")
+assert has_line(snapshot.pseudocode_lines, " & ")
+assert has_line(snapshot.pseudocode_lines, "<< 1")
+assert lacks_line(snapshot.pseudocode_lines, "data_word")
 selected: AnalysisSnapshot = snapshot_from_file(
     "E:\\REA_APP\\workspace\\comv\\libnzxkjmfw.so", 1394216)
 assert len(selected.assembly_lines) > 0
