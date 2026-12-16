@@ -10,8 +10,14 @@ inp = UiInput()
 inp.screen_w = 1280
 inp.screen_h = 800
 state = ShellState()
+state.cfg_lines = [
+    "block_4096 -> 4120, 4140",
+    "block_4120 -> 4140",
+    "block_4140 -> (return/indirect)",
+]
 ui.begin_frame(inp)
 shell_frame(ui, state)
 ui.end_frame()
 inp.frame_done()
+assert len(ui.draw.cmds) > 0
 print("TigrRev UI smoke: ok")

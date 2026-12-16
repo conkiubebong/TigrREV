@@ -17,9 +17,9 @@ each frame:
 is the native Win32 entry point. The file/machine/section/function panels bind
 to `apps/desktop/model.tg`, which uses the real loader and ELF symbol parser.
 The Assembly and Pseudocode panes decode the selected sized function through
-TigrIL, CFG, SSA, and semantic rendering. CFG and Call Graph are now exposed
-as evidence-backed text rows; a future visual wave can replace these rows
-with graph drawing without changing the model contract. Clicking a function in
+TigrIL, CFG, SSA, and semantic rendering. CFG rows are now rendered into a
+bounded DaoMaiUI graph canvas with deterministic node positions and edge lines;
+the original text rows remain the model contract and fallback. Clicking a function in
 Function Explorer rebuilds the same model for that symbol. The Hex pane shows
 the first 64 bytes of the selected function range with virtual addresses.
 

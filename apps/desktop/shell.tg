@@ -40,6 +40,64 @@ def shell_panel(ui: Ui, title: str, lines: list[str]) -> None:
         ui.label(line)
 
 
+def cfg_number(text: str) -> int:
+    prefix: str = "block_"
+    if text.startswith(prefix):
+        return int(text[len(prefix):])
+    return int(text)
+
+
+def cfg_has(values: list[int], value: int) -> bool:
+    for item in values:
+        if item == value:
+            return True
+    return False
+
+
+def cfg_graph(ui: Ui, lines: list[str]) -> None:
+    ui.label("[CFG Graph]")
+    ui.allocate(760, 220)
+    origin_x: int = ui.ax
+    origin_y: int = ui.ay
+    node_ids: list[int] = []
+    for line in lines:
+        arrow: int = line.find(" -> ")
+        if arrow >= 0:
+            node: int = cfg_number(line[:arrow])
+            if not cfg_has(node_ids, node) and len(node_ids) < 12:
+                node_ids.append(node)
+    node_x: list[int] = []
+    node_y: list[int] = []
+    for index in range(len(node_ids)):
+        node_x.append(origin_x + (index % 3) * 240 + 8)
+        node_y.append(origin_y + (index // 3) * 52 + 8)
+    for line in lines:
+        arrow = line.find(" -> ")
+        if arrow < 0:
+            continue
+        source: int = cfg_number(line[:arrow])
+        source_index: int = node_ids.index(source)
+        successors: str = line[arrow + 4:]
+        successor_values: list[str] = successors.split(", ")
+        for successor in successor_values:
+            if successor.startswith("("):
+                continue
+            target: int = int(successor)
+            if not cfg_has(node_ids, target):
+                continue
+            target_index: int = node_ids.index(target)
+            ui.paint_line(node_x[source_index] + 108,
+                          node_y[source_index] + 14,
+                          node_x[target_index], node_y[target_index] + 14,
+                          1, 0, ui.style.col_border)
+    for index in range(len(node_ids)):
+        ui.paint_rrect(node_x[index], node_y[index], 108, 28, 5,
+                       ui.style.col_panel)
+        ui.paint_text(node_x[index] + 6, node_y[index] + 7,
+                      "B" + str(node_ids[index]), ui.font,
+                      ui.style.col_text)
+
+
 def shell_frame(ui: Ui, state: ShellState) -> int:
     ui.label("TigrRev  |  Native Reverse Engineering Workspace")
     ui.begin_row()
@@ -98,7 +156,6 @@ def shell_frame(ui: Ui, state: ShellState) -> int:
         cfg_lines.append(line)
     if len(cfg_lines) == 0:
         cfg_lines.append("No CFG")
-    shell_panel(ui, "CFG", cfg_lines)
     call_lines: list[str] = []
     for line in state.call_lines:
         call_lines.append(line)
@@ -107,6 +164,7 @@ def shell_frame(ui: Ui, state: ShellState) -> int:
     shell_panel(ui, "Call Graph", call_lines)
     shell_panel(ui, "Sections", section_lines)
     ui.end_row()
+    cfg_graph(ui, cfg_lines)
     ui.label("Tab: Assembly | Pseudocode | Hex | CFG | Call Graph")
     ui.label("Status: " + state.status)
     return selected_address
