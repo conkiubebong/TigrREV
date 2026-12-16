@@ -22,7 +22,9 @@ def inspect_file(path: str) -> int:
     print("entry=" + str(info.entry))
     print("sections=" + str(len(info.sections)))
     for section in info.sections:
-        print("section=" + section)
+        print("section=" + section.name + " address=" + str(section.address)
+              + " size=" + str(section.size) + " file=" + str(section.file_offset)
+              + " raw=" + str(section.file_size) + " flags=" + str(section.flags))
     print("size=" + str(len(data)))
     return 0
 

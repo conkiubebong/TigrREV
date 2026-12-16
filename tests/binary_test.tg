@@ -44,7 +44,9 @@ def test_minimal_pe64() -> None:
     assert info.machine == "x86-64"
     assert info.entry == 4096
     assert len(info.sections) == 1
-    assert info.sections[0] == "<unnamed>"
+    assert info.sections[0].name == "<unnamed>"
+    assert info.sections[0].address == 0
+    assert info.sections[0].size == 0
 
 
 def test_unsupported_elf_endian() -> None:

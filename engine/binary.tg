@@ -1,15 +1,33 @@
 """Bounded binary format inspection for the TigrRev core."""
 
 
+class SectionInfo:
+    name: str
+    address: int
+    size: int
+    file_offset: int
+    file_size: int
+    flags: int
+
+    def __init__(self, name: str, address: int, size: int, file_offset: int,
+                 file_size: int, flags: int) -> None:
+        self.name = name
+        self.address = address
+        self.size = size
+        self.file_offset = file_offset
+        self.file_size = file_size
+        self.flags = flags
+
+
 class BinaryInfo:
     format: str
     bits: int
     machine: str
     entry: int
-    sections: list[str]
+    sections: list[SectionInfo]
 
     def __init__(self, format: str, bits: int, machine: str, entry: int,
-                 sections: list[str]) -> None:
+                 sections: list[SectionInfo]) -> None:
         self.format = format
         self.bits = bits
         self.machine = machine
@@ -85,12 +103,15 @@ def inspect_pe(data: list[int]) -> BinaryInfo:
     table: int = optional + optional_size
     if table + section_count * 40 > len(data):
         return unknown()
-    sections: list[str] = []
+    sections: list[SectionInfo] = []
     for i in range(section_count):
-        name: str = read_ascii(data, table + i * 40, 8)
+        header: int = table + i * 40
+        name: str = read_ascii(data, header, 8)
         if name == "":
             name = "<unnamed>"
-        sections.append(name)
+        sections.append(SectionInfo(name, read_u32(data, header + 12),
+            read_u32(data, header + 8), read_u32(data, header + 20),
+            read_u32(data, header + 16), read_u32(data, header + 36)))
     return BinaryInfo("PE", bits, machine, entry, sections)
 
 
@@ -122,9 +143,21 @@ def inspect_elf(data: list[int]) -> BinaryInfo:
         return unknown()
     if section_offset + section_entry_size * section_count > len(data):
         return unknown()
-    sections: list[str] = []
+    sections: list[SectionInfo] = []
     for i in range(section_count):
-        sections.append("section#" + str(i))
+        header: int = section_offset + i * section_entry_size
+        if bits == 64:
+            address: int = read_u64(data, header + 16)
+            size: int = read_u64(data, header + 32)
+            file_offset: int = read_u64(data, header + 24)
+            flags: int = read_u64(data, header + 8)
+        else:
+            address = read_u32(data, header + 12)
+            size = read_u32(data, header + 20)
+            file_offset = read_u32(data, header + 16)
+            flags = read_u32(data, header + 8)
+        sections.append(SectionInfo("section#" + str(i), address, size,
+            file_offset, size, flags))
     return BinaryInfo("ELF", bits, machine, entry, sections)
 
 
