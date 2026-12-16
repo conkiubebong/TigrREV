@@ -11,11 +11,14 @@ Each `IrInstruction` retains:
 - immediate and branch target when known;
 - side effects such as memory read/write, call, branch, or return.
 
-The first lifting pass covers the current x86-64 decoder baseline. Unknown
-instructions remain explicit `unknown` or `data.byte` operations; the lifter
-does not invent semantics. Later architecture decoders must produce the same
-IR contract, adding architecture-specific effects only when the semantics are
-proven by the decoder/reference tests.
+The lifting passes cover the current x86-64 baseline and the first AArch64
+Android baseline. AArch64 stack-pair saves/restores, `ldr`/`str`, arithmetic,
+branches, calls, returns, and page-address formation are normalized into the
+same contract. Unknown instructions remain explicit `unknown`, `data.byte`,
+or `data.word` operations; the lifter does not invent semantics. Later
+architecture decoders must produce the same IR contract, adding
+architecture-specific effects only when the semantics are proven by the
+decoder/reference tests.
 
 CFG construction will use `control.*` operations and instruction addresses;
 SSA will then version registers, stack slots, and memory regions while keeping

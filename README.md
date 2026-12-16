@@ -13,7 +13,7 @@ The first milestone targets a small, testable vertical slice:
 - binary file loading with bounded reads;
 - PE and ELF format identification;
 - section and entry-point metadata;
-- x86-64 instruction decoding;
+- x86-64 and baseline AArch64 instruction decoding;
 - a CLI inspection command;
 - fixtures and regression tests for malformed inputs.
 
@@ -27,6 +27,11 @@ little-endian PE and ELF headers, reports bitness, normalized machine name,
 entry point, and file size, and returns `unknown` for malformed or unsupported
 input. The core inspection logic is separate from the CLI in
 `engine/binary.tg`.
+
+`tigrrev disasm FILE OFFSET COUNT [ADDRESS]` selects the x86-64 or ARM64
+decoder from the binary header. ARM64 coverage currently targets common
+Android function prologues, stack memory operations, calls, branches, and
+returns; unsupported words remain explicit `word` records.
 
 Run the strict tests and native build with:
 

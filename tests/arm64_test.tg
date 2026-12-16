@@ -1,0 +1,53 @@
+"""AArch64 decoder tests for Android shared-library prologues and branches."""
+
+from architectures.arm64 import Instruction, decode_block, decode_one
+
+
+def test_prologue_and_memory() -> None:
+    code: list[int] = [
+        0xFD, 0x7B, 0xBF, 0xA9,  # stp x29, x30, [sp, #-16]!
+        0xFD, 0x03, 0x00, 0x91,  # add x29, sp, #0
+        0xFF, 0x83, 0x00, 0xD1,  # sub sp, sp, #32
+        0xE0, 0x0B, 0x00, 0xF9,  # str x0, [sp, #16]
+        0xE1, 0x0B, 0x40, 0xF9,  # ldr x1, [sp, #16]
+        0xFD, 0x7B, 0xC1, 0xA8,  # ldp x29, x30, [sp], #16
+        0xC0, 0x03, 0x5F, 0xD6,  # ret
+    ]
+    instructions: list[Instruction] = decode_block(code, 0, 0x1000, 7)
+    assert len(instructions) == 7
+    assert instructions[0].mnemonic == "stp"
+    assert instructions[0].operands == "x29, x30, [sp, #-16]!"
+    assert instructions[1].operands == "x29, sp, 0"
+    assert instructions[2].operands == "sp, sp, 32"
+    assert instructions[3].operands == "x0, [sp, #16]"
+    assert instructions[4].operands == "x1, [sp, #16]"
+    assert instructions[5].mnemonic == "ldp"
+    assert instructions[6].mnemonic == "ret"
+
+
+def test_branches_and_adrp() -> None:
+    code: list[int] = [
+        0x02, 0x00, 0x00, 0x14,  # b +8
+        0x40, 0x00, 0x00, 0x54,  # b.eq +8
+        0x40, 0x00, 0x00, 0xB4,  # cbz x0, +8
+        0x00, 0x00, 0x00, 0x90,  # adrp x0, current page
+        0xC0, 0x03, 0x5F, 0xD6,
+    ]
+    instructions = decode_block(code, 0, 0x2000, 5)
+    assert instructions[0].operands == "8200"
+    assert instructions[1].mnemonic == "b.eq"
+    assert instructions[1].operands == "8204"
+    assert instructions[2].mnemonic == "cbz"
+    assert instructions[2].operands == "x0, 8208"
+    assert instructions[3].mnemonic == "adrp"
+    assert instructions[3].operands == "x0, 8192"
+
+
+def test_truncated() -> None:
+    assert decode_one([0xFD, 0x7B, 0xBF], 0, 0x3000).size == 0
+
+
+test_prologue_and_memory()
+test_branches_and_adrp()
+test_truncated()
+print("arm64 tests: ok")

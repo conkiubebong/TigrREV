@@ -4,6 +4,7 @@ import sys
 import fs
 from engine.binary import BinaryInfo, inspect_bytes
 from architectures.x86_64 import Instruction, decode_block
+from architectures.arm64 import decode_block as decode_arm64_block
 
 
 def usage() -> None:
@@ -40,6 +41,19 @@ def disasm_file(path: str, offset_text: str, count_text: str,
         print("offset and count must be non-negative")
         return 2
     data: list[int] = fs.read_bytes(path)
+    info: BinaryInfo = inspect_bytes(data)
+    if info.machine == "arm64":
+        arm64_instructions = decode_arm64_block(data, offset, address, count)
+        for arm64_instruction in arm64_instructions:
+            arm64_text: str = str(arm64_instruction.address) + ": " \
+                + arm64_instruction.mnemonic
+            if arm64_instruction.operands != "":
+                arm64_text = arm64_text + " " + arm64_instruction.operands
+            print(arm64_text)
+        return 0
+    if info.machine != "x86-64":
+        print("unsupported machine=" + info.machine)
+        return 1
     instructions: list[Instruction] = decode_block(data, offset, address, count)
     for instruction in instructions:
         text: str = str(instruction.address) + ": " + instruction.mnemonic

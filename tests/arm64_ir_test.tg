@@ -1,0 +1,28 @@
+"""AArch64 to TigrIL lifting tests."""
+
+from architectures.arm64 import decode_block
+from engine.ir import IrInstruction, lift_arm64_block
+
+
+def test_arm64_lift() -> None:
+    code: list[int] = [
+        0xFD, 0x7B, 0xBF, 0xA9,
+        0xE0, 0x0B, 0x00, 0xF9,
+        0xE1, 0x0B, 0x40, 0xF9,
+        0x00, 0x00, 0x00, 0x94,
+        0xC0, 0x03, 0x5F, 0xD6,
+    ]
+    decoded = decode_block(code, 0, 0x1000, 5)
+    lifted: list[IrInstruction] = lift_arm64_block(decoded)
+    assert lifted[0].opcode == "stack.save"
+    assert lifted[0].memory_writes[0] == "stack-16"
+    assert lifted[1].opcode == "memory.store"
+    assert lifted[1].reads[0] == "x0"
+    assert lifted[2].opcode == "memory.load"
+    assert lifted[2].writes[0] == "x1"
+    assert lifted[3].opcode == "control.call"
+    assert lifted[4].opcode == "control.return"
+
+
+test_arm64_lift()
+print("arm64 TigrIL tests: ok")

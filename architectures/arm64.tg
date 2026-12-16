@@ -1,0 +1,185 @@
+"""Bounded AArch64 decoder for common Android/ELF function instructions."""
+
+
+class Instruction:
+    address: int
+    size: int
+    mnemonic: str
+    operands: str
+
+    def __init__(self, address: int, size: int, mnemonic: str,
+                 operands: str) -> None:
+        self.address = address
+        self.size = size
+        self.mnemonic = mnemonic
+        self.operands = operands
+
+
+def invalid(address: int) -> Instruction:
+    return Instruction(address, 0, "invalid", "")
+
+
+def byte_at(data: list[int], offset: int) -> int:
+    if offset < 0 or offset >= len(data):
+        return -1
+    return data[offset]
+
+
+def u32(data: list[int], offset: int) -> int:
+    if offset < 0 or offset + 4 > len(data):
+        return -1
+    return (data[offset] + (data[offset + 1] << 8)
+            + (data[offset + 2] << 16) + (data[offset + 3] << 24))
+
+
+def signed_bits(value: int, bits: int) -> int:
+    sign: int = 1 << (bits - 1)
+    return value - (1 << bits) if (value & sign) != 0 else value
+
+
+def reg_name(number: int, sp_allowed: bool = False) -> str:
+    if number == 31 and sp_allowed:
+        return "sp"
+    return "x" + str(number)
+
+
+def memory(base: str, displacement: int, writeback: str = "") -> str:
+    text: str = "[" + base
+    if displacement > 0:
+        text = text + ", #" + str(displacement)
+    elif displacement < 0:
+        text = text + ", #-" + str(-displacement)
+    text = text + "]"
+    return text + writeback
+
+
+def branch_target(address: int, immediate: int, bits: int,
+                  scale: int) -> int:
+    return address + (signed_bits(immediate, bits) << scale)
+
+
+def condition_name(condition: int) -> str:
+    names: list[str] = [
+        "eq", "ne", "cs", "cc", "mi", "pl", "vs", "vc",
+        "hi", "ls", "ge", "lt", "gt", "le", "al", "nv",
+    ]
+    if condition >= 0 and condition < len(names):
+        return names[condition]
+    return "cond" + str(condition)
+
+
+def decode_one(data: list[int], offset: int, address: int) -> Instruction:
+    word: int = u32(data, offset)
+    if word < 0:
+        return invalid(address)
+
+    if word == 0xD503201F:
+        return Instruction(address, 4, "nop", "")
+    if word == 0xD65F03C0:
+        return Instruction(address, 4, "ret", "")
+
+    # B / BL immediate: signed imm26, scaled by four.
+    branch_class: int = word & 0xFC000000
+    if branch_class == 0x14000000 or branch_class == 0x94000000:
+        immediate26: int = word & 0x03FFFFFF
+        target26: int = branch_target(address, immediate26, 26, 2)
+        mnemonic26: str = "b" if branch_class == 0x14000000 else "bl"
+        return Instruction(address, 4, mnemonic26, str(target26))
+
+    # B.cond: imm19, scaled by four, followed by a four-bit condition.
+    if (word & 0xFF000010) == 0x54000000:
+        immediate19: int = (word >> 5) & 0x7FFFF
+        condition: int = word & 0xF
+        target19: int = branch_target(address, immediate19, 19, 2)
+        return Instruction(address, 4, "b." + condition_name(condition),
+                           str(target19))
+
+    # CBZ/CBNZ Xn, imm19. The sf bit is retained in the register spelling.
+    compare_branch: int = word & 0x7F000000
+    if compare_branch == 0x34000000 or compare_branch == 0x35000000:
+        immediate_cb: int = (word >> 5) & 0x7FFFF
+        register_cb: int = word & 0x1F
+        target_cb: int = branch_target(address, immediate_cb, 19, 2)
+        mnemonic_cb: str = "cbz" if compare_branch == 0x34000000 else "cbnz"
+        return Instruction(address, 4, mnemonic_cb,
+                           reg_name(register_cb) + ", " + str(target_cb))
+
+    # ADD/SUB (immediate), including the usual stack-pointer prologue.
+    add_sub: int = word & 0xFF000000
+    if add_sub == 0x91000000 or add_sub == 0xD1000000:
+        immediate12: int = (word >> 10) & 0xFFF
+        if (word & 0x00400000) != 0:
+            immediate12 = immediate12 << 12
+        source_add: int = (word >> 5) & 0x1F
+        destination_add: int = word & 0x1F
+        mnemonic_add: str = "add" if add_sub == 0x91000000 else "sub"
+        return Instruction(address, 4, mnemonic_add,
+            reg_name(destination_add, True) + ", "
+            + reg_name(source_add, True) + ", " + str(immediate12))
+
+    # ADRP Xd, page: enough information for cross-reference recovery.
+    if (word & 0x9F000000) == 0x90000000:
+        immediate_adrp: int = (((word >> 5) & 0x7FFFF) << 2) \
+            | ((word >> 29) & 0x3)
+        page_delta: int = signed_bits(immediate_adrp, 21) << 12
+        page: int = (address // 4096) * 4096 + page_delta
+        destination_adrp: int = word & 0x1F
+        return Instruction(address, 4, "adrp",
+                           reg_name(destination_adrp) + ", " + str(page))
+
+    # Unsigned-immediate 64-bit LDR/STR: imm12 is scaled by eight.
+    load_store: int = word & 0xFFC00000
+    if load_store == 0xF9000000 or load_store == 0xF9400000:
+        immediate_ls: int = ((word >> 10) & 0xFFF) * 8
+        source_ls: int = (word >> 5) & 0x1F
+        register_ls: int = word & 0x1F
+        base_ls: str = reg_name(source_ls, True)
+        memory_ls: str = memory(base_ls, immediate_ls)
+        if load_store == 0xF9000000:
+            return Instruction(address, 4, "str",
+                reg_name(register_ls) + ", " + memory_ls)
+        return Instruction(address, 4, "ldr",
+            reg_name(register_ls) + ", " + memory_ls)
+
+    # 64-bit register pair stack saves/restores, including pre/post-index.
+    pair_class: int = word & 0xFFC00000
+    if pair_class == 0xA9000000 or pair_class == 0xA9800000 \
+            or pair_class == 0xA9400000 or pair_class == 0xA8C00000:
+        immediate_pair: int = signed_bits((word >> 15) & 0x7F, 7) * 8
+        first_pair: int = word & 0x1F
+        second_pair: int = (word >> 10) & 0x1F
+        base_pair: str = reg_name((word >> 5) & 0x1F, True)
+        is_load_pair: bool = pair_class == 0xA9400000 \
+            or pair_class == 0xA8C00000
+        mnemonic_pair: str = "ldp" if is_load_pair else "stp"
+        writeback_pair: str = ""
+        if pair_class == 0xA9800000:
+            writeback_pair = "!"
+        elif pair_class == 0xA8C00000:
+            writeback_pair = ", #" + str(immediate_pair)
+        operand_pair: str = reg_name(first_pair) + ", " \
+            + reg_name(second_pair) + ", " \
+            + memory(base_pair, immediate_pair,
+                     writeback_pair if writeback_pair == "!" else "")
+        if pair_class == 0xA8C00000:
+            operand_pair = reg_name(first_pair) + ", " \
+                + reg_name(second_pair) + ", [" + base_pair + "], #" \
+                + str(immediate_pair)
+        return Instruction(address, 4, mnemonic_pair, operand_pair)
+
+    return Instruction(address, 4, "word", str(word))
+
+
+def decode_block(data: list[int], offset: int, address: int,
+                count: int) -> list[Instruction]:
+    result: list[Instruction] = []
+    cursor: int = offset
+    pc: int = address
+    for _i in range(count):
+        instruction: Instruction = decode_one(data, cursor, pc)
+        if instruction.size == 0:
+            break
+        cursor = cursor + instruction.size
+        pc = pc + instruction.size
+        result.append(instruction)
+    return result

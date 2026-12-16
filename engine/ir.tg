@@ -1,6 +1,7 @@
 """TigrIL machine-level instructions and the first x86-64 lifting pass."""
 
 from architectures.x86_64 import Instruction
+from architectures.arm64 import Instruction as Arm64Instruction
 
 
 class IrInstruction:
@@ -30,15 +31,36 @@ class IrInstruction:
 
 def operand_parts(text: str) -> list[str]:
     result: list[str] = []
-    raw_parts: list[str] = text.split(",")
-    for part in raw_parts:
-        item: str = part.strip()
-        if item != "":
-            result.append(item)
+    current: str = ""
+    bracket_depth: int = 0
+    for i in range(len(text)):
+        character: str = text[i]
+        if character == "[":
+            bracket_depth = bracket_depth + 1
+        elif character == "]":
+            bracket_depth = bracket_depth - 1
+        if character == "," and bracket_depth == 0:
+            item: str = current.strip()
+            if item != "":
+                result.append(item)
+            current = ""
+        else:
+            current = current + character
+    final_item: str = current.strip()
+    if final_item != "":
+        result.append(final_item)
     return result
 
 
 def is_register(text: str) -> bool:
+    if text == "sp":
+        return True
+    if len(text) >= 2 and text[0] == "x":
+        number_text: str = text[1:]
+        if number_text != "":
+            number: int = int(number_text)
+            if number >= 0 and number <= 30:
+                return True
     return text == "rax" or text == "rbx" or text == "rcx" or text == "rdx" \
         or text == "rsi" or text == "rdi" or text == "rsp" or text == "rbp" \
         or text == "rip" or text == "eax"
@@ -50,6 +72,18 @@ def memory_slot(text: str) -> str:
         end: int = text.find("]", start)
         if end >= 0:
             return "stack" + text[start + 4:end]
+    if "[sp" in text:
+        start_sp: int = text.find("[sp")
+        end_sp: int = text.find("]", start_sp)
+        if end_sp >= 0:
+            displacement_sp: str = text[start_sp + 3:end_sp]
+            displacement_sp = displacement_sp.replace(", #", "")
+            return "stack" + displacement_sp
+    if "[x" in text:
+        start_x: int = text.find("[x")
+        end_x: int = text.find("]", start_x)
+        if end_x >= 0:
+            return "memory" + text[start_x:end_x + 1]
     return "memory"
 
 
@@ -135,4 +169,96 @@ def lift_block(instructions: list[Instruction]) -> list[IrInstruction]:
     result: list[IrInstruction] = []
     for instruction in instructions:
         result.append(lift_instruction(instruction))
+    return result
+
+
+def lift_arm64_instruction(instruction: Arm64Instruction) -> IrInstruction:
+    ir: IrInstruction = IrInstruction(instruction.address, instruction.size,
+                                      "unknown")
+    parts: list[str] = operand_parts(instruction.operands)
+    if instruction.mnemonic == "stp":
+        ir.opcode = "stack.save"
+        ir.effects.append("write_memory")
+        if len(parts) == 3:
+            ir.memory_writes.append(memory_slot(parts[2]))
+            if is_register(parts[0]):
+                ir.reads.append(parts[0])
+            if is_register(parts[1]):
+                ir.reads.append(parts[1])
+    elif instruction.mnemonic == "ldp":
+        ir.opcode = "stack.restore"
+        ir.effects.append("read_memory")
+        if len(parts) == 3:
+            ir.memory_reads.append(memory_slot(parts[2]))
+            if is_register(parts[0]):
+                ir.writes.append(parts[0])
+            if is_register(parts[1]):
+                ir.writes.append(parts[1])
+    elif instruction.mnemonic == "str":
+        ir.opcode = "memory.store"
+        ir.effects.append("write_memory")
+        if len(parts) == 2:
+            ir.memory_writes.append(memory_slot(parts[1]))
+            if is_register(parts[0]):
+                ir.reads.append(parts[0])
+    elif instruction.mnemonic == "ldr":
+        ir.opcode = "memory.load"
+        ir.effects.append("read_memory")
+        if len(parts) == 2:
+            ir.memory_reads.append(memory_slot(parts[1]))
+            if is_register(parts[0]):
+                ir.writes.append(parts[0])
+    elif instruction.mnemonic == "add" or instruction.mnemonic == "sub":
+        ir.opcode = "reg.add_imm" if instruction.mnemonic == "add" \
+            else "reg.sub_imm"
+        if len(parts) == 3:
+            if is_register(parts[0]):
+                ir.writes.append(parts[0])
+            if is_register(parts[1]):
+                ir.reads.append(parts[1])
+            ir.immediate = int(parts[2])
+    elif instruction.mnemonic == "adrp":
+        ir.opcode = "reg.move"
+        if len(parts) == 2:
+            if is_register(parts[0]):
+                ir.writes.append(parts[0])
+            ir.immediate = int(parts[1])
+    elif instruction.mnemonic == "bl":
+        ir.opcode = "control.call"
+        ir.effects.append("call")
+        if len(parts) == 1:
+            ir.target = int(parts[0])
+    elif instruction.mnemonic == "b":
+        ir.opcode = "control.jump"
+        ir.effects.append("branch")
+        if len(parts) == 1:
+            ir.target = int(parts[0])
+    elif instruction.mnemonic.startswith("b.") \
+            or instruction.mnemonic == "cbz" \
+            or instruction.mnemonic == "cbnz":
+        ir.opcode = "control.branch_zero" \
+            if instruction.mnemonic == "b.eq" or instruction.mnemonic == "cbz" \
+            else "control.branch_nonzero"
+        ir.effects.append("branch")
+        if instruction.mnemonic == "cbz" or instruction.mnemonic == "cbnz":
+            if len(parts) == 2 and is_register(parts[0]):
+                ir.reads.append(parts[0])
+                ir.target = int(parts[1])
+        elif len(parts) == 1:
+            ir.target = int(parts[0])
+    elif instruction.mnemonic == "ret":
+        ir.opcode = "control.return"
+        ir.effects.append("return")
+    elif instruction.mnemonic == "nop":
+        ir.opcode = "nop"
+    elif instruction.mnemonic == "word":
+        ir.opcode = "data.word"
+        ir.immediate = int(instruction.operands)
+    return ir
+
+
+def lift_arm64_block(instructions: list[Arm64Instruction]) -> list[IrInstruction]:
+    result: list[IrInstruction] = []
+    for instruction in instructions:
+        result.append(lift_arm64_instruction(instruction))
     return result
