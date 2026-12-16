@@ -1,0 +1,32 @@
+"""Condition metadata preservation tests for semantic pseudocode."""
+
+from architectures.arm64 import Instruction
+from engine.cfg import build_cfg
+from engine.ir import IrInstruction, lift_arm64_instruction
+from engine.pseudocode import render_function
+from engine.ssa import build_ssa
+
+
+def test_compare_condition() -> None:
+    compare: Instruction = Instruction(0x1000, 4, "cmp", "x8, x9")
+    branch: Instruction = Instruction(0x1004, 4, "b.ne", "4108")
+    lifted: list[IrInstruction] = [lift_arm64_instruction(compare),
+                                   lift_arm64_instruction(branch)]
+    assert lifted[1].opcode == "control.branch_nonzero"
+    assert lifted[1].condition == "ne"
+    text: str = render_function(build_ssa(build_cfg(lifted), lifted))
+    assert text.find("compare(undef, undef);") >= 0
+    assert text.find("compare_not_equal") >= 0
+
+
+def test_zero_condition() -> None:
+    branch: Instruction = Instruction(0x2000, 4, "cbz", "x0, 8200")
+    lifted: list[IrInstruction] = [lift_arm64_instruction(branch)]
+    assert lifted[0].condition == "zero"
+    text: str = render_function(build_ssa(build_cfg(lifted), lifted))
+    assert text.find("undef == 0") >= 0
+
+
+test_compare_condition()
+test_zero_condition()
+print("condition tests: ok")

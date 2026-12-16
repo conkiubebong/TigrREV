@@ -23,6 +23,7 @@ class SsaInstruction:
     effects: list[str]
     memory_reads: list[str]
     memory_writes: list[str]
+    condition: str
     immediate: int
     target: int
 
@@ -34,6 +35,7 @@ class SsaInstruction:
         self.effects = []
         self.memory_reads = []
         self.memory_writes = []
+        self.condition = ""
         self.immediate = 0
         self.target = 0
 
@@ -110,6 +112,7 @@ class SourceInfo:
     effects: list[str]
     memory_reads: list[str]
     memory_writes: list[str]
+    condition: str
     immediate: int
     target: int
 
@@ -120,6 +123,7 @@ class SourceInfo:
         self.effects = []
         self.memory_reads = []
         self.memory_writes = []
+        self.condition = ""
         self.immediate = 0
         self.target = 0
 
@@ -138,6 +142,7 @@ def source_at(instructions: list[IrInstruction], address: int) -> SourceInfo:
                 result.memory_reads.append(value)
             for value in instruction.memory_writes:
                 result.memory_writes.append(value)
+            result.condition = instruction.condition
             result.immediate = instruction.immediate
             result.target = instruction.target
             return result
@@ -210,6 +215,7 @@ def build_ssa(graph: ControlFlowGraph, instructions: list[IrInstruction]) -> Ssa
                 ssa_instruction.memory_reads.append(memory_read)
             for memory_write in instruction.memory_writes:
                 ssa_instruction.memory_writes.append(memory_write)
+            ssa_instruction.condition = instruction.condition
             ssa_instruction.immediate = instruction.immediate
             ssa_instruction.target = instruction.target
             ssa_block.instructions.append(ssa_instruction)

@@ -47,7 +47,9 @@ def add_leader(leaders: list[int], value: int) -> None:
 
 
 def is_branch(opcode: str) -> bool:
-    return opcode == "control.branch_zero" or opcode == "control.branch_nonzero"
+    return opcode == "control.branch_zero" \
+        or opcode == "control.branch_nonzero" \
+        or opcode == "control.branch_condition"
 
 
 def is_terminal(opcode: str) -> bool:

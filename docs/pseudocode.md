@@ -2,8 +2,10 @@
 
 `engine/pseudocode.tg` renders the current SSA subset into readable C-like
 text. It intentionally uses generated names and explicit markers such as
-`flags_zero`, `stack_push`, and `unknown` when the decoded evidence is not
-enough to recover high-level source structure.
+`compare_not_equal`, `stack_push`, and `unknown` when the decoded evidence is
+not enough to recover high-level source structure. `cbz`/`cbnz` conditions
+retain their compared SSA value, while `cmp` plus conditional branch retains
+the condition code.
 
 This output is a semantic reconstruction artifact, not a claim that it is the
 original source. Future passes can replace SSA names with inferred locals,

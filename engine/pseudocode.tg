@@ -7,6 +7,10 @@ def first(values: list[str], fallback: str) -> str:
     return values[0] if len(values) > 0 else fallback
 
 
+def second(values: list[str], fallback: str) -> str:
+    return values[1] if len(values) > 1 else fallback
+
+
 def render_instruction(instruction: SsaInstruction) -> str:
     destination: str = first(instruction.writes, "unknown")
     source: str = first(instruction.reads, "unknown")
@@ -47,13 +51,29 @@ def render_instruction(instruction: SsaInstruction) -> str:
     if instruction.opcode == "control.indirect_jump":
         return "goto_indirect(" + source + ");"
     if instruction.opcode == "control.branch_zero":
+        if instruction.condition == "zero":
+            return "if (" + source + " == 0) goto block_" \
+                + str(instruction.target) + ";"
+        if instruction.condition == "eq":
+            return "if (compare_equal) goto block_" \
+                + str(instruction.target) + ";"
         return "if (flags_zero) goto block_" + str(instruction.target) + ";"
     if instruction.opcode == "control.branch_nonzero":
+        if instruction.condition == "nonzero":
+            return "if (" + source + " != 0) goto block_" \
+                + str(instruction.target) + ";"
+        if instruction.condition == "ne":
+            return "if (compare_not_equal) goto block_" \
+                + str(instruction.target) + ";"
         return "if (flags_nonzero) goto block_" + str(instruction.target) + ";"
+    if instruction.opcode == "control.branch_condition":
+        return "if (compare_" + instruction.condition + ") goto block_" \
+            + str(instruction.target) + ";"
     if instruction.opcode == "control.return":
         return "return;"
     if instruction.opcode == "flags.compare":
-        return "compare(" + source + ");"
+        return "compare(" + source + ", " \
+            + second(instruction.reads, "unknown") + ");"
     if instruction.opcode == "system.read":
         return destination + " = system_register();"
     if instruction.opcode == "data.byte":

@@ -9,6 +9,7 @@ Each `IrInstruction` retains:
 - normalized opcode;
 - logical registers read and written;
 - immediate and branch target when known;
+- condition code for conditional branches;
 - side effects such as memory read/write, call, branch, or return.
 
 The lifting passes cover the current x86-64 baseline and the first AArch64
