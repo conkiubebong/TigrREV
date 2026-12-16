@@ -391,40 +391,42 @@ def parse_dex_symbols(data: list[int], symbols: list[SymbolInfo]) -> None:
         if virtual_count < 0 or width == 0:
             continue
         cursor = cursor + width
-        method_index: int = 0
         total_methods: int = direct_count + virtual_count
         if total_methods > 1000000:
             continue
-        for _method in range(total_methods):
-            index_delta: int = read_uleb(data, cursor, 5)
-            width = dex_uleb_width(data, cursor, 5)
-            if index_delta < 0 or width == 0:
-                break
-            cursor = cursor + width
-            access_flags: int = read_uleb(data, cursor, 5)
-            width = dex_uleb_width(data, cursor, 5)
-            if access_flags < 0 or width == 0:
-                break
-            cursor = cursor + width
-            code_offset: int = read_uleb(data, cursor, 5)
-            width = dex_uleb_width(data, cursor, 5)
-            if code_offset < 0 or width == 0:
-                break
-            cursor = cursor + width
-            method_index = method_index + index_delta
-            if method_index >= len(method_names) or code_offset == 0:
-                continue
-            class_id: int = method_classes[method_index]
-            class_name: str = types[class_id] if class_id < len(types) else ""
-            method_name: str = method_names[method_index]
-            if method_name == "":
-                continue
-            name: str = class_name + "->" + method_name \
-                if class_name != "" else method_name
-            candidate: SymbolInfo = SymbolInfo(name, code_offset, 0, "func",
-                                                "global", True)
-            if not duplicate_symbol(symbols, candidate):
-                symbols.append(candidate)
+        for method_list in range(2):
+            list_count: int = direct_count if method_list == 0 else virtual_count
+            method_index: int = 0
+            for _method in range(list_count):
+                index_delta: int = read_uleb(data, cursor, 5)
+                width = dex_uleb_width(data, cursor, 5)
+                if index_delta < 0 or width == 0:
+                    break
+                cursor = cursor + width
+                access_flags: int = read_uleb(data, cursor, 5)
+                width = dex_uleb_width(data, cursor, 5)
+                if access_flags < 0 or width == 0:
+                    break
+                cursor = cursor + width
+                code_offset: int = read_uleb(data, cursor, 5)
+                width = dex_uleb_width(data, cursor, 5)
+                if code_offset < 0 or width == 0:
+                    break
+                cursor = cursor + width
+                method_index = method_index + index_delta
+                if method_index >= len(method_names) or code_offset == 0:
+                    continue
+                class_id: int = method_classes[method_index]
+                class_name: str = types[class_id] if class_id < len(types) else ""
+                method_name: str = method_names[method_index]
+                if method_name == "":
+                    continue
+                name: str = class_name + "->" + method_name \
+                    if class_name != "" else method_name
+                candidate: SymbolInfo = SymbolInfo(name, code_offset, 0,
+                                                    "func", "global", True)
+                if not duplicate_symbol(symbols, candidate):
+                    symbols.append(candidate)
 
 
 def parse_symbols(data: list[int]) -> list[SymbolInfo]:

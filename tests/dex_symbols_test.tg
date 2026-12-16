@@ -29,45 +29,58 @@ def test_dex_method_symbols() -> None:
     put_u32(image, 32, 512)
     put_u32(image, 36, 112)
     put_u32(image, 40, 0x12345678)
-    put_u32(image, 56, 4)
+    put_u32(image, 56, 5)
     put_u32(image, 60, 112)
     put_u32(image, 64, 1)
-    put_u32(image, 68, 128)
-    put_u32(image, 88, 1)
-    put_u32(image, 92, 132)
+    put_u32(image, 68, 132)
+    put_u32(image, 88, 2)
+    put_u32(image, 92, 136)
     put_u32(image, 96, 1)
-    put_u32(image, 100, 140)
+    put_u32(image, 100, 152)
     put_u32(image, 104, 340)
     put_u32(image, 108, 172)
     put_u32(image, 112, 200)
     put_u32(image, 116, 212)
     put_u32(image, 120, 222)
-    put_u32(image, 124, 228)
-    put_u32(image, 128, 0)
-    image[132] = 0
-    image[133] = 0
-    image[134] = 0
-    image[135] = 0
-    put_u32(image, 136, 2)
-    put_u32(image, 164, 180)
+    put_u32(image, 124, 227)
+    put_u32(image, 128, 232)
+    put_u32(image, 132, 0)
+    image[136] = 0
+    image[137] = 0
+    image[138] = 0
+    image[139] = 0
+    put_u32(image, 140, 2)
+    image[144] = 0
+    image[145] = 0
+    image[146] = 0
+    image[147] = 0
+    put_u32(image, 148, 3)
+    put_u32(image, 176, 180)
     put_string(image, 200, "LExample;")
     put_string(image, 212, "<init>")
     put_string(image, 222, "foo")
-    put_string(image, 228, "V")
+    put_string(image, 227, "bar")
+    put_string(image, 232, "V")
     image[180] = 0
     image[181] = 0
     image[182] = 1
-    image[183] = 0
-    image[184] = 0
+    image[183] = 1
+    image[184] = 1
     image[185] = 1
     image[186] = 0xF0
     image[187] = 1
+    image[188] = 0
+    image[189] = 1
+    image[190] = 0x84
+    image[191] = 2
     symbols: list[SymbolInfo] = parse_symbols(image)
-    assert len(symbols) == 1
-    assert symbols[0].name == "LExample;->foo"
+    assert len(symbols) == 2
+    assert symbols[0].name == "LExample;->bar"
     assert symbols[0].address == 240
     assert symbols[0].kind == "func"
     assert symbols[0].defined
+    assert symbols[1].name == "LExample;->foo"
+    assert symbols[1].address == 260
 
 
 test_dex_method_symbols()
