@@ -1,0 +1,33 @@
+"""AArch64 CFG/SSA and semantic rendering smoke test."""
+
+from architectures.arm64 import decode_block
+from engine.cfg import build_cfg
+from engine.ir import IrInstruction, lift_arm64_block
+from engine.pseudocode import render_function
+from engine.ssa import SsaFunction, build_ssa
+from engine.types import TypeFact, infer_types
+
+
+def test_arm64_ssa() -> None:
+    code: list[int] = [
+        0xFD, 0x7B, 0xBF, 0xA9,
+        0xFD, 0x03, 0x00, 0x91,
+        0xFF, 0x83, 0x00, 0xD1,
+        0xE0, 0x0B, 0x00, 0xF9,
+        0xE1, 0x0B, 0x40, 0xF9,
+        0xC0, 0x03, 0x5F, 0xD6,
+    ]
+    lifted: list[IrInstruction] = lift_arm64_block(
+        decode_block(code, 0, 0x1000, 6))
+    function: SsaFunction = build_ssa(build_cfg(lifted), lifted)
+    assert function.blocks[0].instructions[1].writes[0] == "x29#1"
+    assert function.blocks[0].instructions[2].writes[0] == "sp#1"
+    assert function.blocks[0].instructions[4].writes[0] == "x1#1"
+    text: str = render_function(function)
+    assert text.find("memory[stack+16]") >= 0
+    facts: list[TypeFact] = infer_types(function)
+    assert len(facts) > 0
+
+
+test_arm64_ssa()
+print("arm64 SSA tests: ok")

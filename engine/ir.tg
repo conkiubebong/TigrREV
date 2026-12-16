@@ -78,6 +78,8 @@ def memory_slot(text: str) -> str:
         if end_sp >= 0:
             displacement_sp: str = text[start_sp + 3:end_sp]
             displacement_sp = displacement_sp.replace(", #", "")
+            if displacement_sp != "" and displacement_sp[0] != "-":
+                displacement_sp = "+" + displacement_sp
             return "stack" + displacement_sp
     if "[x" in text:
         start_x: int = text.find("[x")

@@ -5,7 +5,10 @@ deterministic name such as `eax#1`; reads refer to the current version. At a
 block with predecessor values that differ, TigrRev emits a `PhiNode` and keeps
 the incoming SSA names in predecessor order.
 
-The current pass covers register values. Stack slots, memory regions, flags,
-loops requiring fixed-point iteration, and indirect-flow joins are explicit
-follow-up work. No value is guessed when a predecessor is outside the decoded
-evidence window; it remains `undef`.
+The register universe includes both the original x86 names and AArch64
+`x0`-`x30`/`sp` names. Memory reads and writes are carried through SSA
+instructions as address-based facts and rendered by the pseudocode pass;
+alias-aware memory versioning, flags, loops requiring fixed-point iteration,
+and indirect-flow joins remain explicit follow-up work. No value is guessed
+when a predecessor is outside the decoded evidence window; it remains
+`undef`.

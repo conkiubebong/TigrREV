@@ -21,6 +21,8 @@ class SsaInstruction:
     reads: list[str]
     writes: list[str]
     effects: list[str]
+    memory_reads: list[str]
+    memory_writes: list[str]
     immediate: int
     target: int
 
@@ -30,6 +32,8 @@ class SsaInstruction:
         self.reads = []
         self.writes = []
         self.effects = []
+        self.memory_reads = []
+        self.memory_writes = []
         self.immediate = 0
         self.target = 0
 
@@ -65,7 +69,12 @@ class RegisterState:
 
 
 def register_names() -> list[str]:
-    return ["rax", "rbx", "rcx", "rdx", "rsi", "rdi", "rsp", "rbp", "rip", "eax"]
+    return ["rax", "rbx", "rcx", "rdx", "rsi", "rdi", "rsp", "rbp",
+            "rip", "eax", "sp", "x0", "x1", "x2", "x3", "x4", "x5",
+            "x6", "x7", "x8", "x9", "x10", "x11", "x12", "x13",
+            "x14", "x15", "x16", "x17", "x18", "x19", "x20", "x21",
+            "x22", "x23", "x24", "x25", "x26", "x27", "x28", "x29",
+            "x30"]
 
 
 def copy_state(source: RegisterState) -> RegisterState:
@@ -99,6 +108,8 @@ class SourceInfo:
     reads: list[str]
     writes: list[str]
     effects: list[str]
+    memory_reads: list[str]
+    memory_writes: list[str]
     immediate: int
     target: int
 
@@ -107,6 +118,8 @@ class SourceInfo:
         self.reads = []
         self.writes = []
         self.effects = []
+        self.memory_reads = []
+        self.memory_writes = []
         self.immediate = 0
         self.target = 0
 
@@ -121,6 +134,10 @@ def source_at(instructions: list[IrInstruction], address: int) -> SourceInfo:
                 result.writes.append(value)
             for value in instruction.effects:
                 result.effects.append(value)
+            for value in instruction.memory_reads:
+                result.memory_reads.append(value)
+            for value in instruction.memory_writes:
+                result.memory_writes.append(value)
             result.immediate = instruction.immediate
             result.target = instruction.target
             return result
@@ -189,6 +206,10 @@ def build_ssa(graph: ControlFlowGraph, instructions: list[IrInstruction]) -> Ssa
                 set_value(state, register, value)
             for effect in instruction.effects:
                 ssa_instruction.effects.append(effect)
+            for memory_read in instruction.memory_reads:
+                ssa_instruction.memory_reads.append(memory_read)
+            for memory_write in instruction.memory_writes:
+                ssa_instruction.memory_writes.append(memory_write)
             ssa_instruction.immediate = instruction.immediate
             ssa_instruction.target = instruction.target
             ssa_block.instructions.append(ssa_instruction)

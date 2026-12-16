@@ -38,13 +38,15 @@ def add_fact(facts: list[TypeFact], value: str, type_name: str,
 
 def instruction_type(instruction: SsaInstruction, value: str) -> str:
     register: str = base_register(value)
-    if register == "rsp" or register == "rbp" or register == "rip":
+    if register == "rsp" or register == "rbp" or register == "rip" \
+            or register == "sp":
         return "ptr"
     if register == "eax":
         return "u32"
     if instruction.opcode == "reg.move" and len(instruction.reads) > 0:
         source: str = base_register(instruction.reads[0])
-        if source == "rsp" or source == "rbp" or source == "rip":
+        if source == "rsp" or source == "rbp" or source == "rip" \
+                or source == "sp":
             return "ptr"
     if instruction.opcode == "control.call":
         return "unknown"
@@ -63,7 +65,8 @@ def infer_types(function: SsaFunction) -> list[TypeFact]:
                 for incoming in phi.incoming:
                     if base_register(incoming) != first:
                         same = False
-                if same and (first == "rsp" or first == "rbp" or first == "rip"):
+                if same and (first == "rsp" or first == "rbp" \
+                        or first == "rip" or first == "sp"):
                     kind = "ptr"
             add_fact(facts, phi.result, kind, "inferred", "phi")
         for instruction in block.instructions:

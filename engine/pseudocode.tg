@@ -10,6 +10,8 @@ def first(values: list[str], fallback: str) -> str:
 def render_instruction(instruction: SsaInstruction) -> str:
     destination: str = first(instruction.writes, "unknown")
     source: str = first(instruction.reads, "unknown")
+    memory_read: str = first(instruction.memory_reads, "memory")
+    memory_write: str = first(instruction.memory_writes, "memory")
     if instruction.opcode == "reg.move":
         if len(instruction.reads) == 0:
             return destination + " = " + str(instruction.immediate) + ";"
@@ -26,6 +28,16 @@ def render_instruction(instruction: SsaInstruction) -> str:
         return destination + " = stack_pop();"
     if instruction.opcode == "stack.leave":
         return "stack_leave();"
+    if instruction.opcode == "memory.store":
+        return "memory[" + memory_write + "] = " + source + ";"
+    if instruction.opcode == "memory.load":
+        return destination + " = memory[" + memory_read + "];"
+    if instruction.opcode == "stack.save":
+        return "stack_save();"
+    if instruction.opcode == "stack.restore":
+        return "stack_restore();"
+    if instruction.opcode == "nop":
+        return "nop;"
     if instruction.opcode == "control.call":
         return "call sub_" + str(instruction.target) + "();"
     if instruction.opcode == "control.jump":
@@ -38,6 +50,8 @@ def render_instruction(instruction: SsaInstruction) -> str:
         return "return;"
     if instruction.opcode == "data.byte":
         return "data_byte(" + str(instruction.immediate) + ");"
+    if instruction.opcode == "data.word":
+        return "data_word(" + str(instruction.immediate) + ");"
     return "/* unknown " + instruction.opcode + " */"
 
 
