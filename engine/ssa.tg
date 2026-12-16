@@ -1,0 +1,185 @@
+"""Register SSA construction over the TigrRev control-flow graph."""
+
+from engine.cfg import BasicBlock, ControlFlowGraph, block_index
+from engine.ir import IrInstruction
+
+
+class PhiNode:
+    register: str
+    result: str
+    incoming: list[str]
+
+    def __init__(self, register: str, result: str) -> None:
+        self.register = register
+        self.result = result
+        self.incoming = []
+
+
+class SsaInstruction:
+    address: int
+    opcode: str
+    reads: list[str]
+    writes: list[str]
+    effects: list[str]
+
+    def __init__(self, address: int, opcode: str) -> None:
+        self.address = address
+        self.opcode = opcode
+        self.reads = []
+        self.writes = []
+        self.effects = []
+
+
+class SsaBlock:
+    start: int
+    phis: list[PhiNode]
+    instructions: list[SsaInstruction]
+
+    def __init__(self, start: int) -> None:
+        self.start = start
+        self.phis = []
+        self.instructions = []
+
+
+class SsaFunction:
+    entry: int
+    blocks: list[SsaBlock]
+
+    def __init__(self, entry: int) -> None:
+        self.entry = entry
+        self.blocks = []
+
+
+class RegisterState:
+    values: list[str]
+
+    def __init__(self) -> None:
+        self.values = []
+        available: list[str] = register_names()
+        for _name in available:
+            self.values.append("undef")
+
+
+def register_names() -> list[str]:
+    return ["rax", "rbx", "rcx", "rdx", "rsi", "rdi", "rsp", "rbp", "rip", "eax"]
+
+
+def copy_state(source: RegisterState) -> RegisterState:
+    result: RegisterState = RegisterState()
+    for i in range(len(source.values)):
+        result.values[i] = source.values[i]
+    return result
+
+
+def register_index(state: RegisterState, name: str) -> int:
+    available: list[str] = register_names()
+    for i in range(len(available)):
+        if available[i] == name:
+            return i
+    return -1
+
+
+def value_of(state: RegisterState, name: str) -> str:
+    index: int = register_index(state, name)
+    return state.values[index] if index >= 0 else "undef"
+
+
+def set_value(state: RegisterState, name: str, value: str) -> None:
+    index: int = register_index(state, name)
+    if index >= 0:
+        state.values[index] = value
+
+
+class SourceInfo:
+    opcode: str
+    reads: list[str]
+    writes: list[str]
+    effects: list[str]
+
+    def __init__(self, opcode: str) -> None:
+        self.opcode = opcode
+        self.reads = []
+        self.writes = []
+        self.effects = []
+
+
+def source_at(instructions: list[IrInstruction], address: int) -> SourceInfo:
+    for instruction in instructions:
+        if instruction.address == address:
+            result: SourceInfo = SourceInfo(instruction.opcode)
+            for value in instruction.reads:
+                result.reads.append(value)
+            for value in instruction.writes:
+                result.writes.append(value)
+            for value in instruction.effects:
+                result.effects.append(value)
+            return result
+    return SourceInfo("unknown")
+
+
+def next_version(register: str, counters: RegisterState) -> str:
+    index: int = register_index(counters, register)
+    if index < 0:
+        return register + "#1"
+    number: int = int(counters.values[index]) if counters.values[index] != "undef" else 0
+    number += 1
+    counters.values[index] = str(number)
+    return register + "#" + str(number)
+
+
+def incoming_state(graph: ControlFlowGraph, block: BasicBlock,
+                   outputs: list[RegisterState],
+                   counters: RegisterState, result: SsaBlock) -> RegisterState:
+    state: RegisterState = RegisterState()
+    available: list[str] = register_names()
+    for register in available:
+        values: list[str] = []
+        for predecessor in block.predecessors:
+            index: int = block_index(graph, predecessor)
+            value: str = "undef"
+            if index >= 0:
+                value = value_of(outputs[index], register)
+            values.append(value)
+        if len(values) == 0:
+            continue
+        first: str = values[0]
+        differs: bool = False
+        for value in values:
+            if value != first:
+                differs = True
+        if differs:
+            phi: PhiNode = PhiNode(register, next_version(register, counters))
+            phi.incoming = values
+            phi_result: str = phi.result
+            result.phis.append(phi)
+            set_value(state, register, phi_result)
+        else:
+            set_value(state, register, first)
+    return state
+
+
+def build_ssa(graph: ControlFlowGraph, instructions: list[IrInstruction]) -> SsaFunction:
+    counters: RegisterState = RegisterState()
+    outputs: list[RegisterState] = []
+    for _block in graph.blocks:
+        outputs.append(RegisterState())
+    function: SsaFunction = SsaFunction(graph.entry)
+    for block_index_value in range(len(graph.blocks)):
+        block: BasicBlock = graph.blocks[block_index_value]
+        ssa_block: SsaBlock = SsaBlock(block.start)
+        state: RegisterState = incoming_state(graph, block, outputs, counters, ssa_block)
+        for address in block.addresses:
+            instruction: SourceInfo = source_at(instructions, address)
+            ssa_instruction: SsaInstruction = SsaInstruction(address, instruction.opcode)
+            for register in instruction.reads:
+                ssa_instruction.reads.append(value_of(state, register))
+            for register in instruction.writes:
+                value: str = next_version(register, counters)
+                ssa_instruction.writes.append(value)
+                set_value(state, register, value)
+            for effect in instruction.effects:
+                ssa_instruction.effects.append(effect)
+            ssa_block.instructions.append(ssa_instruction)
+        outputs[block_index_value] = state
+        function.blocks.append(ssa_block)
+    return function

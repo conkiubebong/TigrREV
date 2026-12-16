@@ -1,0 +1,25 @@
+"""SSA tests for register versions and join phis."""
+
+from architectures.x86_64 import decode_block
+from engine.cfg import ControlFlowGraph, build_cfg
+from engine.ir import IrInstruction, lift_block
+from engine.ssa import SsaFunction, build_ssa
+
+
+def test_versions_and_phi() -> None:
+    # jne 1007; fall-through writes eax; both paths join at ret.
+    code: list[int] = [0x75, 0x05, 0xB8, 1, 0, 0, 0, 0xC3]
+    decoded = decode_block(code, 0, 0x1000, 4)
+    lifted: list[IrInstruction] = lift_block(decoded)
+    graph: ControlFlowGraph = build_cfg(lifted)
+    function: SsaFunction = build_ssa(graph, lifted)
+    assert len(function.blocks) == 3
+    assert function.blocks[1].instructions[0].writes[0] == "eax#1"
+    assert len(function.blocks[2].phis) == 1
+    assert function.blocks[2].phis[0].register == "eax"
+    assert function.blocks[2].phis[0].result == "eax#2"
+    assert len(function.blocks[2].phis[0].incoming) == 2
+
+
+test_versions_and_phi()
+print("SSA tests: ok")
