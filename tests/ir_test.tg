@@ -1,0 +1,23 @@
+"""TigrIL lifting tests for the x86-64 decoder baseline."""
+
+from architectures.x86_64 import decode_block
+from engine.ir import IrInstruction, lift_block
+
+
+def test_lift() -> None:
+    code: list[int] = [0x55, 0x48, 0x89, 0xE5, 0x48, 0x83, 0xEC, 0x20,
+                       0xE8, 0x01, 0x00, 0x00, 0x00, 0xC3]
+    decoded = decode_block(code, 0, 0x1000, 8)
+    lifted: list[IrInstruction] = lift_block(decoded)
+    assert lifted[0].opcode == "stack.push"
+    assert lifted[1].opcode == "reg.move"
+    assert lifted[1].writes[0] == "rbp"
+    assert lifted[2].opcode == "reg.sub_imm"
+    assert lifted[2].immediate == 32
+    assert lifted[3].opcode == "control.call"
+    assert lifted[3].target == 4110
+    assert lifted[4].opcode == "control.return"
+
+
+test_lift()
+print("TigrIL tests: ok")

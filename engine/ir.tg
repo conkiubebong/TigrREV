@@ -1,0 +1,113 @@
+"""TigrIL machine-level instructions and the first x86-64 lifting pass."""
+
+from architectures.x86_64 import Instruction
+
+
+class IrInstruction:
+    address: int
+    size: int
+    opcode: str
+    reads: list[str]
+    writes: list[str]
+    effects: list[str]
+    immediate: int
+    target: int
+
+    def __init__(self, address: int, size: int, opcode: str) -> None:
+        self.address = address
+        self.size = size
+        self.opcode = opcode
+        self.reads = []
+        self.writes = []
+        self.effects = []
+        self.immediate = 0
+        self.target = 0
+
+
+def operand_parts(text: str) -> list[str]:
+    result: list[str] = []
+    raw_parts: list[str] = text.split(",")
+    for part in raw_parts:
+        item: str = part.strip()
+        if item != "":
+            result.append(item)
+    return result
+
+
+def is_register(text: str) -> bool:
+    return text == "rax" or text == "rbx" or text == "rcx" or text == "rdx" \
+        or text == "rsi" or text == "rdi" or text == "rsp" or text == "rbp" \
+        or text == "rip" or text == "eax"
+
+
+def lift_instruction(instruction: Instruction) -> IrInstruction:
+    ir: IrInstruction = IrInstruction(instruction.address, instruction.size, "unknown")
+    parts: list[str] = operand_parts(instruction.operands)
+    if instruction.mnemonic == "push":
+        ir.opcode = "stack.push"
+        ir.effects.append("write_memory")
+        if len(parts) == 1 and is_register(parts[0]):
+            ir.reads.append(parts[0])
+    elif instruction.mnemonic == "pop":
+        ir.opcode = "stack.pop"
+        ir.effects.append("read_memory")
+        if len(parts) == 1 and is_register(parts[0]):
+            ir.writes.append(parts[0])
+    elif instruction.mnemonic == "mov":
+        ir.opcode = "reg.move"
+        if len(parts) == 2:
+            if is_register(parts[0]):
+                ir.writes.append(parts[0])
+            if is_register(parts[1]):
+                ir.reads.append(parts[1])
+            else:
+                if "[" in parts[1]:
+                    ir.effects.append("read_memory")
+    elif instruction.mnemonic == "add" or instruction.mnemonic == "sub":
+        ir.opcode = "reg.add_imm" if instruction.mnemonic == "add" else "reg.sub_imm"
+        if len(parts) >= 1 and is_register(parts[0]):
+            ir.reads.append(parts[0])
+            ir.writes.append(parts[0])
+        if len(parts) >= 2:
+            ir.immediate = int(parts[1])
+    elif instruction.mnemonic == "xor":
+        ir.opcode = "reg.xor"
+        for part in parts:
+            if is_register(part):
+                ir.reads.append(part)
+                ir.writes.append(part)
+    elif instruction.mnemonic == "call":
+        ir.opcode = "control.call"
+        ir.effects.append("call")
+        if len(parts) == 1:
+            ir.target = int(parts[0])
+    elif instruction.mnemonic == "jmp":
+        ir.opcode = "control.jump"
+        ir.effects.append("branch")
+        if len(parts) == 1:
+            ir.target = int(parts[0])
+    elif instruction.mnemonic == "je" or instruction.mnemonic == "jne":
+        ir.opcode = "control.branch_zero" if instruction.mnemonic == "je" else "control.branch_nonzero"
+        ir.effects.append("branch")
+        if len(parts) == 1:
+            ir.target = int(parts[0])
+    elif instruction.mnemonic == "ret":
+        ir.opcode = "control.return"
+        ir.effects.append("return")
+    elif instruction.mnemonic == "leave":
+        ir.opcode = "stack.leave"
+        ir.effects.append("read_memory")
+        ir.reads.append("rbp")
+        ir.writes.append("rsp")
+        ir.writes.append("rbp")
+    elif instruction.mnemonic == "db":
+        ir.opcode = "data.byte"
+        ir.immediate = int(instruction.operands)
+    return ir
+
+
+def lift_block(instructions: list[Instruction]) -> list[IrInstruction]:
+    result: list[IrInstruction] = []
+    for instruction in instructions:
+        result.append(lift_instruction(instruction))
+    return result
