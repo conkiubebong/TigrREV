@@ -1,0 +1,77 @@
+"""Authorized Android ARM64 thread register reader through bionic ptrace."""
+
+import mem
+from engine.memory import RegisterSnapshot, RegisterValue
+
+
+@extern("C", dll="libc.so", name="ptrace")
+def ptrace(request: u64, thread_id: i32, address: int, data: int) -> int:
+    pass
+
+
+@extern("C", dll="libc.so", name="waitpid")
+def waitpid(thread_id: i32, status: int, options: i32) -> i32:
+    pass
+
+
+@extern("C", dll="libc.so", name="__errno")
+def errno_location() -> int:
+    pass
+
+
+PTRACE_GETREGSET: int = 0x4204
+PTRACE_ATTACH: int = 16
+PTRACE_DETACH: int = 17
+NT_PRSTATUS: int = 1
+
+
+class RegisterResult:
+    ok: bool
+    snapshot: RegisterSnapshot
+    error: int
+
+    def __init__(self) -> None:
+        self.ok = False
+        self.snapshot = RegisterSnapshot("arm64")
+        self.error = 0
+
+
+def read_thread_registers(thread_id: int) -> RegisterResult:
+    result: RegisterResult = RegisterResult()
+    if thread_id <= 0:
+        result.error = 22
+        return result
+    attached: int = ptrace(u64(PTRACE_ATTACH), i32(thread_id), 0, 0)
+    if attached != 0:
+        result.error = int(mem.read_i32(errno_location()))
+        return result
+    status: int = mem.alloc(4)
+    waited: i32 = waitpid(i32(thread_id), status, i32(0))
+    if waited != i32(thread_id):
+        result.error = int(mem.read_i32(errno_location()))
+        ptrace(u64(PTRACE_DETACH), i32(thread_id), 0, 0)
+        mem.free(status)
+        return result
+    regs: int = mem.alloc(272)
+    iov: int = mem.alloc(16)
+    mem.write_u64(iov, regs)
+    mem.write_u64(iov + 8, 272)
+    read_ok: int = ptrace(u64(PTRACE_GETREGSET), i32(thread_id),
+                          NT_PRSTATUS, iov)
+    if read_ok == 0:
+        index: int = 0
+        while index < 31:
+            result.snapshot.values.append(RegisterValue("x" + str(index),
+                                                        int(mem.read_u64(regs + index * 8))))
+            index = index + 1
+        result.snapshot.values.append(RegisterValue("sp", int(mem.read_u64(regs + 248))))
+        result.snapshot.values.append(RegisterValue("pc", int(mem.read_u64(regs + 256))))
+        result.snapshot.values.append(RegisterValue("pstate", int(mem.read_u64(regs + 264))))
+        result.ok = True
+    else:
+        result.error = int(mem.read_i32(errno_location()))
+    ptrace(u64(PTRACE_DETACH), i32(thread_id), 0, 0)
+    mem.free(iov)
+    mem.free(regs)
+    mem.free(status)
+    return result

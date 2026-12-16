@@ -1,0 +1,9 @@
+"""Compile/error-path smoke test for Linux x86-64 register access."""
+
+from platform.linux_registers import RegisterResult, read_thread_registers
+
+
+result: RegisterResult = read_thread_registers(0)
+assert not result.ok
+assert result.error != 0
+print("linux register compile path: ok")

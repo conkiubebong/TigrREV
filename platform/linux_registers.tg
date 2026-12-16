@@ -1,0 +1,75 @@
+"""Authorized Linux thread register reader for x86-64 debugging."""
+
+import mem
+from engine.memory import RegisterSnapshot, RegisterValue
+
+
+@extern("C", dll="libc.so.6", name="ptrace")
+def ptrace(request: u64, thread_id: i32, address: int, data: int) -> int:
+    pass
+
+
+@extern("C", dll="libc.so.6", name="waitpid")
+def waitpid(thread_id: i32, status: int, options: i32) -> i32:
+    pass
+
+
+@extern("C", dll="libc.so.6", name="__errno_location")
+def errno_location() -> int:
+    pass
+
+
+PTRACE_PEEK: int = 2
+PTRACE_POKE: int = 5
+PTRACE_CONT: int = 7
+PTRACE_GETREGS: int = 12
+PTRACE_ATTACH: int = 16
+PTRACE_DETACH: int = 17
+
+
+class RegisterResult:
+    ok: bool
+    snapshot: RegisterSnapshot
+    error: int
+
+    def __init__(self) -> None:
+        self.ok = False
+        self.snapshot = RegisterSnapshot("x86-64")
+        self.error = 0
+
+
+def read_thread_registers(thread_id: int) -> RegisterResult:
+    result: RegisterResult = RegisterResult()
+    if thread_id <= 0:
+        result.error = 22
+        return result
+    attached: int = ptrace(u64(PTRACE_ATTACH), i32(thread_id), 0, 0)
+    if attached != 0:
+        result.error = int(mem.read_i32(errno_location()))
+        return result
+    status: int = mem.alloc(4)
+    waited: i32 = waitpid(i32(thread_id), status, i32(0))
+    if waited != i32(thread_id):
+        result.error = int(mem.read_i32(errno_location()))
+        ptrace(u64(PTRACE_DETACH), i32(thread_id), 0, 0)
+        mem.free(status)
+        return result
+    regs: int = mem.alloc(216)
+    read_ok: int = ptrace(u64(PTRACE_GETREGS), i32(thread_id), 0, regs)
+    if read_ok == 0:
+        result.snapshot.values.append(RegisterValue("rax", int(mem.read_u64(regs + 80))))
+        result.snapshot.values.append(RegisterValue("rbx", int(mem.read_u64(regs + 40))))
+        result.snapshot.values.append(RegisterValue("rcx", int(mem.read_u64(regs + 88))))
+        result.snapshot.values.append(RegisterValue("rdx", int(mem.read_u64(regs + 96))))
+        result.snapshot.values.append(RegisterValue("rsi", int(mem.read_u64(regs + 104))))
+        result.snapshot.values.append(RegisterValue("rdi", int(mem.read_u64(regs + 112))))
+        result.snapshot.values.append(RegisterValue("rsp", int(mem.read_u64(regs + 152))))
+        result.snapshot.values.append(RegisterValue("rbp", int(mem.read_u64(regs + 32))))
+        result.snapshot.values.append(RegisterValue("rip", int(mem.read_u64(regs + 128))))
+        result.ok = True
+    else:
+        result.error = int(mem.read_i32(errno_location()))
+    ptrace(u64(PTRACE_DETACH), i32(thread_id), 0, 0)
+    mem.free(regs)
+    mem.free(status)
+    return result

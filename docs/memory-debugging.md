@@ -52,8 +52,9 @@ ptrace policy, sandboxing, or application permissions.
 4. Compare map ranges and register names/values with platform-native tools.
 5. Record target, permissions, fixture hash and exact command for every claim.
 
-The current implementation contains the portable model and parser only. Live
-Windows and Android memory/register syscalls are the next backend wave.
+The portable model, live byte readers, and platform-specific register readers
+are kept separate so an unavailable privilege or target policy is reported as
+an explicit backend error rather than being confused with an empty snapshot.
 
 The Windows byte-reader is now present in `platform/windows_memory.tg`. It is
 explicitly PID-scoped, limits one read to 16 MiB, requests only query/read
@@ -67,8 +68,12 @@ thread cannot be opened, suspended, or queried. Its invalid-thread smoke test
 is `tests/windows_register_test.tg`.
 
 The Linux reader is in `platform/linux_memory.tg` and uses one explicit
-`process_vm_readv` request. `tests/linux_memory_test.tg` is intended to be
-compiled for `linux-x64` and run in WSL. The Android ARM64 counterpart uses
-bionic `libc.so` in `platform/android_memory.tg`; it requires a debuggable or
-otherwise authorized target process and must be verified on an Android target,
-not inferred from a Linux host build.
+`process_vm_readv` request. `platform/linux_registers.tg` attaches only to the
+requested TID, waits for the stop, reads the x86-64 `user_regs_struct`, and
+detaches on every path. `tests/linux_memory_test.tg` and the register compile
+smoke are intended for `linux-x64` in WSL. The Android ARM64 counterparts use
+bionic `libc.so` in `platform/android_memory.tg` and
+`platform/android_registers.tg`; the latter reads `NT_PRSTATUS` through
+`PTRACE_GETREGSET`. Both require a debuggable or otherwise authorized target
+process and must be verified on an Android target, not inferred from a Linux
+host build.

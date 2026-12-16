@@ -1,0 +1,9 @@
+"""Compile/error-path smoke test for Android ARM64 register access."""
+
+from platform.android_registers import RegisterResult, read_thread_registers
+
+
+result: RegisterResult = read_thread_registers(0)
+assert not result.ok
+assert result.error != 0
+print("android register compile path: ok")
