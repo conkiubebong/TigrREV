@@ -1,0 +1,132 @@
+"""Bounded ARMv7/A32 baseline decoder (ARM mode, not Thumb)."""
+
+
+class Instruction:
+    address: int
+    size: int
+    mnemonic: str
+    operands: str
+
+    def __init__(self, address: int, size: int, mnemonic: str,
+                 operands: str) -> None:
+        self.address = address
+        self.size = size
+        self.mnemonic = mnemonic
+        self.operands = operands
+
+
+def invalid(address: int) -> Instruction:
+    return Instruction(address, 0, "invalid", "")
+
+
+def u32(data: list[int], offset: int) -> int:
+    if offset < 0 or offset + 4 > len(data):
+        return -1
+    return data[offset] + (data[offset + 1] << 8) \
+        + (data[offset + 2] << 16) + (data[offset + 3] << 24)
+
+
+def signed_bits(value: int, bits: int) -> int:
+    sign: int = 1 << (bits - 1)
+    return value - (1 << bits) if value & sign != 0 else value
+
+
+def reg_name(number: int) -> str:
+    if number == 13:
+        return "sp"
+    if number == 14:
+        return "lr"
+    if number == 15:
+        return "pc"
+    return "r" + str(number)
+
+
+def condition_name(value: int) -> str:
+    names: list[str] = ["eq", "ne", "cs", "cc", "mi", "pl", "vs", "vc",
+                        "hi", "ls", "ge", "lt", "gt", "le", "", "nv"]
+    return names[value] if value >= 0 and value < len(names) else ""
+
+
+def rotated_immediate(word: int) -> int:
+    immediate: int = word & 0xFF
+    rotate: int = ((word >> 8) & 0xF) * 2
+    for _i in range(rotate):
+        immediate = (immediate >> 1) | ((immediate & 1) << 31)
+    return immediate
+
+
+def decode_one(data: list[int], offset: int, address: int) -> Instruction:
+    word: int = u32(data, offset)
+    if word < 0:
+        return invalid(address)
+    if word == 0xE1A00000:
+        return Instruction(address, 4, "nop", "")
+    if word == 0xEF000000:
+        return Instruction(address, 4, "svc", "")
+    indirect: int = word & 0x0FFFFFF0
+    if indirect == 0x012FFF10 or indirect == 0x012FFF30:
+        name: str = "bx" if indirect == 0x012FFF10 else "blx"
+        return Instruction(address, 4, name, reg_name(word & 0xF))
+    if (word & 0x0E000000) == 0x0A000000:
+        link: bool = (word & 0x01000000) != 0
+        target: int = address + 8 + (signed_bits(word & 0xFFFFFF, 24) << 2)
+        name = "bl" if link else "b"
+        suffix: str = condition_name((word >> 28) & 0xF)
+        if suffix != "":
+            name = name + "." + suffix
+        return Instruction(address, 4, name, str(target))
+    if (word & 0x0C000000) == 0x00000000 \
+            and (word & 0x02000000) != 0:
+        opcode: int = (word >> 21) & 0xF
+        names: list[str] = ["and", "eor", "sub", "rsb", "add", "adc",
+                            "sbc", "rsc", "tst", "teq", "cmp", "cmn",
+                            "orr", "mov", "bic", "mvn"]
+        name = names[opcode]
+        condition = condition_name((word >> 28) & 0xF)
+        if name in ["tst", "teq", "cmp", "cmn"]:
+            operands: str = reg_name((word >> 16) & 0xF) + ", #" \
+                + str(rotated_immediate(word))
+        elif name == "mov" or name == "mvn":
+            operands = reg_name((word >> 12) & 0xF) + ", #" \
+                + str(rotated_immediate(word))
+        else:
+            operands = reg_name((word >> 12) & 0xF) + ", " \
+                + reg_name((word >> 16) & 0xF) + ", #" \
+                + str(rotated_immediate(word))
+        if condition != "":
+            name = name + "." + condition
+        return Instruction(address, 4, name, operands)
+    if (word & 0x0C000000) == 0x04000000:
+        load: bool = (word & 0x00100000) != 0
+        up: bool = (word & 0x00800000) != 0
+        writeback: bool = (word & 0x00200000) != 0
+        displacement: int = word & 0xFFF
+        if not up:
+            displacement = -displacement
+        base: str = reg_name((word >> 16) & 0xF)
+        memory: str = "[" + base
+        if displacement != 0:
+            memory = memory + ", #" + str(displacement)
+        memory = memory + "]"
+        if writeback:
+            memory = memory + "!"
+        name = "ldr" if load else "str"
+        return Instruction(address, 4, name, reg_name((word >> 12) & 0xF)
+                           + ", " + memory)
+    return Instruction(address, 4, "word", str(word))
+
+
+def decode_block(data: list[int], offset: int, address: int,
+                 count: int) -> list[Instruction]:
+    result: list[Instruction] = []
+    cursor: int = offset
+    pc: int = address
+    for _i in range(count):
+        instruction: Instruction = decode_one(data, cursor, pc)
+        if instruction.size == 0:
+            break
+        step: int = instruction.size
+        result.append(instruction)
+        cursor = cursor + step
+        pc = pc + step
+    return result

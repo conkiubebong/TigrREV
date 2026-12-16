@@ -1,0 +1,19 @@
+"""ARMv7/A32 decoder tests."""
+
+from architectures.arm32 import decode_block
+
+
+code: list[int] = [
+    0x00, 0x00, 0xA0, 0xE3,  # mov r0, #0
+    0x01, 0x00, 0x80, 0xE2,  # add r0, r0, #1
+    0x04, 0x10, 0x90, 0xE5,  # ldr r1, [r0, #4]
+    0x02, 0x00, 0x00, 0xEA,  # b +8
+    0x1E, 0xFF, 0x2F, 0xE1,  # bx lr
+]
+instructions = decode_block(code, 0, 0x1000, 5)
+assert instructions[0].mnemonic == "mov"
+assert instructions[1].mnemonic == "add"
+assert instructions[2].operands == "r1, [r0, #4]"
+assert instructions[3].operands == "4124"
+assert instructions[4].mnemonic == "bx"
+print("arm32 tests: ok")

@@ -44,6 +44,10 @@ jumps, calls, returns, and bounded recognition of compressed halfwords.
 The WASM baseline decodes common control, local, constant, call, arithmetic,
 and i32 memory instructions from bounded module byte ranges.
 
+An ARMv7/A32 baseline is also available for common immediate data-processing,
+load/store, branch, `bx`/`blx`, `svc`, and `nop` instructions. Thumb and NEON
+remain explicit future decoder scopes.
+
 `tigrrev analyze FILE OFFSET COUNT [ADDRESS]` lifts the selected instruction
 window and reports deterministic function seeds from the entry point and
 direct calls that land in executable sections.
