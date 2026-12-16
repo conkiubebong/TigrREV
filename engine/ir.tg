@@ -64,6 +64,12 @@ def is_register(text: str) -> bool:
             number: int = int(number_text)
             if number >= 0 and number <= 31:
                 return True
+    if len(text) >= 2 and text[0] == "w":
+        number_text_w: str = text[1:]
+        if number_text_w != "":
+            number_w: int = int(number_text_w)
+            if number_w >= 0 and number_w <= 31:
+                return True
     return text == "rax" or text == "rbx" or text == "rcx" or text == "rdx" \
         or text == "rsi" or text == "rdi" or text == "rsp" or text == "rbp" \
         or text == "rip" or text == "eax" or text == "r8" or text == "r9"
@@ -258,6 +264,15 @@ def lift_arm64_instruction(instruction: Arm64Instruction) -> IrInstruction:
                 ir.writes.append(parts[0])
             if is_register(parts[1]):
                 ir.reads.append(parts[1])
+    elif instruction.mnemonic == "lsr":
+        ir.opcode = "reg.lsr"
+        if len(parts) >= 2:
+            if is_register(parts[0]):
+                ir.writes.append(parts[0])
+            if is_register(parts[1]):
+                ir.reads.append(parts[1])
+            if len(parts) >= 3:
+                ir.immediate = int(parts[2].replace("#", ""))
     elif instruction.mnemonic == "movz" or instruction.mnemonic == "movn" \
             or instruction.mnemonic == "movk":
         ir.opcode = "reg.move_wide"

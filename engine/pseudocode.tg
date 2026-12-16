@@ -28,6 +28,9 @@ def render_instruction(instruction: SsaInstruction) -> str:
         return destination + " = wide_imm(" + str(instruction.immediate) + ");"
     if instruction.opcode == "reg.neg":
         return destination + " = -" + source + ";"
+    if instruction.opcode == "reg.lsr":
+        return destination + " = " + source + " >> " \
+            + str(instruction.immediate) + ";"
     if instruction.opcode == "reg.add_reg" or instruction.opcode == "reg.sub_reg":
         operation: str = "+" if instruction.opcode == "reg.add_reg" else "-"
         right: str = second(instruction.reads, "unknown")

@@ -1,6 +1,10 @@
 """Regression coverage for instruction words observed in the Android .so."""
 
 from architectures.arm64 import decode_one
+from engine.ir import lift_arm64_block
+from engine.pseudocode import render_function
+from engine.cfg import build_cfg
+from engine.ssa import build_ssa
 
 
 def put_u32(data: list[int], value: int) -> None:
@@ -34,6 +38,15 @@ def test_fixture_words() -> None:
     assert "w10" in fourth.operands
     assert fifth.mnemonic == "mov"
     assert fifth.operands == "w22, w25"
+    lifted = lift_arm64_block([first, second, third, fourth, fifth])
+    assert lifted[0].opcode == "memory.store"
+    assert lifted[0].reads[0] == "w8"
+    assert lifted[1].opcode == "reg.lsr"
+    assert lifted[1].reads[0] == "w10"
+    assert lifted[1].immediate == 24
+    assert lifted[3].writes[0] == "w10"
+    rendered: str = render_function(build_ssa(build_cfg(lifted), lifted))
+    assert " >> 24;" in rendered
 
 
 test_fixture_words()
