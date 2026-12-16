@@ -8,7 +8,7 @@ from architectures.x86_64 import Instruction, decode_block
 
 def usage() -> None:
     print("usage: tigrrev inspect FILE")
-    print("       tigrrev disasm FILE OFFSET COUNT")
+    print("       tigrrev disasm FILE OFFSET COUNT [ADDRESS]")
 
 
 def inspect_file(path: str) -> int:
@@ -31,14 +31,16 @@ def inspect_file(path: str) -> int:
     return 0
 
 
-def disasm_file(path: str, offset_text: str, count_text: str) -> int:
+def disasm_file(path: str, offset_text: str, count_text: str,
+                address_text: str) -> int:
     offset: int = int(offset_text)
     count: int = int(count_text)
+    address: int = offset if address_text == "" else int(address_text)
     if offset < 0 or count < 0:
         print("offset and count must be non-negative")
         return 2
     data: list[int] = fs.read_bytes(path)
-    instructions: list[Instruction] = decode_block(data, offset, offset, count)
+    instructions: list[Instruction] = decode_block(data, offset, address, count)
     for instruction in instructions:
         text: str = str(instruction.address) + ": " + instruction.mnemonic
         if instruction.operands != "":
@@ -52,7 +54,9 @@ def main() -> None:
     if len(args) == 3 and args[1] == "inspect":
         sys.exit(inspect_file(args[2]))
     if len(args) == 5 and args[1] == "disasm":
-        sys.exit(disasm_file(args[2], args[3], args[4]))
+        sys.exit(disasm_file(args[2], args[3], args[4], ""))
+    if len(args) == 6 and args[1] == "disasm":
+        sys.exit(disasm_file(args[2], args[3], args[4], args[5]))
     else:
         usage()
         sys.exit(2)

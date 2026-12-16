@@ -1,0 +1,56 @@
+# TigrRev memory and register debugging
+
+TigrRev will support explicit, authorized process inspection on Windows PC,
+Linux PC, and Android. The operation is a debugger-style capability, not a
+system-wide RAM scanner.
+
+## Portable model
+
+`engine/memory.tg` defines:
+
+- `MemoryRange`: mapped address interval, permissions, file offset, and path;
+- `RegisterSnapshot`: architecture name plus named register values;
+- `can_read`: verifies that a requested address range is fully inside a
+  readable mapping before a backend syscall is attempted;
+- `parse_maps`: bounded parser for Linux/Android `/proc/<pid>/maps` text.
+
+Every read operation will require an explicit PID/process handle, address and
+length. Reads are bounded and must not cross an unreadable mapping. Errors such
+as access denied, process exit, ptrace restrictions, or a non-debuggable Android
+process remain explicit backend errors.
+
+## Backends
+
+### Windows PC
+
+- enumerate/open only the requested PID;
+- obtain mappings through the Windows virtual-memory query APIs;
+- read bytes with `ReadProcessMemory`;
+- obtain thread registers with `GetThreadContext` after an explicit suspended
+  or debugger-attached context is available;
+- request only `PROCESS_QUERY_INFORMATION | PROCESS_VM_READ` by default.
+
+### Linux PC and Android
+
+- read and parse `/proc/<pid>/maps`;
+- use `process_vm_readv` when permitted, with a ptrace/read fallback where the
+  target and policy allow it;
+- obtain registers through an explicit ptrace attach/getregset session;
+- use AArch64 register layouts for Android ARM64 and x86-64 layouts for PC;
+- detach/close every session on success and failure.
+
+Android additionally requires a debuggable application, matching UID or root,
+or an authorized adb/debugger environment. TigrRev will not bypass SELinux,
+ptrace policy, sandboxing, or application permissions.
+
+## Verification plan
+
+1. Test parsers with captured text and no live process.
+2. Test Windows against a TigrRev-owned child process and known byte buffer.
+3. Test Linux/Android against a debuggable fixture process with a known marker
+   and register checkpoint.
+4. Compare map ranges and register names/values with platform-native tools.
+5. Record target, permissions, fixture hash and exact command for every claim.
+
+The current implementation contains the portable model and parser only. Live
+Windows and Android memory/register syscalls are the next backend wave.

@@ -1,0 +1,34 @@
+"""Portable tests for map parsing and read-range authorization."""
+
+from engine.memory import MemoryRange, can_read, parse_maps, parse_maps_line
+
+
+def test_maps() -> None:
+    first: MemoryRange = parse_maps_line(
+        "00400000-00452000 r-xp 00000000 08:01 123 /system/bin/sample")
+    assert first.start == 0x400000
+    assert first.end == 0x452000
+    assert first.readable
+    assert not first.writable
+    assert first.executable
+    assert first.pathname == "/system/bin/sample"
+
+    ranges: list[MemoryRange] = parse_maps(
+        "00400000-00452000 r-xp 00000000 08:01 123 /system/bin/sample\n"
+        "00600000-00601000 rw-p 00000000 00:00 0 [anon:heap]\n")
+    assert len(ranges) == 2
+    assert can_read(ranges, 0x400100, 16)
+    assert can_read(ranges, 0x600000, 32)
+    assert not can_read(ranges, 0x452000, 1)
+    assert not can_read(ranges, 0x400000, 0x100000)
+
+
+def test_invalid() -> None:
+    invalid: MemoryRange = parse_maps_line("not-a-map")
+    assert invalid.end == 0
+    assert not can_read([], 0, 1)
+
+
+test_maps()
+test_invalid()
+print("memory tests: ok")

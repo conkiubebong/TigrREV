@@ -1,0 +1,116 @@
+"""Portable memory/register models and bounded Linux map parsing."""
+
+
+class MemoryRange:
+    start: int
+    end: int
+    file_offset: int
+    readable: bool
+    writable: bool
+    executable: bool
+    pathname: str
+
+    def __init__(self) -> None:
+        self.start = 0
+        self.end = 0
+        self.file_offset = 0
+        self.readable = False
+        self.writable = False
+        self.executable = False
+        self.pathname = ""
+
+
+class RegisterValue:
+    name: str
+    value: int
+
+    def __init__(self, name: str, value: int) -> None:
+        self.name = name
+        self.value = value
+
+
+class RegisterSnapshot:
+    architecture: str
+    values: list[RegisterValue]
+
+    def __init__(self, architecture: str) -> None:
+        self.architecture = architecture
+        self.values = []
+
+
+def hex_digit(value: str) -> int:
+    if value >= "0" and value <= "9":
+        return ord(value) - ord("0")
+    if value >= "a" and value <= "f":
+        return ord(value) - ord("a") + 10
+    if value >= "A" and value <= "F":
+        return ord(value) - ord("A") + 10
+    return -1
+
+
+def parse_hex(text: str) -> int:
+    if text == "":
+        return -1
+    result: int = 0
+    for char in text:
+        digit: int = hex_digit(char)
+        if digit < 0:
+            return -1
+        result = result * 16 + digit
+    return result
+
+
+def tokens(text: str) -> list[str]:
+    result: list[str] = []
+    raw: str = text.replace("\t", " ")
+    fields: list[str] = raw.split(" ")
+    for token in fields:
+        if token != "":
+            result.append(token)
+    return result
+
+
+def parse_maps_line(line: str) -> MemoryRange:
+    result: MemoryRange = MemoryRange()
+    parts: list[str] = tokens(line.strip())
+    if len(parts) < 5 or "-" not in parts[0] or len(parts[1]) < 4:
+        return result
+    separator: int = parts[0].find("-")
+    start: int = parse_hex(parts[0][:separator])
+    end: int = parse_hex(parts[0][separator + 1:])
+    file_offset: int = parse_hex(parts[2])
+    if start < 0 or end <= start or file_offset < 0:
+        return result
+    permissions: str = parts[1]
+    result.start = start
+    result.end = end
+    result.file_offset = file_offset
+    result.readable = permissions[0] == "r"
+    result.writable = permissions[1] == "w"
+    result.executable = permissions[2] == "x"
+    if len(parts) >= 6:
+        path_parts: list[str] = parts[5:]
+        result.pathname = " ".join(path_parts)
+    return result
+
+
+def parse_maps(source: str) -> list[MemoryRange]:
+    result: list[MemoryRange] = []
+    lines: list[str] = source.split("\n")
+    for line in lines:
+        if len(result) >= 65536:
+            break
+        item: MemoryRange = parse_maps_line(line)
+        if item.end > item.start:
+            result.append(item)
+    return result
+
+
+def can_read(ranges: list[MemoryRange], address: int, length: int) -> bool:
+    if address < 0 or length <= 0 or address > 9223372036854775807 - length:
+        return False
+    end: int = address + length
+    for item in ranges:
+        if item.readable and address >= item.start and end <= item.end:
+            return True
+    return False
