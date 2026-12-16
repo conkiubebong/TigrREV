@@ -1,0 +1,35 @@
+"""TigrRev V0.1 command-line entry point."""
+
+import sys
+import fs
+from engine.binary import BinaryInfo, inspect_bytes
+
+
+def usage() -> None:
+    print("usage: tigrrev inspect FILE")
+
+
+def inspect_file(path: str) -> int:
+    data: list[int] = fs.read_bytes(path)
+    info: BinaryInfo = inspect_bytes(data)
+    if info.format == "unknown":
+        print("format=unknown")
+        print("size=" + str(len(data)))
+        return 1
+    print("format=" + info.format)
+    print("bits=" + str(info.bits))
+    print("machine=" + info.machine)
+    print("entry=" + str(info.entry))
+    print("size=" + str(len(data)))
+    return 0
+
+
+def main() -> None:
+    args: list[str] = sys.argv
+    if len(args) != 3 or args[1] != "inspect":
+        usage()
+        sys.exit(2)
+    sys.exit(inspect_file(args[2]))
+
+
+main()

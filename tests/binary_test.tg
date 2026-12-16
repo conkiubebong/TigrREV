@@ -1,0 +1,56 @@
+"""Focused V0.1 tests for bounded binary inspection."""
+
+from engine.binary import BinaryInfo, inspect_bytes
+
+
+def zeroes(count: int) -> list[int]:
+    result: list[int] = []
+    for _i in range(count):
+        result.append(0)
+    return result
+
+
+def test_unknown_and_truncated() -> None:
+    info: BinaryInfo = inspect_bytes([])
+    assert info.format == "unknown"
+
+    info = inspect_bytes([0x4D, 0x5A])
+    assert info.format == "unknown"
+
+    info = inspect_bytes([0x7F, 0x45, 0x4C, 0x46, 2, 1])
+    assert info.format == "unknown"
+
+
+def test_minimal_pe64() -> None:
+    image: list[int] = zeroes(512)
+    image[0] = 0x4D
+    image[1] = 0x5A
+    image[0x3C] = 0x80
+    image[0x80] = 0x50
+    image[0x81] = 0x45
+    image[0x82] = 0
+    image[0x83] = 0
+    image[0x84] = 0x64
+    image[0x85] = 0x86
+    image[0x94] = 0xF0
+    image[0x98] = 0x0B
+    image[0x99] = 0x02
+    image[0xA8] = 0
+    image[0xA9] = 0x10
+    info: BinaryInfo = inspect_bytes(image)
+    assert info.format == "PE"
+    assert info.bits == 64
+    assert info.machine == "x86-64"
+    assert info.entry == 4096
+
+
+def test_unsupported_elf_endian() -> None:
+    image: list[int] = [0x7F, 0x45, 0x4C, 0x46, 2, 2]
+    info: BinaryInfo = inspect_bytes(image)
+    assert info.format == "unknown"
+
+
+test_unknown_and_truncated()
+test_minimal_pe64()
+test_unsupported_elf_endian()
+print("binary tests: ok")

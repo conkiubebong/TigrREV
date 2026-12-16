@@ -2,9 +2,15 @@
 out/
 build/
 target/
+work/
+planning/
+__tgcache__/
+package/
+modules/
 *.exe
 *.dll
 *.pdb
+*.zip
 
 # Local analysis artifacts
 .tigrrev/

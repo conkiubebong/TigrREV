@@ -1,0 +1,97 @@
+"""Bounded binary format inspection for the TigrRev core."""
+
+
+class BinaryInfo:
+    format: str
+    bits: int
+    machine: str
+    entry: int
+
+    def __init__(self, format: str, bits: int, machine: str, entry: int) -> None:
+        self.format = format
+        self.bits = bits
+        self.machine = machine
+        self.entry = entry
+
+
+def read_u16(data: list[int], offset: int) -> int:
+    if offset < 0 or offset + 2 > len(data):
+        return -1
+    return data[offset] + data[offset + 1] * 256
+
+
+def read_u32(data: list[int], offset: int) -> int:
+    if offset < 0 or offset + 4 > len(data):
+        return -1
+    return (data[offset] + data[offset + 1] * 256
+            + data[offset + 2] * 65536 + data[offset + 3] * 16777216)
+
+
+def read_u64(data: list[int], offset: int) -> int:
+    low: int = read_u32(data, offset)
+    high: int = read_u32(data, offset + 4)
+    if low < 0 or high < 0:
+        return -1
+    return low + high * 4294967296
+
+
+def inspect_pe(data: list[int]) -> BinaryInfo:
+    if len(data) < 64 or data[0] != 0x4D or data[1] != 0x5A:
+        return BinaryInfo("unknown", 0, "unknown", 0)
+    pe_offset: int = read_u32(data, 0x3C)
+    if pe_offset < 0 or pe_offset + 24 > len(data):
+        return BinaryInfo("unknown", 0, "unknown", 0)
+    if read_u32(data, pe_offset) != 0x00004550:
+        return BinaryInfo("unknown", 0, "unknown", 0)
+    machine_code: int = read_u16(data, pe_offset + 4)
+    optional_size: int = read_u16(data, pe_offset + 20)
+    optional: int = pe_offset + 24
+    if optional_size < 20 or optional + optional_size > len(data):
+        return BinaryInfo("unknown", 0, "unknown", 0)
+    magic: int = read_u16(data, optional)
+    bits: int = 64 if magic == 0x20B else 32 if magic == 0x10B else 0
+    if bits == 0:
+        return BinaryInfo("unknown", 0, "unknown", 0)
+    machine: str = "unknown"
+    if machine_code == 0x8664:
+        machine = "x86-64"
+    elif machine_code == 0x14C:
+        machine = "x86"
+    elif machine_code == 0xAA64:
+        machine = "arm64"
+    entry: int = read_u32(data, optional + 16)
+    if entry < 0:
+        return BinaryInfo("unknown", 0, "unknown", 0)
+    return BinaryInfo("PE", bits, machine, entry)
+
+
+def inspect_elf(data: list[int]) -> BinaryInfo:
+    if len(data) < 20 or data[0] != 0x7F or data[1] != 0x45 or data[2] != 0x4C or data[3] != 0x46:
+        return BinaryInfo("unknown", 0, "unknown", 0)
+    elf_class: int = data[4]
+    endian: int = data[5]
+    if endian != 1:
+        return BinaryInfo("unknown", 0, "unknown", 0)
+    bits: int = 64 if elf_class == 2 else 32 if elf_class == 1 else 0
+    if bits == 0:
+        return BinaryInfo("unknown", 0, "unknown", 0)
+    machine_code: int = read_u16(data, 18)
+    machine: str = "unknown"
+    if machine_code == 62:
+        machine = "x86-64"
+    elif machine_code == 183:
+        machine = "arm64"
+    elif machine_code == 243:
+        machine = "riscv"
+    entry: int = read_u64(data, 24) if bits == 64 else read_u32(data, 24)
+    if entry < 0:
+        return BinaryInfo("unknown", 0, "unknown", 0)
+    return BinaryInfo("ELF", bits, machine, entry)
+
+
+def inspect_bytes(data: list[int]) -> BinaryInfo:
+    if len(data) >= 2 and data[0] == 0x4D and data[1] == 0x5A:
+        return inspect_pe(data)
+    if len(data) >= 4 and data[0] == 0x7F and data[1] == 0x45 and data[2] == 0x4C and data[3] == 0x46:
+        return inspect_elf(data)
+    return BinaryInfo("unknown", 0, "unknown", 0)

@@ -20,6 +20,22 @@ The first milestone targets a small, testable vertical slice:
 Decompiler, SSA, graph analysis, plugins, and the desktop UI will be added
 after this foundation is stable.
 
+## Current status
+
+V0.1 has a working `tigrrev inspect FILE` command. It safely identifies
+little-endian PE and ELF headers, reports bitness, normalized machine name,
+entry point, and file size, and returns `unknown` for malformed or unsupported
+input. The core inspection logic is separate from the CLI in
+`engine/binary.tg`.
+
+Run the strict tests and native build with:
+
+```powershell
+daomai run --strict --path . tests\binary_test.tg
+daomai build --release main.tg --path . -o out\tigrrev.exe
+.\out\tigrrev.exe inspect path\to\program.exe
+```
+
 ## Repository layout
 
 ```text

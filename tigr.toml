@@ -1,0 +1,8 @@
+[package]
+name = "tigrrev"
+version = "0.1.0"
+tigr = "0.3"
+
+[[bin]]
+name = "tigrrev"
+path = "main.tg"
