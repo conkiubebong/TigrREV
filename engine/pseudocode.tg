@@ -21,6 +21,8 @@ def render_instruction(instruction: SsaInstruction) -> str:
         if len(instruction.reads) == 0:
             return destination + " = " + str(instruction.immediate) + ";"
         return destination + " = " + source + ";"
+    if instruction.opcode == "system.call":
+        return "system_call();"
     if instruction.opcode == "reg.move_wide":
         return destination + " = wide_imm(" + str(instruction.immediate) + ");"
     if instruction.opcode == "reg.neg":

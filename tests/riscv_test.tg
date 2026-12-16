@@ -1,6 +1,10 @@
 """RISC-V decoder tests for common RV64I instructions."""
 
 from architectures.riscv import decode_block, decode_one
+from engine.ir import lift_riscv_block
+from engine.cfg import build_cfg
+from engine.ssa import build_ssa
+from engine.pseudocode import render_function
 
 
 def test_common_instructions() -> None:
@@ -17,6 +21,11 @@ def test_common_instructions() -> None:
     assert instructions[2].mnemonic == "sd"
     assert instructions[3].mnemonic == "ld"
     assert instructions[4].mnemonic == "ret"
+    lifted = lift_riscv_block(instructions)
+    graph = build_cfg(lifted)
+    text = render_function(build_ssa(graph, lifted))
+    assert text.find(" + ") >= 0
+    assert text.find("memory[") >= 0
 
 
 def test_branch_and_compressed_unknown() -> None:

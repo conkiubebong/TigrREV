@@ -7,7 +7,8 @@ from engine.callgraph import build_call_graph
 from engine.cfg import build_cfg
 from engine.functions import (FunctionInfo, add_function, add_symbol_functions,
                               discover_functions)
-from engine.ir import IrInstruction, lift_arm64_block, lift_block
+from engine.ir import (IrInstruction, lift_arm64_block, lift_block,
+                       lift_riscv_block)
 from engine.ranges import FunctionRange, infer_ranges
 from engine.pseudocode import render_function
 from engine.ssa import SsaFunction, build_ssa
@@ -144,6 +145,11 @@ def analyze_file(path: str, offset_text: str, count_text: str,
         lifted_arm64: list[IrInstruction] = lift_arm64_block(decoded_arm64)
         print_function_seeds(lifted_arm64, info, symbols)
         return 0
+    if info.machine == "riscv":
+        decoded_riscv = decode_riscv_block(data, offset, address, count)
+        lifted_riscv: list[IrInstruction] = lift_riscv_block(decoded_riscv)
+        print_function_seeds(lifted_riscv, info, symbols)
+        return 0
     if info.machine == "x86-64":
         decoded_x86: list[Instruction] = decode_block(data, offset, address,
                                                        count)
@@ -225,6 +231,15 @@ def decompile_file(path: str, address_text: str) -> int:
                 probe_decoded_arm64)
             merge_function_seeds(functions, discover_functions(
                 probe_lifted_arm64, info.sections, 0))
+        elif info.machine == "riscv":
+            probe_count_riscv: int = probe_size // 2
+            probe_decoded_riscv = decode_riscv_block(data, probe_offset,
+                                                       selected.start,
+                                                       probe_count_riscv)
+            probe_lifted_riscv: list[IrInstruction] = lift_riscv_block(
+                probe_decoded_riscv)
+            merge_function_seeds(functions, discover_functions(
+                probe_lifted_riscv, info.sections, 0))
         elif info.machine == "x86-64":
             probe_decoded_x86: list[Instruction] = decode_block(
                 data, probe_offset, selected.start, probe_size)
@@ -247,6 +262,12 @@ def decompile_file(path: str, address_text: str) -> int:
         lifted_arm64: list[IrInstruction] = lift_arm64_block(decoded_arm64)
         function_ssa: SsaFunction = build_ssa(build_cfg(lifted_arm64),
                                               lifted_arm64)
+    elif info.machine == "riscv":
+        count_riscv: int = byte_size // 2
+        decoded_riscv = decode_riscv_block(data, offset, selected.start,
+                                           count_riscv)
+        lifted_riscv: list[IrInstruction] = lift_riscv_block(decoded_riscv)
+        function_ssa = build_ssa(build_cfg(lifted_riscv), lifted_riscv)
     elif info.machine == "x86-64":
         decoded_x86: list[Instruction] = decode_block(data, offset,
                                                        selected.start,
