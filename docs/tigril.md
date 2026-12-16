@@ -16,7 +16,9 @@ The lifting passes cover the current x86-64 baseline and the first AArch64
 Android baseline. AArch64 stack-pair saves/restores, `ldr`/`str`, arithmetic,
 branches, calls, returns, and page-address formation are normalized into the
 same contract. AArch64 W-register aliases and logical shifts such as `lsr`
-are preserved as ordinary register/shift IR rather than discarded. Unknown
+and `ror` are preserved as ordinary register/shift IR rather than discarded.
+Logical immediate masks and register-offset byte/word loads are also lifted.
+Unknown
 instructions remain explicit `unknown`, `data.byte`,
 or `data.word` operations; the lifter does not invent semantics. Later
 architecture decoders must produce the same IR contract, adding

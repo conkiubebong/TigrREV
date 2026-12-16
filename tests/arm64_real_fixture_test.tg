@@ -62,6 +62,43 @@ def test_fixture_pair_words() -> None:
     assert second.operands == "w9, w8, [x24, #24]"
 
 
+def test_fixture_scalar_memory_and_mask() -> None:
+    data: list[int] = []
+    # and x8, x7, #0x3f; ldrb w8, [x10, x8]; strb w10, [x19, x9].
+    put_u32(data, 0x924014E8)
+    put_u32(data, 0x38686948)
+    put_u32(data, 0x38296A6A)
+    first = decode_one(data, 0, 0x154CCC)
+    second = decode_one(data, 4, 0x154CD0)
+    third = decode_one(data, 8, 0x154CD4)
+    assert first.mnemonic == "and"
+    assert first.operands == "x8, x7, #63"
+    assert second.mnemonic == "ldr"
+    assert second.operands == "w8, [x10, x8]"
+    assert third.mnemonic == "str"
+    assert third.operands == "w10, [x19, x9]"
+    lifted = lift_arm64_block([first, second, third])
+    assert lifted[0].opcode == "reg.and"
+    assert "immediate=63" in lifted[0].effects
+    assert lifted[1].opcode == "memory.load"
+    assert lifted[1].writes[0] == "w8"
+
+
+def test_fixture_rotate_alias() -> None:
+    data: list[int] = []
+    put_u32(data, 0x13984318)
+    decoded = decode_one(data, 0, 0x154E34)
+    assert decoded.mnemonic == "ror"
+    assert decoded.operands == "w24, w24, #16"
+    lifted = lift_arm64_block([decoded])
+    assert lifted[0].opcode == "reg.ror"
+    assert lifted[0].immediate == 16
+    rendered: str = render_function(build_ssa(build_cfg(lifted), lifted))
+    assert "rotate_right" in rendered
+
+
 test_fixture_words()
 test_fixture_pair_words()
+test_fixture_scalar_memory_and_mask()
+test_fixture_rotate_alias()
 print("ARM64 fixture instruction tests: ok")

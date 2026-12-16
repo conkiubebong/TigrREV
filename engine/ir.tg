@@ -273,6 +273,15 @@ def lift_arm64_instruction(instruction: Arm64Instruction) -> IrInstruction:
                 ir.reads.append(parts[1])
             if len(parts) >= 3:
                 ir.immediate = int(parts[2].replace("#", ""))
+    elif instruction.mnemonic == "ror":
+        ir.opcode = "reg.ror"
+        if len(parts) >= 2:
+            if is_register(parts[0]):
+                ir.writes.append(parts[0])
+            if is_register(parts[1]):
+                ir.reads.append(parts[1])
+            if len(parts) >= 3:
+                ir.immediate = int(parts[2].replace("#", ""))
     elif instruction.mnemonic == "movz" or instruction.mnemonic == "movn" \
             or instruction.mnemonic == "movk":
         ir.opcode = "reg.move_wide"
@@ -282,10 +291,13 @@ def lift_arm64_instruction(instruction: Arm64Instruction) -> IrInstruction:
             if parts[1].startswith("#"):
                 ir.immediate = int(parts[1][1:])
     elif instruction.mnemonic == "and" or instruction.mnemonic == "orr" \
-            or instruction.mnemonic == "eor" or instruction.mnemonic == "tst":
+            or instruction.mnemonic == "eor" or instruction.mnemonic == "ands" \
+            or instruction.mnemonic == "tst":
         ir.opcode = "reg." + instruction.mnemonic
         for index in range(len(parts)):
-            if is_register(parts[index]):
+            if parts[index].startswith("#"):
+                ir.effects.append("immediate=" + parts[index][1:])
+            elif is_register(parts[index]):
                 if index == 0 and instruction.mnemonic != "tst":
                     ir.writes.append(parts[index])
                 else:

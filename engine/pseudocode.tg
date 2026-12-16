@@ -31,6 +31,9 @@ def render_instruction(instruction: SsaInstruction) -> str:
     if instruction.opcode == "reg.lsr":
         return destination + " = " + source + " >> " \
             + str(instruction.immediate) + ";"
+    if instruction.opcode == "reg.ror":
+        return destination + " = rotate_right(" + source + ", " \
+            + str(instruction.immediate) + ");"
     if instruction.opcode == "reg.add_reg" or instruction.opcode == "reg.sub_reg":
         operation: str = "+" if instruction.opcode == "reg.add_reg" else "-"
         right: str = second(instruction.reads, "unknown")
@@ -40,14 +43,18 @@ def render_instruction(instruction: SsaInstruction) -> str:
         return destination + " = " + source + " " + operation + " " \
             + right + ";"
     if instruction.opcode == "reg.and" or instruction.opcode == "reg.orr" \
-            or instruction.opcode == "reg.eor":
+            or instruction.opcode == "reg.eor" or instruction.opcode == "reg.ands":
         operation_logic: str = "&"
         if instruction.opcode == "reg.orr":
             operation_logic = "|"
         elif instruction.opcode == "reg.eor":
             operation_logic = "^"
+        right_logic: str = second(instruction.reads, "unknown")
+        for effect_logic in instruction.effects:
+            if effect_logic.startswith("immediate="):
+                right_logic = "#" + effect_logic[10:]
         return destination + " = " + source + " " + operation_logic + " " \
-            + second(instruction.reads, "unknown") + ";"
+            + right_logic + ";"
     if instruction.opcode == "reg.tst":
         return "test(" + source + ", " + second(instruction.reads, "unknown") + ");"
     if instruction.opcode == "address.make":
