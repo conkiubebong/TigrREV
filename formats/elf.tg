@@ -1,0 +1,7 @@
+"""ELF format entry point; bounded inspection is shared with engine.binary."""
+
+from engine.binary import BinaryInfo, inspect_elf
+
+
+def inspect(data: list[int]) -> BinaryInfo:
+    return inspect_elf(data)

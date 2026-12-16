@@ -1,0 +1,7 @@
+"""PE format entry point; bounded inspection is shared with engine.binary."""
+
+from engine.binary import BinaryInfo, inspect_pe
+
+
+def inspect(data: list[int]) -> BinaryInfo:
+    return inspect_pe(data)

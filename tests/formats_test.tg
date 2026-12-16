@@ -1,0 +1,15 @@
+"""Format facade smoke tests."""
+
+from formats.elf import inspect as inspect_elf
+from formats.pe import inspect as inspect_pe
+from formats.dex import inspect as inspect_dex
+
+
+def test_facades() -> None:
+    assert inspect_elf([0x7F, 0x45, 0x4C, 0x46, 2, 1]).format == "unknown"
+    assert inspect_pe([0x4D, 0x5A]).format == "unknown"
+    assert inspect_dex([0x64, 0x65, 0x78, 0x0A]).format == "unknown"
+
+
+test_facades()
+print("format facade tests: ok")
