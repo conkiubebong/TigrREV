@@ -77,3 +77,9 @@ bionic `libc.so` in `platform/android_memory.tg` and
 `PTRACE_GETREGSET`. Both require a debuggable or otherwise authorized target
 process and must be verified on an Android target, not inferred from a Linux
 host build.
+
+The target-specific CLI entry points expose the same read-only operations:
+`apps/cli/windows_memory.tg` supports `read` and `regs`, while
+`apps/cli/linux_memory.tg` and `apps/cli/android_memory.tg` support `read`,
+`maps`, and `regs`. Each command requires an explicit PID/TID, address, and
+length where applicable; none performs a system-wide memory scan.

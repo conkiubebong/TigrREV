@@ -255,23 +255,28 @@ def decompile_file(path: str, address_text: str) -> int:
 
 def main() -> None:
     args: list[str] = sys.argv
-    if len(args) == 3 and args[1] == "inspect":
-        sys.exit(inspect_file(args[2]))
-    if len(args) == 3 and args[1] == "symbols":
-        sys.exit(symbols_file(args[2]))
-    if len(args) == 5 and args[1] == "disasm":
-        sys.exit(disasm_file(args[2], args[3], args[4], ""))
-    if len(args) == 6 and args[1] == "disasm":
-        sys.exit(disasm_file(args[2], args[3], args[4], args[5]))
-    if len(args) == 5 and args[1] == "analyze":
-        sys.exit(analyze_file(args[2], args[3], args[4], ""))
-    if len(args) == 6 and args[1] == "analyze":
-        sys.exit(analyze_file(args[2], args[3], args[4], args[5]))
-    if len(args) == 4 and args[1] == "decompile":
-        sys.exit(decompile_file(args[2], args[3]))
-    else:
-        usage()
-        sys.exit(2)
+    base: int = 1
+    if len(args) > 0 and (args[0] == "inspect" or args[0] == "symbols"
+            or args[0] == "disasm" or args[0] == "analyze"
+            or args[0] == "decompile"):
+        base = 0
+    count: int = len(args) - base
+    if count == 2 and args[base] == "inspect":
+        sys.exit(inspect_file(args[base + 1]))
+    if count == 2 and args[base] == "symbols":
+        sys.exit(symbols_file(args[base + 1]))
+    if count == 4 and args[base] == "disasm":
+        sys.exit(disasm_file(args[base + 1], args[base + 2], args[base + 3], ""))
+    if count == 5 and args[base] == "disasm":
+        sys.exit(disasm_file(args[base + 1], args[base + 2], args[base + 3], args[base + 4]))
+    if count == 4 and args[base] == "analyze":
+        sys.exit(analyze_file(args[base + 1], args[base + 2], args[base + 3], ""))
+    if count == 5 and args[base] == "analyze":
+        sys.exit(analyze_file(args[base + 1], args[base + 2], args[base + 3], args[base + 4]))
+    if count == 3 and args[base] == "decompile":
+        sys.exit(decompile_file(args[base + 1], args[base + 2]))
+    usage()
+    sys.exit(2)
 
 
 main()

@@ -55,6 +55,11 @@ frame with `daomai run --strict --path . apps\desktop\ui_smoke.tg`, or build the
 native Win32 shell with `daomai build --release apps\desktop\main.tg --path .
 -o out\tigrrev-desktop.exe`.
 
+Target-specific process inspection CLIs are in `apps/cli/`. Build the matching
+entry point for `windows-x64`, `linux-x64`, or `android-arm64`; commands are
+explicitly scoped to `read`, `maps` (Linux/Android), or `regs` for an approved
+PID/TID.
+
 Run the strict tests and native build with:
 
 ```powershell
