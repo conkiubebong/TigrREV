@@ -348,29 +348,34 @@ def decode_one(data: list[int], offset: int, address: int) -> Instruction:
         return Instruction(address, 4, "ldr",
             reg_name_width(register_ls, load_size == 3) + ", " + memory_ls)
 
-    # 64-bit register pair stack saves/restores, including pre/post-index.
-    pair_class: int = word & 0xFFC00000
-    if pair_class == 0xA9000000 or pair_class == 0xA9800000 \
-            or pair_class == 0xA9400000 or pair_class == 0xA8C00000:
-        immediate_pair: int = signed_bits((word >> 15) & 0x7F, 7) * 8
+    # Register-pair loads/stores for both W and X registers, including
+    # pre/post-index forms.  The transfer width controls the immediate scale.
+    pair_class: int = word & 0x3FC00000
+    if (pair_class & 0x3F000000) == 0x29000000 \
+            or (pair_class & 0x3F000000) == 0x28000000:
+        pair_is64: bool = (word & 0x80000000) != 0
+        pair_scale: int = 8 if pair_is64 else 4
+        immediate_pair: int = signed_bits((word >> 15) & 0x7F, 7) * pair_scale
         first_pair: int = word & 0x1F
         second_pair: int = (word >> 10) & 0x1F
         base_pair: str = reg_name((word >> 5) & 0x1F, True)
-        is_load_pair: bool = pair_class == 0xA9400000 \
-            or pair_class == 0xA8C00000
+        is_load_pair: bool = pair_class == 0x29400000 \
+            or pair_class == 0x28C00000
         mnemonic_pair: str = "ldp" if is_load_pair else "stp"
         writeback_pair: str = ""
-        if pair_class == 0xA9800000:
+        pair_mode: int = pair_class
+        if pair_mode == 0x29800000:
             writeback_pair = "!"
-        elif pair_class == 0xA8C00000:
+        elif pair_mode == 0x28C00000:
             writeback_pair = ", #" + str(immediate_pair)
-        operand_pair: str = reg_name(first_pair) + ", " \
-            + reg_name(second_pair) + ", " \
+        operand_pair: str = reg_name_width(first_pair, pair_is64) + ", " \
+            + reg_name_width(second_pair, pair_is64) + ", " \
             + memory(base_pair, immediate_pair,
                      writeback_pair if writeback_pair == "!" else "")
-        if pair_class == 0xA8C00000:
-            operand_pair = reg_name(first_pair) + ", " \
-                + reg_name(second_pair) + ", [" + base_pair + "], #" \
+        if pair_mode == 0x28C00000:
+            operand_pair = reg_name_width(first_pair, pair_is64) + ", " \
+                + reg_name_width(second_pair, pair_is64) + ", [" + base_pair \
+                + "], #" \
                 + str(immediate_pair)
         return Instruction(address, 4, mnemonic_pair, operand_pair)
 

@@ -49,5 +49,19 @@ def test_fixture_words() -> None:
     assert " >> 24;" in rendered
 
 
+def test_fixture_pair_words() -> None:
+    data: list[int] = []
+    # stp w8, w9, [sp, #48] and ldp w9, w8, [x24, #24].
+    put_u32(data, 0x290627E8)
+    put_u32(data, 0x29432309)
+    first = decode_one(data, 0, 0x154A54)
+    second = decode_one(data, 4, 0x154A58)
+    assert first.mnemonic == "stp"
+    assert first.operands == "w8, w9, [sp, #48]"
+    assert second.mnemonic == "ldp"
+    assert second.operands == "w9, w8, [x24, #24]"
+
+
 test_fixture_words()
+test_fixture_pair_words()
 print("ARM64 fixture instruction tests: ok")

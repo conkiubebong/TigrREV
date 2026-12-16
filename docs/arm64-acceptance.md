@@ -31,4 +31,6 @@ instruction must not silently become a fabricated high-level operation.
 
 The fixture also contains optimized 32-bit register sequences. Regression
 coverage in `tests/arm64_real_fixture_test.tg` verifies `str w`, `ldr w`,
-`add w`, `lsr w`, and `mov w` encodings observed in the same `.so`.
+`add w`, `lsr w`, `mov w`, and W-register `stp/ldp` encodings observed in the
+same `.so`. SIMD encodings that are not yet lifted remain explicit unknown
+words rather than being assigned incorrect scalar semantics.
