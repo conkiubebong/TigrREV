@@ -41,7 +41,9 @@ def diff_file(left_path: str, right_path: str) -> int:
     for entry in diff.entries:
         print("change=" + entry.status + " name=" + entry.name
               + " address=" + str(entry.address) + " left_size="
-              + str(entry.left_size) + " right_size=" + str(entry.right_size))
+              + str(entry.left_size) + " right_size=" + str(entry.right_size)
+              + " left_hash=" + str(entry.left_hash)
+              + " right_hash=" + str(entry.right_hash))
     return 0
 
 

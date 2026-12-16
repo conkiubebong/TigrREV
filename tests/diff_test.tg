@@ -1,7 +1,8 @@
 """Deterministic binary diff model tests."""
 
-from engine.diff import DiffEntry, BinaryDiff
-from engine.binary import BinaryInfo
+from engine.diff import DiffEntry, BinaryDiff, symbol_hash
+from engine.binary import BinaryInfo, SectionInfo
+from engine.symbols import SymbolInfo
 
 
 left: BinaryInfo = BinaryInfo("ELF", 64, "arm64", 0, [])
@@ -11,4 +12,12 @@ diff.entries.append(DiffEntry("JNI_OnLoad", 1394216, 196, 204, "changed"))
 assert diff.entries[0].status == "changed"
 assert diff.entries[0].left_size == 196
 assert diff.entries[0].right_size == 204
+assert diff.entries[0].left_hash == 0
+assert diff.entries[0].right_hash == 0
+section = SectionInfo(".text", 100, 4, 0, 4, 6)
+hash_info: BinaryInfo = BinaryInfo("ELF", 64, "x86-64", 0, [section])
+hash_symbol: SymbolInfo = SymbolInfo("f", 100, 4, "func", "global", True)
+first_hash: int = symbol_hash([1, 2, 3, 4], hash_info, hash_symbol)
+second_hash: int = symbol_hash([1, 2, 3, 5], hash_info, hash_symbol)
+assert first_hash != second_hash
 print("diff tests: ok")

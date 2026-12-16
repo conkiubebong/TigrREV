@@ -4,7 +4,9 @@
 binaries. Defined named symbols are keyed by name; each result records the
 address and size on both sides and one of `added`, `removed`, `changed`, or
 `unchanged`. This is evidence about symbol metadata, not a claim that equal
-symbol sizes imply equal machine code.
+symbol sizes imply equal machine code. When a bounded file range is available,
+the entry also carries a deterministic function-body hash; equal metadata with
+different hashes is reported as `changed`.
 
 The CLI surface is:
 

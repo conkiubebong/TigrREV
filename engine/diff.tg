@@ -9,14 +9,19 @@ class DiffEntry:
     address: int
     left_size: int
     right_size: int
+    left_hash: int
+    right_hash: int
     status: str
 
     def __init__(self, name: str, address: int, left_size: int,
-                 right_size: int, status: str) -> None:
+                 right_size: int, status: str, left_hash: int = 0,
+                 right_hash: int = 0) -> None:
         self.name = name
         self.address = address
         self.left_size = left_size
         self.right_size = right_size
+        self.left_hash = left_hash
+        self.right_hash = right_hash
         self.status = status
 
 
@@ -51,6 +56,28 @@ def has_key(keys: list[str], value: str) -> bool:
     return False
 
 
+def symbol_file_offset(info: BinaryInfo, symbol: SymbolInfo) -> int:
+    for section in info.sections:
+        if symbol.address >= section.address \
+                and symbol.address < section.address + section.size:
+            delta: int = symbol.address - section.address
+            if delta < section.file_size:
+                return section.file_offset + delta
+    return -1
+
+
+def symbol_hash(data: list[int], info: BinaryInfo, symbol: SymbolInfo) -> int:
+    if symbol.size <= 0:
+        return 0
+    offset: int = symbol_file_offset(info, symbol)
+    if offset < 0 or offset + symbol.size > len(data):
+        return 0
+    value: int = 2166136261
+    for index in range(symbol.size):
+        value = (value * 16777619 + data[offset + index]) % 4294967296
+    return value
+
+
 def diff_bytes(left_data: list[int], right_data: list[int]) -> BinaryDiff:
     left_info: BinaryInfo = inspect_bytes(left_data)
     right_info: BinaryInfo = inspect_bytes(right_data)
@@ -67,23 +94,29 @@ def diff_bytes(left_data: list[int], right_data: list[int]) -> BinaryDiff:
     for key in keys:
         left_symbol: SymbolInfo = find_symbol(left_symbols, key)
         right_symbol: SymbolInfo = find_symbol(right_symbols, key)
+        left_hash: int = symbol_hash(left_data, left_info, left_symbol)
+        right_hash: int = symbol_hash(right_data, right_info, right_symbol)
         if left_symbol.name == "":
             result.entries.append(DiffEntry(right_symbol.name,
                                             right_symbol.address, 0,
-                                            right_symbol.size, "added"))
+                                            right_symbol.size, "added", 0,
+                                            right_hash))
         elif right_symbol.name == "":
             result.entries.append(DiffEntry(left_symbol.name,
                                             left_symbol.address,
                                             left_symbol.size, 0, "removed"))
         elif left_symbol.address != right_symbol.address \
-                or left_symbol.size != right_symbol.size:
+                or left_symbol.size != right_symbol.size \
+                or left_hash != right_hash:
             result.entries.append(DiffEntry(left_symbol.name,
                                             right_symbol.address,
                                             left_symbol.size,
-                                            right_symbol.size, "changed"))
+                                            right_symbol.size, "changed",
+                                            left_hash, right_hash))
         else:
             result.entries.append(DiffEntry(left_symbol.name,
                                             left_symbol.address,
                                             left_symbol.size,
-                                            right_symbol.size, "unchanged"))
+                                            right_symbol.size, "unchanged",
+                                            left_hash, right_hash))
     return result
