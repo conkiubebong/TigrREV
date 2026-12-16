@@ -13,6 +13,8 @@ class ShellState:
     function_lines: list[str]
     assembly_lines: list[str]
     pseudocode_lines: list[str]
+    cfg_lines: list[str]
+    call_lines: list[str]
 
     def __init__(self) -> None:
         self.file_name = "No binary opened"
@@ -24,6 +26,8 @@ class ShellState:
         self.function_lines = []
         self.assembly_lines = []
         self.pseudocode_lines = []
+        self.cfg_lines = []
+        self.call_lines = []
 
 
 def shell_panel(ui: Ui, title: str, lines: list[str]) -> None:
@@ -75,6 +79,18 @@ def shell_frame(ui: Ui, state: ShellState) -> None:
         "FF 83 00 D1 E0 0B 00 F9",
         "C0 03 5F D6",
     ])
+    cfg_lines: list[str] = []
+    for line in state.cfg_lines:
+        cfg_lines.append(line)
+    if len(cfg_lines) == 0:
+        cfg_lines.append("No CFG")
+    shell_panel(ui, "CFG", cfg_lines)
+    call_lines: list[str] = []
+    for line in state.call_lines:
+        call_lines.append(line)
+    if len(call_lines) == 0:
+        call_lines.append("No call edges")
+    shell_panel(ui, "Call Graph", call_lines)
     shell_panel(ui, "Sections", section_lines)
     ui.end_row()
     ui.label("Tab: Assembly | Pseudocode | Hex | CFG | Call Graph")

@@ -2,7 +2,9 @@
 
 import fs
 from engine.binary import BinaryInfo, inspect_bytes
+from engine.callgraph import build_call_graph
 from engine.cfg import build_cfg
+from engine.functions import FunctionInfo, add_symbol_functions, discover_functions
 from engine.ir import IrInstruction, lift_arm64_block, lift_block
 from engine.pseudocode import render_function
 from engine.ssa import SsaFunction, build_ssa
@@ -20,6 +22,8 @@ class AnalysisSnapshot:
     function_lines: list[str]
     assembly_lines: list[str]
     pseudocode_lines: list[str]
+    cfg_lines: list[str]
+    call_lines: list[str]
     status: str
 
     def __init__(self) -> None:
@@ -31,6 +35,8 @@ class AnalysisSnapshot:
         self.function_lines = []
         self.assembly_lines = []
         self.pseudocode_lines = []
+        self.cfg_lines = []
+        self.call_lines = []
         self.status = "Ready — analysis is read-only"
 
 
@@ -80,8 +86,12 @@ def snapshot_from_file(path: str) -> AnalysisSnapshot:
                                                selected_size // 4)
             lifted_arm64: list[IrInstruction] = lift_arm64_block(
                 decoded_arm64)
-            function_ssa: SsaFunction = build_ssa(build_cfg(lifted_arm64),
-                                                   lifted_arm64)
+            graph = build_cfg(lifted_arm64)
+            functions: list[FunctionInfo] = discover_functions(
+                lifted_arm64, info.sections, selected_address)
+            add_symbol_functions(functions, symbols, info.sections)
+            call_graph = build_call_graph(lifted_arm64, functions)
+            function_ssa: SsaFunction = build_ssa(graph, lifted_arm64)
             for arm_instruction in decoded_arm64:
                 arm_text: str = str(arm_instruction.address) + ": " \
                     + arm_instruction.mnemonic
@@ -93,13 +103,32 @@ def snapshot_from_file(path: str) -> AnalysisSnapshot:
                                                            selected_address,
                                                            selected_size)
             lifted_x86: list[IrInstruction] = lift_block(decoded_x86)
-            function_ssa = build_ssa(build_cfg(lifted_x86), lifted_x86)
+            graph = build_cfg(lifted_x86)
+            functions = discover_functions(lifted_x86, info.sections,
+                                           selected_address)
+            add_symbol_functions(functions, symbols, info.sections)
+            call_graph = build_call_graph(lifted_x86, functions)
+            function_ssa = build_ssa(graph, lifted_x86)
             for x86_instruction in decoded_x86:
                 x86_text: str = str(x86_instruction.address) + ": " \
                     + x86_instruction.mnemonic
                 if x86_instruction.operands != "":
                     x86_text = x86_text + " " + x86_instruction.operands
                 result.assembly_lines.append(x86_text)
+        for block in graph.blocks:
+            successors: str = ""
+            for successor in block.successors:
+                if successors != "":
+                    successors = successors + ", "
+                successors = successors + str(successor)
+            if successors == "":
+                successors = "(return/indirect)"
+            result.cfg_lines.append("block_" + str(block.start) + " -> "
+                                    + successors)
+        for edge in call_graph.edges:
+            callee: str = "unknown" if edge.callee == 0 else str(edge.callee)
+            result.call_lines.append(str(edge.caller) + " -> " + callee
+                                     + " [" + edge.kind + "]")
         rendered: str = render_function(function_ssa)
         result.pseudocode_lines.append("Function: " + selected_name)
         rendered_lines: list[str] = rendered.split("\n")
@@ -109,5 +138,9 @@ def snapshot_from_file(path: str) -> AnalysisSnapshot:
             result.assembly_lines = result.assembly_lines[:40]
         if len(result.pseudocode_lines) > 40:
             result.pseudocode_lines = result.pseudocode_lines[:40]
+        if len(result.cfg_lines) > 40:
+            result.cfg_lines = result.cfg_lines[:40]
+        if len(result.call_lines) > 40:
+            result.call_lines = result.call_lines[:40]
     result.status = "Loaded " + info.format + " / " + info.machine
     return result

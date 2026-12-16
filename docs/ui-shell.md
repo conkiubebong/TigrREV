@@ -18,8 +18,9 @@ is the native Win32 entry point. Panels currently use fixture text; the next UI
 wave binds the file/machine/section/function panels to
 `apps/desktop/model.tg`, which uses the real loader and ELF symbol parser. The
 Assembly and Pseudocode panes now decode the first sized function through
-TigrIL, CFG, SSA, and semantic rendering; CFG/call-graph visualization remains
-the next UI binding wave.
+TigrIL, CFG, SSA, and semantic rendering. CFG and Call Graph are now exposed
+as evidence-backed text rows; a future visual wave can replace these rows
+with graph drawing without changing the model contract.
 
 Asset triage for this shell is intentionally conservative: no proprietary
 brand images or fonts are vendored. DaoMaiUI's system/fallback font path is
