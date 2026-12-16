@@ -1,0 +1,13 @@
+"""Native Windows register-reader error-path smoke test."""
+
+from platform.windows_memory import RegisterResult, read_thread_registers
+
+
+def main() -> None:
+    result: RegisterResult = read_thread_registers(0)
+    assert not result.ok
+    assert result.error == 87
+    print("windows register tests: ok")
+
+
+main()

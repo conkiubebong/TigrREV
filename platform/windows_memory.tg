@@ -1,0 +1,150 @@
+"""Explicit Windows process-memory reader for authorized debugging."""
+
+import mem
+from engine.memory import RegisterSnapshot, RegisterValue
+
+
+@extern("C", dll="kernel32.dll")
+def GetCurrentProcessId() -> u32:
+    pass
+
+
+@extern("C", dll="kernel32.dll")
+def OpenProcess(access: u32, inherit: i32, pid: u32) -> int:
+    pass
+
+
+@extern("C", dll="kernel32.dll")
+def ReadProcessMemory(process: int, address: int, buffer: int,
+                      size: int, transferred: int) -> i32:
+    pass
+
+
+@extern("C", dll="kernel32.dll")
+def CloseHandle(handle: int) -> i32:
+    pass
+
+
+@extern("C", dll="kernel32.dll")
+def GetLastError() -> u32:
+    pass
+
+
+@extern("C", dll="kernel32.dll")
+def OpenThread(access: u32, inherit: i32, thread_id: u32) -> int:
+    pass
+
+
+@extern("C", dll="kernel32.dll")
+def SuspendThread(thread: int) -> u32:
+    pass
+
+
+@extern("C", dll="kernel32.dll")
+def ResumeThread(thread: int) -> u32:
+    pass
+
+
+@extern("C", dll="kernel32.dll")
+def GetThreadContext(thread: int, context: int) -> i32:
+    pass
+
+
+PROCESS_VM_READ: int = 0x10
+PROCESS_QUERY_INFORMATION: int = 0x400
+THREAD_SUSPEND_RESUME: int = 0x2
+THREAD_GET_CONTEXT: int = 0x8
+THREAD_QUERY_INFORMATION: int = 0x40
+CONTEXT_AMD64: int = 0x100000
+CONTEXT_INTEGER: int = 0x2
+CONTEXT_CONTROL: int = 0x1
+
+
+class ReadResult:
+    ok: bool
+    data: list[int]
+    transferred: int
+    error: int
+
+    def __init__(self) -> None:
+        self.ok = False
+        self.data = []
+        self.transferred = 0
+        self.error = 0
+
+
+class RegisterResult:
+    ok: bool
+    snapshot: RegisterSnapshot
+    error: int
+
+    def __init__(self) -> None:
+        self.ok = False
+        self.snapshot = RegisterSnapshot("x86-64")
+        self.error = 0
+
+
+def current_pid() -> int:
+    return int(GetCurrentProcessId())
+
+
+def read_thread_registers(thread_id: int) -> RegisterResult:
+    result: RegisterResult = RegisterResult()
+    if thread_id <= 0:
+        result.error = 87
+        return result
+    access: int = THREAD_SUSPEND_RESUME + THREAD_GET_CONTEXT + THREAD_QUERY_INFORMATION
+    handle: int = OpenThread(u32(access), i32(0), u32(thread_id))
+    if handle == 0:
+        result.error = int(GetLastError())
+        return result
+    context: int = mem.alloc(1232)
+    mem.write_u32(context + 48, int(u32(CONTEXT_AMD64 + CONTEXT_INTEGER + CONTEXT_CONTROL)))
+    suspended: bool = int(SuspendThread(handle)) != 4294967295
+    ok: i32 = i32(0)
+    if suspended:
+        ok = GetThreadContext(handle, context)
+        ResumeThread(handle)
+    if ok == i32(0):
+        result.error = int(GetLastError())
+    else:
+        result.snapshot.values.append(RegisterValue("rax", int(mem.read_u64(context + 120))))
+        result.snapshot.values.append(RegisterValue("rcx", int(mem.read_u64(context + 128))))
+        result.snapshot.values.append(RegisterValue("rdx", int(mem.read_u64(context + 136))))
+        result.snapshot.values.append(RegisterValue("rbx", int(mem.read_u64(context + 144))))
+        result.snapshot.values.append(RegisterValue("rsp", int(mem.read_u64(context + 152))))
+        result.snapshot.values.append(RegisterValue("rbp", int(mem.read_u64(context + 160))))
+        result.snapshot.values.append(RegisterValue("rsi", int(mem.read_u64(context + 168))))
+        result.snapshot.values.append(RegisterValue("rdi", int(mem.read_u64(context + 176))))
+        result.snapshot.values.append(RegisterValue("rip", int(mem.read_u64(context + 248))))
+        result.ok = True
+    mem.free(context)
+    CloseHandle(handle)
+    return result
+
+
+def read_process(pid: int, address: int, length: int) -> ReadResult:
+    result: ReadResult = ReadResult()
+    if pid <= 0 or address < 0 or length <= 0 or length > 16777216:
+        result.error = 87
+        return result
+    handle: int = OpenProcess(u32(PROCESS_VM_READ + PROCESS_QUERY_INFORMATION),
+                              i32(0), u32(pid))
+    if handle == 0:
+        result.error = int(GetLastError())
+        return result
+    buffer: int = mem.alloc(length)
+    transferred: int = mem.alloc(8)
+    mem.write_u64(transferred, 0)
+    ok: i32 = ReadProcessMemory(handle, address, buffer, length, transferred)
+    result.transferred = int(mem.read_u64(transferred))
+    result.error = 0 if ok != i32(0) else int(GetLastError())
+    if ok != i32(0) and result.transferred > 0 and result.transferred <= length:
+        result.data.resize(result.transferred)
+        for i in range(result.transferred):
+            result.data[i] = int(mem.read_u8(buffer + i))
+        result.ok = True
+    mem.free(transferred)
+    mem.free(buffer)
+    CloseHandle(handle)
+    return result
