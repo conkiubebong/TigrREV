@@ -20,6 +20,7 @@ class AnalysisSnapshot:
     bits: int
     section_lines: list[str]
     function_lines: list[str]
+    function_addresses: list[int]
     assembly_lines: list[str]
     pseudocode_lines: list[str]
     cfg_lines: list[str]
@@ -34,6 +35,7 @@ class AnalysisSnapshot:
         self.bits = 0
         self.section_lines = []
         self.function_lines = []
+        self.function_addresses = []
         self.assembly_lines = []
         self.pseudocode_lines = []
         self.cfg_lines = []
@@ -42,7 +44,7 @@ class AnalysisSnapshot:
         self.status = "Ready — analysis is read-only"
 
 
-def snapshot_from_file(path: str) -> AnalysisSnapshot:
+def snapshot_from_file(path: str, requested_address: int = 0) -> AnalysisSnapshot:
     result: AnalysisSnapshot = AnalysisSnapshot()
     result.file_name = path
     data: list[int] = fs.read_bytes(path)
@@ -62,13 +64,19 @@ def snapshot_from_file(path: str) -> AnalysisSnapshot:
         if symbol.kind == "func" and symbol.defined and symbol.name != "":
             result.function_lines.append(symbol.name + "  @"
                 + str(symbol.address))
+            result.function_addresses.append(symbol.address)
         if len(result.function_lines) >= 64:
             break
     selected_address: int = 0
     selected_size: int = 0
     selected_name: str = ""
     for symbol in symbols:
-        if symbol.kind == "func" and symbol.defined and symbol.size > 0:
+        requested_match: bool = requested_address != 0 \
+            and symbol.address == requested_address
+        first_sized: bool = requested_address == 0 \
+            and selected_address == 0
+        if symbol.kind == "func" and symbol.defined \
+                and symbol.size > 0 and (requested_match or first_sized):
             selected_address = symbol.address
             selected_size = symbol.size
             selected_name = symbol.name

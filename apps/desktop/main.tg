@@ -17,24 +17,33 @@ else:
     inp = UiInput()
     fb = UiFramebuffer()
     state = ShellState()
+    binary_path: str = ""
+    def apply_snapshot(value: AnalysisSnapshot):
+        state.file_name = value.file_name
+        state.machine = value.machine
+        state.section_lines = value.section_lines
+        state.function_lines = value.function_lines
+        state.function_addresses = value.function_addresses
+        state.assembly_lines = value.assembly_lines
+        state.pseudocode_lines = value.pseudocode_lines
+        state.cfg_lines = value.cfg_lines
+        state.call_lines = value.call_lines
+        state.hex_lines = value.hex_lines
+        state.status = value.status
     args: list[str] = sys.argv
     if len(args) > 1:
-        snapshot: AnalysisSnapshot = snapshot_from_file(args[1])
-        state.file_name = snapshot.file_name
-        state.machine = snapshot.machine
-        state.section_lines = snapshot.section_lines
-        state.function_lines = snapshot.function_lines
-        state.assembly_lines = snapshot.assembly_lines
-        state.pseudocode_lines = snapshot.pseudocode_lines
-        state.cfg_lines = snapshot.cfg_lines
-        state.call_lines = snapshot.call_lines
-        state.hex_lines = snapshot.hex_lines
-        state.status = snapshot.status
+        binary_path = args[1]
+        snapshot: AnalysisSnapshot = snapshot_from_file(binary_path)
+        apply_snapshot(snapshot)
     while win.poll(inp, 16):
         ui.begin_frame(inp)
-        shell_frame(ui, state)
+        requested_address: int = shell_frame(ui, state)
         ui.end_frame()
         inp.frame_done()
         win.apply(ui.out)
         win.render_and_present(fb, ui.draw)
+        if requested_address != 0 and binary_path != "":
+            selected: AnalysisSnapshot = snapshot_from_file(binary_path,
+                                                            requested_address)
+            apply_snapshot(selected)
     win.close()

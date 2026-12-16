@@ -14,14 +14,14 @@ each frame:
 | status bar | labels at the frame bottom |
 
 `apps/desktop/ui_smoke.tg` is the headless render check. `apps/desktop/main.tg`
-is the native Win32 entry point. Panels currently use fixture text; the next UI
-wave binds the file/machine/section/function panels to
-`apps/desktop/model.tg`, which uses the real loader and ELF symbol parser. The
-Assembly and Pseudocode panes now decode the first sized function through
+is the native Win32 entry point. The file/machine/section/function panels bind
+to `apps/desktop/model.tg`, which uses the real loader and ELF symbol parser.
+The Assembly and Pseudocode panes decode the selected sized function through
 TigrIL, CFG, SSA, and semantic rendering. CFG and Call Graph are now exposed
 as evidence-backed text rows; a future visual wave can replace these rows
-with graph drawing without changing the model contract. The Hex pane shows the
-first 64 bytes of the same selected function range with virtual addresses.
+with graph drawing without changing the model contract. Clicking a function in
+Function Explorer rebuilds the same model for that symbol. The Hex pane shows
+the first 64 bytes of the selected function range with virtual addresses.
 
 Asset triage for this shell is intentionally conservative: no proprietary
 brand images or fonts are vendored. DaoMaiUI's system/fallback font path is

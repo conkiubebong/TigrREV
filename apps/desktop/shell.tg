@@ -11,6 +11,7 @@ class ShellState:
     machine: str
     section_lines: list[str]
     function_lines: list[str]
+    function_addresses: list[int]
     assembly_lines: list[str]
     pseudocode_lines: list[str]
     cfg_lines: list[str]
@@ -25,6 +26,7 @@ class ShellState:
         self.machine = "unknown"
         self.section_lines = []
         self.function_lines = []
+        self.function_addresses = []
         self.assembly_lines = []
         self.pseudocode_lines = []
         self.cfg_lines = []
@@ -38,7 +40,7 @@ def shell_panel(ui: Ui, title: str, lines: list[str]) -> None:
         ui.label(line)
 
 
-def shell_frame(ui: Ui, state: ShellState) -> None:
+def shell_frame(ui: Ui, state: ShellState) -> int:
     ui.label("TigrRev  |  Native Reverse Engineering Workspace")
     ui.begin_row()
     if ui.button("Open binary"):
@@ -63,7 +65,16 @@ def shell_frame(ui: Ui, state: ShellState) -> None:
     if len(section_lines) == 0:
         section_lines = ["No section metadata"]
     ui.begin_row()
-    shell_panel(ui, "Function Explorer", function_lines)
+    ui.label("[Function Explorer]")
+    selected_address: int = 0
+    address_index: int = 0
+    for line in function_lines:
+        if address_index < len(state.function_addresses):
+            if ui.small_button(line):
+                selected_address = state.function_addresses[address_index]
+        else:
+            ui.label(line)
+        address_index = address_index + 1
     assembly_lines: list[str] = []
     for line in state.assembly_lines:
         assembly_lines.append(line)
@@ -98,3 +109,4 @@ def shell_frame(ui: Ui, state: ShellState) -> None:
     ui.end_row()
     ui.label("Tab: Assembly | Pseudocode | Hex | CFG | Call Graph")
     ui.label("Status: " + state.status)
+    return selected_address

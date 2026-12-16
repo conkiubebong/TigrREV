@@ -16,6 +16,7 @@ assert snapshot.format == "ELF"
 assert snapshot.machine == "arm64"
 assert len(snapshot.section_lines) > 0
 assert len(snapshot.function_lines) > 0
+assert len(snapshot.function_addresses) == len(snapshot.function_lines)
 assert len(snapshot.assembly_lines) > 0
 assert len(snapshot.pseudocode_lines) > 0
 assert len(snapshot.cfg_lines) > 0
@@ -24,4 +25,8 @@ assert len(snapshot.hex_lines) > 0
 assert has_line(snapshot.function_lines, "JNI_OnLoad")
 assert has_line(snapshot.pseudocode_lines, "Function: JNI_OnLoad")
 assert has_line(snapshot.pseudocode_lines, "reconstructed")
+selected: AnalysisSnapshot = snapshot_from_file(
+    "E:\\REA_APP\\workspace\\comv\\libnzxkjmfw.so", 1394216)
+assert len(selected.assembly_lines) > 0
+assert has_line(selected.pseudocode_lines, "Function: JNI_OnLoad")
 print("TigrRev UI model smoke: ok")
