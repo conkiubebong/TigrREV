@@ -72,6 +72,30 @@ def read_ascii(data: list[int], offset: int, width: int) -> str:
     return result
 
 
+def pe_sections_valid(data: list[int], table: int, count: int,
+                      entry: int) -> bool:
+    entry_ok: bool = False
+    for i in range(count):
+        header: int = table + i * 40
+        size: int = read_u32(data, header + 8)
+        address: int = read_u32(data, header + 12)
+        raw_size: int = read_u32(data, header + 16)
+        file_offset: int = read_u32(data, header + 20)
+        flags: int = read_u32(data, header + 36)
+        if size < 0 or address < 0 or raw_size < 0 or file_offset < 0 or flags < 0:
+            return False
+        if size == 0:
+            return False
+        if raw_size == 0:
+            if file_offset != 0:
+                return False
+        elif file_offset + raw_size > len(data):
+            return False
+        if entry >= address and entry < address + size and flags & 0x20000000 != 0:
+            entry_ok = True
+    return entry_ok
+
+
 def inspect_pe(data: list[int]) -> BinaryInfo:
     if len(data) < 64 or data[0] != 0x4D or data[1] != 0x5A:
         return unknown()
@@ -102,6 +126,8 @@ def inspect_pe(data: list[int]) -> BinaryInfo:
         return unknown()
     table: int = optional + optional_size
     if table + section_count * 40 > len(data):
+        return unknown()
+    if not pe_sections_valid(data, table, section_count, entry):
         return unknown()
     sections: list[SectionInfo] = []
     for i in range(section_count):

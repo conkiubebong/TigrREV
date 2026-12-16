@@ -22,7 +22,7 @@ def test_unknown_and_truncated() -> None:
 
 
 def test_minimal_pe64() -> None:
-    image: list[int] = zeroes(512)
+    image: list[int] = zeroes(1024)
     image[0] = 0x4D
     image[1] = 0x5A
     image[0x3C] = 0x80
@@ -38,6 +38,11 @@ def test_minimal_pe64() -> None:
     image[0x99] = 0x02
     image[0xA8] = 0
     image[0xA9] = 0x10
+    image[0x190] = 1
+    image[0x195] = 0x10
+    image[0x198] = 1
+    image[0x19C] = 2
+    image[0x1AF] = 0x20
     info: BinaryInfo = inspect_bytes(image)
     assert info.format == "PE"
     assert info.bits == 64
@@ -45,8 +50,31 @@ def test_minimal_pe64() -> None:
     assert info.entry == 4096
     assert len(info.sections) == 1
     assert info.sections[0].name == "<unnamed>"
-    assert info.sections[0].address == 0
-    assert info.sections[0].size == 0
+    assert info.sections[0].address == 4096
+    assert info.sections[0].size == 1
+
+
+def test_malformed_pe_section() -> None:
+    image: list[int] = zeroes(1024)
+    image[0] = 0x4D
+    image[1] = 0x5A
+    image[0x3C] = 0x80
+    image[0x80] = 0x50
+    image[0x81] = 0x45
+    image[0x84] = 0x64
+    image[0x85] = 0x86
+    image[0x86] = 1
+    image[0x94] = 0xF0
+    image[0x98] = 0x0B
+    image[0x99] = 0x02
+    image[0xA8] = 0
+    image[0xA9] = 0x10
+    image[0x190] = 1
+    image[0x195] = 0x10
+    image[0x198] = 0xFF
+    image[0x199] = 0xFF
+    info: BinaryInfo = inspect_bytes(image)
+    assert info.format == "unknown"
 
 
 def test_unsupported_elf_endian() -> None:
@@ -57,5 +85,6 @@ def test_unsupported_elf_endian() -> None:
 
 test_unknown_and_truncated()
 test_minimal_pe64()
+test_malformed_pe_section()
 test_unsupported_elf_endian()
 print("binary tests: ok")
