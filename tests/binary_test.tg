@@ -32,6 +32,7 @@ def test_minimal_pe64() -> None:
     image[0x83] = 0
     image[0x84] = 0x64
     image[0x85] = 0x86
+    image[0x86] = 1
     image[0x94] = 0xF0
     image[0x98] = 0x0B
     image[0x99] = 0x02
@@ -42,6 +43,8 @@ def test_minimal_pe64() -> None:
     assert info.bits == 64
     assert info.machine == "x86-64"
     assert info.entry == 4096
+    assert len(info.sections) == 1
+    assert info.sections[0] == "<unnamed>"
 
 
 def test_unsupported_elf_endian() -> None:

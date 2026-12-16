@@ -20,6 +20,9 @@ def inspect_file(path: str) -> int:
     print("bits=" + str(info.bits))
     print("machine=" + info.machine)
     print("entry=" + str(info.entry))
+    print("sections=" + str(len(info.sections)))
+    for section in info.sections:
+        print("section=" + section)
     print("size=" + str(len(data)))
     return 0
 
