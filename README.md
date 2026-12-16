@@ -33,10 +33,13 @@ version 1 modules, and DEX 035-style headers/tables, reporting load-command,
 module-section, or ID/data metadata without treating malformed length fields
 as valid input.
 
-`tigrrev disasm FILE OFFSET COUNT [ADDRESS]` selects the x86-64 or ARM64
-decoder from the binary header. ARM64 coverage currently targets common
+`tigrrev disasm FILE OFFSET COUNT [ADDRESS]` selects the x86-64, ARM64, or
+RISC-V decoder from the binary header. ARM64 coverage currently targets common
 Android function prologues, stack memory operations, calls, branches, and
 returns; unsupported words remain explicit `word` records.
+
+The RISC-V baseline covers RV32/RV64 base arithmetic, loads/stores, branches,
+jumps, calls, returns, and bounded recognition of compressed halfwords.
 
 `tigrrev analyze FILE OFFSET COUNT [ADDRESS]` lifts the selected instruction
 window and reports deterministic function seeds from the entry point and

@@ -1,0 +1,173 @@
+"""Bounded RV32/RV64 base-instruction decoder for ELF analysis."""
+
+
+class Instruction:
+    address: int
+    size: int
+    mnemonic: str
+    operands: str
+
+    def __init__(self, address: int, size: int, mnemonic: str,
+                 operands: str) -> None:
+        self.address = address
+        self.size = size
+        self.mnemonic = mnemonic
+        self.operands = operands
+
+
+def invalid(address: int) -> Instruction:
+    return Instruction(address, 0, "invalid", "")
+
+
+def u16(data: list[int], offset: int) -> int:
+    if offset < 0 or offset + 2 > len(data):
+        return -1
+    return data[offset] + (data[offset + 1] << 8)
+
+
+def u32(data: list[int], offset: int) -> int:
+    if offset < 0 or offset + 4 > len(data):
+        return -1
+    return data[offset] + (data[offset + 1] << 8) \
+        + (data[offset + 2] << 16) + (data[offset + 3] << 24)
+
+
+def signed_bits(value: int, bits: int) -> int:
+    sign: int = 1 << (bits - 1)
+    return value - (1 << bits) if value & sign != 0 else value
+
+
+def reg_name(number: int) -> str:
+    return "x" + str(number)
+
+
+def branch_target(address: int, immediate: int, bits: int) -> int:
+    return address + signed_bits(immediate, bits)
+
+
+def decode_compressed(half: int, address: int) -> Instruction:
+    if half == 0:
+        return Instruction(address, 2, "c.nop", "")
+    return Instruction(address, 2, "c.half", str(half))
+
+
+def decode_one(data: list[int], offset: int, address: int) -> Instruction:
+    half: int = u16(data, offset)
+    if half < 0:
+        return invalid(address)
+    if half & 0x3 != 0x3:
+        return decode_compressed(half, address)
+    word: int = u32(data, offset)
+    if word < 0:
+        return invalid(address)
+    opcode: int = word & 0x7F
+    rd: int = (word >> 7) & 0x1F
+    funct3: int = (word >> 12) & 0x7
+    rs1: int = (word >> 15) & 0x1F
+    rs2: int = (word >> 20) & 0x1F
+    funct7: int = (word >> 25) & 0x7F
+    if word == 0x00000013:
+        return Instruction(address, 4, "nop", "")
+    if word == 0x00000073:
+        return Instruction(address, 4, "ecall", "")
+    if opcode == 0x37:
+        return Instruction(address, 4, "lui", reg_name(rd) + ", #"
+                           + str(word & 0xFFFFF000))
+    if opcode == 0x17:
+        return Instruction(address, 4, "auipc", reg_name(rd) + ", #"
+                           + str(word & 0xFFFFF000))
+    if opcode == 0x13 and funct3 == 0:
+        immediate: int = signed_bits((word >> 20) & 0xFFF, 12)
+        return Instruction(address, 4, "addi", reg_name(rd) + ", "
+                           + reg_name(rs1) + ", #" + str(immediate))
+    if opcode == 0x33 and funct3 == 0:
+        arithmetic: str = "sub" if funct7 == 0x20 else "add"
+        return Instruction(address, 4, arithmetic, reg_name(rd) + ", "
+                           + reg_name(rs1) + ", " + reg_name(rs2))
+    if opcode == 0x33 and funct3 == 7:
+        return Instruction(address, 4, "and", reg_name(rd) + ", "
+                           + reg_name(rs1) + ", " + reg_name(rs2))
+    if opcode == 0x33 and funct3 == 6:
+        return Instruction(address, 4, "or", reg_name(rd) + ", "
+                           + reg_name(rs1) + ", " + reg_name(rs2))
+    if opcode == 0x33 and funct3 == 4:
+        return Instruction(address, 4, "xor", reg_name(rd) + ", "
+                           + reg_name(rs1) + ", " + reg_name(rs2))
+    if opcode == 0x03:
+        immediate_load: int = signed_bits((word >> 20) & 0xFFF, 12)
+        load_name: str = ""
+        if funct3 == 3:
+            load_name = "ld"
+        elif funct3 == 2:
+            load_name = "lw"
+        elif funct3 == 0:
+            load_name = "lb"
+        if load_name != "":
+            return Instruction(address, 4, load_name, reg_name(rd) + ", ["
+                               + reg_name(rs1) + ", #" + str(immediate_load) + "]")
+    if opcode == 0x23:
+        immediate_store: int = ((word >> 7) & 0x1F) \
+            | (((word >> 25) & 0x7F) << 5)
+        immediate_store = signed_bits(immediate_store, 12)
+        store_name: str = ""
+        if funct3 == 3:
+            store_name = "sd"
+        elif funct3 == 2:
+            store_name = "sw"
+        elif funct3 == 0:
+            store_name = "sb"
+        if store_name != "":
+            return Instruction(address, 4, store_name, reg_name(rs2) + ", ["
+                               + reg_name(rs1) + ", #" + str(immediate_store) + "]")
+    if opcode == 0x63:
+        immediate_branch: int = ((word >> 31) & 1) << 12 \
+            | ((word >> 7) & 1) << 11 \
+            | ((word >> 25) & 0x3F) << 5 \
+            | ((word >> 8) & 0xF) << 1
+        branch_name: str = ""
+        if funct3 == 0:
+            branch_name = "beq"
+        elif funct3 == 1:
+            branch_name = "bne"
+        elif funct3 == 4:
+            branch_name = "blt"
+        elif funct3 == 5:
+            branch_name = "bge"
+        if branch_name != "":
+            return Instruction(address, 4, branch_name, reg_name(rs1) + ", "
+                               + reg_name(rs2) + ", "
+                               + str(branch_target(address, immediate_branch, 13)))
+    if opcode == 0x6F:
+        immediate_jump: int = ((word >> 31) & 1) << 20 \
+            | ((word >> 12) & 0xFF) << 12 \
+            | ((word >> 20) & 1) << 11 \
+            | ((word >> 21) & 0x3FF) << 1
+        target_jump: int = branch_target(address, immediate_jump, 21)
+        mnemonic_jump: str = "call" if rd == 1 else "j"
+        return Instruction(address, 4, mnemonic_jump, str(target_jump))
+    if opcode == 0x67 and funct3 == 0:
+        immediate_jalr: int = signed_bits((word >> 20) & 0xFFF, 12)
+        if rd == 0 and rs1 == 1 and immediate_jalr == 0:
+            return Instruction(address, 4, "ret", "")
+        if rd == 1:
+            return Instruction(address, 4, "callr", reg_name(rs1) + ", #"
+                               + str(immediate_jalr))
+        return Instruction(address, 4, "jalr", reg_name(rd) + ", "
+                           + reg_name(rs1) + ", #" + str(immediate_jalr))
+    return Instruction(address, 4, "word", str(word))
+
+
+def decode_block(data: list[int], offset: int, address: int,
+                 count: int) -> list[Instruction]:
+    result: list[Instruction] = []
+    cursor: int = offset
+    pc: int = address
+    for _i in range(count):
+        instruction: Instruction = decode_one(data, cursor, pc)
+        if instruction.size == 0:
+            break
+        step: int = instruction.size
+        result.append(instruction)
+        cursor = cursor + step
+        pc = pc + step
+    return result

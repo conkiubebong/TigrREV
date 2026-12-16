@@ -1,0 +1,33 @@
+"""RISC-V decoder tests for common RV64I instructions."""
+
+from architectures.riscv import decode_block, decode_one
+
+
+def test_common_instructions() -> None:
+    code: list[int] = [
+        0x13, 0x05, 0x10, 0x00,
+        0x33, 0x05, 0xB5, 0x00,
+        0x23, 0x30, 0xB5, 0x00,
+        0x03, 0x35, 0x05, 0x00,
+        0x67, 0x80, 0x00, 0x00,
+    ]
+    instructions = decode_block(code, 0, 0x1000, 5)
+    assert instructions[0].mnemonic == "addi"
+    assert instructions[1].mnemonic == "add"
+    assert instructions[2].mnemonic == "sd"
+    assert instructions[3].mnemonic == "ld"
+    assert instructions[4].mnemonic == "ret"
+
+
+def test_branch_and_compressed_unknown() -> None:
+    branch: list[int] = [0x63, 0x84, 0x20, 0x00]
+    instruction = decode_one(branch, 0, 0x2000)
+    assert instruction.mnemonic == "beq"
+    assert instruction.operands == "x1, x2, 8200"
+    compressed: list[int] = [0, 0]
+    assert decode_one(compressed, 0, 0x3000).mnemonic == "c.nop"
+
+
+test_common_instructions()
+test_branch_and_compressed_unknown()
+print("riscv tests: ok")
