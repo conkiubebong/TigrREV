@@ -1,0 +1,20 @@
+"""Calling-convention register facts used to seed entry SSA values."""
+
+
+def argument_registers() -> list[str]:
+    result: list[str] = []
+    # SysV x86-64 integer/pointer argument registers.
+    result.append("rdi")
+    result.append("rsi")
+    result.append("rdx")
+    result.append("rcx")
+    result.append("r8")
+    result.append("r9")
+    # AArch64 AAPCS64 integer/pointer argument registers.
+    for i in range(8):
+        result.append("x" + str(i))
+    return result
+
+
+def argument_value(register: str) -> str:
+    return "arg_" + register

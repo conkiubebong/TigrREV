@@ -24,7 +24,7 @@ def test_zero_condition() -> None:
     lifted: list[IrInstruction] = [lift_arm64_instruction(branch)]
     assert lifted[0].condition == "zero"
     text: str = render_function(build_ssa(build_cfg(lifted), lifted))
-    assert text.find("undef == 0") >= 0
+    assert text.find("arg_x0 == 0") >= 0
 
 
 test_compare_condition()

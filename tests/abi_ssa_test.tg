@@ -1,0 +1,32 @@
+"""ABI argument seeding tests for entry SSA."""
+
+from engine.cfg import build_cfg
+from engine.ir import IrInstruction
+from engine.ssa import SsaFunction, build_ssa
+
+
+def test_arm64_argument_seed() -> None:
+    read: IrInstruction = IrInstruction(0x1000, 4, "reg.add_imm")
+    read.reads.append("x0")
+    read.writes.append("x1")
+    read.immediate = 8
+    instructions: list[IrInstruction] = [read]
+    graph = build_cfg(instructions)
+    function: SsaFunction = build_ssa(graph, instructions)
+    assert function.blocks[0].instructions[0].reads[0] == "arg_x0"
+
+
+def test_sysv_argument_seed() -> None:
+    read: IrInstruction = IrInstruction(0x2000, 4, "reg.add_imm")
+    read.reads.append("rdi")
+    read.writes.append("rax")
+    read.immediate = 1
+    instructions: list[IrInstruction] = [read]
+    graph = build_cfg(instructions)
+    function: SsaFunction = build_ssa(graph, instructions)
+    assert function.blocks[0].instructions[0].reads[0] == "arg_rdi"
+
+
+test_arm64_argument_seed()
+test_sysv_argument_seed()
+print("ABI SSA tests: ok")

@@ -1,6 +1,7 @@
 """Register SSA construction over the TigrRev control-flow graph."""
 
 from engine.cfg import BasicBlock, ControlFlowGraph, block_index
+from engine.abi import argument_registers, argument_value
 from engine.ir import IrInstruction
 
 
@@ -83,7 +84,7 @@ class MemoryState:
 
 def register_names() -> list[str]:
     return ["rax", "rbx", "rcx", "rdx", "rsi", "rdi", "rsp", "rbp",
-            "rip", "eax", "sp", "x0", "x1", "x2", "x3", "x4", "x5",
+            "rip", "eax", "r8", "r9", "sp", "x0", "x1", "x2", "x3", "x4", "x5",
             "x6", "x7", "x8", "x9", "x10", "x11", "x12", "x13",
             "x14", "x15", "x16", "x17", "x18", "x19", "x20", "x21",
             "x22", "x23", "x24", "x25", "x26", "x27", "x28", "x29",
@@ -237,6 +238,12 @@ def incoming_state(graph: ControlFlowGraph, block: BasicBlock,
     return state
 
 
+def seed_entry_arguments(state: RegisterState) -> None:
+    registers: list[str] = argument_registers()
+    for register in registers:
+        set_value(state, register, argument_value(register))
+
+
 def incoming_memory(graph: ControlFlowGraph, block: BasicBlock,
                     outputs: list[MemoryState]) -> MemoryState:
     result: MemoryState = MemoryState()
@@ -279,6 +286,8 @@ def build_ssa(graph: ControlFlowGraph, instructions: list[IrInstruction]) -> Ssa
         block: BasicBlock = graph.blocks[block_index_value]
         ssa_block: SsaBlock = SsaBlock(block.start)
         state: RegisterState = incoming_state(graph, block, outputs, counters, ssa_block)
+        if block.start == graph.entry and len(block.predecessors) == 0:
+            seed_entry_arguments(state)
         memory_state: MemoryState = incoming_memory(graph, block, memory_outputs)
         for address in block.addresses:
             instruction: SourceInfo = source_at(instructions, address)

@@ -12,4 +12,7 @@ loads to the stored SSA value; conflicting predecessor values produce an
 explicit `memory_phi_<slot>` marker. Alias-aware memory versioning, flags,
 loops requiring fixed-point iteration, and indirect-flow joins remain explicit
 follow-up work. No value is guessed when a predecessor is outside the decoded
-evidence window; it remains `undef`.
+evidence window; it remains `undef`. At the entry block, reads from SysV
+x86-64 argument registers and AAPCS64 `x0`-`x7` are seeded as
+`arg_<register>` values, preserving ABI provenance without inventing a source
+variable name or high-level type.
