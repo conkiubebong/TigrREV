@@ -48,6 +48,10 @@ jumps, calls, returns, and bounded recognition of compressed halfwords.
 The WASM baseline decodes common control, local, constant, call, arithmetic,
 and i32 memory instructions from bounded module byte ranges.
 
+The DEX baseline decodes common Dalvik `move`, constants, arithmetic, branches,
+returns, and virtual calls from bounded 16-bit code units. Use `disasm` with a
+DEX bytecode offset; unknown opcodes remain explicit `op_N` records.
+
 An ARMv7/A32 baseline is also available for common immediate data-processing,
 load/store, branch, `bx`/`blx`, `svc`, and `nop` instructions. Thumb and NEON
 remain explicit future decoder scopes.

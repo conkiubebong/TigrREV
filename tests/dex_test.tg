@@ -1,0 +1,42 @@
+"""Baseline DEX bytecode decoder tests."""
+
+from architectures.dex import decode_block, decode_one
+
+
+def put_u16(data: list[int], value: int) -> None:
+    data.append(value & 255)
+    data.append((value >> 8) & 255)
+
+
+def test_common_dex_instructions() -> None:
+    code: list[int] = []
+    put_u16(code, 0x2112)
+    put_u16(code, 0x0213)
+    put_u16(code, 7)
+    put_u16(code, 0x0390)
+    put_u16(code, 0x0100)
+    put_u16(code, 0x1001)
+    put_u16(code, 0x000E)
+    instructions = decode_block(code, 0, 0, 5)
+    assert instructions[0].mnemonic == "const/4"
+    assert instructions[0].operands == "v1, #2"
+    assert instructions[1].mnemonic == "const/16"
+    assert instructions[1].operands == "v2, #7"
+    assert instructions[2].mnemonic == "add-int"
+    assert instructions[2].operands == "v3, v0, v1"
+    assert instructions[3].mnemonic == "move"
+    assert instructions[4].mnemonic == "return-void"
+
+
+def test_branch_and_truncated() -> None:
+    code: list[int] = []
+    put_u16(code, 0x0128)
+    put_u16(code, 0x0123)
+    put_u16(code, 2)
+    assert decode_one(code, 0, 100).operands == "102"
+    assert decode_one([0x13], 0, 0).size == 0
+
+
+test_common_dex_instructions()
+test_branch_and_truncated()
+print("DEX tests: ok")

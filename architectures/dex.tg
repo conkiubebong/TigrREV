@@ -1,0 +1,136 @@
+"""Bounded baseline decoder for common Dalvik/DEX code units."""
+
+
+class Instruction:
+    address: int
+    size: int
+    mnemonic: str
+    operands: str
+
+    def __init__(self, address: int, size: int, mnemonic: str,
+                 operands: str) -> None:
+        self.address = address
+        self.size = size
+        self.mnemonic = mnemonic
+        self.operands = operands
+
+
+def u16(data: list[int], offset: int) -> int:
+    if offset < 0 or offset + 2 > len(data):
+        return -1
+    return data[offset] + (data[offset + 1] << 8)
+
+
+def signed(value: int, bits: int) -> int:
+    sign: int = 1 << (bits - 1)
+    return value - (1 << bits) if value & sign != 0 else value
+
+
+def register(number: int) -> str:
+    return "v" + str(number)
+
+
+def branch_target(address: int, displacement: int) -> int:
+    return address + displacement * 2
+
+
+def decode_one(data: list[int], offset: int, address: int) -> Instruction:
+    unit: int = u16(data, offset)
+    if unit < 0:
+        return Instruction(address, 0, "invalid", "")
+    opcode: int = unit & 0xFF
+    if opcode == 0x00:
+        return Instruction(address, 2, "nop", "")
+    if opcode == 0x0E:
+        return Instruction(address, 2, "return-void", "")
+    if opcode == 0x0F:
+        return Instruction(address, 2, "return", register((unit >> 8) & 0xFF))
+    if opcode == 0x0A:
+        return Instruction(address, 2, "move-result", register((unit >> 8) & 0xFF))
+    if opcode == 0x0C:
+        return Instruction(address, 2, "move-result-object",
+                           register((unit >> 8) & 0xFF))
+    if opcode == 0x01:
+        destination: int = (unit >> 8) & 0xF
+        source: int = (unit >> 12) & 0xF
+        return Instruction(address, 2, "move",
+                           register(destination) + ", " + register(source))
+    if opcode == 0x12:
+        destination_4: int = (unit >> 8) & 0xF
+        literal_4: int = signed((unit >> 12) & 0xF, 4)
+        return Instruction(address, 2, "const/4",
+                           register(destination_4) + ", #" + str(literal_4))
+    if opcode == 0x13:
+        next_unit: int = u16(data, offset + 2)
+        if next_unit < 0:
+            return Instruction(address, 0, "invalid", "")
+        destination_16: int = (unit >> 8) & 0xFF
+        return Instruction(address, 4, "const/16",
+                           register(destination_16) + ", #"
+                           + str(signed(next_unit, 16)))
+    if opcode == 0x1A:
+        string_index: int = u16(data, offset + 2)
+        if string_index < 0:
+            return Instruction(address, 0, "invalid", "")
+        destination_string: int = (unit >> 8) & 0xFF
+        return Instruction(address, 4, "const-string",
+                           register(destination_string) + ", string@"
+                           + str(string_index))
+    if opcode == 0x28:
+        displacement: int = signed((unit >> 8) & 0xFF, 8)
+        return Instruction(address, 2, "goto",
+                           str(branch_target(address, displacement)))
+    if opcode == 0x32:
+        next_unit_if: int = u16(data, offset + 2)
+        if next_unit_if < 0:
+            return Instruction(address, 0, "invalid", "")
+        first_if: int = (unit >> 8) & 0xF
+        second_if: int = (unit >> 12) & 0xF
+        target_if: int = branch_target(address, signed(next_unit_if, 16))
+        return Instruction(address, 4, "if-eq",
+                           register(first_if) + ", " + register(second_if)
+                           + ", " + str(target_if))
+    if opcode == 0x90:
+        next_unit_add: int = u16(data, offset + 2)
+        if next_unit_add < 0:
+            return Instruction(address, 0, "invalid", "")
+        destination_add: int = (unit >> 8) & 0xF
+        first_add: int = next_unit_add & 0xFF
+        second_add: int = (next_unit_add >> 8) & 0xFF
+        return Instruction(address, 4, "add-int",
+                           register(destination_add) + ", "
+                           + register(first_add) + ", "
+                           + register(second_add))
+    if opcode == 0x6E:
+        second_invoke: int = u16(data, offset + 2)
+        third_invoke: int = u16(data, offset + 4)
+        if second_invoke < 0 or third_invoke < 0:
+            return Instruction(address, 0, "invalid", "")
+        argument_count: int = (unit >> 12) & 0xF
+        method_index: int = second_invoke
+        register_list: str = ""
+        for index in range(argument_count):
+            register_number: int = (third_invoke >> (index * 4)) & 0xF
+            if register_list != "":
+                register_list = register_list + ", "
+            register_list = register_list + register(register_number)
+        return Instruction(address, 6, "invoke-virtual",
+                           "method@" + str(method_index) + " {"
+                           + register_list + "}")
+    return Instruction(address, 2, "op_" + str(opcode), str(unit))
+
+
+def decode_block(data: list[int], offset: int, address: int,
+                count: int) -> list[Instruction]:
+    result: list[Instruction] = []
+    cursor: int = offset
+    current_address: int = address
+    for _i in range(count):
+        instruction: Instruction = decode_one(data, cursor, current_address)
+        if instruction.size == 0:
+            break
+        instruction_size: int = instruction.size
+        result.append(instruction)
+        cursor = cursor + instruction_size
+        current_address = current_address + instruction_size
+    return result
