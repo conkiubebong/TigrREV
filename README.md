@@ -59,6 +59,10 @@ added, removed, changed, and unchanged address/size records deterministically.
 The plugin contract is in `sdk/plugin.tg`. Built-in Tigr plugins can be listed
 with `tigrrev plugins` and run read-only with `tigrrev plugin FILE NAME`.
 
+Analysis state can be saved as a portable manifest with
+`tigrrev project-save FILE PROJECT ADDRESS NAME` and inspected with
+`tigrrev project-show PROJECT`.
+
 The first DaoMaiUI desktop shell is in `apps/desktop/`. Run its headless smoke
 frame with `daomai run --strict --path . apps\desktop\ui_smoke.tg`, or build the
 native Win32 shell with `daomai build --release apps\desktop\main.tg --path .

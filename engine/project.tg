@@ -1,0 +1,46 @@
+"""Bounded, human-readable TigrRev analysis project manifest."""
+
+
+class ProjectState:
+    valid: bool
+    version: int
+    binary_path: str
+    selected_address: int
+    selected_name: str
+
+    def __init__(self) -> None:
+        self.valid = False
+        self.version = 1
+        self.binary_path = ""
+        self.selected_address = 0
+        self.selected_name = ""
+
+
+def serialize_project(project: ProjectState) -> str:
+    return "TIGRREV_PROJECT 1\n" \
+        + "binary=" + project.binary_path + "\n" \
+        + "address=" + str(project.selected_address) + "\n" \
+        + "name=" + project.selected_name + "\n"
+
+
+def parse_project(text: str) -> ProjectState:
+    result: ProjectState = ProjectState()
+    lines: list[str] = text.split("\n")
+    if len(lines) == 0 or lines[0] != "TIGRREV_PROJECT 1":
+        return result
+    result.valid = True
+    for line in lines:
+        separator: int = line.find("=")
+        if separator <= 0:
+            continue
+        key: str = line[:separator]
+        value: str = line[separator + 1:]
+        if key == "binary":
+            result.binary_path = value
+        elif key == "address":
+            result.selected_address = int(value)
+        elif key == "name":
+            result.selected_name = value
+    if result.binary_path == "":
+        result.valid = False
+    return result
