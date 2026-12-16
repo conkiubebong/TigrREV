@@ -1,7 +1,10 @@
 # Semantic pseudocode
 
 `engine/pseudocode.tg` renders the current SSA subset into readable C-like
-text. It intentionally uses generated names and explicit markers such as
+text. When symbol metadata is available, the function header preserves a
+sanitized symbol name (for example `void JNI_OnLoad()`); otherwise it uses a
+deterministic generated name. The body intentionally uses generated names and
+explicit markers such as
 `compare_not_equal`, `stack_push`, and `unknown` when the decoded evidence is
 not enough to recover high-level source structure. `cbz`/`cbnz` conditions
 retain their compared SSA value, while `cmp` plus conditional branch retains

@@ -123,16 +123,40 @@ def render_block(block: SsaBlock, lines: list[str]) -> None:
         lines.append("    " + render_instruction(instruction))
 
 
-def render_function(function: SsaFunction) -> str:
-    lines: list[str] = ["void reconstructed() {"]
+def identifier_char(value: str) -> bool:
+    return (value >= "a" and value <= "z") \
+        or (value >= "A" and value <= "Z") \
+        or (value >= "0" and value <= "9") or value == "_"
+
+
+def safe_function_name(name: str) -> str:
+    if name == "":
+        return "reconstructed"
+    result: str = ""
+    for value in name:
+        result = result + (value if identifier_char(value) else "_")
+    if result == "":
+        return "reconstructed"
+    first_value: str = result[0]
+    if first_value >= "0" and first_value <= "9":
+        result = "fn_" + result
+    return result
+
+
+def render_function_named(function: SsaFunction, name: str) -> str:
+    lines: list[str] = ["void " + safe_function_name(name) + "() {"]
     for block in function.blocks:
         render_block(block, lines)
     lines.append("}")
     return "\n".join(lines)
 
 
-def render_function_typed(function: SsaFunction) -> str:
-    lines: list[str] = ["void reconstructed() {"]
+def render_function(function: SsaFunction) -> str:
+    return render_function_named(function, "reconstructed")
+
+
+def render_function_typed_named(function: SsaFunction, name: str) -> str:
+    lines: list[str] = ["void " + safe_function_name(name) + "() {"]
     facts: list[TypeFact] = infer_types(function)
     type_count: int = 0
     for fact in facts:
@@ -151,3 +175,7 @@ def render_function_typed(function: SsaFunction) -> str:
             lines.append("    " + render_instruction(instruction))
     lines.append("}")
     return "\n".join(lines)
+
+
+def render_function_typed(function: SsaFunction) -> str:
+    return render_function_typed_named(function, "reconstructed")

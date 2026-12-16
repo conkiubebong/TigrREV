@@ -28,7 +28,7 @@ assert len(snapshot.call_lines) > 0
 assert len(snapshot.hex_lines) > 0
 assert has_line(snapshot.function_lines, "JNI_OnLoad")
 assert has_line(snapshot.pseudocode_lines, "Function: JNI_OnLoad")
-assert has_line(snapshot.pseudocode_lines, "reconstructed")
+assert has_line(snapshot.pseudocode_lines, "void JNI_OnLoad()")
 assert has_line(snapshot.pseudocode_lines, "type x29")
 assert has_line(snapshot.pseudocode_lines, " ^ ")
 assert has_line(snapshot.pseudocode_lines, " & ")

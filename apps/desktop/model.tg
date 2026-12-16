@@ -6,7 +6,7 @@ from engine.callgraph import build_call_graph
 from engine.cfg import build_cfg
 from engine.functions import FunctionInfo, add_symbol_functions, discover_functions
 from engine.ir import IrInstruction, lift_arm64_block, lift_block
-from engine.pseudocode import render_function_typed
+from engine.pseudocode import render_function_typed_named
 from engine.ssa import SsaFunction, build_ssa
 from engine.symbols import SymbolInfo, parse_symbols
 from architectures.x86_64 import Instruction, decode_block
@@ -157,7 +157,7 @@ def snapshot_from_file(path: str, requested_address: int = 0) -> AnalysisSnapsho
             callee: str = "unknown" if edge.callee == 0 else str(edge.callee)
             result.call_lines.append(str(edge.caller) + " -> " + callee
                                      + " [" + edge.kind + "]")
-        rendered: str = render_function_typed(function_ssa)
+        rendered: str = render_function_typed_named(function_ssa, selected_name)
         result.pseudocode_lines.append("Function: " + selected_name)
         rendered_lines: list[str] = rendered.split("\n")
         for line in rendered_lines:

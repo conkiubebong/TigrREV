@@ -3,7 +3,7 @@
 from architectures.x86_64 import decode_block
 from engine.cfg import build_cfg
 from engine.ir import IrInstruction, lift_block
-from engine.pseudocode import render_function
+from engine.pseudocode import render_function, render_function_named
 from engine.ssa import build_ssa
 
 
@@ -15,6 +15,12 @@ def test_render() -> None:
     assert text.find("eax#1 = 1;") >= 0
     assert text.find("rsp#1 = undef + 8;") >= 0
     assert text.find("return;") >= 0
+    named: str = render_function_named(build_ssa(build_cfg(lifted), lifted),
+                                       "JNI_OnLoad")
+    assert named.find("void JNI_OnLoad()") >= 0
+    sanitized: str = render_function_named(
+        build_ssa(build_cfg(lifted), lifted), "foo@Base.1")
+    assert sanitized.find("void foo_Base_1()") >= 0
 
 
 test_render()
