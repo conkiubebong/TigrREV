@@ -216,14 +216,21 @@ def lift_arm64_instruction(instruction: Arm64Instruction) -> IrInstruction:
             if is_register(parts[0]):
                 ir.writes.append(parts[0])
     elif instruction.mnemonic == "add" or instruction.mnemonic == "sub":
-        ir.opcode = "reg.add_imm" if instruction.mnemonic == "add" \
-            else "reg.sub_imm"
-        if len(parts) == 3:
+        if len(parts) >= 3:
             if is_register(parts[0]):
                 ir.writes.append(parts[0])
             if is_register(parts[1]):
                 ir.reads.append(parts[1])
-            ir.immediate = int(parts[2])
+            if is_register(parts[2]):
+                ir.opcode = "reg.add_reg" if instruction.mnemonic == "add" \
+                    else "reg.sub_reg"
+                ir.reads.append(parts[2])
+                if len(parts) >= 4 and parts[3].startswith("lsl #"):
+                    ir.effects.append("shift=" + parts[3][5:])
+            else:
+                ir.opcode = "reg.add_imm" if instruction.mnemonic == "add" \
+                    else "reg.sub_imm"
+                ir.immediate = int(parts[2])
     elif instruction.mnemonic == "adrp":
         ir.opcode = "address.make"
         if len(parts) == 2:
@@ -243,6 +250,30 @@ def lift_arm64_instruction(instruction: Arm64Instruction) -> IrInstruction:
                 ir.writes.append(parts[0])
             if is_register(parts[1]):
                 ir.reads.append(parts[1])
+    elif instruction.mnemonic == "neg":
+        ir.opcode = "reg.neg"
+        if len(parts) == 2:
+            if is_register(parts[0]):
+                ir.writes.append(parts[0])
+            if is_register(parts[1]):
+                ir.reads.append(parts[1])
+    elif instruction.mnemonic == "movz" or instruction.mnemonic == "movn" \
+            or instruction.mnemonic == "movk":
+        ir.opcode = "reg.move_wide"
+        if len(parts) >= 2:
+            if is_register(parts[0]):
+                ir.writes.append(parts[0])
+            if parts[1].startswith("#"):
+                ir.immediate = int(parts[1][1:])
+    elif instruction.mnemonic == "and" or instruction.mnemonic == "orr" \
+            or instruction.mnemonic == "eor" or instruction.mnemonic == "tst":
+        ir.opcode = "reg." + instruction.mnemonic
+        for index in range(len(parts)):
+            if is_register(parts[index]):
+                if index == 0 and instruction.mnemonic != "tst":
+                    ir.writes.append(parts[index])
+                else:
+                    ir.reads.append(parts[index])
     elif instruction.mnemonic == "cmp":
         ir.opcode = "flags.compare"
         for part in parts:

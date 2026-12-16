@@ -21,6 +21,29 @@ def render_instruction(instruction: SsaInstruction) -> str:
         if len(instruction.reads) == 0:
             return destination + " = " + str(instruction.immediate) + ";"
         return destination + " = " + source + ";"
+    if instruction.opcode == "reg.move_wide":
+        return destination + " = wide_imm(" + str(instruction.immediate) + ");"
+    if instruction.opcode == "reg.neg":
+        return destination + " = -" + source + ";"
+    if instruction.opcode == "reg.add_reg" or instruction.opcode == "reg.sub_reg":
+        operation: str = "+" if instruction.opcode == "reg.add_reg" else "-"
+        right: str = second(instruction.reads, "unknown")
+        for effect in instruction.effects:
+            if effect.startswith("shift="):
+                right = "(" + right + " << " + effect[6:] + ")"
+        return destination + " = " + source + " " + operation + " " \
+            + right + ";"
+    if instruction.opcode == "reg.and" or instruction.opcode == "reg.orr" \
+            or instruction.opcode == "reg.eor":
+        operation_logic: str = "&"
+        if instruction.opcode == "reg.orr":
+            operation_logic = "|"
+        elif instruction.opcode == "reg.eor":
+            operation_logic = "^"
+        return destination + " = " + source + " " + operation_logic + " " \
+            + second(instruction.reads, "unknown") + ";"
+    if instruction.opcode == "reg.tst":
+        return "test(" + source + ", " + second(instruction.reads, "unknown") + ");"
     if instruction.opcode == "address.make":
         return destination + " = address(" + str(instruction.immediate) + ");"
     if instruction.opcode == "reg.add_imm":

@@ -148,6 +148,82 @@ def decode_one(data: list[int], offset: int, address: int) -> Instruction:
         return Instruction(address, 4, "adrp",
                            reg_name(destination_adrp) + ", " + str(page))
 
+    # NEG is the SUB Xd, XZR, Xm alias (and has no flag update).
+    if ((word & 0x1F200000) == 0x0B000000
+            or (word & 0x1F200000) == 0x0B200000) \
+            and (word & 0x000003E0) == 0x000003E0 \
+            and (word & 0x20000000) == 0:
+        neg_destination: int = word & 0x1F
+        neg_source: int = (word >> 16) & 0x1F
+        return Instruction(address, 4, "neg", reg_name(neg_destination)
+                           + ", " + reg_name(neg_source))
+
+    # Move-wide immediate family: MOVN/MOVZ/MOVK with 16-bit chunks.
+    move_wide_class: int = word & 0x7F800000
+    if move_wide_class == 0x12800000 or move_wide_class == 0x52800000 \
+            or move_wide_class == 0x72800000:
+        move_kind: str = "movn"
+        if move_wide_class == 0x52800000:
+            move_kind = "movz"
+        elif move_wide_class == 0x72800000:
+            move_kind = "movk"
+        move_immediate: int = (word >> 5) & 0xFFFF
+        move_shift: int = ((word >> 21) & 0x3) * 16
+        move_destination: int = word & 0x1F
+        move_text: str = reg_name(move_destination) + ", #" \
+            + str(move_immediate)
+        if move_shift != 0:
+            move_text = move_text + ", lsl #" + str(move_shift)
+        return Instruction(address, 4, move_kind, move_text)
+
+    # ADD/SUB (shifted register), including CMP when the destination is XZR.
+    add_sub_register_class: int = word & 0x1F200000
+    if add_sub_register_class == 0x0B000000 \
+            or add_sub_register_class == 0x0B200000:
+        register_sub: bool = (word & 0x40000000) != 0
+        register_sets_flags: bool = (word & 0x20000000) != 0
+        register_destination: int = word & 0x1F
+        register_first: int = (word >> 5) & 0x1F
+        register_second: int = (word >> 16) & 0x1F
+        register_shift: int = (word >> 10) & 0x3F
+        if register_sets_flags and register_destination == 31:
+            register_mnemonic: str = "cmp"
+        else:
+            register_mnemonic = "sub" if register_sub else "add"
+        register_text: str = reg_name(register_destination) + ", " \
+            + reg_name(register_first) + ", " \
+            + reg_name(register_second)
+        if register_shift != 0:
+            register_text = register_text + ", lsl #" + str(register_shift)
+        if register_mnemonic == "cmp":
+            register_text = reg_name(register_first) + ", " \
+                + reg_name(register_second)
+        return Instruction(address, 4, register_mnemonic, register_text)
+
+    # Logical shifted-register operations. ANDS with XZR is the TST alias.
+    logical_class: int = word & 0x1F000000
+    if logical_class == 0x0A000000:
+        logical_op: int = (word >> 29) & 0x3
+        logical_mnemonic: str = "and"
+        if logical_op == 1:
+            logical_mnemonic = "mov" if ((word >> 5) & 0x1F) == 31 else "orr"
+        elif logical_op == 2:
+            logical_mnemonic = "eor"
+        elif logical_op == 3:
+            logical_mnemonic = "tst" if (word & 0x1F) == 31 else "ands"
+        logical_destination: int = word & 0x1F
+        logical_first: int = (word >> 5) & 0x1F
+        logical_second: int = (word >> 16) & 0x1F
+        logical_text: str = reg_name(logical_destination) + ", " \
+            + reg_name(logical_first) + ", " + reg_name(logical_second)
+        if logical_mnemonic == "mov":
+            logical_text = reg_name(logical_destination) + ", " \
+                + reg_name(logical_second)
+        elif logical_mnemonic == "tst":
+            logical_text = reg_name(logical_first) + ", " \
+                + reg_name(logical_second)
+        return Instruction(address, 4, logical_mnemonic, logical_text)
+
     # Common register MOV alias (ORR with the zero register).
     if (word & 0xFFE0FC00) == 0xAA000000:
         destination_mov: int = word & 0x1F
@@ -162,6 +238,26 @@ def decode_one(data: list[int], offset: int, address: int) -> Instruction:
         second_cmp: int = (word >> 16) & 0x1F
         return Instruction(address, 4, "cmp",
                            reg_name(source_cmp) + ", " + reg_name(second_cmp))
+
+    # LDR literal: signed imm19 points at a nearby constant or pointer.
+    literal_class: int = word & 0x3B000000
+    if literal_class == 0x18000000 or literal_class == 0x58000000:
+        literal_immediate: int = (word >> 5) & 0x7FFFF
+        literal_target: int = branch_target(address, literal_immediate, 19, 2)
+        literal_register: int = word & 0x1F
+        return Instruction(address, 4, "ldr", reg_name(literal_register)
+                           + ", " + str(literal_target))
+
+    # TBZ/TBNZ: test one bit and branch to a PC-relative target.
+    test_branch_class: int = word & 0x7F000000
+    if test_branch_class == 0x36000000 or test_branch_class == 0x37000000:
+        test_bit: int = ((word >> 31) & 1) * 32 + ((word >> 19) & 0x1F)
+        test_immediate: int = (word >> 5) & 0x3FFF
+        test_target: int = branch_target(address, test_immediate, 14, 2)
+        test_mnemonic: str = "tbnz" if test_branch_class == 0x37000000 else "tbz"
+        return Instruction(address, 4, test_mnemonic,
+                           reg_name(word & 0x1F) + ", #" + str(test_bit)
+                           + ", " + str(test_target))
 
     # MRS is retained as a named system-register read even when the exact
     # system-register enum is not yet decoded.

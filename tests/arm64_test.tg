@@ -70,8 +70,29 @@ def test_android_control_and_signed_memory() -> None:
     assert instructions[7].mnemonic == "mrs"
 
 
+def test_common_arithmetic_and_literals() -> None:
+    code: list[int] = [
+        0x80, 0x46, 0x82, 0xD2,  # movz x0, #0x1234
+        0x20, 0x00, 0xA0, 0xF2,  # movk x0, #1, lsl #16
+        0x20, 0x00, 0x02, 0x8B,  # add x0, x1, x2
+        0x20, 0x00, 0x02, 0x8A,  # and x0, x1, x2
+        0x40, 0x00, 0x00, 0x58,  # ldr x0, literal
+        0x40, 0x00, 0x00, 0x36,  # tbz x0, #0, target
+        0xEC, 0x03, 0x0B, 0xCB,  # neg x12, x11
+    ]
+    instructions = decode_block(code, 0, 0x5000, 7)
+    assert instructions[0].mnemonic == "movz"
+    assert instructions[1].mnemonic == "movk"
+    assert instructions[2].mnemonic == "add"
+    assert instructions[3].mnemonic == "and"
+    assert instructions[4].mnemonic == "ldr"
+    assert instructions[5].mnemonic == "tbz"
+    assert instructions[6].mnemonic == "neg"
+
+
 test_prologue_and_memory()
 test_branches_and_adrp()
 test_truncated()
 test_android_control_and_signed_memory()
+test_common_arithmetic_and_literals()
 print("arm64 tests: ok")
