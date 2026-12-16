@@ -6,6 +6,7 @@ from engine.binary import BinaryInfo, inspect_bytes
 from engine.callgraph import build_call_graph
 from engine.functions import FunctionInfo, add_symbol_functions, discover_functions
 from engine.ir import IrInstruction, lift_arm64_block, lift_block
+from engine.ranges import FunctionRange, infer_ranges
 from engine.symbols import SymbolInfo, parse_symbols
 from architectures.x86_64 import Instruction, decode_block
 from architectures.arm64 import decode_block as decode_arm64_block
@@ -97,6 +98,13 @@ def print_function_seeds(instructions: list[IrInstruction],
         print("function=" + function.name + " address=" + str(function.address)
               + " source=" + function.source
               + " confidence=" + function.confidence)
+    ranges: list[FunctionRange] = infer_ranges(functions, info.sections)
+    print("ranges=" + str(len(ranges)))
+    for function_range in ranges:
+        print("range=" + function_range.name + " start="
+              + str(function_range.start) + " end="
+              + str(function_range.end) + " confidence="
+              + function_range.confidence)
     graph = build_call_graph(instructions, functions)
     print("calls=" + str(len(graph.edges)))
     for edge in graph.edges:

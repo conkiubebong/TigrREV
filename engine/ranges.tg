@@ -1,0 +1,63 @@
+"""Function range inference with explicit evidence and confidence."""
+
+from engine.binary import SectionInfo
+from engine.functions import (FunctionInfo, contains_address, executable_address,
+                               is_executable)
+
+
+class FunctionRange:
+    start: int
+    end: int
+    name: str
+    source: str
+    confidence: str
+
+    def __init__(self, start: int, end: int, name: str, source: str,
+                 confidence: str) -> None:
+        self.start = start
+        self.end = end
+        self.name = name
+        self.source = source
+        self.confidence = confidence
+
+
+def next_function_start(functions: list[FunctionInfo], address: int) -> int:
+    next_address: int = 0
+    for function in functions:
+        if function.address > address \
+                and (next_address == 0 or function.address < next_address):
+            next_address = function.address
+    return next_address
+
+
+def executable_end(sections: list[SectionInfo], address: int) -> int:
+    for section in sections:
+        if is_executable(section) and contains_address(section, address):
+            return section.address + section.size
+    return 0
+
+
+def infer_ranges(functions: list[FunctionInfo],
+                 sections: list[SectionInfo]) -> list[FunctionRange]:
+    result: list[FunctionRange] = []
+    for function in functions:
+        if not executable_address(sections, function.address):
+            continue
+        if function.size > 0:
+            result.append(FunctionRange(function.address,
+                                         function.address + function.size,
+                                         function.name, function.source,
+                                         "high"))
+            continue
+        following: int = next_function_start(functions, function.address)
+        if following > function.address:
+            result.append(FunctionRange(function.address, following,
+                                         function.name, function.source,
+                                         "medium"))
+            continue
+        section_end: int = executable_end(sections, function.address)
+        if section_end > function.address:
+            result.append(FunctionRange(function.address, section_end,
+                                         function.name, function.source,
+                                         "low"))
+    return result

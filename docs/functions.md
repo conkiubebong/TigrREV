@@ -33,3 +33,7 @@ For symbol evidence, use:
 ```text
 tigrrev symbols FILE
 ```
+
+`analyze` also prints inferred function ranges and their confidence. Symbol
+sizes are exact evidence; ranges derived from neighboring seeds or section
+ends are labeled medium or low confidence.

@@ -1,0 +1,25 @@
+"""Function range inference tests."""
+
+from engine.binary import SectionInfo
+from engine.functions import FunctionInfo
+from engine.ranges import FunctionRange, infer_ranges
+
+
+def test_symbol_and_inferred_ranges() -> None:
+    first: FunctionInfo = FunctionInfo(0x1000, "named", "symbol", "high")
+    first.size = 0x20
+    second: FunctionInfo = FunctionInfo(0x1100, "sub_4352", "direct-call",
+                                        "high")
+    functions: list[FunctionInfo] = [first, second]
+    sections: list[SectionInfo] = [SectionInfo(".text", 0x1000, 0x200,
+                                               0, 0x200, 0x6)]
+    ranges: list[FunctionRange] = infer_ranges(functions, sections)
+    assert len(ranges) == 2
+    assert ranges[0].end == 0x1020
+    assert ranges[0].confidence == "high"
+    assert ranges[1].end == 0x1200
+    assert ranges[1].confidence == "low"
+
+
+test_symbol_and_inferred_ranges()
+print("function range tests: ok")

@@ -47,6 +47,7 @@ def test_named_symbol_seed() -> None:
     add_symbol_functions(functions, symbols, sections)
     assert len(functions) == 1
     assert functions[0].name == "real_name"
+    assert functions[0].size == 16
 
 
 test_function_seeds()

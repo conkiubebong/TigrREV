@@ -7,6 +7,7 @@ from engine.symbols import SymbolInfo
 
 class FunctionInfo:
     address: int
+    size: int
     name: str
     source: str
     confidence: str
@@ -14,6 +15,7 @@ class FunctionInfo:
     def __init__(self, address: int, name: str, source: str,
                  confidence: str) -> None:
         self.address = address
+        self.size = 0
         self.name = name
         self.source = source
         self.confidence = confidence
@@ -74,5 +76,8 @@ def add_symbol_functions(functions: list[FunctionInfo],
                 and executable_address(sections, symbol.address):
             if symbol.name != "" and not contains_function(functions,
                                                             symbol.address):
-                functions.append(FunctionInfo(symbol.address, symbol.name,
-                                               "symbol", "high"))
+                function: FunctionInfo = FunctionInfo(symbol.address,
+                                                      symbol.name, "symbol",
+                                                      "high")
+                function.size = symbol.size
+                functions.append(function)

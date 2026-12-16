@@ -25,9 +25,11 @@ class CallGraph:
     def __init__(self, functions: list[FunctionInfo]) -> None:
         self.functions = []
         for function in functions:
-            self.functions.append(FunctionInfo(function.address, function.name,
-                                                function.source,
-                                                function.confidence))
+            copy: FunctionInfo = FunctionInfo(function.address, function.name,
+                                               function.source,
+                                               function.confidence)
+            copy.size = function.size
+            self.functions.append(copy)
         self.edges = []
 
 
