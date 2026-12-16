@@ -155,6 +155,8 @@ def lift_instruction(instruction: Instruction) -> IrInstruction:
     elif instruction.mnemonic == "ret":
         ir.opcode = "control.return"
         ir.effects.append("return")
+        if len(parts) == 1 and is_register(parts[0]):
+            ir.reads.append(parts[0])
     elif instruction.mnemonic == "leave":
         ir.opcode = "stack.leave"
         ir.effects.append("read_memory")
@@ -225,6 +227,24 @@ def lift_arm64_instruction(instruction: Arm64Instruction) -> IrInstruction:
             if is_register(parts[0]):
                 ir.writes.append(parts[0])
             ir.immediate = int(parts[1])
+    elif instruction.mnemonic == "adr":
+        ir.opcode = "reg.move"
+        if len(parts) == 2:
+            if is_register(parts[0]):
+                ir.writes.append(parts[0])
+            ir.immediate = int(parts[1])
+    elif instruction.mnemonic == "mov":
+        ir.opcode = "reg.move"
+        if len(parts) == 2:
+            if is_register(parts[0]):
+                ir.writes.append(parts[0])
+            if is_register(parts[1]):
+                ir.reads.append(parts[1])
+    elif instruction.mnemonic == "cmp":
+        ir.opcode = "flags.compare"
+        for part in parts:
+            if is_register(part):
+                ir.reads.append(part)
     elif instruction.mnemonic == "bl":
         ir.opcode = "control.call"
         ir.effects.append("call")
@@ -235,6 +255,16 @@ def lift_arm64_instruction(instruction: Arm64Instruction) -> IrInstruction:
         ir.effects.append("branch")
         if len(parts) == 1:
             ir.target = int(parts[0])
+    elif instruction.mnemonic == "br":
+        ir.opcode = "control.indirect_jump"
+        ir.effects.append("branch")
+        if len(parts) == 1 and is_register(parts[0]):
+            ir.reads.append(parts[0])
+    elif instruction.mnemonic == "blr":
+        ir.opcode = "control.indirect_call"
+        ir.effects.append("call")
+        if len(parts) == 1 and is_register(parts[0]):
+            ir.reads.append(parts[0])
     elif instruction.mnemonic.startswith("b.") \
             or instruction.mnemonic == "cbz" \
             or instruction.mnemonic == "cbnz":
@@ -253,6 +283,13 @@ def lift_arm64_instruction(instruction: Arm64Instruction) -> IrInstruction:
         ir.effects.append("return")
     elif instruction.mnemonic == "nop":
         ir.opcode = "nop"
+    elif instruction.mnemonic == "bti" or instruction.mnemonic == "paciasp" \
+            or instruction.mnemonic == "autiasp":
+        ir.opcode = "hint"
+    elif instruction.mnemonic == "mrs":
+        ir.opcode = "system.read"
+        if len(parts) >= 1 and is_register(parts[0]):
+            ir.writes.append(parts[0])
     elif instruction.mnemonic == "word":
         ir.opcode = "data.word"
         ir.immediate = int(instruction.operands)

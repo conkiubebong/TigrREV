@@ -1,0 +1,28 @@
+"""ARM64 indirect-control and hint lifting tests."""
+
+from architectures.arm64 import decode_block
+from engine.cfg import build_cfg
+from engine.ir import IrInstruction, lift_arm64_block
+from engine.pseudocode import render_function
+from engine.ssa import build_ssa
+
+
+def test_control_lift() -> None:
+    code: list[int] = [
+        0x5F, 0x24, 0x03, 0xD5,  # bti c
+        0x00, 0x01, 0x3F, 0xD6,  # blr x8
+        0x20, 0x00, 0x1F, 0xD6,  # br x1
+    ]
+    lifted: list[IrInstruction] = lift_arm64_block(
+        decode_block(code, 0, 0x1000, 3))
+    assert lifted[0].opcode == "hint"
+    assert lifted[1].opcode == "control.indirect_call"
+    assert lifted[2].opcode == "control.indirect_jump"
+    function = build_ssa(build_cfg(lifted), lifted)
+    text: str = render_function(function)
+    assert text.find("call_indirect") >= 0
+    assert text.find("goto_indirect") >= 0
+
+
+test_control_lift()
+print("arm64 control IR tests: ok")

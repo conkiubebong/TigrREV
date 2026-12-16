@@ -47,7 +47,31 @@ def test_truncated() -> None:
     assert decode_one([0xFD, 0x7B, 0xBF], 0, 0x3000).size == 0
 
 
+def test_android_control_and_signed_memory() -> None:
+    code: list[int] = [
+        0x5F, 0x24, 0x03, 0xD5,  # bti c
+        0x20, 0x00, 0x1F, 0xD6,  # br x1
+        0x00, 0x01, 0x3F, 0xD6,  # blr x8
+        0xA8, 0x8F, 0x1F, 0xF8,  # str x8, [x29, #-8]!
+        0xA9, 0x8F, 0x5F, 0xF8,  # ldr x9, [x29, #-8]!
+        0xF1, 0x03, 0x11, 0xAA,  # mov x17, x17
+        0x1F, 0x01, 0x09, 0xEB,  # cmp x9, x9
+        0x54, 0xD0, 0x3B, 0xD5,  # mrs x20, system
+    ]
+    instructions = decode_block(code, 0, 0x4000, 8)
+    assert instructions[0].mnemonic == "bti"
+    assert instructions[1].operands == "x1"
+    assert instructions[2].mnemonic == "blr"
+    assert instructions[2].operands == "x8"
+    assert instructions[3].operands == "x8, [x29, #-8]!"
+    assert instructions[4].operands == "x9, [x29, #-8]!"
+    assert instructions[5].operands == "x17, x17"
+    assert instructions[6].mnemonic == "cmp"
+    assert instructions[7].mnemonic == "mrs"
+
+
 test_prologue_and_memory()
 test_branches_and_adrp()
 test_truncated()
+test_android_control_and_signed_memory()
 print("arm64 tests: ok")

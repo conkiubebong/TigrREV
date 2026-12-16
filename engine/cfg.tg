@@ -51,7 +51,8 @@ def is_branch(opcode: str) -> bool:
 
 
 def is_terminal(opcode: str) -> bool:
-    return opcode == "control.jump" or opcode == "control.return"
+    return opcode == "control.jump" or opcode == "control.indirect_jump" \
+        or opcode == "control.return"
 
 
 def block_index(graph: ControlFlowGraph, start: int) -> int:
@@ -79,7 +80,9 @@ def build_cfg(instructions: list[IrInstruction]) -> ControlFlowGraph:
     leaders: list[int] = [instructions[0].address]
     for i in range(len(instructions)):
         instruction: IrInstruction = instructions[i]
-        if instruction.opcode == "control.jump" or is_branch(instruction.opcode):
+        if instruction.opcode == "control.jump" \
+                or instruction.opcode == "control.indirect_jump" \
+                or is_branch(instruction.opcode):
             add_leader(leaders, instruction.target)
             if i + 1 < len(instructions):
                 add_leader(leaders, instructions[i + 1].address)
@@ -99,11 +102,13 @@ def build_cfg(instructions: list[IrInstruction]) -> ControlFlowGraph:
         last: EdgeInfo = instruction_at(instructions, last_address)
         if last.opcode == "control.jump":
             add_successor(graph, block, last.target)
+        elif last.opcode == "control.indirect_jump":
+            pass
         elif is_branch(last.opcode):
             add_successor(graph, block, last.target)
             if i + 1 < len(graph.blocks):
                 add_successor(graph, block, graph.blocks[i + 1].start)
-        elif last.opcode != "control.return" and i + 1 < len(graph.blocks):
+        elif not is_terminal(last.opcode) and i + 1 < len(graph.blocks):
             add_successor(graph, block, graph.blocks[i + 1].start)
     for block in graph.blocks:
         for target in block.successors:

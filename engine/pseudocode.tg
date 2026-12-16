@@ -40,14 +40,22 @@ def render_instruction(instruction: SsaInstruction) -> str:
         return "nop;"
     if instruction.opcode == "control.call":
         return "call sub_" + str(instruction.target) + "();"
+    if instruction.opcode == "control.indirect_call":
+        return "call_indirect(" + source + ");"
     if instruction.opcode == "control.jump":
         return "goto block_" + str(instruction.target) + ";"
+    if instruction.opcode == "control.indirect_jump":
+        return "goto_indirect(" + source + ");"
     if instruction.opcode == "control.branch_zero":
         return "if (flags_zero) goto block_" + str(instruction.target) + ";"
     if instruction.opcode == "control.branch_nonzero":
         return "if (flags_nonzero) goto block_" + str(instruction.target) + ";"
     if instruction.opcode == "control.return":
         return "return;"
+    if instruction.opcode == "flags.compare":
+        return "compare(" + source + ");"
+    if instruction.opcode == "system.read":
+        return destination + " = system_register();"
     if instruction.opcode == "data.byte":
         return "data_byte(" + str(instruction.immediate) + ");"
     if instruction.opcode == "data.word":

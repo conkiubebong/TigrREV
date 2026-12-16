@@ -75,8 +75,22 @@ def decode_one(data: list[int], offset: int, address: int) -> Instruction:
 
     if word == 0xD503201F:
         return Instruction(address, 4, "nop", "")
-    if word == 0xD65F03C0:
-        return Instruction(address, 4, "ret", "")
+    if word == 0xD503245F:
+        return Instruction(address, 4, "bti", "c")
+    if word == 0xD503233F:
+        return Instruction(address, 4, "paciasp", "")
+    if word == 0xD50323BF:
+        return Instruction(address, 4, "autiasp", "")
+
+    # BR/BLR/RET register-indirect control flow.
+    indirect_class: int = word & 0xFFFFFC1F
+    indirect_register: int = (word >> 5) & 0x1F
+    if indirect_class == 0xD61F0000:
+        return Instruction(address, 4, "br", reg_name(indirect_register))
+    if indirect_class == 0xD63F0000:
+        return Instruction(address, 4, "blr", reg_name(indirect_register))
+    if indirect_class == 0xD65F0000:
+        return Instruction(address, 4, "ret", reg_name(indirect_register))
 
     # B / BL immediate: signed imm26, scaled by four.
     branch_class: int = word & 0xFC000000
@@ -117,7 +131,14 @@ def decode_one(data: list[int], offset: int, address: int) -> Instruction:
             reg_name(destination_add, True) + ", "
             + reg_name(source_add, True) + ", " + str(immediate12))
 
-    # ADRP Xd, page: enough information for cross-reference recovery.
+    # ADR Xd, address and ADRP Xd, page: enough for cross-reference recovery.
+    if (word & 0x9F000000) == 0x10000000:
+        immediate_adr: int = (((word >> 5) & 0x7FFFF) << 2) \
+            | ((word >> 29) & 0x3)
+        target_adr: int = address + signed_bits(immediate_adr, 21)
+        destination_adr: int = word & 0x1F
+        return Instruction(address, 4, "adr",
+                           reg_name(destination_adr) + ", " + str(target_adr))
     if (word & 0x9F000000) == 0x90000000:
         immediate_adrp: int = (((word >> 5) & 0x7FFFF) << 2) \
             | ((word >> 29) & 0x3)
@@ -126,6 +147,53 @@ def decode_one(data: list[int], offset: int, address: int) -> Instruction:
         destination_adrp: int = word & 0x1F
         return Instruction(address, 4, "adrp",
                            reg_name(destination_adrp) + ", " + str(page))
+
+    # Common register MOV alias (ORR with the zero register).
+    if (word & 0xFFE0FC00) == 0xAA000000:
+        destination_mov: int = word & 0x1F
+        source_mov: int = (word >> 16) & 0x1F
+        return Instruction(address, 4, "mov",
+                           reg_name(destination_mov) + ", "
+                           + reg_name(source_mov))
+
+    # CMP register alias (SUBS with the zero register destination).
+    if (word & 0xFFE0FC1F) == 0xEB00001F:
+        source_cmp: int = (word >> 5) & 0x1F
+        second_cmp: int = (word >> 16) & 0x1F
+        return Instruction(address, 4, "cmp",
+                           reg_name(source_cmp) + ", " + reg_name(second_cmp))
+
+    # MRS is retained as a named system-register read even when the exact
+    # system-register enum is not yet decoded.
+    if (word & 0xFFE00000) == 0xD5200000:
+        destination_mrs: int = word & 0x1F
+        return Instruction(address, 4, "mrs",
+                           reg_name(destination_mrs) + ", system")
+
+    # Signed immediate 64-bit LDR/STR, including offset/pre/post-index forms.
+    signed_load_store: int = word & 0xFFC00C00
+    if signed_load_store == 0xF8000000 or signed_load_store == 0xF8400000 \
+            or signed_load_store == 0xF8000C00 \
+            or signed_load_store == 0xF8400C00 \
+            or signed_load_store == 0xF8000400 \
+            or signed_load_store == 0xF8400400:
+        immediate_signed: int = signed_bits((word >> 12) & 0x1FF, 9)
+        base_signed: str = reg_name((word >> 5) & 0x1F, True)
+        register_signed: str = reg_name(word & 0x1F)
+        is_load_signed: bool = (signed_load_store == 0xF8400000
+            or signed_load_store == 0xF8400C00
+            or signed_load_store == 0xF8400400)
+        mnemonic_signed: str = "ldr" if is_load_signed else "str"
+        mode_signed: int = signed_load_store & 0xC00
+        if mode_signed == 0xC00:
+            memory_signed: str = memory(base_signed, immediate_signed, "!")
+        elif mode_signed == 0x400:
+            memory_signed = "[" + base_signed + "], #" \
+                + str(immediate_signed)
+        else:
+            memory_signed = memory(base_signed, immediate_signed)
+        return Instruction(address, 4, mnemonic_signed,
+                           register_signed + ", " + memory_signed)
 
     # Unsigned-immediate 64-bit LDR/STR: imm12 is scaled by eight.
     load_store: int = word & 0xFFC00000
