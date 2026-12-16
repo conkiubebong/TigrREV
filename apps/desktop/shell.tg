@@ -15,6 +15,7 @@ class ShellState:
     pseudocode_lines: list[str]
     cfg_lines: list[str]
     call_lines: list[str]
+    hex_lines: list[str]
 
     def __init__(self) -> None:
         self.file_name = "No binary opened"
@@ -28,6 +29,7 @@ class ShellState:
         self.pseudocode_lines = []
         self.cfg_lines = []
         self.call_lines = []
+        self.hex_lines = []
 
 
 def shell_panel(ui: Ui, title: str, lines: list[str]) -> None:
@@ -74,11 +76,12 @@ def shell_frame(ui: Ui, state: ShellState) -> None:
     if len(pseudocode_lines) == 0:
         pseudocode_lines.append("No semantic pseudocode")
     shell_panel(ui, "Pseudocode", pseudocode_lines)
-    shell_panel(ui, "Hex", [
-        "FD 7B BF A9 FD 03 00 91",
-        "FF 83 00 D1 E0 0B 00 F9",
-        "C0 03 5F D6",
-    ])
+    hex_lines: list[str] = []
+    for line in state.hex_lines:
+        hex_lines.append(line)
+    if len(hex_lines) == 0:
+        hex_lines.append("No bytes loaded")
+    shell_panel(ui, "Hex", hex_lines)
     cfg_lines: list[str] = []
     for line in state.cfg_lines:
         cfg_lines.append(line)

@@ -20,7 +20,8 @@ wave binds the file/machine/section/function panels to
 Assembly and Pseudocode panes now decode the first sized function through
 TigrIL, CFG, SSA, and semantic rendering. CFG and Call Graph are now exposed
 as evidence-backed text rows; a future visual wave can replace these rows
-with graph drawing without changing the model contract.
+with graph drawing without changing the model contract. The Hex pane shows the
+first 64 bytes of the same selected function range with virtual addresses.
 
 Asset triage for this shell is intentionally conservative: no proprietary
 brand images or fonts are vendored. DaoMaiUI's system/fallback font path is

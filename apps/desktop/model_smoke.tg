@@ -20,6 +20,7 @@ assert len(snapshot.assembly_lines) > 0
 assert len(snapshot.pseudocode_lines) > 0
 assert len(snapshot.cfg_lines) > 0
 assert len(snapshot.call_lines) > 0
+assert len(snapshot.hex_lines) > 0
 assert has_line(snapshot.function_lines, "JNI_OnLoad")
 assert has_line(snapshot.pseudocode_lines, "Function: JNI_OnLoad")
 assert has_line(snapshot.pseudocode_lines, "reconstructed")

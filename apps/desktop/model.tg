@@ -24,6 +24,7 @@ class AnalysisSnapshot:
     pseudocode_lines: list[str]
     cfg_lines: list[str]
     call_lines: list[str]
+    hex_lines: list[str]
     status: str
 
     def __init__(self) -> None:
@@ -37,6 +38,7 @@ class AnalysisSnapshot:
         self.pseudocode_lines = []
         self.cfg_lines = []
         self.call_lines = []
+        self.hex_lines = []
         self.status = "Ready — analysis is read-only"
 
 
@@ -80,6 +82,24 @@ def snapshot_from_file(path: str) -> AnalysisSnapshot:
                 file_offset = section.file_offset + delta
     if file_offset >= 0 and selected_size > 0 \
             and (info.machine == "arm64" or info.machine == "x86-64"):
+        hex_count: int = selected_size
+        if hex_count > 64:
+            hex_count = 64
+        hex_cursor: int = 0
+        while hex_cursor < hex_count:
+            hex_text: str = str(selected_address + hex_cursor) + ": "
+            column: int = 0
+            while column < 16 and hex_cursor + column < hex_count:
+                byte_value: int = data[file_offset + hex_cursor + column]
+                high: int = byte_value // 16
+                low: int = byte_value % 16
+                digits: str = "0123456789ABCDEF"
+                hex_text = hex_text + digits[high] + digits[low]
+                if column != 15 and hex_cursor + column + 1 < hex_count:
+                    hex_text = hex_text + " "
+                column = column + 1
+            result.hex_lines.append(hex_text)
+            hex_cursor = hex_cursor + 16
         if info.machine == "arm64":
             decoded_arm64 = decode_arm64_block(data, file_offset,
                                                selected_address,

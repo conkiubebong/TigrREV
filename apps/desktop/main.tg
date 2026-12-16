@@ -28,6 +28,7 @@ else:
         state.pseudocode_lines = snapshot.pseudocode_lines
         state.cfg_lines = snapshot.cfg_lines
         state.call_lines = snapshot.call_lines
+        state.hex_lines = snapshot.hex_lines
         state.status = snapshot.status
     while win.poll(inp, 16):
         ui.begin_frame(inp)
