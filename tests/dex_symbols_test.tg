@@ -1,0 +1,74 @@
+"""Synthetic DEX method/class-data symbol tests."""
+
+from engine.symbols import SymbolInfo, parse_symbols
+
+
+def put_u32(data: list[int], offset: int, value: int) -> None:
+    for i in range(4):
+        data[offset + i] = (value >> (8 * i)) & 255
+
+
+def put_string(data: list[int], offset: int, text: str) -> None:
+    data[offset] = len(text)
+    for i in range(len(text)):
+        data[offset + 1 + i] = ord(text[i])
+    data[offset + 1 + len(text)] = 0
+
+
+def test_dex_method_symbols() -> None:
+    image: list[int] = []
+    for _i in range(512):
+        image.append(0)
+    image[0] = 0x64
+    image[1] = 0x65
+    image[2] = 0x78
+    image[3] = 0x0A
+    image[4] = 0x30
+    image[5] = 0x33
+    image[6] = 0x35
+    put_u32(image, 32, 512)
+    put_u32(image, 36, 112)
+    put_u32(image, 40, 0x12345678)
+    put_u32(image, 56, 4)
+    put_u32(image, 60, 112)
+    put_u32(image, 64, 1)
+    put_u32(image, 68, 128)
+    put_u32(image, 88, 1)
+    put_u32(image, 92, 132)
+    put_u32(image, 96, 1)
+    put_u32(image, 100, 140)
+    put_u32(image, 104, 340)
+    put_u32(image, 108, 172)
+    put_u32(image, 112, 200)
+    put_u32(image, 116, 212)
+    put_u32(image, 120, 222)
+    put_u32(image, 124, 228)
+    put_u32(image, 128, 0)
+    image[132] = 0
+    image[133] = 0
+    image[134] = 0
+    image[135] = 0
+    put_u32(image, 136, 2)
+    put_u32(image, 164, 180)
+    put_string(image, 200, "LExample;")
+    put_string(image, 212, "<init>")
+    put_string(image, 222, "foo")
+    put_string(image, 228, "V")
+    image[180] = 0
+    image[181] = 0
+    image[182] = 1
+    image[183] = 0
+    image[184] = 0
+    image[185] = 1
+    image[186] = 0xF0
+    image[187] = 1
+    symbols: list[SymbolInfo] = parse_symbols(image)
+    assert len(symbols) == 1
+    assert symbols[0].name == "LExample;->foo"
+    assert symbols[0].address == 240
+    assert symbols[0].kind == "func"
+    assert symbols[0].defined
+
+
+test_dex_method_symbols()
+print("DEX symbol tests: ok")

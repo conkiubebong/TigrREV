@@ -1,6 +1,7 @@
 """Bounded ELF symbol-table parsing for function and data provenance."""
 
-from engine.binary import BinaryInfo, inspect_bytes, read_u16, read_u32, read_u64
+from engine.binary import (BinaryInfo, inspect_bytes, read_u16, read_u32,
+                           read_u64, read_uleb)
 
 
 class SymbolInfo:
@@ -299,12 +300,142 @@ def parse_pe_symbols(data: list[int], symbols: list[SymbolInfo]) -> None:
             symbols.append(candidate)
 
 
+def dex_uleb_width(data: list[int], offset: int, limit: int) -> int:
+    if offset < 0 or limit <= 0 or offset >= len(data):
+        return 0
+    cursor: int = offset
+    while cursor < len(data) and cursor < offset + limit:
+        value: int = data[cursor]
+        cursor = cursor + 1
+        if value & 0x80 == 0:
+            return cursor - offset
+    return 0
+
+
+def dex_string(data: list[int], offset: int) -> str:
+    length_width: int = dex_uleb_width(data, offset, 5)
+    if length_width == 0:
+        return ""
+    text_offset: int = offset + length_width
+    if text_offset >= len(data):
+        return ""
+    return read_cstring(data, text_offset, len(data) - text_offset)
+
+
+def parse_dex_symbols(data: list[int], symbols: list[SymbolInfo]) -> None:
+    """Read bounded DEX method definitions and their code offsets."""
+    info: BinaryInfo = inspect_bytes(data)
+    if info.format != "DEX":
+        return
+    file_size: int = read_u32(data, 32)
+    string_count: int = read_u32(data, 56)
+    string_offset: int = read_u32(data, 60)
+    type_count: int = read_u32(data, 64)
+    type_offset: int = read_u32(data, 68)
+    method_count: int = read_u32(data, 88)
+    method_offset: int = read_u32(data, 92)
+    class_count: int = read_u32(data, 96)
+    class_offset: int = read_u32(data, 100)
+    if string_count > 1000000 or type_count > 1000000 \
+            or method_count > 1000000 or class_count > 1000000:
+        return
+    if string_offset + string_count * 4 > file_size \
+            or type_offset + type_count * 4 > file_size \
+            or method_offset + method_count * 8 > file_size \
+            or class_offset + class_count * 32 > file_size:
+        return
+    strings: list[str] = []
+    for i in range(string_count):
+        string_data_offset: int = read_u32(data, string_offset + i * 4)
+        strings.append(dex_string(data, string_data_offset))
+    types: list[str] = []
+    for i in range(type_count):
+        string_index: int = read_u32(data, type_offset + i * 4)
+        if string_index >= len(strings):
+            types.append("")
+        else:
+            types.append(strings[string_index])
+    method_names: list[str] = []
+    method_classes: list[int] = []
+    for i in range(method_count):
+        method_class: int = read_u16(data, method_offset + i * 8)
+        method_name_index: int = read_u32(data, method_offset + i * 8 + 4)
+        method_classes.append(method_class)
+        if method_name_index < len(strings):
+            method_names.append(strings[method_name_index])
+        else:
+            method_names.append("")
+    for class_index in range(class_count):
+        class_data_offset: int = read_u32(data, class_offset
+                                           + class_index * 32 + 24)
+        if class_data_offset == 0 or class_data_offset >= file_size:
+            continue
+        cursor: int = class_data_offset
+        static_count: int = read_uleb(data, cursor, 5)
+        width: int = dex_uleb_width(data, cursor, 5)
+        if static_count < 0 or width == 0:
+            continue
+        cursor = cursor + width
+        instance_count: int = read_uleb(data, cursor, 5)
+        width = dex_uleb_width(data, cursor, 5)
+        if instance_count < 0 or width == 0:
+            continue
+        cursor = cursor + width
+        direct_count: int = read_uleb(data, cursor, 5)
+        width = dex_uleb_width(data, cursor, 5)
+        if direct_count < 0 or width == 0:
+            continue
+        cursor = cursor + width
+        virtual_count: int = read_uleb(data, cursor, 5)
+        width = dex_uleb_width(data, cursor, 5)
+        if virtual_count < 0 or width == 0:
+            continue
+        cursor = cursor + width
+        method_index: int = 0
+        total_methods: int = direct_count + virtual_count
+        if total_methods > 1000000:
+            continue
+        for _method in range(total_methods):
+            index_delta: int = read_uleb(data, cursor, 5)
+            width = dex_uleb_width(data, cursor, 5)
+            if index_delta < 0 or width == 0:
+                break
+            cursor = cursor + width
+            access_flags: int = read_uleb(data, cursor, 5)
+            width = dex_uleb_width(data, cursor, 5)
+            if access_flags < 0 or width == 0:
+                break
+            cursor = cursor + width
+            code_offset: int = read_uleb(data, cursor, 5)
+            width = dex_uleb_width(data, cursor, 5)
+            if code_offset < 0 or width == 0:
+                break
+            cursor = cursor + width
+            method_index = method_index + index_delta
+            if method_index >= len(method_names) or code_offset == 0:
+                continue
+            class_id: int = method_classes[method_index]
+            class_name: str = types[class_id] if class_id < len(types) else ""
+            method_name: str = method_names[method_index]
+            if method_name == "":
+                continue
+            name: str = class_name + "->" + method_name \
+                if class_name != "" else method_name
+            candidate: SymbolInfo = SymbolInfo(name, code_offset, 0, "func",
+                                                "global", True)
+            if not duplicate_symbol(symbols, candidate):
+                symbols.append(candidate)
+
+
 def parse_symbols(data: list[int]) -> list[SymbolInfo]:
     info: BinaryInfo = inspect_bytes(data)
     sections: list[ElfSection] = elf_sections(data, info)
     result: list[SymbolInfo] = []
     if info.format == "PE":
         parse_pe_symbols(data, result)
+        return result
+    if info.format == "DEX":
+        parse_dex_symbols(data, result)
         return result
     if info.format == "Mach-O":
         parse_macho_symbols(data, result)
