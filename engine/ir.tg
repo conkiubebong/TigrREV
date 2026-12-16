@@ -225,13 +225,13 @@ def lift_arm64_instruction(instruction: Arm64Instruction) -> IrInstruction:
                 ir.reads.append(parts[1])
             ir.immediate = int(parts[2])
     elif instruction.mnemonic == "adrp":
-        ir.opcode = "reg.move"
+        ir.opcode = "address.make"
         if len(parts) == 2:
             if is_register(parts[0]):
                 ir.writes.append(parts[0])
             ir.immediate = int(parts[1])
     elif instruction.mnemonic == "adr":
-        ir.opcode = "reg.move"
+        ir.opcode = "address.make"
         if len(parts) == 2:
             if is_register(parts[0]):
                 ir.writes.append(parts[0])

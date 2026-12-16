@@ -39,10 +39,18 @@ def add_fact(facts: list[TypeFact], value: str, type_name: str,
 def instruction_type(instruction: SsaInstruction, value: str) -> str:
     register: str = base_register(value)
     if register == "rsp" or register == "rbp" or register == "rip" \
-            or register == "sp":
+            or register == "sp" or register == "x29":
         return "ptr"
     if register == "eax":
         return "u32"
+    if instruction.opcode == "address.make":
+        return "ptr"
+    if instruction.opcode == "reg.add_imm" or instruction.opcode == "reg.sub_imm":
+        if len(instruction.reads) > 0:
+            source: str = base_register(instruction.reads[0])
+            if source == "sp" or source == "rsp" or source == "rbp" \
+                    or source == "rip" or source == "x29":
+                return "ptr"
     if instruction.opcode == "reg.move" and len(instruction.reads) > 0:
         source: str = base_register(instruction.reads[0])
         if source == "rsp" or source == "rbp" or source == "rip" \

@@ -21,6 +21,8 @@ def render_instruction(instruction: SsaInstruction) -> str:
         if len(instruction.reads) == 0:
             return destination + " = " + str(instruction.immediate) + ";"
         return destination + " = " + source + ";"
+    if instruction.opcode == "address.make":
+        return destination + " = address(" + str(instruction.immediate) + ");"
     if instruction.opcode == "reg.add_imm":
         return destination + " = " + source + " + " + str(instruction.immediate) + ";"
     if instruction.opcode == "reg.sub_imm":
