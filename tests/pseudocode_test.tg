@@ -3,7 +3,9 @@
 from architectures.x86_64 import decode_block
 from engine.cfg import build_cfg
 from engine.ir import IrInstruction, lift_block
-from engine.pseudocode import render_function, render_function_named
+from engine.pseudocode import (render_function, render_function_named,
+                               render_function_typed_named_symbols)
+from engine.symbols import SymbolInfo
 from engine.ssa import build_ssa
 
 
@@ -21,6 +23,20 @@ def test_render() -> None:
     sanitized: str = render_function_named(
         build_ssa(build_cfg(lifted), lifted), "foo@Base.1")
     assert sanitized.find("void foo_Base_1()") >= 0
+
+
+def test_named_callee() -> None:
+    code: list[int] = [0xE8, 0, 0, 0, 0, 0xC3]
+    decoded = decode_block(code, 0, 0x1000, 2)
+    lifted: list[IrInstruction] = lift_block(decoded)
+    symbols: list[SymbolInfo] = [SymbolInfo("known_api", 0x1005, 0, "function",
+                                            "global", True)]
+    named: str = render_function_typed_named_symbols(
+        build_ssa(build_cfg(lifted), lifted), "caller", symbols)
+    assert named.find("call known_api();") >= 0
+
+
+test_named_callee()
 
 
 test_render()

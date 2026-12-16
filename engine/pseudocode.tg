@@ -1,6 +1,7 @@
 """Semantic-equivalent C-like rendering from TigrRev SSA."""
 
 from engine.ssa import SsaBlock, SsaFunction, SsaInstruction
+from engine.symbols import SymbolInfo
 from engine.types import TypeFact, infer_types
 
 
@@ -12,7 +13,15 @@ def second(values: list[str], fallback: str) -> str:
     return values[1] if len(values) > 1 else fallback
 
 
-def render_instruction(instruction: SsaInstruction) -> str:
+def callee_name(symbols: list[SymbolInfo], target: int) -> str:
+    for symbol in symbols:
+        if symbol.address == target and symbol.defined and symbol.name != "":
+            return safe_function_name(symbol.name)
+    return "sub_" + str(target)
+
+
+def render_instruction_with_symbols(instruction: SsaInstruction,
+                                    symbols: list[SymbolInfo]) -> str:
     destination: str = first(instruction.writes, "unknown")
     source: str = first(instruction.reads, "unknown")
     memory_read: str = first(instruction.memory_reads, "memory")
@@ -99,7 +108,7 @@ def render_instruction(instruction: SsaInstruction) -> str:
     if instruction.opcode == "nop":
         return "nop;"
     if instruction.opcode == "control.call":
-        return "call sub_" + str(instruction.target) + "();"
+        return "call " + callee_name(symbols, instruction.target) + "();"
     if instruction.opcode == "control.indirect_call":
         return "call_indirect(" + source + ");"
     if instruction.opcode == "control.jump":
@@ -139,12 +148,22 @@ def render_instruction(instruction: SsaInstruction) -> str:
     return "/* unknown " + instruction.opcode + " */"
 
 
-def render_block(block: SsaBlock, lines: list[str]) -> None:
+def render_instruction(instruction: SsaInstruction) -> str:
+    return render_instruction_with_symbols(instruction, [])
+
+
+def render_block_with_symbols(block: SsaBlock, lines: list[str],
+                              symbols: list[SymbolInfo]) -> None:
     lines.append("block_" + str(block.start) + ":")
     for phi in block.phis:
         lines.append("    " + phi.result + " = phi(" + ", ".join(phi.incoming) + ");")
     for instruction in block.instructions:
-        lines.append("    " + render_instruction(instruction))
+        lines.append("    " + render_instruction_with_symbols(instruction,
+                                                               symbols))
+
+
+def render_block(block: SsaBlock, lines: list[str]) -> None:
+    render_block_with_symbols(block, lines, [])
 
 
 def identifier_char(value: str) -> bool:
@@ -180,6 +199,11 @@ def render_function(function: SsaFunction) -> str:
 
 
 def render_function_typed_named(function: SsaFunction, name: str) -> str:
+    return render_function_typed_named_symbols(function, name, [])
+
+
+def render_function_typed_named_symbols(function: SsaFunction, name: str,
+                                        symbols: list[SymbolInfo]) -> str:
     lines: list[str] = ["void " + safe_function_name(name) + "() {"]
     facts: list[TypeFact] = infer_types(function)
     type_count: int = 0
@@ -196,7 +220,8 @@ def render_function_typed_named(function: SsaFunction, name: str) -> str:
         for phi in block.phis:
             lines.append("    " + phi.result + " = phi(" + ", ".join(phi.incoming) + ");")
         for instruction in block.instructions:
-            lines.append("    " + render_instruction(instruction))
+            lines.append("    " + render_instruction_with_symbols(instruction,
+                                                                   symbols))
     lines.append("}")
     return "\n".join(lines)
 

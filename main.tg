@@ -13,7 +13,7 @@ from engine.functions import (FunctionInfo, add_function, add_symbol_functions,
 from engine.ir import (IrInstruction, lift_arm64_block, lift_block,
                        lift_riscv_block)
 from engine.ranges import FunctionRange, infer_ranges
-from engine.pseudocode import render_function_typed_named
+from engine.pseudocode import render_function_typed_named_symbols
 from engine.ssa import SsaFunction, build_ssa
 from engine.symbols import SymbolInfo, parse_symbols
 from architectures.x86_64 import Instruction, decode_block
@@ -61,7 +61,8 @@ def project_show(project_path: str) -> int:
 
 
 def list_plugins() -> int:
-    for descriptor in plugin_descriptors():
+    descriptors = plugin_descriptors()
+    for descriptor in descriptors:
         print("plugin=" + descriptor.name + " version=" + descriptor.version
               + " description=" + descriptor.description)
     return 0
@@ -379,7 +380,8 @@ def decompile_file(path: str, address_text: str) -> int:
     print("function=" + selected.name + " start=" + str(selected.start)
           + " end=" + str(selected.end) + " confidence="
           + selected.confidence)
-    print(render_function_typed_named(function_ssa, selected.name))
+    print(render_function_typed_named_symbols(function_ssa, selected.name,
+                                               symbols))
     return 0
 
 
