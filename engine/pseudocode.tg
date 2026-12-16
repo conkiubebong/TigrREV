@@ -16,6 +16,7 @@ def render_instruction(instruction: SsaInstruction) -> str:
     source: str = first(instruction.reads, "unknown")
     memory_read: str = first(instruction.memory_reads, "memory")
     memory_write: str = first(instruction.memory_writes, "memory")
+    resolved_memory: str = first(instruction.memory_values, "undef")
     if instruction.opcode == "reg.move":
         if len(instruction.reads) == 0:
             return destination + " = " + str(instruction.immediate) + ";"
@@ -35,6 +36,9 @@ def render_instruction(instruction: SsaInstruction) -> str:
     if instruction.opcode == "memory.store":
         return "memory[" + memory_write + "] = " + source + ";"
     if instruction.opcode == "memory.load":
+        if resolved_memory != "undef":
+            return destination + " = " + resolved_memory + "; /* " \
+                + memory_read + " */"
         return destination + " = memory[" + memory_read + "];"
     if instruction.opcode == "stack.save":
         return "stack_save();"

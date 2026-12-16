@@ -23,6 +23,7 @@ class SsaInstruction:
     effects: list[str]
     memory_reads: list[str]
     memory_writes: list[str]
+    memory_values: list[str]
     condition: str
     immediate: int
     target: int
@@ -35,6 +36,7 @@ class SsaInstruction:
         self.effects = []
         self.memory_reads = []
         self.memory_writes = []
+        self.memory_values = []
         self.condition = ""
         self.immediate = 0
         self.target = 0
@@ -70,6 +72,15 @@ class RegisterState:
             self.values.append("undef")
 
 
+class MemoryState:
+    slots: list[str]
+    values: list[str]
+
+    def __init__(self) -> None:
+        self.slots = []
+        self.values = []
+
+
 def register_names() -> list[str]:
     return ["rax", "rbx", "rcx", "rdx", "rsi", "rdi", "rsp", "rbp",
             "rip", "eax", "sp", "x0", "x1", "x2", "x3", "x4", "x5",
@@ -84,6 +95,42 @@ def copy_state(source: RegisterState) -> RegisterState:
     for i in range(len(source.values)):
         result.values[i] = source.values[i]
     return result
+
+
+def copy_memory(source: MemoryState) -> MemoryState:
+    result: MemoryState = MemoryState()
+    for i in range(len(source.slots)):
+        result.slots.append(source.slots[i])
+        result.values.append(source.values[i])
+    return result
+
+
+def memory_index(state: MemoryState, slot: str) -> int:
+    for i in range(len(state.slots)):
+        if state.slots[i] == slot:
+            return i
+    return -1
+
+
+def memory_value(state: MemoryState, slot: str) -> str:
+    index: int = memory_index(state, slot)
+    return state.values[index] if index >= 0 else "undef"
+
+
+def set_memory_value(state: MemoryState, slot: str, value: str) -> None:
+    index: int = memory_index(state, slot)
+    if index < 0:
+        state.slots.append(slot)
+        state.values.append(value)
+    else:
+        state.values[index] = value
+
+
+def contains_text(values: list[str], value: str) -> bool:
+    for item in values:
+        if item == value:
+            return True
+    return False
 
 
 def register_index(state: RegisterState, name: str) -> int:
@@ -190,16 +237,49 @@ def incoming_state(graph: ControlFlowGraph, block: BasicBlock,
     return state
 
 
+def incoming_memory(graph: ControlFlowGraph, block: BasicBlock,
+                    outputs: list[MemoryState]) -> MemoryState:
+    result: MemoryState = MemoryState()
+    slots: list[str] = []
+    for predecessor in block.predecessors:
+        index: int = block_index(graph, predecessor)
+        if index >= 0:
+            for slot in outputs[index].slots:
+                if not contains_text(slots, slot):
+                    slots.append(slot)
+    for slot in slots:
+        values: list[str] = []
+        for predecessor in block.predecessors:
+            index = block_index(graph, predecessor)
+            value: str = "undef"
+            if index >= 0:
+                value = memory_value(outputs[index], slot)
+            values.append(value)
+        first_value: str = values[0] if len(values) > 0 else "undef"
+        differs: bool = False
+        for value in values:
+            if value != first_value:
+                differs = True
+        if differs:
+            set_memory_value(result, slot, "memory_phi_" + slot)
+        else:
+            set_memory_value(result, slot, first_value)
+    return result
+
+
 def build_ssa(graph: ControlFlowGraph, instructions: list[IrInstruction]) -> SsaFunction:
     counters: RegisterState = RegisterState()
     outputs: list[RegisterState] = []
+    memory_outputs: list[MemoryState] = []
     for _block in graph.blocks:
         outputs.append(RegisterState())
+        memory_outputs.append(MemoryState())
     function: SsaFunction = SsaFunction(graph.entry)
     for block_index_value in range(len(graph.blocks)):
         block: BasicBlock = graph.blocks[block_index_value]
         ssa_block: SsaBlock = SsaBlock(block.start)
         state: RegisterState = incoming_state(graph, block, outputs, counters, ssa_block)
+        memory_state: MemoryState = incoming_memory(graph, block, memory_outputs)
         for address in block.addresses:
             instruction: SourceInfo = source_at(instructions, address)
             ssa_instruction: SsaInstruction = SsaInstruction(address, instruction.opcode)
@@ -213,12 +293,19 @@ def build_ssa(graph: ControlFlowGraph, instructions: list[IrInstruction]) -> Ssa
                 ssa_instruction.effects.append(effect)
             for memory_read in instruction.memory_reads:
                 ssa_instruction.memory_reads.append(memory_read)
+                ssa_instruction.memory_values.append(
+                    memory_value(memory_state, memory_read))
             for memory_write in instruction.memory_writes:
                 ssa_instruction.memory_writes.append(memory_write)
+                stored_value: str = "const_" + str(instruction.immediate)
+                if len(ssa_instruction.reads) > 0:
+                    stored_value = ssa_instruction.reads[0]
+                set_memory_value(memory_state, memory_write, stored_value)
             ssa_instruction.condition = instruction.condition
             ssa_instruction.immediate = instruction.immediate
             ssa_instruction.target = instruction.target
             ssa_block.instructions.append(ssa_instruction)
         outputs[block_index_value] = state
+        memory_outputs[block_index_value] = memory_state
         function.blocks.append(ssa_block)
     return function

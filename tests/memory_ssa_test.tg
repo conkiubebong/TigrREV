@@ -1,0 +1,29 @@
+"""Memory data-flow resolution tests for stack slots."""
+
+from engine.cfg import build_cfg
+from engine.ir import IrInstruction
+from engine.pseudocode import render_function
+from engine.ssa import SsaFunction, build_ssa
+
+
+def test_store_then_load() -> None:
+    seed: IrInstruction = IrInstruction(0x0FFC, 4, "reg.move")
+    seed.writes.append("x0")
+    seed.immediate = 7
+    store: IrInstruction = IrInstruction(0x1000, 4, "memory.store")
+    store.reads.append("x0")
+    store.memory_writes.append("stack+8")
+    load: IrInstruction = IrInstruction(0x1004, 4, "memory.load")
+    load.writes.append("x1")
+    load.memory_reads.append("stack+8")
+    ret: IrInstruction = IrInstruction(0x1008, 4, "control.return")
+    instructions: list[IrInstruction] = [seed, store, load, ret]
+    function: SsaFunction = build_ssa(build_cfg(instructions), instructions)
+    load_ssa = function.blocks[0].instructions[2]
+    assert load_ssa.memory_values[0] == "x0#1"
+    text: str = render_function(function)
+    assert text.find("x1#1 = x0#1;") >= 0
+
+
+test_store_then_load()
+print("memory SSA tests: ok")

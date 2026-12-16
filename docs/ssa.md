@@ -7,8 +7,9 @@ the incoming SSA names in predecessor order.
 
 The register universe includes both the original x86 names and AArch64
 `x0`-`x30`/`sp` names. Memory reads and writes are carried through SSA
-instructions as address-based facts and rendered by the pseudocode pass;
-alias-aware memory versioning, flags, loops requiring fixed-point iteration,
-and indirect-flow joins remain explicit follow-up work. No value is guessed
-when a predecessor is outside the decoded evidence window; it remains
-`undef`.
+instructions as address-based facts. Exact slot stores can now resolve later
+loads to the stored SSA value; conflicting predecessor values produce an
+explicit `memory_phi_<slot>` marker. Alias-aware memory versioning, flags,
+loops requiring fixed-point iteration, and indirect-flow joins remain explicit
+follow-up work. No value is guessed when a predecessor is outside the decoded
+evidence window; it remains `undef`.
