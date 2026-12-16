@@ -1,0 +1,62 @@
+"""Call-graph edges with explicit handling for indirect calls."""
+
+from engine.functions import FunctionInfo
+from engine.ir import IrInstruction
+
+
+class CallEdge:
+    caller: int
+    callee: int
+    kind: str
+    confidence: str
+
+    def __init__(self, caller: int, callee: int, kind: str,
+                 confidence: str) -> None:
+        self.caller = caller
+        self.callee = callee
+        self.kind = kind
+        self.confidence = confidence
+
+
+class CallGraph:
+    functions: list[FunctionInfo]
+    edges: list[CallEdge]
+
+    def __init__(self, functions: list[FunctionInfo]) -> None:
+        self.functions = []
+        for function in functions:
+            self.functions.append(FunctionInfo(function.address, function.name,
+                                                function.source,
+                                                function.confidence))
+        self.edges = []
+
+
+def add_edge(graph: CallGraph, caller: int, callee: int, kind: str,
+             confidence: str) -> None:
+    for edge in graph.edges:
+        if edge.caller == caller and edge.callee == callee \
+                and edge.kind == kind:
+            return
+    graph.edges.append(CallEdge(caller, callee, kind, confidence))
+
+
+def caller_for(functions: list[FunctionInfo], address: int) -> int:
+    selected: int = 0
+    selected_address: int = -1
+    for function in functions:
+        if function.address <= address and function.address > selected_address:
+            selected = function.address
+            selected_address = function.address
+    return selected
+
+
+def build_call_graph(instructions: list[IrInstruction],
+                    functions: list[FunctionInfo]) -> CallGraph:
+    graph: CallGraph = CallGraph(functions)
+    for instruction in instructions:
+        caller: int = caller_for(functions, instruction.address)
+        if instruction.opcode == "control.call":
+            add_edge(graph, caller, instruction.target, "direct", "high")
+        elif instruction.opcode == "control.indirect_call":
+            add_edge(graph, caller, 0, "indirect", "unknown")
+    return graph

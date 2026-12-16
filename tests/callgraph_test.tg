@@ -1,0 +1,31 @@
+"""Call-graph tests for direct and indirect ARM64 calls."""
+
+from architectures.arm64 import decode_block
+from engine.binary import SectionInfo
+from engine.callgraph import CallGraph, build_call_graph
+from engine.functions import FunctionInfo, discover_functions
+from engine.ir import IrInstruction, lift_arm64_block
+
+
+def test_call_graph() -> None:
+    code: list[int] = [
+        0x02, 0x00, 0x00, 0x94,  # bl 0x1008
+        0x00, 0x01, 0x3F, 0xD6,  # blr x8
+        0xC0, 0x03, 0x5F, 0xD6,
+    ]
+    instructions: list[IrInstruction] = lift_arm64_block(
+        decode_block(code, 0, 0x1000, 3))
+    sections: list[SectionInfo] = [SectionInfo(".text", 0x1000, 0x100,
+                                               0, 0x100, 0x6)]
+    functions = discover_functions(instructions, sections, 0x1000)
+    graph: CallGraph = build_call_graph(instructions, functions)
+    assert len(graph.edges) == 2
+    assert graph.edges[0].caller == 0x1000
+    assert graph.edges[0].callee == 0x1008
+    assert graph.edges[0].kind == "direct"
+    assert graph.edges[1].callee == 0
+    assert graph.edges[1].confidence == "unknown"
+
+
+test_call_graph()
+print("call graph tests: ok")

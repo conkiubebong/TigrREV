@@ -1,0 +1,41 @@
+"""Function-seed discovery tests for direct calls and executable ranges."""
+
+from architectures.arm64 import decode_block
+from engine.binary import SectionInfo
+from engine.functions import FunctionInfo, discover_functions
+from engine.ir import IrInstruction, lift_arm64_block
+
+
+def test_function_seeds() -> None:
+    code: list[int] = [
+        0x02, 0x00, 0x00, 0x94,  # bl 0x1008
+        0xC0, 0x03, 0x5F, 0xD6,
+        0xC0, 0x03, 0x5F, 0xD6,
+    ]
+    instructions: list[IrInstruction] = lift_arm64_block(
+        decode_block(code, 0, 0x1000, 3))
+    sections: list[SectionInfo] = [SectionInfo(".text", 0x1000, 0x100,
+                                               0, 0x100, 0x6)]
+    functions: list[FunctionInfo] = discover_functions(instructions, sections,
+                                                        0x1000)
+    assert len(functions) == 2
+    assert functions[0].name == "entry_4096"
+    assert functions[0].source == "entry"
+    assert functions[1].name == "sub_4104"
+    assert functions[1].confidence == "high"
+
+
+def test_outside_executable_section() -> None:
+    instruction: IrInstruction = IrInstruction(0x2000, 4, "control.call")
+    instruction.target = 0x9000
+    sections: list[SectionInfo] = [SectionInfo(".text", 0x2000, 0x100,
+                                               0, 0x100, 0x6)]
+    functions: list[FunctionInfo] = discover_functions([instruction], sections,
+                                                        0x2000)
+    assert len(functions) == 1
+    assert functions[0].address == 0x2000
+
+
+test_function_seeds()
+test_outside_executable_section()
+print("function discovery tests: ok")

@@ -1,0 +1,65 @@
+"""Deterministic function-seed discovery from executable sections and IR."""
+
+from engine.binary import SectionInfo
+from engine.ir import IrInstruction
+
+
+class FunctionInfo:
+    address: int
+    name: str
+    source: str
+    confidence: str
+
+    def __init__(self, address: int, name: str, source: str,
+                 confidence: str) -> None:
+        self.address = address
+        self.name = name
+        self.source = source
+        self.confidence = confidence
+
+
+def contains_address(section: SectionInfo, address: int) -> bool:
+    return section.size > 0 and address >= section.address \
+        and address < section.address + section.size
+
+
+def is_executable(section: SectionInfo) -> bool:
+    # ELF SHF_EXECINSTR and PE IMAGE_SCN_MEM_EXECUTE are both accepted.
+    return (section.flags & 0x4) != 0 or (section.flags & 0x20000000) != 0
+
+
+def executable_address(sections: list[SectionInfo], address: int) -> bool:
+    for section in sections:
+        if is_executable(section) and contains_address(section, address):
+            return True
+    return False
+
+
+def contains_function(functions: list[FunctionInfo], address: int) -> bool:
+    for function in functions:
+        if function.address == address:
+            return True
+    return False
+
+
+def add_function(functions: list[FunctionInfo], address: int, source: str,
+                 confidence: str) -> None:
+    if address <= 0 or contains_function(functions, address):
+        return
+    name: str = "sub_" + str(address)
+    if len(functions) == 0 and source == "entry":
+        name = "entry_" + str(address)
+    functions.append(FunctionInfo(address, name, source, confidence))
+
+
+def discover_functions(instructions: list[IrInstruction],
+                       sections: list[SectionInfo], entry: int) \
+        -> list[FunctionInfo]:
+    result: list[FunctionInfo] = []
+    if entry > 0 and executable_address(sections, entry):
+        add_function(result, entry, "entry", "high")
+    for instruction in instructions:
+        if instruction.opcode == "control.call" and instruction.target > 0 \
+                and executable_address(sections, instruction.target):
+            add_function(result, instruction.target, "direct-call", "high")
+    return result

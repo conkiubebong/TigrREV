@@ -33,6 +33,10 @@ decoder from the binary header. ARM64 coverage currently targets common
 Android function prologues, stack memory operations, calls, branches, and
 returns; unsupported words remain explicit `word` records.
 
+`tigrrev analyze FILE OFFSET COUNT [ADDRESS]` lifts the selected instruction
+window and reports deterministic function seeds from the entry point and
+direct calls that land in executable sections.
+
 Run the strict tests and native build with:
 
 ```powershell
