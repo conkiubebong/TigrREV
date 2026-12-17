@@ -15,6 +15,7 @@ from engine.session import build_analysis_session
 from engine.symbols import (SymbolInfo, parse_dex_method_names,
                             parse_elf_relocations, parse_symbols)
 from engine.jni_evidence import analyze_jni_evidence, render_jni_evidence
+from engine.re_knowledge import recommend_re_skills
 from engine.unwind import parse_eh_frame_hdr
 from engine.strings import extract_strings
 from engine.xrefs import XrefInfo, build_xrefs
@@ -56,6 +57,7 @@ class AnalysisSnapshot:
     hex_lines: list[str]
     memory_lines: list[str]
     runtime_lines: list[str]
+    knowledge_lines: list[str]
     tigr_source: str
     tigr_complete: bool
     status: str
@@ -87,6 +89,7 @@ class AnalysisSnapshot:
             "No runtime trace attached",
             "Use --trace with a metadata-only trace file",
         ]
+        self.knowledge_lines = []
         self.tigr_source = ""
         self.tigr_complete = False
         self.status = "Ready — analysis is read-only"
@@ -215,6 +218,26 @@ def snapshot_from_file(path: str, requested_address: int = 0,
     for line in jni_rendered:
         result.jni_lines.append(line)
         if len(result.jni_lines) >= 48:
+            break
+    defined_functions: int = 0
+    for symbol in symbols:
+        if symbol.defined and symbol.kind == "func":
+            defined_functions += 1
+    has_init_array: bool = False
+    for section in info.sections:
+        if section.name == ".init_array" and section.size > 0:
+            has_init_array = True
+    knowledge = recommend_re_skills(
+        runtime_trace_path != "" and fs.exists(runtime_trace_path),
+        defined_functions == 0,
+        len(jni_result.jni_onload) > 0
+            or len(jni_result.register_natives_imports) > 0,
+        len(jni_result.indirect_call_sites) > 0,
+        has_init_array,
+        False)
+    for skill in knowledge:
+        result.knowledge_lines.append(skill.name + " -> " + skill.action)
+        if len(result.knowledge_lines) >= 24:
             break
     # The desktop explorer only needs a bounded seed preview. The CLI unwind
     # command retains the full table for evidence and counting.

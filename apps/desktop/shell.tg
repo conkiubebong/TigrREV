@@ -26,6 +26,7 @@ class ShellState:
     hex_lines: list[str]
     memory_lines: list[str]
     runtime_lines: list[str]
+    knowledge_lines: list[str]
     action: str
     tigr_source: str
     tigr_complete: bool
@@ -53,6 +54,7 @@ class ShellState:
         self.hex_lines = []
         self.memory_lines = []
         self.runtime_lines = []
+        self.knowledge_lines = []
         self.action = ""
         self.tigr_source = ""
         self.tigr_complete = False
@@ -221,6 +223,10 @@ def shell_frame(ui: Ui, state: ShellState) -> int:
                 state.status = "Switching analysis tab"
         ui.end_row()
     ui.label("File: " + state.file_name + "  [" + state.machine + "]")
+    if len(state.knowledge_lines) > 0:
+        ui.label("[RE Skills] " + state.knowledge_lines[0])
+    else:
+        ui.label("[RE Skills] No evidence-driven skill selected")
     function_lines: list[str] = []
     for line in state.function_lines:
         function_lines.append(line)
@@ -323,6 +329,12 @@ def shell_frame(ui: Ui, state: ShellState) -> int:
     if len(runtime_lines) == 0:
         runtime_lines.append("No runtime evidence")
     shell_panel(ui, "Runtime Evidence", runtime_lines)
+    knowledge_lines: list[str] = []
+    for line in state.knowledge_lines:
+        knowledge_lines.append(line)
+    if len(knowledge_lines) == 0:
+        knowledge_lines.append("No evidence-driven RE skill selected")
+    shell_panel(ui, "RE Skills", knowledge_lines)
     ui.end_row()
     cfg_graph(ui, cfg_lines)
     call_graph(ui, call_lines)

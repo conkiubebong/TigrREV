@@ -101,6 +101,9 @@ try {
             if (($tool -eq "ui.inspect_tree" -or $tool -eq "ui_snapshot") -and $text -notmatch 'widgets') {
                 throw "snapshot tools/call did not return widgets: $text"
             }
+            if (($tool -eq "ui.inspect_tree" -or $tool -eq "ui_snapshot") -and $text -notmatch 'RE Skills') {
+                throw "snapshot tools/call did not expose the RE skill panel"
+            }
             if ($tool -eq "ui.accessibility_tree" -and $text -notmatch 'tigr-ui-accessibility/1') {
                 throw "accessibility tools/call did not return the accessibility schema: $text"
             }

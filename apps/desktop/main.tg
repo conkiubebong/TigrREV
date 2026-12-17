@@ -75,6 +75,7 @@ else:
         state.hex_lines = value.hex_lines
         state.memory_lines = value.memory_lines
         state.runtime_lines = value.runtime_lines
+        state.knowledge_lines = value.knowledge_lines
         state.tigr_source = value.tigr_source
         state.tigr_complete = value.tigr_complete
         state.status = value.status

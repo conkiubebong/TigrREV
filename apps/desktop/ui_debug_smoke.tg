@@ -35,6 +35,10 @@ state.memory_lines = [
     "Live process: not attached",
     "image .text @4096 size=256 file=512",
 ]
+state.knowledge_lines = [
+    "static-triage -> inspect bounded format and section evidence",
+    "behavioral-validation -> compare calls, effects and errors",
+]
 
 debug = TigrRevUiDebugServer(_PORT, "tigrrev-test")
 assert debug.ok

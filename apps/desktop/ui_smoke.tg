@@ -25,6 +25,9 @@ state.memory_lines = [
     "Live process: not attached",
     "image .text @4096 size=256 file=512",
 ]
+state.knowledge_lines = [
+    "static-triage -> inspect bounded format and section evidence",
+]
 ui.begin_frame(inp)
 shell_frame(ui, state)
 ui.end_frame()

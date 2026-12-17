@@ -13,6 +13,7 @@ each frame:
 | Hex | byte panel |
 | status bar | labels at the frame bottom |
 | Runtime Evidence | metadata-only trace panel |
+| RE Skills | evidence-driven playbook recommendations |
 
 `apps/desktop/ui_smoke.tg` is the headless render check. `apps/desktop/main.tg`
 is the native Win32 entry point. The file/machine/section/function panels bind
@@ -27,6 +28,10 @@ the first 64 bytes of the selected function range with virtual addresses.
 When symbols are absent, the model exposes an explicitly marked
 `low-confidence seed` from the ELF entry point or executable-section start,
 limited to a bounded decode window.
+The model also derives a bounded RE-skill profile from observed JNI, indirect
+dispatch, init-array and symbol evidence. The shell shows a visible summary
+near the file header and a detailed `RE Skills` panel; absent evidence does
+not produce a specialized recommendation.
 Launching the shell with `--trace TRACE` adds the trace's image range,
 call/execute events, normalized edges, and behavioral effects to the Runtime
 Evidence panel. Adding `--maps MAPS` also joins observed calls to static
