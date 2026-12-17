@@ -20,7 +20,7 @@ from engine.ir import (IrInstruction, lift_arm32_block, lift_arm64_block,
                        lift_block, lift_riscv_block)
 from engine.ranges import (FunctionRange, infer_ranges,
                             infer_ranges_from_instructions)
-from engine.session import build_analysis_session
+from engine.session import AnalysisSession, build_analysis_session
 from engine.pseudocode import render_function_typed_named_symbols
 from engine.structured import render_structured_function_named_symbols
 from engine.tigr_source import render_tigr_source_named_symbols
@@ -917,40 +917,46 @@ def package_candidate(candidate_path: str, function_name: str,
     return 0
 
 
+def build_seed_session(instructions: list[IrInstruction], info: BinaryInfo,
+                       symbols: list[SymbolInfo],
+                       relocations: list[RelocationInfo],
+                       unwind_starts: list[int],
+                       infer_symbol_sizes: bool) -> AnalysisSession:
+    if infer_symbol_sizes or len(instructions) == 0:
+        return build_analysis_session(instructions, info, symbols, 0,
+                                      relocations, unwind_starts,
+                                      infer_symbol_sizes)
+    window_start: int = instructions[0].address
+    last: IrInstruction = instructions[len(instructions) - 1]
+    window_end: int = last.address + last.size
+    bounded_symbols: list[SymbolInfo] = []
+    for symbol in symbols:
+        if symbol.address >= window_start and symbol.address < window_end:
+            bounded_symbols.append(symbol.copy())
+    bounded_relocations: list[RelocationInfo] = []
+    for relocation in relocations:
+        if (relocation.slot_address >= window_start
+                and relocation.slot_address < window_end) \
+                or (relocation.addend >= window_start
+                    and relocation.addend < window_end):
+            bounded_relocations.append(relocation.copy())
+    bounded_unwind_starts: list[int] = []
+    for unwind_start in unwind_starts:
+        if unwind_start >= window_start and unwind_start < window_end:
+            bounded_unwind_starts.append(unwind_start)
+    return build_analysis_session(instructions, info, bounded_symbols, 0,
+                                  bounded_relocations, bounded_unwind_starts,
+                                  False)
+
+
 def print_function_seeds(instructions: list[IrInstruction],
                          info: BinaryInfo,
                          symbols: list[SymbolInfo],
                          relocations: list[RelocationInfo] = [],
                          unwind_starts: list[int] = [],
                          infer_symbol_sizes: bool = True) -> None:
-    session_symbols: list[SymbolInfo] = symbols
-    session_relocations: list[RelocationInfo] = relocations
-    session_unwind_starts: list[int] = unwind_starts
-    if not infer_symbol_sizes and len(instructions) > 0:
-        window_start: int = instructions[0].address
-        window_end: int = instructions[len(instructions) - 1].address
-        window_end = window_end + instructions[len(instructions) - 1].size
-        bounded_symbols: list[SymbolInfo] = []
-        for symbol in symbols:
-            if symbol.address >= window_start and symbol.address < window_end:
-                bounded_symbols.append(symbol)
-        session_symbols = bounded_symbols
-        bounded_relocations: list[RelocationInfo] = []
-        for relocation in relocations:
-            if (relocation.slot_address >= window_start
-                    and relocation.slot_address < window_end) \
-                    or (relocation.addend >= window_start
-                        and relocation.addend < window_end):
-                bounded_relocations.append(relocation)
-        session_relocations = bounded_relocations
-        bounded_unwind_starts: list[int] = []
-        for unwind_start in unwind_starts:
-            if unwind_start >= window_start and unwind_start < window_end:
-                bounded_unwind_starts.append(unwind_start)
-        session_unwind_starts = bounded_unwind_starts
-    session = build_analysis_session(instructions, info, session_symbols, 0,
-                                     session_relocations, session_unwind_starts,
-                                     infer_symbol_sizes)
+    session = build_seed_session(instructions, info, symbols, relocations,
+                                 unwind_starts, infer_symbol_sizes)
     functions: list[FunctionInfo] = session.functions
     print("functions=" + str(len(functions)))
     for function in functions:
@@ -1242,7 +1248,7 @@ def callgraph_file(path: str, max_bytes_text: str = "",
         if symbol.kind == "import" or (symbol.kind == "func"
                 and symbol.defined
                 and executable_address(scanned_sections, symbol.address)):
-            graph_symbols.append(symbol)
+            graph_symbols.append(symbol.copy())
     graph_relocations: list[RelocationInfo] = []
     candidate_slots: list[int] = []
     for index in range(len(instructions)):
@@ -1255,10 +1261,10 @@ def callgraph_file(path: str, max_bytes_text: str = "",
     for relocation in relocations:
         if relocation.kind == "relative" \
                 and executable_address(scanned_sections, relocation.addend):
-            graph_relocations.append(relocation)
+            graph_relocations.append(relocation.copy())
         elif relocation.kind == "symbol" \
                 and relocation.slot_address in candidate_slots:
-            graph_relocations.append(relocation)
+            graph_relocations.append(relocation.copy())
     session = build_analysis_session(instructions, info, graph_symbols, 0,
                                      graph_relocations, unwind_starts, False)
     mode_suffix: str = ""
@@ -1592,7 +1598,7 @@ def export_tigr_index_file(path: str, output_index: str,
         if already_seen:
             continue
         seen_addresses.append(symbol.address)
-        candidates.append(symbol)
+        candidates.append(symbol.copy())
         candidate_sources.append("symbol")
         candidate_confidences.append("high")
         if len(candidates) >= max_functions:
@@ -1619,7 +1625,6 @@ def export_tigr_index_file(path: str, output_index: str,
             candidate_confidences.append("medium")
     if len(candidates) < max_functions and max_bytes > 0 \
             and info.format != "DEX" and info.format != "WASM":
-        instructions: list[IrInstruction] = []
         scanned_sections: list[SectionInfo] = []
         consumed: int = 0
         for section in info.sections:
@@ -1660,11 +1665,10 @@ def export_tigr_index_file(path: str, output_index: str,
                                                  section.address, used))
             else:
                 lifted = []
-            instructions.extend(lifted)
+            analysis_instructions.extend(lifted)
             consumed = consumed + used
-        analysis_instructions = instructions
         discovered: list[FunctionInfo] = discover_functions(
-            instructions, scanned_sections, info.entry, [], [])
+            analysis_instructions, scanned_sections, info.entry, [], [])
         for discovered_function in discovered:
             if len(candidates) >= max_functions:
                 break
@@ -1672,7 +1676,7 @@ def export_tigr_index_file(path: str, output_index: str,
                     and discovered_function.source == "prologue":
                 continue
             decoded_start: bool = False
-            for instruction in instructions:
+            for instruction in analysis_instructions:
                 if instruction.address == discovered_function.address:
                     decoded_start = True
                     break
@@ -1758,21 +1762,21 @@ def export_tigr_index_file(path: str, output_index: str,
             manifest = manifest + "abi_address=" + str(symbol.address) \
                 + " status=unknown provenance=outside-analysis-window\n"
         else:
-            abi_instructions: list[IrInstruction] = []
+            abi_stop: int = abi_start
             abi_end_address: int = symbol.address + symbol.size \
                 if symbol.size > 0 else symbol.address + max_bytes
             for abi_index in range(abi_start, len(analysis_instructions)):
                 instruction: IrInstruction = analysis_instructions[abi_index]
                 if instruction.address >= abi_end_address:
                     break
-                abi_instructions.append(instruction)
+                abi_stop = abi_index + 1
                 if instruction.opcode == "control.return":
                     break
             abi_architecture: str = info.machine
             if info.machine == "arm":
                 abi_architecture = "arm32"
-            abi_result = infer_abi_signature(abi_instructions,
-                                             abi_architecture)
+            abi_result = infer_abi_signature(analysis_instructions,
+                                             abi_architecture, abi_start, abi_stop)
             apply_known_abi_contract(abi_result, symbol.name)
             signature = render_abi_signature(abi_result).replace("\n", ";")
             manifest = manifest + "abi_address=" + str(symbol.address) \
@@ -1812,7 +1816,11 @@ def main() -> None:
             or args[0] == "analyze-section" or args[0] == "decompile"
             or args[0] == "decompile-thumb"
             or args[0] == "decompile-name"
-            or args[0] == "export-tigr-index" or args[0] == "re-skills"
+            or args[0] == "export-tigr" or args[0] == "export-tigr-index"
+            or args[0] == "diff" or args[0] == "plugins" or args[0] == "plugin"
+            or args[0] == "project-save" or args[0] == "project-show"
+            or args[0] == "cache-build" or args[0] == "cache-show"
+            or args[0] == "version" or args[0] == "re-skills"
             or args[0] == "re-skills-file"
             or args[0] == "runtime-show" or args[0] == "trace-compare"
             or args[0] == "validate-reconstruction"

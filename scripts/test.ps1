@@ -57,8 +57,15 @@ try {
     if ($LASTEXITCODE -ne 0) { $failed = $true }
     & daomai run --strict --path . apps\desktop\ui_smoke.tg
     if ($LASTEXITCODE -ne 0) { $failed = $true }
-    & daomai build --release apps\cli\main.tg --path . -o out\tigrrev.exe
-    if ($LASTEXITCODE -ne 0) { $failed = $true }
+    & daomai build --strict --release apps\cli\main.tg --path . -o out\tigrrev.exe
+    if ($LASTEXITCODE -ne 0) {
+        $failed = $true
+    } else {
+        $windowsVersion = & .\out\tigrrev.exe version
+        if ($LASTEXITCODE -ne 0 -or -not ($windowsVersion -match '^engine=')) {
+            $failed = $true
+        }
+    }
     & powershell -NoProfile -ExecutionPolicy Bypass -File tests\export_index_validation.ps1
     if ($LASTEXITCODE -ne 0) { $failed = $true }
     if ($IncludeTargetSpecific -and $RunLinuxTarget) {
@@ -74,8 +81,15 @@ try {
         if ($LASTEXITCODE -ne 0) { $failed = $true }
     }
     if ($IncludeTargetSpecific) {
-        & daomai build --release apps\cli\main.tg --path . --target=linux -o out\tigrrev-linux
-        if ($LASTEXITCODE -ne 0) { $failed = $true }
+        & daomai build --strict --release apps\cli\main.tg --path . --target=linux -o out\tigrrev-linux
+        if ($LASTEXITCODE -ne 0) {
+            $failed = $true
+        } elseif ($RunLinuxTarget) {
+            $linuxVersion = & wsl.exe -- ($wslRoot + "/out/tigrrev-linux") version
+            if ($LASTEXITCODE -ne 0 -or -not ($linuxVersion -match '^engine=')) {
+                $failed = $true
+            }
+        }
         & daomai build --release apps\cli\main.tg --path . --target=android-arm64 -o out\tigrrev-android-arm64
         if ($LASTEXITCODE -ne 0) { $failed = $true }
         & daomai build --release apps\cli\linux_memory.tg --path . --target=linux -o out\tigrrev-memory-linux

@@ -52,8 +52,25 @@ def test_unknown_name_does_not_get_jni_contract() -> None:
     assert signature.return_type == "unknown"
 
 
+def test_abi_window_excludes_adjacent_functions() -> None:
+    before: IrInstruction = IrInstruction(0, 4, "reg.move")
+    before.writes.append("x0")
+    body: IrInstruction = IrInstruction(4, 4, "control.return")
+    body.reads.append("x0")
+    after: IrInstruction = IrInstruction(8, 4, "memory.load")
+    after.memory_reads.append("memory[x0, #8]")
+    after.reads.append("x1")
+    instructions: list[IrInstruction] = [before, body, after]
+    signature = infer_abi_signature(instructions, "arm64", 1, 2)
+    assert len(signature.arguments) == 1
+    assert signature.arguments[0].register == "x0"
+    assert signature.arguments[0].type_name == "i64"
+    assert signature.return_type == "i64"
+
+
 test_abi_signature_preserves_pointer_uncertainty()
 test_abi_signature_tracks_sysv_integer_argument()
 test_known_jni_contract_is_explicit()
 test_unknown_name_does_not_get_jni_contract()
+test_abi_window_excludes_adjacent_functions()
 print("ABI signature tests: ok")

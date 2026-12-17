@@ -21,6 +21,10 @@ class SymbolInfo:
         self.binding = binding
         self.defined = defined
 
+    def copy(self) -> SymbolInfo:
+        return SymbolInfo(self.name, self.address, self.size, self.kind,
+                          self.binding, self.defined)
+
 
 class RelocationInfo:
     slot_address: int
@@ -36,6 +40,10 @@ class RelocationInfo:
         self.symbol_name = symbol_name
         self.addend = addend
         self.kind = kind
+
+    def copy(self) -> RelocationInfo:
+        return RelocationInfo(self.slot_address, self.relocation_type,
+                              self.symbol_name, self.addend, self.kind)
 
 
 class ElfSection:

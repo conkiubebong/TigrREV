@@ -60,8 +60,9 @@ def contains(values: list[str], value: str) -> bool:
 
 
 def register_used_as_memory_base(instructions: list[IrInstruction],
-                                 register: str) -> bool:
-    for instruction in instructions:
+                                 register: str, start: int, stop: int) -> bool:
+    for index in range(start, stop):
+        instruction: IrInstruction = instructions[index]
         for memory in instruction.memory_reads:
             if memory.find("[" + register) >= 0:
                 return True
@@ -72,25 +73,34 @@ def register_used_as_memory_base(instructions: list[IrInstruction],
 
 
 def infer_argument_type(instructions: list[IrInstruction],
-                        register: str) -> str:
-    if register_used_as_memory_base(instructions, register):
+                        register: str, start: int, stop: int) -> str:
+    if register_used_as_memory_base(instructions, register, start, stop):
         return "ptr"
-    for instruction in instructions:
+    for index in range(start, stop):
+        instruction: IrInstruction = instructions[index]
         if instruction.opcode == "address.make" and register in instruction.writes:
             return "ptr"
-    for instruction in instructions:
-        if register in instruction.reads:
+    for index_read in range(start, stop):
+        instruction_read: IrInstruction = instructions[index_read]
+        if register in instruction_read.reads:
             return "i64"
     return "unknown"
 
 
 def infer_abi_signature(instructions: list[IrInstruction],
-                        architecture: str) -> AbiSignature:
+                        architecture: str, start: int = 0,
+                        stop: int = -1) -> AbiSignature:
+    """Infer ABI facts from the borrowed instruction window [start, stop)."""
+    if start < 0:
+        start = 0
+    if stop == -1 or stop > len(instructions):
+        stop = len(instructions)
     result: AbiSignature = AbiSignature(architecture)
     registers: list[str] = abi_registers(architecture)
     written: list[str] = []
     used: list[str] = []
-    for instruction in instructions:
+    for index in range(start, stop):
+        instruction: IrInstruction = instructions[index]
         for register in registers:
             if register in instruction.reads and not contains(written, register):
                 if not contains(used, register):
@@ -101,17 +111,19 @@ def infer_abi_signature(instructions: list[IrInstruction],
                 written.append(register_written)
     for register in registers:
         if contains(used, register):
-            type_name: str = infer_argument_type(instructions, register)
+            type_name: str = infer_argument_type(instructions, register,
+                                                 start, stop)
             confidence: str = "medium" if type_name != "unknown" else "low"
             provenance: str = "pre-write ABI use"
             result.arguments.append(AbiArgument(register, type_name,
                                                 confidence, provenance))
     result.return_register = return_register(architecture)
-    for instruction_return in instructions:
+    for index_return in range(start, stop):
+        instruction_return: IrInstruction = instructions[index_return]
         if instruction_return.opcode == "control.return" \
                 and contains(instruction_return.reads, result.return_register):
             result.return_type = "ptr" if register_used_as_memory_base(
-                instructions, result.return_register) else "i64"
+                instructions, result.return_register, start, stop) else "i64"
             result.return_confidence = "medium"
     return result
 

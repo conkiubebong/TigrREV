@@ -7,6 +7,10 @@ reported by:
 tigrrev version
 ```
 
+The test suite builds the Windows and Linux CLI with strict ownership checks.
+It verifies the `version` command on Windows and, with `-RunLinuxTarget`, on
+the Linux binary in WSL.
+
 Current versions:
 
 | Contract | Version | Compatibility rule |
