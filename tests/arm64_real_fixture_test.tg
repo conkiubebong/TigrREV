@@ -387,6 +387,62 @@ def test_fixture_vector_lane_and_logic() -> None:
     assert "vector_and" in rendered
 
 
+def test_fixture_conditional_compare() -> None:
+    data: list[int] = []
+    # ccmn x11, #1, #0, cs from the external fixture.
+    put_u32(data, 0xBA412960)
+    decoded = decode_one(data, 0, 0x14853C)
+    assert decoded.mnemonic == "ccmn"
+    assert decoded.operands == "x11, #1, #0, cs"
+    lifted = lift_arm64_block([decoded])
+    assert lifted[0].opcode == "flags.conditional_compare"
+    assert lifted[0].condition == "cs"
+    assert "add_compare" in lifted[0].effects
+    rendered: str = render_function(build_ssa(
+        build_cfg(lifted), lifted))
+    assert "conditional_compare" in rendered
+
+
+def test_fixture_nzcv_write() -> None:
+    data: list[int] = []
+    # msr nzcv, x12 from the external fixture.
+    put_u32(data, 0xD51B420C)
+    decoded = decode_one(data, 0, 0x1486F8)
+    assert decoded.mnemonic == "msr"
+    assert decoded.operands == "nzcv, x12"
+    lifted = lift_arm64_block([decoded])
+    assert lifted[0].opcode == "system.write_flags"
+    assert lifted[0].reads[0] == "x12"
+    rendered: str = render_function(build_ssa(
+        build_cfg(lifted), lifted))
+    assert "write_flags" in rendered
+
+
+def test_fixture_vector_memory_initialization() -> None:
+    data: list[int] = []
+    # ldur q0, [x12, #168]; ldp q2, q0, [x24]; movi v0.2d, #0.
+    put_u32(data, 0x3CCA8180)
+    put_u32(data, 0xAD400302)
+    put_u32(data, 0x6F00E400)
+    unscaled = decode_one(data, 0, 0x148864)
+    pair = decode_one(data, 4, 0x148884)
+    zero = decode_one(data, 8, 0x1488A8)
+    assert unscaled.mnemonic == "ldr"
+    assert unscaled.operands == "q0, [x12, #168]"
+    assert pair.mnemonic == "ldp"
+    assert pair.operands == "q2, q0, [x24]"
+    assert zero.mnemonic == "movi"
+    assert zero.operands == "q0, #0"
+    lifted = lift_arm64_block([unscaled, pair, zero])
+    assert lifted[0].opcode == "memory.load"
+    assert lifted[1].opcode == "stack.restore"
+    assert lifted[2].opcode == "reg.vector_zero"
+    rendered: str = render_function(build_ssa(
+        build_cfg(lifted), lifted))
+    assert "memory_v128" in rendered
+    assert "vector_zero" in rendered
+
+
 test_fixture_words()
 test_fixture_pair_words()
 test_fixture_scalar_memory_and_mask()
@@ -404,4 +460,7 @@ test_fixture_logical_immediate_64()
 test_fixture_vector_register_forms()
 test_fixture_wide_logical_mask()
 test_fixture_vector_lane_and_logic()
+test_fixture_conditional_compare()
+test_fixture_nzcv_write()
+test_fixture_vector_memory_initialization()
 print("ARM64 fixture instruction tests: ok")

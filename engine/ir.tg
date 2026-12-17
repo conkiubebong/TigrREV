@@ -283,6 +283,11 @@ def lift_arm64_instruction(instruction: Arm64Instruction) -> IrInstruction:
                 ir.writes.append(parts[0])
             if is_register(parts[1]):
                 ir.reads.append(parts[1])
+    elif instruction.mnemonic == "movi":
+        ir.opcode = "reg.vector_zero"
+        ir.effects.append("vector_zero")
+        if len(parts) >= 1 and is_register(parts[0]):
+            ir.writes.append(parts[0])
     elif instruction.mnemonic == "mov" and len(parts) == 3 \
             and parts[2].startswith("lane #"):
         ir.opcode = "reg.vector_lane_move"
@@ -540,6 +545,22 @@ def lift_arm64_instruction(instruction: Arm64Instruction) -> IrInstruction:
         for part in parts:
             if is_register(part):
                 ir.reads.append(part)
+    elif instruction.mnemonic == "ccmp" or instruction.mnemonic == "ccmn":
+        ir.opcode = "flags.conditional_compare"
+        if instruction.mnemonic == "ccmn":
+            ir.effects.append("add_compare")
+        for part in parts:
+            if is_register(part):
+                ir.reads.append(part)
+            elif part.startswith("#"):
+                ir.effects.append("operand=" + part[1:])
+            elif part == "eq" or part == "ne" or part == "cs" \
+                    or part == "cc" or part == "mi" or part == "pl" \
+                    or part == "vs" or part == "vc" or part == "hi" \
+                    or part == "ls" or part == "ge" or part == "lt" \
+                    or part == "gt" or part == "le" or part == "al" \
+                    or part == "nv":
+                ir.condition = part
     elif instruction.mnemonic == "bl":
         ir.opcode = "control.call"
         ir.effects.append("call")
@@ -612,6 +633,11 @@ def lift_arm64_instruction(instruction: Arm64Instruction) -> IrInstruction:
         ir.opcode = "system.read"
         if len(parts) >= 1 and is_register(parts[0]):
             ir.writes.append(parts[0])
+    elif instruction.mnemonic == "msr":
+        ir.opcode = "system.write_flags"
+        ir.effects.append("write_nzcv")
+        if len(parts) >= 2 and is_register(parts[1]):
+            ir.reads.append(parts[1])
     elif instruction.mnemonic == "word":
         ir.opcode = "data.word"
         ir.immediate = int(instruction.operands)

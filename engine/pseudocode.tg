@@ -117,6 +117,8 @@ def render_instruction_with_symbols(instruction: SsaInstruction,
         return destination + " = float_bits_move(" + source + ");"
     if instruction.opcode == "reg.dup":
         return destination + " = vector_broadcast_64(" + source + ");"
+    if instruction.opcode == "reg.vector_zero":
+        return destination + " = vector_zero();"
     if instruction.opcode == "reg.vector_lane_move":
         lane: str = "?"
         for lane_effect in instruction.effects:
@@ -348,8 +350,21 @@ def render_instruction_with_symbols(instruction: SsaInstruction,
         if add_compare:
             return "compare_add(" + source + ", " + right_compare + ");"
         return "compare(" + source + ", " + right_compare + ");"
+    if instruction.opcode == "flags.conditional_compare":
+        compare_operand: str = "unknown"
+        fallback_nzcv: str = "unknown"
+        for conditional_effect in instruction.effects:
+            if conditional_effect.startswith("operand="):
+                if compare_operand == "unknown":
+                    compare_operand = conditional_effect[8:]
+                else:
+                    fallback_nzcv = conditional_effect[8:]
+        return "conditional_compare(" + source + ", " + compare_operand \
+            + ", " + instruction.condition + ", " + fallback_nzcv + ");"
     if instruction.opcode == "system.read":
         return destination + " = system_register();"
+    if instruction.opcode == "system.write_flags":
+        return "write_flags(" + source + ");"
     if instruction.opcode == "data.byte":
         return "data_byte(" + str(instruction.immediate) + ");"
     if instruction.opcode == "data.word":

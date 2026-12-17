@@ -62,3 +62,7 @@ scope.
 Common Q-register lane moves and byte-wise vector `and`/`orr`/`eor`/`bsl`
 operations are preserved as vector IR rather than being reduced to scalar
 integer expressions.
+Conditional compare immediate (`ccmp`/`ccmn`) retains its condition and
+fallback NZCV value, and `msr nzcv, xN` remains an explicit flag write.
+Unscaled Q-register loads/stores, Q-register pairs, and zero `movi` forms are
+also retained; unsupported SIMD arithmetic remains explicit unknown words.

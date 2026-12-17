@@ -434,6 +434,21 @@ def decode_one(data: list[int], offset: int, address: int) -> Instruction:
             + reg_name_width((word >> 5) & 0x1F, logical_imm_is64) + ", #"
             + str(logical_imm_value))
 
+    # Conditional compare immediate (CCMP/CCMN). Preserve the selected
+    # condition and fallback NZCV value; both affect later flag consumers.
+    conditional_compare_class: int = word & 0x1FE00000
+    if conditional_compare_class == 0x1A400000 \
+            and (word & 0x00000800) != 0:
+        conditional_compare_is64: bool = (word & 0x80000000) != 0
+        conditional_compare_name: str = "ccmp" if (word & 0x40000000) != 0 \
+            else "ccmn"
+        return Instruction(address, 4, conditional_compare_name,
+                           reg_name_width((word >> 5) & 0x1F,
+                                          conditional_compare_is64) + ", #"
+                           + str((word >> 16) & 0x1F) + ", #"
+                           + str(word & 0xF) + ", "
+                           + condition_name((word >> 12) & 0xF))
+
     # CSET is the CSINC W/XZR,W/XZR, inverted-condition alias.
     conditional_select_class: int = word & 0x1FE007E0
     if conditional_select_class == 0x1A8007E0 \
@@ -593,10 +608,41 @@ def decode_one(data: list[int], offset: int, address: int) -> Instruction:
 
     # MRS is retained as a named system-register read even when the exact
     # system-register enum is not yet decoded.
+    if (word & 0xFFFFFFE0) == 0xD51B4200:
+        return Instruction(address, 4, "msr",
+                           "nzcv, " + reg_name(word & 0x1F))
     if (word & 0xFFE00000) == 0xD5200000:
         destination_mrs: int = word & 0x1F
         return Instruction(address, 4, "mrs",
                            reg_name(destination_mrs) + ", system")
+
+    # Unscaled Q-register loads/stores and common Q-register pair forms.
+    vector_unscaled_class: int = word & 0x3F200000
+    if vector_unscaled_class == 0x3C000000:
+        vector_unscaled_load: bool = (word & 0x00400000) != 0
+        vector_unscaled_offset: int = signed_bits((word >> 12) & 0x1FF, 9)
+        vector_unscaled_memory: str = memory(
+            reg_name((word >> 5) & 0x1F, True), vector_unscaled_offset)
+        return Instruction(address, 4,
+                           "ldr" if vector_unscaled_load else "str",
+                           vector_reg_name(word & 0x1F) + ", "
+                           + vector_unscaled_memory)
+    vector_pair_class: int = word & 0x3FC00000
+    if (vector_pair_class & 0x3F000000) == 0x2D000000:
+        vector_pair_load: bool = (word & 0x00400000) != 0
+        vector_pair_offset: int = signed_bits((word >> 15) & 0x7F, 7) * 16
+        vector_pair_base: str = reg_name((word >> 5) & 0x1F, True)
+        vector_pair_memory: str = memory(vector_pair_base, vector_pair_offset)
+        return Instruction(address, 4,
+                           "ldp" if vector_pair_load else "stp",
+                           vector_reg_name(word & 0x1F) + ", "
+                           + vector_reg_name((word >> 10) & 0x1F) + ", "
+                           + vector_pair_memory)
+
+    # The zero-initializing Q-register form is common in vectorized helpers.
+    if (word & 0xFFFFFC00) == 0x6F00E400:
+        return Instruction(address, 4, "movi",
+                           vector_reg_name(word & 0x1F) + ", #0")
 
     # SIMD Q-register register-offset loads/stores. The index is an X
     # register and bit 12 selects the architectural LSL #4 form.
