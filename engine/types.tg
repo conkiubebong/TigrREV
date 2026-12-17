@@ -36,6 +36,13 @@ def add_fact(facts: list[TypeFact], value: str, type_name: str,
     facts.append(TypeFact(value, type_name, confidence, provenance))
 
 
+def known_type(facts: list[TypeFact], value: str) -> str:
+    for fact in facts:
+        if fact.value == value:
+            return fact.type_name
+    return "unknown"
+
+
 def instruction_type(instruction: SsaInstruction, value: str) -> str:
     register: str = base_register(value)
     if register == "rsp" or register == "rbp" or register == "rip" \
@@ -56,6 +63,8 @@ def instruction_type(instruction: SsaInstruction, value: str) -> str:
         if source == "rsp" or source == "rbp" or source == "rip" \
                 or source == "sp":
             return "ptr"
+    if instruction.opcode == "memory.load":
+        return "unknown"
     if instruction.opcode == "control.call":
         return "unknown"
     return "u64"
@@ -80,7 +89,25 @@ def infer_types(function: SsaFunction) -> list[TypeFact]:
         for instruction in block.instructions:
             for value in instruction.writes:
                 type_name: str = instruction_type(instruction, value)
+                provenance: str = "register semantics"
+                if len(instruction.reads) > 0 and \
+                        (instruction.opcode == "reg.move"
+                         or instruction.opcode == "reg.add_imm"
+                         or instruction.opcode == "reg.sub_imm"
+                         or instruction.opcode == "reg.add_reg"
+                         or instruction.opcode == "reg.sub_reg"):
+                    source_type: str = known_type(facts,
+                                                   instruction.reads[0])
+                    if source_type != "unknown":
+                        type_name = source_type
+                        provenance = "data-flow propagation"
+                if instruction.opcode == "memory.load" \
+                        and len(instruction.memory_values) > 0:
+                    memory_type: str = known_type(facts,
+                                                   instruction.memory_values[0])
+                    if memory_type != "unknown":
+                        type_name = memory_type
+                        provenance = "memory data-flow"
                 confidence: str = "high" if type_name != "unknown" else "low"
-                add_fact(facts, value, type_name, confidence,
-                         "register semantics")
+                add_fact(facts, value, type_name, confidence, provenance)
     return facts

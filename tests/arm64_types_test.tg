@@ -20,12 +20,16 @@ def find(facts: list[TypeFact], value: str) -> TypeFact:
 def test_arm64_pointer_types() -> None:
     adrp: Instruction = Instruction(0x1000, 4, "adrp", "x0, 8192")
     add: Instruction = Instruction(0x1004, 4, "add", "x29, sp, 48")
+    move: Instruction = Instruction(0x1008, 4, "mov", "x1, x0")
     lifted: list[IrInstruction] = [lift_arm64_instruction(adrp),
-                                   lift_arm64_instruction(add)]
+                                   lift_arm64_instruction(add),
+                                   lift_arm64_instruction(move)]
     facts: list[TypeFact] = infer_types(
         build_ssa(build_cfg(lifted), lifted))
     assert find(facts, "x0#1").type_name == "ptr"
     assert find(facts, "x29#1").type_name == "ptr"
+    assert find(facts, "x1#1").type_name == "ptr"
+    assert find(facts, "x1#1").provenance == "data-flow propagation"
 
 
 test_arm64_pointer_types()

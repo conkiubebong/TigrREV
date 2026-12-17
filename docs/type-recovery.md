@@ -8,6 +8,8 @@ by the machine semantics:
 - `eax` versions are 32-bit unsigned values;
 - other arithmetic register versions default to `u64`;
 - calls, mixed phi inputs, and unknown memory remain `unknown`.
+- moves and register arithmetic propagate a previously proven source type;
+- resolved memory values propagate their known type with explicit provenance.
 
 Every fact carries confidence and provenance. Later passes can refine these
 facts using ABI arguments, symbol/debug metadata, memory access widths, JNI
