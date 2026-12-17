@@ -18,7 +18,8 @@ boundaries, or mnemonics differ. `FileOffset` is the file byte position used
 by TigrRev; `Address` is the virtual address used for PC-relative targets.
 This keeps the comparison explicit when a format's virtual address and file
 offset differ. For `mrs` and `msr`, the script also compares the decoded
-system-register operands.
+system-register operands. The comparison accepts the documented `movz`/`mov`
+zero-immediate alias while the TigrRev fixture still checks the register width.
 
 The script prefers `aarch64-linux-gnu-objdump` when available (needed by the
 Android ARM64 fixture), then falls back to `objdump`. It is an optional

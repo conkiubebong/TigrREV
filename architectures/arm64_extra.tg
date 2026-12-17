@@ -87,3 +87,24 @@ def mrs_system_name(word: int) -> str:
     if encoded == 0xD53BE040:
         return "cntvct_el0"
     return "system"
+
+
+def move_wide_mnemonic(word: int) -> str:
+    move_class: int = word & 0x7F800000
+    if move_class == 0x52800000:
+        return "movz"
+    if move_class == 0x72800000:
+        return "movk"
+    return "movn"
+
+
+def move_wide_operands(word: int) -> str:
+    immediate: int = (word >> 5) & 0xFFFF
+    shift: int = ((word >> 21) & 0x3) * 16
+    target: int = word & 0x1F
+    is64: bool = (word & 0x80000000) != 0
+    prefix: str = "x" if is64 else "w"
+    text: str = prefix + str(target) + ", #" + str(immediate)
+    if shift != 0:
+        text = text + ", lsl #" + str(shift)
+    return text

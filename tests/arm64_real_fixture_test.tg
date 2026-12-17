@@ -458,6 +458,15 @@ def test_fixture_named_system_register() -> None:
     assert lifted[0].opcode == "system.read"
 
 
+def test_fixture_move_wide_32bit() -> None:
+    data: list[int] = []
+    # mov w24, #1 (movz encoding) from the external fixture.
+    put_u32(data, 0x52800038)
+    decoded = decode_one(data, 0, 0x148888)
+    assert decoded.mnemonic == "movz"
+    assert decoded.operands == "w24, #1"
+
+
 def test_fixture_vector_memory_initialization() -> None:
     data: list[int] = []
     # ldur q0, [x12, #168]; ldp q2, q0, [x24]; movi v0.2d, #0.
@@ -1282,6 +1291,7 @@ test_fixture_vector_lane_and_logic()
 test_fixture_conditional_compare()
 test_fixture_nzcv_write()
 test_fixture_named_system_register()
+test_fixture_move_wide_32bit()
 test_fixture_vector_memory_initialization()
 test_fixture_vector_arithmetic_and_lane_extract()
 test_fixture_vector_broadcast_32()

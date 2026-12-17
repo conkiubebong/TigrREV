@@ -2,6 +2,7 @@
 
 from architectures.arm64_extra import (across_mnemonic, across_operands,
                                         cmeq_operands, smull_operands,
+                                        move_wide_mnemonic, move_wide_operands,
                                         mrs_system_name,
                                         unscaled_scalar_mnemonic,
                                         unscaled_scalar_operands)
@@ -329,24 +330,6 @@ def decode_one_core(data: list[int], offset: int, address: int) -> Instruction:
         neg_source: int = (word >> 16) & 0x1F
         return Instruction(address, 4, "neg", reg_name(neg_destination)
                            + ", " + reg_name(neg_source))
-
-    # Move-wide immediate family: MOVN/MOVZ/MOVK with 16-bit chunks.
-    move_wide_class: int = word & 0x7F800000
-    if move_wide_class == 0x12800000 or move_wide_class == 0x52800000 \
-            or move_wide_class == 0x72800000:
-        move_kind: str = "movn"
-        if move_wide_class == 0x52800000:
-            move_kind = "movz"
-        elif move_wide_class == 0x72800000:
-            move_kind = "movk"
-        move_immediate: int = (word >> 5) & 0xFFFF
-        move_shift: int = ((word >> 21) & 0x3) * 16
-        move_destination: int = word & 0x1F
-        move_text: str = reg_name(move_destination) + ", #" \
-            + str(move_immediate)
-        if move_shift != 0:
-            move_text = move_text + ", lsl #" + str(move_shift)
-        return Instruction(address, 4, move_kind, move_text)
 
     if (word & 0xFFE0FC00) == 0xDA000000:
         return Instruction(address, 4, "ngc",
@@ -1412,6 +1395,11 @@ def decode_one(data: list[int], offset: int, address: int) -> Instruction:
     word: int = u32(data, offset)
     if word < 0:
         return invalid(address)
+    if (word & 0x7F800000) == 0x12800000 \
+            or (word & 0x7F800000) == 0x52800000 \
+            or (word & 0x7F800000) == 0x72800000:
+        return Instruction(address, 4, move_wide_mnemonic(word),
+                           move_wide_operands(word))
     if (word & 0xFFE00000) == 0xD5200000:
         return Instruction(address, 4, "mrs",
                            reg_name(word & 0x1F) + ", "
