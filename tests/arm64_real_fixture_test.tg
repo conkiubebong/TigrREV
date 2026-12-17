@@ -231,6 +231,29 @@ def test_fixture_bit_manipulation_aliases() -> None:
     assert lifted[5].condition == "cs"
 
 
+def test_fixture_load_store_forms() -> None:
+    data: list[int] = []
+    put_u32(data, 0xF85F83A9)
+    put_u32(data, 0xF81F83A8)
+    put_u32(data, 0x385E810A)
+    put_u32(data, 0x39C123E9)
+    put_u32(data, 0x7900027F)
+    ldur = decode_one(data, 0, 0x155300)
+    stur = decode_one(data, 4, 0x155304)
+    ldurb = decode_one(data, 8, 0x155308)
+    ldrsb = decode_one(data, 12, 0x15530C)
+    strh = decode_one(data, 16, 0x155310)
+    assert ldur.mnemonic == "ldr"
+    assert stur.mnemonic == "str"
+    assert ldurb.mnemonic == "ldrb"
+    assert ldrsb.mnemonic == "ldrsb"
+    assert strh.mnemonic == "strh"
+    lifted = lift_arm64_block([ldur, stur, ldurb, ldrsb, strh])
+    assert "width=8" in lifted[2].effects
+    assert "width=8" in lifted[3].effects
+    assert "sign_extend" in lifted[3].effects
+
+
 test_fixture_words()
 test_fixture_pair_words()
 test_fixture_scalar_memory_and_mask()
@@ -240,4 +263,5 @@ test_fixture_rotate_alias()
 test_fixture_condition_and_multiply()
 test_fixture_select_high_multiply_and_bic()
 test_fixture_bit_manipulation_aliases()
+test_fixture_load_store_forms()
 print("ARM64 fixture instruction tests: ok")

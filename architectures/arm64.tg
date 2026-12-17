@@ -86,6 +86,11 @@ def load_store_mnemonic(opcode: int, size: int) -> str:
         return "ldr"
     if opcode == 2 and size == 2:
         return "ldrsw"
+    if opcode == 3:
+        if size == 0:
+            return "ldrsb"
+        if size == 1:
+            return "ldrsh"
     return "word"
 
 
