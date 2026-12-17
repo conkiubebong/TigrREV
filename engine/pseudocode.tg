@@ -267,6 +267,13 @@ def render_instruction_with_symbols(instruction: SsaInstruction,
         if instruction.condition == "zero":
             return "if (" + source + " == 0) goto block_" \
                 + str(instruction.target) + ";"
+        if instruction.condition == "bit_zero":
+            bit: str = "0"
+            for effect_bit in instruction.effects:
+                if effect_bit.startswith("bit="):
+                    bit = effect_bit[4:]
+            return "if ((" + source + " & (1 << " + bit \
+                + ")) == 0) goto block_" + str(instruction.target) + ";"
         if instruction.condition == "eq":
             return "if (compare_equal) goto block_" \
                 + str(instruction.target) + ";"
@@ -275,6 +282,13 @@ def render_instruction_with_symbols(instruction: SsaInstruction,
         if instruction.condition == "nonzero":
             return "if (" + source + " != 0) goto block_" \
                 + str(instruction.target) + ";"
+        if instruction.condition == "bit_nonzero":
+            bit_nonzero: str = "0"
+            for effect_bit_nonzero in instruction.effects:
+                if effect_bit_nonzero.startswith("bit="):
+                    bit_nonzero = effect_bit_nonzero[4:]
+            return "if ((" + source + " & (1 << " + bit_nonzero \
+                + ")) != 0) goto block_" + str(instruction.target) + ";"
         if instruction.condition == "ne":
             return "if (compare_not_equal) goto block_" \
                 + str(instruction.target) + ";"

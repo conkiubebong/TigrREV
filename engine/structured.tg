@@ -71,12 +71,25 @@ def condition_text(instruction: SsaInstruction,
     if instruction.opcode == "control.branch_zero":
         if instruction.condition == "zero":
             return source + " == 0"
+        if instruction.condition == "bit_zero":
+            bit_zero: str = "0"
+            for effect_bit_zero in instruction.effects:
+                if effect_bit_zero.startswith("bit="):
+                    bit_zero = effect_bit_zero[4:]
+            return "(" + source + " & (1 << " + bit_zero + ")) == 0"
         if instruction.condition == "eq":
             return "compare_equal"
         return "flags_zero"
     if instruction.opcode == "control.branch_nonzero":
         if instruction.condition == "nonzero":
             return source + " != 0"
+        if instruction.condition == "bit_nonzero":
+            bit_nonzero_text: str = "0"
+            for effect_bit_nonzero_text in instruction.effects:
+                if effect_bit_nonzero_text.startswith("bit="):
+                    bit_nonzero_text = effect_bit_nonzero_text[4:]
+            return "(" + source + " & (1 << " + bit_nonzero_text \
+                + ")) != 0"
         if instruction.condition == "ne":
             return "compare_not_equal"
         return "flags_nonzero"

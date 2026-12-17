@@ -497,13 +497,21 @@ def lift_arm64_instruction(instruction: Arm64Instruction) -> IrInstruction:
             ir.reads.append(parts[0])
     elif instruction.mnemonic.startswith("b.") \
             or instruction.mnemonic == "cbz" \
-            or instruction.mnemonic == "cbnz":
+            or instruction.mnemonic == "cbnz" \
+            or instruction.mnemonic == "tbz" \
+            or instruction.mnemonic == "tbnz":
         if instruction.mnemonic == "cbz":
             ir.opcode = "control.branch_zero"
             ir.condition = "zero"
         elif instruction.mnemonic == "cbnz":
             ir.opcode = "control.branch_nonzero"
             ir.condition = "nonzero"
+        elif instruction.mnemonic == "tbz":
+            ir.opcode = "control.branch_zero"
+            ir.condition = "bit_zero"
+        elif instruction.mnemonic == "tbnz":
+            ir.opcode = "control.branch_nonzero"
+            ir.condition = "bit_nonzero"
         else:
             ir.condition = instruction.mnemonic[2:]
             if ir.condition == "eq":
@@ -517,6 +525,11 @@ def lift_arm64_instruction(instruction: Arm64Instruction) -> IrInstruction:
             if len(parts) == 2 and is_register(parts[0]):
                 ir.reads.append(parts[0])
                 ir.target = int(parts[1])
+        elif instruction.mnemonic == "tbz" or instruction.mnemonic == "tbnz":
+            if len(parts) == 3 and is_register(parts[0]):
+                ir.reads.append(parts[0])
+                ir.effects.append("bit=" + parts[1].replace("#", ""))
+                ir.target = int(parts[2])
         elif len(parts) == 1:
             ir.target = int(parts[0])
     elif instruction.mnemonic == "ret":

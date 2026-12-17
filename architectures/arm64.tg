@@ -500,8 +500,9 @@ def decode_one(data: list[int], offset: int, address: int) -> Instruction:
         test_immediate: int = (word >> 5) & 0x3FFF
         test_target: int = branch_target(address, test_immediate, 14, 2)
         test_mnemonic: str = "tbnz" if test_branch_class == 0x37000000 else "tbz"
+        test_is64: bool = ((word >> 31) & 1) != 0
         return Instruction(address, 4, test_mnemonic,
-                           reg_name(word & 0x1F) + ", #" + str(test_bit)
+                           reg_name_width(word & 0x1F, test_is64) + ", #" + str(test_bit)
                            + ", " + str(test_target))
 
     # MRS is retained as a named system-register read even when the exact

@@ -45,4 +45,6 @@ fixture-derived scalar set also covers conditional select (`csel`/`csinc`
 family), `mul`, `umulh`, and inverted logical operations such as `bics`; their
 operands remain explicit in TigrIL and pseudocode. Bit-manipulation aliases
 `extr`, `sxtw`, `ubfx`, `clz`, `rev`, and `cinc` are also covered by the
-regression fixture.
+regression fixture. `tbz`/`tbnz` bit-test branches retain their tested
+register, bit index, and target through CFG and pseudocode instead of falling
+back to an unknown instruction.

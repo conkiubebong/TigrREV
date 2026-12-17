@@ -24,5 +24,22 @@ def test_control_lift() -> None:
     assert text.find("goto_indirect") >= 0
 
 
+def test_bit_branch_lift() -> None:
+    code: list[int] = [
+        0x2A, 0x01, 0x00, 0x37,  # tbnz w10, #0, +0x24
+        0x29, 0x01, 0x00, 0x36,  # tbz w9, #0, +0x24
+    ]
+    lifted = lift_arm64_block(decode_block(code, 0, 0x2000, 2))
+    assert lifted[0].opcode == "control.branch_nonzero"
+    assert lifted[0].condition == "bit_nonzero"
+    assert lifted[0].reads[0] == "w10"
+    assert "bit=0" in lifted[0].effects
+    assert lifted[1].opcode == "control.branch_zero"
+    assert lifted[1].condition == "bit_zero"
+    rendered: str = render_function(build_ssa(build_cfg(lifted), lifted))
+    assert "1 << 0" in rendered
+
+
 test_control_lift()
+test_bit_branch_lift()
 print("arm64 control IR tests: ok")
