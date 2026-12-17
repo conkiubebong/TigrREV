@@ -1,7 +1,9 @@
 """Tigr source candidate emission tests."""
 
 from engine.ssa import SsaBlock, SsaFunction, SsaInstruction
-from engine.tigr_source import normalize_value, render_tigr_source, tigr_line
+from engine.tigr_source import (normalize_value, render_tigr_source,
+                                 structured_tigr_lines, tigr_line,
+                                 TigrSourceResult)
 
 
 def test_straight_line_source() -> None:
@@ -49,6 +51,15 @@ def test_immediate_normalization() -> None:
         == "memory_write_slot(\"memory[x0, 16]\", 0)"
     assert tigr_line("x0 = memory_u16[x1, 4];") \
         == "x0 = memory_read_slot(\"x1, 4\")"
+    assert tigr_line("x0 = memory_u32(x1);") \
+        == "x0 = memory_read_slot(\"x1\")"
+    assert tigr_line("x0 = phi(arg_x0, x1_v1);") \
+        == "x0 = undef"
+    structured_result: TigrSourceResult = TigrSourceResult()
+    structured_lines: list[str] = structured_tigr_lines(
+        "def f():\n    x0 = memory_u32(x1); /* memory[x1] */\n}",
+        structured_result)
+    assert structured_lines[0].find("memory_read_slot") >= 0
     assert tigr_line("x0 = x1 /* memory evidence */;") == "x0 = x1"
 
 

@@ -58,11 +58,13 @@ def tigr_line(text: str) -> str:
     comment_start: int = normalized.find("/*")
     if comment_start >= 0:
         normalized = normalized[:comment_start].strip()
+    equals: int = -1
+    rhs: str = ""
     memory_marker: int = normalized.find("memory")
     if memory_marker >= 0:
-        equals: int = normalized.find(" = ")
+        equals = normalized.find(" = ")
         lhs_prefix: int = memory_prefix_length(normalized, memory_marker)
-        rhs: str = normalized[equals + 3:] if equals > 0 else ""
+        rhs = normalized[equals + 3:] if equals > 0 else ""
         rhs_marker: int = rhs.find("memory")
         rhs_prefix: int = memory_prefix_length(rhs, rhs_marker) \
             if rhs_marker >= 0 else 0
@@ -78,6 +80,20 @@ def tigr_line(text: str) -> str:
                 slot_write: str = normalized[lhs_prefix:slot_end]
                 return "memory_write_slot(\"" + slot_write + "\", " \
                     + normalized[equals + 3:] + ")"
+    if equals > 0:
+        typed_read_prefix: int = typed_memory_call_prefix(rhs)
+        if typed_read_prefix > 0:
+            open_parenthesis: int = rhs.find("(", typed_read_prefix)
+            close_parenthesis: int = last_closing_parenthesis(
+                rhs, open_parenthesis)
+            if open_parenthesis >= typed_read_prefix \
+                    and close_parenthesis > open_parenthesis:
+                slot_read: str = rhs[open_parenthesis + 1:close_parenthesis]
+                return normalized[:equals] \
+                    + " = memory_read_slot(\"" + slot_read + "\")"
+    phi_marker: int = normalized.find(" = phi(")
+    if phi_marker > 0:
+        return normalized[:phi_marker] + " = undef"
     if normalized.startswith("    block_"):
         return "    # " + normalized.strip()
     if normalized.startswith("call ") and normalized.endswith("()"):
@@ -99,6 +115,30 @@ def memory_prefix_length(text: str, start: int) -> int:
         if text.find(prefix, start) == start:
             return len(prefix)
     return 0
+
+
+def typed_memory_call_prefix(text: str) -> int:
+    prefixes: list[str] = [
+        "memory_u8", "memory_i8", "memory_u16", "memory_i16",
+        "memory_u32", "memory_i32", "memory_u64", "memory_i64",
+        "memory_v128"
+    ]
+    for prefix in prefixes:
+        if text.startswith(prefix + "("):
+            return len(prefix)
+    return 0
+
+
+def last_closing_parenthesis(text: str, start: int) -> int:
+    result: int = -1
+    cursor: int = start
+    while cursor < len(text):
+        found: int = text.find(")", cursor)
+        if found < 0:
+            break
+        result = found
+        cursor = found + 1
+    return result
 
 
 def is_control_flow(opcode: str) -> bool:
@@ -125,9 +165,20 @@ def structured_tigr_lines(text: str, result: TigrSourceResult) \
         while indent_count < len(raw) and raw[indent_count] == " ":
             indent_count = indent_count + 1
         indent: str = raw[:indent_count]
-        if stripped.find("/*") >= 0:
-            comment: str = stripped.replace("/*", "#").replace("*/", "")
-            output.append(indent + comment)
+        comment_start: int = stripped.find("/*")
+        if comment_start >= 0:
+            comment_end: int = stripped.find("*/", comment_start + 2)
+            code_part: str = stripped[:comment_start].strip()
+            comment_text: str = stripped[comment_start + 2:]
+            if comment_end >= 0:
+                comment_text = stripped[comment_start + 2:comment_end]
+            converted_comment: str = tigr_line(code_part) \
+                if code_part != "" else ""
+            if converted_comment != "":
+                output.append(indent + converted_comment + " #"
+                              + comment_text)
+            else:
+                output.append(indent + "#" + comment_text)
             continue
         if stripped == "} else {":
             output.append(indent + "else:")
@@ -244,6 +295,18 @@ def render_tigr_source_named_symbols(function: SsaFunction, name: str,
         "def memory_write_slot(slot: str, value: int) -> None:",
         "    pass",
         "",
+        "def wide_imm(value: int) -> int:",
+        "    return value",
+        "",
+        "def vector_zero() -> int:",
+        "    return 0",
+        "",
+        "def select(condition: int, left: int, right: int) -> int:",
+        "    return left",
+        "",
+        "unknown: int = 0",
+        "mi: int = 0",
+        "",
         "def system_register() -> int:",
         "    return 0",
         "",
@@ -294,7 +357,8 @@ def render_tigr_source_named_symbols(function: SsaFunction, name: str,
         "memory_write_slot", "system_register", "address", "call_indirect",
         "compare", "compare_equal", "compare_not_equal", "compare_ge",
         "compare_lt", "compare_gt", "compare_le", "stack_save",
-        "stack_restore", "__stack_chk_fail", "nop"
+        "stack_restore", "__stack_chk_fail", "nop", "wide_imm",
+        "vector_zero", "select"
     ]
     call_stubs: list[str] = discovered_call_stubs(function, symbols)
     for call_stub in call_stubs:
