@@ -117,6 +117,10 @@ Run the portable strict suite and native build with:
 .\out\tigrrev.exe inspect path\to\program.exe
 ```
 
+The project uses standalone Tigr source entrypoints; the CLI entrypoint is
+`apps/cli/main.tg`. A package manifest is not required. `tigr.modules.lock`
+only pins the DaoMaiUI dependency used by the desktop target.
+
 The Linux/Android process-memory tests can be included explicitly with
 `.\scripts\test.ps1 -IncludeTargetSpecific`; this cross-builds them for
 `linux-x64` and `android-arm64`. Executing the resulting binaries still
