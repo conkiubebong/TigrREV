@@ -3,7 +3,9 @@
 `engine/callgraph.tg` builds edges from lifted calls while preserving
 uncertainty:
 
-- direct `call`/`bl` edges retain their target address with high confidence;
+- direct `call`/`bl` edges retain their target address with high confidence
+  when the target is inside an executable section; targets outside the image
+  remain as `direct-outside` edges with unknown confidence;
 - `blr`/indirect calls create an edge whose callee is `0` and whose kind is
   `indirect`, rather than inventing a target;
 - caller selection uses the nearest discovered function start at or before the

@@ -50,5 +50,5 @@ def build_analysis_session(instructions: list[IrInstruction],
     ranges: list[FunctionRange] = infer_ranges_from_instructions(
         functions, info.sections, instructions)
     call_graph: CallGraph = build_call_graph(instructions, functions, symbols,
-                                             relocations)
+                                             relocations, info.sections)
     return AnalysisSession(functions, ranges, call_graph)

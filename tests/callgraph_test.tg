@@ -30,6 +30,17 @@ def test_call_graph() -> None:
     assert graph.edges[1].confidence == "unknown"
 
 
+def test_direct_target_outside_image_is_uncertain() -> None:
+    call: IrInstruction = IrInstruction(0x1000, 4, "control.call")
+    call.target = 0x9000
+    function: FunctionInfo = FunctionInfo(0x1000, "caller", "test", "high")
+    sections: list[SectionInfo] = [SectionInfo(".text", 0x1000, 0x100,
+                                               0, 0x100, 0x6)]
+    graph: CallGraph = build_call_graph([call], [function], [], [], sections)
+    assert graph.edges[0].kind == "direct-outside"
+    assert graph.edges[0].confidence == "unknown"
+
+
 def test_resolved_indirect_import() -> None:
     indirect: IrInstruction = IrInstruction(0x2000, 6,
                                              "control.indirect_call")
@@ -133,6 +144,7 @@ def test_malformed_indirect_memory_slot_is_unknown() -> None:
 
 
 test_call_graph()
+test_direct_target_outside_image_is_uncertain()
 test_resolved_indirect_import()
 test_resolved_arm64_register_import()
 test_resolved_got_import_has_explicit_kind()

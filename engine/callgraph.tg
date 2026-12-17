@@ -1,6 +1,7 @@
 """Call-graph edges with explicit handling for indirect calls."""
 
 from engine.functions import FunctionInfo
+from engine.binary import SectionInfo
 from engine.ir import IrInstruction
 from engine.symbols import SymbolInfo
 from engine.symbols import RelocationInfo
@@ -52,6 +53,20 @@ def caller_for(functions: list[FunctionInfo], address: int) -> int:
             selected = function.address
             selected_address = function.address
     return selected
+
+
+def executable_target(sections: list[SectionInfo], address: int) -> bool:
+    """Return whether an edge target is inside a mapped executable section."""
+    if len(sections) == 0:
+        return True
+    for section in sections:
+        executable: bool = (section.flags & 0x4) != 0 \
+            or (section.flags & 0x20000000) != 0
+        if executable and section.size > 0 \
+                and address >= section.address \
+                and address < section.address + section.size:
+            return True
+    return False
 
 
 def callee_label(functions: list[FunctionInfo], address: int,
@@ -192,13 +207,20 @@ def indirect_slot_target(instructions: list[IrInstruction], index: int) -> int:
 def build_call_graph(instructions: list[IrInstruction],
                     functions: list[FunctionInfo],
                     symbols: list[SymbolInfo],
-                    relocations: list[RelocationInfo] = []) -> CallGraph:
+                    relocations: list[RelocationInfo] = [],
+                    sections: list[SectionInfo] = []) -> CallGraph:
     graph: CallGraph = CallGraph(functions)
     for index in range(len(instructions)):
         instruction: IrInstruction = instructions[index]
         caller: int = caller_for(functions, instruction.address)
         if instruction.opcode == "control.call":
-            add_edge(graph, caller, instruction.target, "direct", "high")
+            direct_kind: str = "direct"
+            direct_confidence: str = "high"
+            if not executable_target(sections, instruction.target):
+                direct_kind = "direct-outside"
+                direct_confidence = "unknown"
+            add_edge(graph, caller, instruction.target, direct_kind,
+                     direct_confidence)
         elif instruction.opcode == "control.indirect_call":
             target: int = resolved_indirect_target(instructions, index,
                                                    symbols, relocations)
