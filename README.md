@@ -382,6 +382,7 @@ desktop build:
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts/test-daomaiui-debug.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/test-daomaiui-mcp-contract.ps1
 ```
 
 See [docs/daomaiui-mcp-workflow.md](docs/daomaiui-mcp-workflow.md) for the

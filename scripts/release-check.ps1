@@ -18,6 +18,24 @@ try {
         -o out\tigrrev-desktop.exe
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+    $desktopBytes = [System.IO.File]::ReadAllBytes((Join-Path $repoRoot "out\tigrrev-desktop.exe"))
+    $desktopAscii = [System.Text.Encoding]::ASCII.GetString($desktopBytes)
+    $debugMarkers = @(
+        "daomaiui.debug",
+        "daomaiui-mcp",
+        "ui.inspect_tree",
+        "ui.accessibility_tree",
+        "/accessibility-tree"
+    )
+    foreach ($marker in $debugMarkers) {
+        if ($desktopAscii.Contains($marker)) {
+            throw ("production desktop contains debug marker: " + $marker)
+        }
+    }
+    Write-Host "production DaoMaiUI debug-marker scan: ok"
+    & (Join-Path $repoRoot "scripts\test-production-desktop.ps1")
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
     $expected = @(
         "out\tigrrev.exe",
         "out\tigrrev-desktop.exe",

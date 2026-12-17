@@ -1,9 +1,9 @@
 
 [[package]]
 name = "tigr_daomaiui"
-version = "v0.3.7"
-url = "https://api.github.com/repos/conkiubebong/tigr_daomaiui/releases/assets/891653250"
-sha256 = "bcd246a2f413d924147f02f011a7595f2064dedfb41b7bd2977d58af7a9e7255"
+version = "v0.3.13"
+url = "https://github.com/conkiubebong/tigr_daomaiui/releases/download/v0.3.13/tigr_daomaiui-v0.3.13.zip"
+sha256 = "a952a16e391256cdba5bc65e0f64f3b2cfb674e37cb98798c92f54d3ac687406"
 
 [[package]]
 name = "tigr_dialog"
@@ -19,12 +19,12 @@ sha256 = "3958d8ccfc85dd873a00739b181b994d79a30f38ffdfd718f8fd3e9dd5245c7c"
 
 [[package]]
 name = "tigr_net"
-version = "v0.3.2"
-url = "https://api.github.com/repos/conkiubebong/tigr_net/releases/assets/888427708"
-sha256 = "3224c43c94927d421ee85f3c4798b8b611601afa9c925f4ba2d3940accaa9749"
+version = "v0.3.6"
+url = "https://raw.githubusercontent.com/conkiubebong/tigr_net/main/releases/tigr_net-v0.3.6.zip"
+sha256 = "4d143ac15d59ed12f5387c8388712460e3343bfbd29205a5e2493af8ae59ecdb"
 
 [[package]]
 name = "tigr_json"
-version = "v0.4.3"
-url = "https://api.github.com/repos/conkiubebong/tigr_json/releases/assets/892099583"
-sha256 = "cfef108566cb93c646c9a66b35aa1e7c37ad87d130064a1b1a1c39764c81c203"
+version = "v0.4.4"
+url = "https://raw.githubusercontent.com/conkiubebong/tigr_json/main/releases/tigr_json-v0.4.4.zip"
+sha256 = "187e7f7a7e399f4367304895ee427ae8092dd6283e8b91d9d78f2d4eb98abbcc"

@@ -9,10 +9,11 @@ from daomaiui.core.context import Ui
 from daomaiui.core.types import UiInput
 from daomaiui.debug.server import UiDebugServer
 from apps.desktop.shell import ShellState, shell_frame
+from tigr_net import sleep_ms
 
 
 _PORT = 18765
-_FRAMES = 1000000
+_FRAMES = 2000
 
 ui = Ui()
 inp = UiInput()
@@ -46,6 +47,7 @@ while i < _FRAMES:
     ui.end_frame()
     debug.poll(ui)
     inp.frame_done()
+    sleep_ms(5)
     i += 1
 
 debug.close()
