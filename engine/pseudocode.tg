@@ -117,6 +117,25 @@ def render_instruction_with_symbols(instruction: SsaInstruction,
         return destination + " = ~(" + source + ");"
     if instruction.opcode == "reg.fmove":
         return destination + " = float_bits_move(" + source + ");"
+    if instruction.opcode == "fp.add" or instruction.opcode == "fp.sub" \
+            or instruction.opcode == "fp.mul" or instruction.opcode == "fp.div":
+        fp_operation: str = "+"
+        if instruction.opcode == "fp.sub":
+            fp_operation = "-"
+        elif instruction.opcode == "fp.mul":
+            fp_operation = "*"
+        elif instruction.opcode == "fp.div":
+            fp_operation = "/"
+        return destination + " = " + source + " " + fp_operation + " " \
+            + second(instruction.reads, "unknown") + ";"
+    if instruction.opcode == "flags.fp_compare":
+        if len(instruction.reads) >= 2:
+            return "fp_compare(" + instruction.reads[0] + ", " \
+                + instruction.reads[1] + ");"
+        return "fp_compare(" + source + ", 0.0);"
+    if instruction.opcode == "fp.select":
+        return destination + " = select(" + instruction.condition + ", " \
+            + source + ", " + second(instruction.reads, "unknown") + ");"
     if instruction.opcode == "reg.dup":
         broadcast_name: str = "vector_broadcast_64"
         for broadcast_effect in instruction.effects:

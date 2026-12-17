@@ -281,6 +281,33 @@ def lift_arm64_instruction(instruction: Arm64Instruction) -> IrInstruction:
                 ir.writes.append(parts[0])
             if is_register(parts[1]):
                 ir.reads.append(parts[1])
+    elif instruction.mnemonic == "fadd" or instruction.mnemonic == "fsub" \
+            or instruction.mnemonic == "fmul" or instruction.mnemonic == "fdiv":
+        ir.opcode = "fp." + instruction.mnemonic[1:]
+        if len(parts) >= 1 and is_register(parts[0]):
+            ir.writes.append(parts[0])
+        for index in range(1, len(parts)):
+            if is_register(parts[index]):
+                ir.reads.append(parts[index])
+        ir.effects.append("scalar_fp")
+    elif instruction.mnemonic == "fcmp":
+        ir.opcode = "flags.fp_compare"
+        ir.effects.append("scalar_fp")
+        for part in parts:
+            if is_register(part):
+                ir.reads.append(part)
+            elif part == "#0.0":
+                ir.effects.append("zero_compare")
+    elif instruction.mnemonic == "fcsel":
+        ir.opcode = "fp.select"
+        ir.effects.append("scalar_fp")
+        if len(parts) >= 1 and is_register(parts[0]):
+            ir.writes.append(parts[0])
+        for index in range(1, min(3, len(parts))):
+            if is_register(parts[index]):
+                ir.reads.append(parts[index])
+        if len(parts) >= 4:
+            ir.condition = parts[3]
     elif instruction.mnemonic == "dup":
         ir.opcode = "reg.dup"
         if len(parts) >= 3 and parts[2].startswith("lane #"):

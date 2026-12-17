@@ -110,3 +110,6 @@ register so lock-free Android code is not reduced to ordinary loads/stores.
 Compare-and-swap (`casl`/`casal`) and acquire-release swap (`swpal`) retain
 both memory effects and the observed-value destination register in the same
 semantic model.
+Scalar floating-point `fadd`, `fsub`, `fmul`, `fdiv`, `fcmp`, and `fcsel`
+retain S/D register classes and comparison/select conditions; unsupported
+floating instructions remain explicit unknown words.

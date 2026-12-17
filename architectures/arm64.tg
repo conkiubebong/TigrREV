@@ -58,6 +58,10 @@ def vector_reg_name(number: int) -> str:
     return "q" + str(number)
 
 
+def fp_reg_name(number: int, is64: bool) -> str:
+    return ("d" if is64 else "s") + str(number)
+
+
 def vector_byte_name(number: int, is_q: bool) -> str:
     return "v" + str(number) + (".16b" if is_q else ".8b")
 
@@ -561,6 +565,40 @@ def decode_one(data: list[int], offset: int, address: int) -> Instruction:
     if fmov_to_fp == 0x9E660000:
         return Instruction(address, 4, "fmov",
             "x" + str(word & 0x1F) + ", d" + str((word >> 5) & 0x1F))
+
+    # Scalar floating-point arithmetic and comparisons. Preserve the scalar
+    # register class (S/D) so later type recovery cannot turn FP values into
+    # integer registers.
+    fp_arithmetic_class: int = word & 0xFF20FC00
+    fp_is64: bool = (word & 0x00400000) != 0
+    fp_name: str = ""
+    if fp_arithmetic_class == 0x1E200800:
+        fp_name = "fmul"
+    elif fp_arithmetic_class == 0x1E201800:
+        fp_name = "fdiv"
+    elif fp_arithmetic_class == 0x1E202800:
+        fp_name = "fadd"
+    elif fp_arithmetic_class == 0x1E203800:
+        fp_name = "fsub"
+    if fp_name != "":
+        return Instruction(address, 4, fp_name,
+                           fp_reg_name(word & 0x1F, fp_is64) + ", "
+                           + fp_reg_name((word >> 5) & 0x1F, fp_is64) + ", "
+                           + fp_reg_name((word >> 16) & 0x1F, fp_is64))
+    if fp_arithmetic_class == 0x1E202000:
+        if (word & 0x1F) == 8:
+            return Instruction(address, 4, "fcmp",
+                               fp_reg_name((word >> 5) & 0x1F, fp_is64)
+                               + ", #0.0")
+        return Instruction(address, 4, "fcmp",
+                           fp_reg_name((word >> 5) & 0x1F, fp_is64) + ", "
+                           + fp_reg_name((word >> 16) & 0x1F, fp_is64))
+    if fp_arithmetic_class == 0x1E201C00:
+        return Instruction(address, 4, "fcsel",
+                           fp_reg_name(word & 0x1F, fp_is64) + ", "
+                           + fp_reg_name((word >> 5) & 0x1F, fp_is64) + ", "
+                           + fp_reg_name((word >> 16) & 0x1F, fp_is64) + ", "
+                           + condition_name((word >> 12) & 0xF))
 
     # Common integer cast/bit-manipulation aliases found in optimized code.
     if (word & 0x7FE0FC00) == 0x13407C00:

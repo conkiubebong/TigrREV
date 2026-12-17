@@ -1002,6 +1002,47 @@ def test_fixture_compare_exchange_and_swap() -> None:
     assert "atomic_swap_u64_acquire_release" in rendered
 
 
+def test_fixture_scalar_floating_point() -> None:
+    data: list[int] = []
+    # fdiv, fadd, fmul, fsub, fcmp, and fcsel from the external fixture.
+    put_u32(data, 0x1E611800)
+    put_u32(data, 0x1E682800)
+    put_u32(data, 0x1E610800)
+    put_u32(data, 0x1E603900)
+    put_u32(data, 0x1E692000)
+    put_u32(data, 0x1E681C08)
+    divide = decode_one(data, 0, 0x71A514)
+    add = decode_one(data, 4, 0x71A520)
+    multiply = decode_one(data, 8, 0x71A524)
+    subtract = decode_one(data, 12, 0xB10CE8)
+    compare = decode_one(data, 16, 0x71A528)
+    select = decode_one(data, 20, 0x90FD6C)
+    assert divide.mnemonic == "fdiv"
+    assert divide.operands == "d0, d0, d1"
+    assert add.mnemonic == "fadd"
+    assert multiply.mnemonic == "fmul"
+    assert subtract.mnemonic == "fsub"
+    assert compare.mnemonic == "fcmp"
+    assert compare.operands == "d0, d9"
+    assert select.mnemonic == "fcsel"
+    assert select.operands == "d8, d0, d8, ne"
+    lifted = lift_arm64_block([
+        divide, add, multiply, subtract, compare, select])
+    assert lifted[0].opcode == "fp.div"
+    assert lifted[1].opcode == "fp.add"
+    assert lifted[2].opcode == "fp.mul"
+    assert lifted[3].opcode == "fp.sub"
+    assert lifted[4].opcode == "flags.fp_compare"
+    assert lifted[5].opcode == "fp.select"
+    assert lifted[4].condition == ""
+    assert lifted[5].condition == "ne"
+    rendered: str = render_function(build_ssa(
+        build_cfg(lifted), lifted))
+    assert " / " in rendered
+    assert "fp_compare" in rendered
+    assert "select(ne" in rendered
+
+
 test_fixture_words()
 test_fixture_pair_words()
 test_fixture_scalar_memory_and_mask()
@@ -1043,4 +1084,5 @@ test_fixture_vector_high_half_and_pairwise_ops()
 test_fixture_vector_lane_loads()
 test_fixture_exclusive_atomics()
 test_fixture_compare_exchange_and_swap()
+test_fixture_scalar_floating_point()
 print("ARM64 fixture instruction tests: ok")
