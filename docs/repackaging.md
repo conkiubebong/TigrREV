@@ -83,6 +83,15 @@ relocatable object. The Linux x86-64 `runtime_0` export takes two signed
 integer arguments. QEMU's original and the candidate agreed on both
 paths: `-12,-12` returned `-5` and `41,42` returned `36`.
 
+The RV64 `tests/fixtures/acceptance-riscv-join.s` fixture merges register
+values from two branches and uses the merged value in a final addition.
+Assemble for `rv64g`, link statically and run the original with QEMU.
+Export seven instructions at file offset 64 and address 0 of the
+relocatable object. The two-argument Linux x86-64 candidate agreed with
+the original for `-12,-12` (result `-17`) and `41,42` (result `78`).
+TigrRev emits assignments on the incoming edges of a verified two-arm
+join. Joins that cannot be resolved retain a reconstruction warning.
+
 The combined helper performs packaging and, when both traces are provided,
 fails unless `trace-compare` reports matching calls, effects and ABI register
 checkpoints:

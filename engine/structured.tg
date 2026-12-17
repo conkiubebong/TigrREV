@@ -52,8 +52,9 @@ def render_phi_lines(block: SsaBlock, lines: list[str], indent: str) -> None:
 
 
 def render_body(block: SsaBlock, lines: list[str], symbols: list[SymbolInfo],
-                omit_terminal: bool) -> None:
-    render_phi_lines(block, lines, "        ")
+                omit_terminal: bool, include_phis: bool = True) -> None:
+    if include_phis:
+        render_phi_lines(block, lines, "        ")
     limit: int = len(block.instructions)
     if omit_terminal and limit > 0:
         limit = limit - 1
@@ -126,9 +127,11 @@ def jump_to(block: SsaBlock, target: int) -> bool:
 
 
 def render_fallback_block(block: SsaBlock, lines: list[str],
-                          symbols: list[SymbolInfo]) -> None:
+                          symbols: list[SymbolInfo],
+                          include_phis: bool = True) -> None:
     lines.append("block_" + str(block.start) + ":")
-    render_phi_lines(block, lines, "    ")
+    if include_phis:
+        render_phi_lines(block, lines, "    ")
     comparison: list[str] = []
     for instruction in block.instructions:
         rendered: str = render_instruction_with_symbols(instruction, symbols)
@@ -143,6 +146,36 @@ def render_fallback_block(block: SsaBlock, lines: list[str],
             if compared != "":
                 rendered = compared
         lines.append("    " + rendered)
+
+
+def can_lower_join_phis(join: SsaBlock, header: int, taken: SsaBlock,
+                        fallthrough: SsaBlock) -> bool:
+    if len(join.phis) == 0 or len(join.predecessors) != 2 \
+            or taken.start not in join.predecessors \
+            or fallthrough.start not in join.predecessors:
+        return False
+    if len(taken.predecessors) != 1 or taken.predecessors[0] != header \
+            or len(fallthrough.predecessors) != 1 \
+            or fallthrough.predecessors[0] != header:
+        return False
+    results: list[str] = []
+    for phi in join.phis:
+        results.append(phi.result)
+    for phi_input in join.phis:
+        if len(phi_input.incoming) != 2:
+            return False
+        for value in phi_input.incoming:
+            if value == "undef" or value in results:
+                return False
+    return True
+
+
+def render_join_moves(join: SsaBlock, predecessor: int,
+                      lines: list[str]) -> None:
+    incoming_index: int = 0 if join.predecessors[0] == predecessor else 1
+    for phi in join.phis:
+        lines.append("        " + phi.result + " = "
+                     + phi.incoming[incoming_index] + ";")
 
 
 def render_structured_function_named_symbols(function: SsaFunction, name: str,
@@ -161,12 +194,14 @@ def render_structured_function_named_symbols(function: SsaFunction, name: str,
         lines.append("    /* additional type facts omitted from compact view */")
 
     visited: list[int] = []
+    lowered_join_index: int = -1
     index: int = 0
     while index < len(function.blocks):
         if index in visited:
             index = index + 1
             continue
         block: SsaBlock = function.blocks[index]
+        include_header_phis: bool = index != lowered_join_index
         last: SsaInstruction = last_instruction(block)
         comparison_structured: list[str] = []
         for candidate in block.instructions:
@@ -180,7 +215,7 @@ def render_structured_function_named_symbols(function: SsaFunction, name: str,
                 # Loop: the fall-through body jumps back to the condition.
                 if jump_to(fallthrough, block.start):
                     lines.append("    /* structured loop from CFG evidence */")
-                    render_body(block, lines, symbols, True)
+                    render_body(block, lines, symbols, True, include_header_phis)
                     lines.append("    while (" + negate_condition(
                         condition_text(last, comparison_structured)) + ") {")
                     render_body(fallthrough, lines, symbols, True)
@@ -189,7 +224,7 @@ def render_structured_function_named_symbols(function: SsaFunction, name: str,
                     visited.append(index + 1)
                     index = target_index
                     continue
-                # Diamond: both arms jump to the same join block.
+                # Diamond: the first arm jumps over the second to a join.
                 fallthrough_last: SsaInstruction = last_instruction(fallthrough)
                 target_last: SsaInstruction = last_instruction(target_block)
                 direct_condition: str = direct_branch_condition(last)
@@ -201,7 +236,7 @@ def render_structured_function_named_symbols(function: SsaFunction, name: str,
                         and len(target_block.predecessors) == 1 \
                         and target_block.predecessors[0] == block.start:
                     lines.append("    /* structured branch from CFG evidence */")
-                    render_body(block, lines, symbols, True)
+                    render_body(block, lines, symbols, True, include_header_phis)
                     lines.append("    if (" + direct_condition + ") {")
                     render_body(target_block, lines, symbols, False)
                     lines.append("    } else {")
@@ -209,26 +244,57 @@ def render_structured_function_named_symbols(function: SsaFunction, name: str,
                     lines.append("    }")
                     index = target_index + 1
                     continue
-                if fallthrough_last.opcode == "control.jump" \
-                        and target_last.opcode == "control.jump" \
-                        and fallthrough_last.target == target_last.target:
+                if fallthrough_last.opcode == "control.jump":
                     join_index: int = block_index(function,
                                                    fallthrough_last.target)
+                    target_jumps: bool = target_last.opcode == "control.jump" \
+                        and target_last.target == fallthrough_last.target
                     if join_index > target_index:
+                        join: SsaBlock = function.blocks[join_index]
+                        target_falls_through: bool = join_index == target_index + 1 \
+                            and target_index == index + 2 \
+                            and len(fallthrough.predecessors) == 1 \
+                            and fallthrough.predecessors[0] == block.start \
+                            and len(target_block.predecessors) == 1 \
+                            and target_block.predecessors[0] == block.start \
+                            and target_block.start in join.predecessors \
+                            and not is_conditional(target_last) \
+                            and target_last.opcode != "control.jump" \
+                            and target_last.opcode != "control.indirect_jump" \
+                            and target_last.opcode != "control.return"
+                    else:
+                        target_falls_through = False
+                    if join_index > target_index and (target_jumps or target_falls_through):
                         lines.append("    /* structured branch from CFG evidence */")
-                        render_body(block, lines, symbols, True)
+                        render_body(block, lines, symbols, True, include_header_phis)
+                        join: SsaBlock = function.blocks[join_index]
+                        lower_phis: bool = target_index == index + 2 \
+                            and join_index == target_index + 1 \
+                            and (direct_condition != "" \
+                                or (len(comparison_structured) == 2 \
+                                    and comparison_operator(last.condition) != "")) \
+                            and can_lower_join_phis(join, block.start,
+                                                    target_block, fallthrough)
+                        if lower_phis:
+                            for phi in join.phis:
+                                lines.append("    " + phi.result + " = 0;")
+                            lowered_join_index = join_index
                         lines.append("    if (" + condition_text(
                             last, comparison_structured) + ") {")
-                        render_body(target_block, lines, symbols, True)
+                        render_body(target_block, lines, symbols, target_jumps)
+                        if lower_phis:
+                            render_join_moves(join, target_block.start, lines)
                         lines.append("    } else {")
                         render_body(fallthrough, lines, symbols, True)
+                        if lower_phis:
+                            render_join_moves(join, fallthrough.start, lines)
                         lines.append("    }")
                         visited.append(index)
                         visited.append(index + 1)
                         visited.append(target_index)
                         index = join_index
                         continue
-        render_fallback_block(block, lines, symbols)
+        render_fallback_block(block, lines, symbols, include_header_phis)
         visited.append(index)
         index = index + 1
     lines.append("}")

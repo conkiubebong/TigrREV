@@ -227,6 +227,8 @@ def structured_tigr_lines(text: str, result: TigrSourceResult) \
             output.append(indent + "# evidence comment: " + stripped)
             output.append(indent + "pass")
             continue
+        if stripped.find(" = phi(") >= 0:
+            add_warning(result, "register phi requires a resolved predecessor")
         converted: str = tigr_line(stripped)
         if converted != "":
             output.append(indent + converted)
