@@ -2,6 +2,7 @@
 
 from architectures.x86_64 import Instruction
 from architectures.arm64 import Instruction as Arm64Instruction
+from architectures.arm32 import Instruction as Arm32Instruction
 from architectures.riscv import Instruction as RiscvInstruction
 
 
@@ -55,21 +56,37 @@ def operand_parts(text: str) -> list[str]:
     return result
 
 
+def decimal_register_suffix(text: str) -> bool:
+    if text == "":
+        return False
+    for character in text:
+        if character < "0" or character > "9":
+            return False
+    return True
+
+
 def is_register(text: str) -> bool:
     if text == "sp":
         return True
-    if len(text) >= 2 and text[0] == "x":
+    if len(text) >= 2 and text[0] == "x" \
+            and decimal_register_suffix(text[1:]):
         number_text: str = text[1:]
         if number_text != "":
             number: int = int(number_text)
             if number >= 0 and number <= 31:
                 return True
-    if len(text) >= 2 and text[0] == "w":
+    if len(text) >= 2 and text[0] == "w" \
+            and decimal_register_suffix(text[1:]):
         number_text_w: str = text[1:]
         if number_text_w != "":
             number_w: int = int(number_text_w)
             if number_w >= 0 and number_w <= 31:
                 return True
+    if len(text) >= 2 and text[0] == "r" \
+            and decimal_register_suffix(text[1:]):
+        number_r: int = int(text[1:])
+        if number_r >= 0 and number_r <= 15:
+            return True
     return text == "rax" or text == "rbx" or text == "rcx" or text == "rdx" \
         or text == "rsi" or text == "rdi" or text == "rsp" or text == "rbp" \
         or text == "rip" or text == "eax" or text == "r8" or text == "r9"
@@ -95,6 +112,11 @@ def memory_slot(text: str) -> str:
         end_x: int = text.find("]", start_x)
         if end_x >= 0:
             return "memory" + text[start_x:end_x + 1]
+    if "[r" in text:
+        start_r: int = text.find("[r")
+        end_r: int = text.find("]", start_r)
+        if end_r >= 0:
+            return "memory" + text[start_r:end_r + 1]
     return "memory"
 
 
@@ -398,6 +420,101 @@ def lift_arm64_block(instructions: list[Arm64Instruction]) -> list[IrInstruction
     result: list[IrInstruction] = []
     for instruction in instructions:
         result.append(lift_arm64_instruction(instruction))
+    return result
+
+
+def arm32_immediate(text: str) -> int:
+    return int(text.replace("#", ""))
+
+
+def lift_arm32_instruction(instruction: Arm32Instruction) -> IrInstruction:
+    ir: IrInstruction = IrInstruction(instruction.address, instruction.size,
+                                      "unknown")
+    parts: list[str] = operand_parts(instruction.operands)
+    mnemonic: str = instruction.mnemonic
+    if mnemonic == "nop":
+        ir.opcode = "nop"
+    elif mnemonic == "svc":
+        ir.opcode = "system.call"
+        ir.effects.append("call")
+    elif mnemonic == "b" or mnemonic.startswith("b."):
+        if len(parts) == 1:
+            ir.target = int(parts[0])
+            if mnemonic == "b":
+                ir.opcode = "control.jump"
+            else:
+                ir.opcode = "control.branch_condition"
+                ir.condition = mnemonic[2:]
+            ir.effects.append("branch")
+    elif mnemonic == "bl":
+        ir.opcode = "control.call"
+        ir.effects.append("call")
+        if len(parts) == 1:
+            ir.target = int(parts[0])
+    elif mnemonic == "bx":
+        if len(parts) == 1 and parts[0] == "lr":
+            ir.opcode = "control.return"
+            ir.effects.append("return")
+        else:
+            ir.opcode = "control.indirect_jump"
+            ir.effects.append("branch")
+            if len(parts) == 1 and is_register(parts[0]):
+                ir.reads.append(parts[0])
+    elif mnemonic == "blx":
+        ir.opcode = "control.indirect_call"
+        ir.effects.append("call")
+        if len(parts) == 1 and is_register(parts[0]):
+            ir.reads.append(parts[0])
+    elif mnemonic == "mov" and len(parts) == 2:
+        ir.opcode = "reg.move"
+        if is_register(parts[0]):
+            ir.writes.append(parts[0])
+        if is_register(parts[1]):
+            ir.reads.append(parts[1])
+        elif parts[1].startswith("#"):
+            ir.immediate = arm32_immediate(parts[1])
+    elif mnemonic == "add" or mnemonic == "sub":
+        if len(parts) >= 3:
+            ir.opcode = "reg.add_imm" if mnemonic == "add" \
+                else "reg.sub_imm"
+            if is_register(parts[0]):
+                ir.writes.append(parts[0])
+            if is_register(parts[1]):
+                ir.reads.append(parts[1])
+            if is_register(parts[2]):
+                ir.opcode = "reg.add_reg" if mnemonic == "add" \
+                    else "reg.sub_reg"
+                ir.reads.append(parts[2])
+            elif parts[2].startswith("#"):
+                ir.immediate = arm32_immediate(parts[2])
+    elif mnemonic == "cmp" and len(parts) >= 2:
+        ir.opcode = "flags.compare"
+        for part in parts:
+            if is_register(part):
+                ir.reads.append(part)
+    elif mnemonic == "ldr" and len(parts) == 2:
+        ir.opcode = "memory.load"
+        ir.effects.append("read_memory")
+        ir.memory_reads.append(memory_slot(parts[1]))
+        if is_register(parts[0]):
+            ir.writes.append(parts[0])
+    elif mnemonic == "str" and len(parts) == 2:
+        ir.opcode = "memory.store"
+        ir.effects.append("write_memory")
+        ir.memory_writes.append(memory_slot(parts[1]))
+        if is_register(parts[0]):
+            ir.reads.append(parts[0])
+    elif mnemonic == "word":
+        ir.opcode = "data.word"
+        ir.immediate = int(instruction.operands)
+    return ir
+
+
+def lift_arm32_block(instructions: list[Arm32Instruction]) \
+        -> list[IrInstruction]:
+    result: list[IrInstruction] = []
+    for instruction in instructions:
+        result.append(lift_arm32_instruction(instruction))
     return result
 
 

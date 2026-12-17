@@ -64,7 +64,8 @@ remain explicit future decoder scopes.
 
 `tigrrev analyze FILE OFFSET COUNT [ADDRESS]` lifts the selected instruction
 window and reports deterministic function seeds from the entry point and
-direct calls that land in executable sections.
+direct calls that land in executable sections. The native TigrIL path covers
+x86-64, ARM32, ARM64, and RISC-V baseline instructions.
 
 `tigrrev symbols FILE` lists bounded ELF symbol-table records from `.dynsym`
 and `.symtab`, PE named exports, Mach-O `LC_SYMTAB` entries, and DEX method
@@ -73,8 +74,8 @@ and defined state.
 
 `tigrrev decompile FILE ADDRESS` uses a symbol/range when available and runs
 the selected bytes through TigrIL, CFG, SSA, and the semantic pseudocode
-renderer for native images; DEX `code_off` methods use the bounded Dalvik
-renderer described above.
+renderer for x86-64, ARM32, ARM64, and RISC-V native images; DEX `code_off`
+methods use the bounded Dalvik renderer described above.
 
 `tigrrev diff LEFT RIGHT` compares defined named ELF symbols and reports
 added, removed, changed, and unchanged address/size records deterministically.

@@ -10,8 +10,8 @@ from engine.project import ProjectState, parse_project, serialize_project
 from engine.cfg import build_cfg
 from engine.functions import (FunctionInfo, add_function, add_symbol_functions,
                               discover_functions)
-from engine.ir import (IrInstruction, lift_arm64_block, lift_block,
-                       lift_riscv_block)
+from engine.ir import (IrInstruction, lift_arm32_block, lift_arm64_block,
+                       lift_block, lift_riscv_block)
 from engine.ranges import FunctionRange, infer_ranges
 from engine.pseudocode import render_function_typed_named_symbols
 from engine.dex_decompiler import render_dex_method
@@ -246,6 +246,11 @@ def analyze_file(path: str, offset_text: str, count_text: str,
         lifted_arm64: list[IrInstruction] = lift_arm64_block(decoded_arm64)
         print_function_seeds(lifted_arm64, info, symbols)
         return 0
+    if info.machine == "arm":
+        decoded_arm32 = decode_arm32_block(data, offset, address, count)
+        lifted_arm32: list[IrInstruction] = lift_arm32_block(decoded_arm32)
+        print_function_seeds(lifted_arm32, info, symbols)
+        return 0
     if info.machine == "riscv":
         decoded_riscv = decode_riscv_block(data, offset, address, count)
         lifted_riscv: list[IrInstruction] = lift_riscv_block(decoded_riscv)
@@ -347,6 +352,15 @@ def decompile_file(path: str, address_text: str) -> int:
                 probe_decoded_arm64)
             merge_function_seeds(functions, discover_functions(
                 probe_lifted_arm64, info.sections, 0))
+        elif info.machine == "arm":
+            probe_count_arm32: int = probe_size // 4
+            probe_decoded_arm32 = decode_arm32_block(data, probe_offset,
+                                                       selected.start,
+                                                       probe_count_arm32)
+            probe_lifted_arm32: list[IrInstruction] = lift_arm32_block(
+                probe_decoded_arm32)
+            merge_function_seeds(functions, discover_functions(
+                probe_lifted_arm32, info.sections, 0))
         elif info.machine == "riscv":
             probe_count_riscv: int = probe_size // 2
             probe_decoded_riscv = decode_riscv_block(data, probe_offset,
@@ -378,6 +392,12 @@ def decompile_file(path: str, address_text: str) -> int:
         lifted_arm64: list[IrInstruction] = lift_arm64_block(decoded_arm64)
         function_ssa: SsaFunction = build_ssa(build_cfg(lifted_arm64),
                                               lifted_arm64)
+    elif info.machine == "arm":
+        count_arm32: int = byte_size // 4
+        decoded_arm32 = decode_arm32_block(data, offset, selected.start,
+                                           count_arm32)
+        lifted_arm32: list[IrInstruction] = lift_arm32_block(decoded_arm32)
+        function_ssa = build_ssa(build_cfg(lifted_arm32), lifted_arm32)
     elif info.machine == "riscv":
         count_riscv: int = byte_size // 2
         decoded_riscv = decode_riscv_block(data, offset, selected.start,

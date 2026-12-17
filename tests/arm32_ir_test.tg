@@ -1,0 +1,29 @@
+"""ARM32 to TigrIL lifting tests."""
+
+from architectures.arm32 import Instruction
+from engine.cfg import build_cfg
+from engine.ir import lift_arm32_block
+from engine.pseudocode import render_function
+from engine.ssa import build_ssa
+
+
+instructions: list[Instruction] = [
+    Instruction(0x1000, 4, "mov", "r0, #7"),
+    Instruction(0x1004, 4, "add", "r0, r0, #1"),
+    Instruction(0x1008, 4, "str", "r0, [sp, #-4]"),
+    Instruction(0x100C, 4, "ldr", "r1, [sp, #-4]"),
+    Instruction(0x1010, 4, "bl", "8192"),
+    Instruction(0x1014, 4, "bx", "lr")
+]
+lifted = lift_arm32_block(instructions)
+assert lifted[0].opcode == "reg.move"
+assert lifted[1].opcode == "reg.add_imm"
+assert lifted[2].opcode == "memory.store"
+assert lifted[3].opcode == "memory.load"
+assert lifted[4].opcode == "control.call"
+assert lifted[5].opcode == "control.return"
+rendered: str = render_function(build_ssa(build_cfg(lifted), lifted))
+assert rendered.find("r0#1 = 7;") >= 0
+assert rendered.find("call sub_8192();") >= 0
+assert rendered.find("return;") >= 0
+print("ARM32 TigrIL tests: ok")
