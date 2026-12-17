@@ -14,3 +14,9 @@ This output is a semantic reconstruction artifact, not a claim that it is the
 original source. Future passes can replace SSA names with inferred locals,
 recover structured loops/conditions, attach types, and lower stack/memory
 effects while retaining the original address provenance.
+
+DEX methods currently use a separate bounded code-item renderer. It validates
+the `code_item` header and instruction extent before emitting supported
+Dalvik operations such as moves, constants, arithmetic, branches, calls, and
+returns. Unsupported opcodes remain explicit comments so the output cannot
+silently claim semantics that the decoder did not establish.

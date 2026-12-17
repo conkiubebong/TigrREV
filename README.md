@@ -52,6 +52,11 @@ The DEX baseline decodes common Dalvik `move`, constants, arithmetic, branches,
 returns, and virtual calls from bounded 16-bit code units. Use `disasm` with a
 DEX bytecode offset; unknown opcodes remain explicit `op_N` records.
 
+When DEX method definitions contain a valid `code_off`,
+`tigrrev decompile FILE CODE_OFF` now renders a bounded C-like method view for
+the supported Dalvik subset. The renderer preserves unknown instructions as
+comments and rejects truncated or over-sized code items.
+
 An ARMv7/A32 baseline is also available for common immediate data-processing,
 load/store, branch, `bx`/`blx`, `svc`, and `nop` instructions. Thumb and NEON
 remain explicit future decoder scopes.
@@ -67,7 +72,8 @@ and defined state.
 
 `tigrrev decompile FILE ADDRESS` uses a symbol/range when available and runs
 the selected bytes through TigrIL, CFG, SSA, and the semantic pseudocode
-renderer.
+renderer for native images; DEX `code_off` methods use the bounded Dalvik
+renderer described above.
 
 `tigrrev diff LEFT RIGHT` compares defined named ELF symbols and reports
 added, removed, changed, and unchanged address/size records deterministically.

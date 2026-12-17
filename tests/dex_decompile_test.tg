@@ -1,0 +1,22 @@
+"""DEX code-item pseudocode rendering tests."""
+
+from engine.dex_decompiler import render_dex_method
+
+
+def put_u16(data: list[int], offset: int, value: int) -> None:
+    data[offset] = value & 0xFF
+    data[offset + 1] = (value >> 8) & 0xFF
+
+
+data: list[int] = []
+for _i in range(40):
+    data.append(0)
+put_u16(data, 0, 1)
+put_u16(data, 12, 2)
+put_u16(data, 16, 0x1201)
+put_u16(data, 18, 0x000E)
+rendered: str = render_dex_method(data, 0, "Ldemo;->run")
+assert rendered.find("void Ldemo___run()") >= 0
+assert rendered.find("v2 = v1;") >= 0
+assert rendered.find("return;") >= 0
+print("DEX decompile tests: ok")

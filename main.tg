@@ -14,6 +14,7 @@ from engine.ir import (IrInstruction, lift_arm64_block, lift_block,
                        lift_riscv_block)
 from engine.ranges import FunctionRange, infer_ranges
 from engine.pseudocode import render_function_typed_named_symbols
+from engine.dex_decompiler import render_dex_method
 from engine.ssa import SsaFunction, build_ssa
 from engine.symbols import SymbolInfo, parse_symbols
 from architectures.x86_64 import Instruction, decode_block
@@ -296,6 +297,19 @@ def decompile_file(path: str, address_text: str) -> int:
         print("format=unknown")
         return 1
     symbols: list[SymbolInfo] = parse_symbols(data)
+    if info.format == "DEX":
+        for symbol in symbols:
+            if symbol.address == address and symbol.defined:
+                rendered_dex: str = render_dex_method(data, address,
+                                                       symbol.name)
+                if rendered_dex == "":
+                    print("function has no readable DEX code item")
+                    return 1
+                print("function=" + symbol.name + " code_off=" + str(address))
+                print(rendered_dex)
+                return 0
+        print("function not found at DEX code_off=" + str(address))
+        return 1
     functions: list[FunctionInfo] = []
     add_symbol_functions(functions, symbols, info.sections)
     requested_known: bool = False
