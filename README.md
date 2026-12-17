@@ -102,6 +102,11 @@ To write a Tigr-shaped reconstruction candidate, use
 binaries belong under ignored local-work paths such as `work/` or
 `analysis/`; they are not repository fixtures.
 
+For repeatable external-fixture validation, run
+`scripts\analyze-external-fixture.ps1 -InputPath PATH -Symbol NAME`. It hashes
+the input, writes under `work\external\`, and can compile the candidate
+without copying the binary into the repository.
+
 `tigrrev decompile-name FILE SYMBOL [OUTPUT]` resolves a defined function
 symbol such as `JNI_OnLoad` directly, then uses the same decompiler. Supplying
 `OUTPUT` writes reconstructed Tigr source to a local ignored work path.
