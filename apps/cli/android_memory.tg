@@ -11,6 +11,7 @@ from engine.runtime_regions import (discover_runtime_regions,
                                     render_runtime_regions)
 from engine.runtime_capture import (record_code_region, set_image_range)
 from engine.runtime_trace import RuntimeTrace, render_runtime_trace
+from platform.android_trace import TraceResult, trace_calls_arm64
 
 
 def usage() -> None:
@@ -19,6 +20,7 @@ def usage() -> None:
     print("       tigrrev-memory-android maps PID")
     print("       tigrrev-memory-android regions PID")
     print("       tigrrev-memory-android trace-regions PID OUTPUT [PATH]")
+    print("       tigrrev-memory-android trace-calls TID OUTPUT MAX_STEPS")
     print("       tigrrev-memory-android regs TID")
 
 
@@ -28,7 +30,8 @@ def main() -> None:
     if len(args) > 0 and (args[0] == "read" or args[0] == "capture"
                           or args[0] == "maps"
                           or args[0] == "regions" or args[0] == "regs"
-                          or args[0] == "trace-regions"):
+                          or args[0] == "trace-regions"
+                          or args[0] == "trace-calls"):
         base = 0
     if len(args) == base + 4 and args[base] == "read":
         read_result: ReadResult = read_process(int(args[base + 1]), int(args[base + 2]), int(args[base + 3]))
@@ -105,6 +108,24 @@ def main() -> None:
         fs.write_text(output_trace, render_runtime_trace(trace))
         print("trace=" + output_trace + " regions="
               + str(len(trace.observations)))
+        return
+    if len(args) == base + 4 and args[base] == "trace-calls":
+        tid_trace: int = int(args[base + 1])
+        output_calls: str = args[base + 2]
+        max_steps: int = int(args[base + 3])
+        if not is_export_path_allowed(output_calls):
+            print("refusing trace outside ignored work path: " + output_calls)
+            sys.exit(2)
+        ranges_calls = readable_maps(tid_trace)
+        trace_result: TraceResult = trace_calls_arm64(tid_trace,
+                                                      ranges_calls,
+                                                      max_steps)
+        fs.write_text(output_calls, render_runtime_trace(trace_result.trace))
+        print("trace=" + output_calls + " steps="
+              + str(trace_result.steps) + " ok=" + str(trace_result.ok)
+              + " error=" + str(trace_result.error))
+        if not trace_result.ok:
+            sys.exit(1)
         return
     usage()
     sys.exit(2)

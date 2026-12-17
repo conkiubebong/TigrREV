@@ -122,6 +122,11 @@ and guaranteed detach to record only observed direct-call edges. Indirect calls,
 unsupported instructions, permission failures, and step limits remain explicit
 limitations; this is not a general-purpose tracer.
 
+The Android ARM64 CLI exposes the same command through bionic and the AArch64
+decoder. Its compile gate verifies the FFI/error path; execution still requires
+an authorized debuggable Android process because host Linux cannot prove an
+Android ptrace session.
+
 For an explicitly authorized target, `capture PID ADDRESS LENGTH OUTPUT` adds
 one bounded byte snapshot. The output must be under an ignored local-work path
 or an explicitly external absolute path, and the complete mapped range is

@@ -1,0 +1,9 @@
+"""Compile/error-path smoke test for the Android ARM64 call tracer."""
+
+from platform.android_trace import TraceResult, trace_calls_arm64
+
+
+result: TraceResult = trace_calls_arm64(0, [], 1)
+assert not result.ok
+assert result.error == 22
+print("android trace compile path: ok")

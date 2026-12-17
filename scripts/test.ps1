@@ -25,6 +25,7 @@ try {
         "linux_trace_runtime_test.tg" = "linux"
         "android_memory_compile_test.tg" = "android-arm64"
         "android_register_compile_test.tg" = "android-arm64"
+        "android_trace_compile_test.tg" = "android-arm64"
     }
     $failed = $false
     $testFiles = Get-ChildItem tests\*.tg | Sort-Object Name

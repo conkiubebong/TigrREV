@@ -1,0 +1,136 @@
+"""Bounded Android ARM64 ptrace call tracer for authorized targets."""
+
+import mem
+from architectures.arm64 import decode_one
+from engine.memory import MemoryRange
+from engine.runtime_capture import set_image_range
+from engine.runtime_trace import RuntimeTrace, add_observation
+
+
+@extern("C", dll="libc.so", name="ptrace")
+def ptrace(request: u64, thread_id: i32, address: int, data: int) -> int:
+    pass
+
+
+@extern("C", dll="libc.so", name="waitpid")
+def waitpid(thread_id: i32, status: int, options: i32) -> i32:
+    pass
+
+
+@extern("C", dll="libc.so", name="__errno")
+def errno_location() -> int:
+    pass
+
+
+@extern("C", dll="libc.so", name="calloc")
+def calloc(count: int, size: int) -> int:
+    pass
+
+
+@extern("C", dll="libc.so", name="free")
+def free(address: int) -> None:
+    pass
+
+
+PTRACE_PEEKDATA: int = 2
+PTRACE_SINGLESTEP: int = 9
+PTRACE_GETREGSET: int = 0x4204
+PTRACE_ATTACH: int = 16
+PTRACE_DETACH: int = 17
+NT_PRSTATUS: int = 1
+
+
+class TraceResult:
+    ok: bool
+    trace: RuntimeTrace
+    error: int
+    steps: int
+
+    def __init__(self) -> None:
+        self.ok = False
+        self.trace = RuntimeTrace()
+        self.error = 0
+        self.steps = 0
+
+
+def read_pc(thread_id: int, regs: int, iov: int) -> int:
+    mem.write_u64(iov, regs)
+    mem.write_u64(iov + 8, 272)
+    if ptrace(u64(PTRACE_GETREGSET), i32(thread_id), NT_PRSTATUS, iov) != 0:
+        return -1
+    # Linux/Android AArch64 user_pt_regs.pc is at byte offset 256.
+    return int(mem.read_u64(regs + 256))
+
+
+def code_word(thread_id: int, address: int) -> int:
+    aligned: int = address - (address % 8)
+    return ptrace(u64(PTRACE_PEEKDATA), i32(thread_id), aligned, 0)
+
+
+def direct_call_target(operands: str) -> int:
+    if operands == "":
+        return -1
+    try:
+        return int(operands)
+    except:
+        return -1
+
+
+def trace_calls_arm64(thread_id: int, ranges: list[MemoryRange],
+                      max_steps: int) -> TraceResult:
+    result: TraceResult = TraceResult()
+    if thread_id <= 0 or max_steps <= 0 or max_steps > 1000000:
+        result.error = 22
+        return result
+    set_image_range(result.trace, ranges)
+    if ptrace(u64(PTRACE_ATTACH), i32(thread_id), 0, 0) != 0:
+        result.error = int(mem.read_i32(errno_location()))
+        return result
+    status: int = calloc(1, 4)
+    regs: int = calloc(1, 272)
+    iov: int = calloc(1, 16)
+    waited: i32 = waitpid(i32(thread_id), status, i32(0))
+    if waited != i32(thread_id):
+        result.error = int(mem.read_i32(errno_location()))
+    else:
+        result.ok = True
+        while result.steps < max_steps and result.error == 0:
+            pc: int = read_pc(thread_id, regs, iov)
+            if pc <= 0 or not _contains_executable(ranges, pc):
+                result.error = 14
+                break
+            word: int = code_word(thread_id, pc)
+            if word < 0:
+                result.error = int(mem.read_i32(errno_location()))
+                break
+            data: list[int] = [(word & 255), ((word >> 8) & 255),
+                               ((word >> 16) & 255), ((word >> 24) & 255)]
+            instruction = decode_one(data, 0, pc)
+            if instruction.mnemonic == "bl":
+                target: int = direct_call_target(instruction.operands)
+                if target > 0:
+                    add_observation(result.trace, "call", pc, target, 0,
+                                    thread_id, "observed",
+                                    "ptrace single-step direct bl")
+            if ptrace(u64(PTRACE_SINGLESTEP), i32(thread_id), 0, 0) != 0:
+                result.error = int(mem.read_i32(errno_location()))
+                break
+            waited = waitpid(i32(thread_id), status, i32(0))
+            if waited != i32(thread_id):
+                result.error = int(mem.read_i32(errno_location()))
+                break
+            result.steps = result.steps + 1
+    ptrace(u64(PTRACE_DETACH), i32(thread_id), 0, 0)
+    free(iov)
+    free(regs)
+    free(status)
+    if result.error != 0:
+        result.ok = False
+    return result
+
+
+def _contains_executable(ranges: list[MemoryRange], address: int) -> bool:
+    for item in ranges:
+        if item.executable and address >= item.start and address < item.end:
+            return True
+    return False
