@@ -1,0 +1,28 @@
+"""Struct-field evidence tests."""
+
+from engine.cfg import build_cfg
+from engine.ir import IrInstruction
+from engine.ssa import build_ssa
+from engine.structs import (infer_struct_fields, render_struct_fields)
+
+
+load: IrInstruction = IrInstruction(0x1000, 4, "memory.load")
+load.memory_reads.append("memory[x0, #16]")
+load.effects.append("width=32")
+store: IrInstruction = IrInstruction(0x1004, 4, "memory.store")
+store.memory_writes.append("memory[x0, #16]")
+store.effects.append("width=32")
+instructions: list[IrInstruction] = []
+instructions.append(load)
+instructions.append(store)
+function = build_ssa(build_cfg(instructions), instructions)
+fields = infer_struct_fields(function)
+assert len(fields) == 1
+assert fields[0].base == "x0"
+assert fields[0].offset == 16
+assert fields[0].width == 32
+assert fields[0].reads == 1
+assert fields[0].writes == 1
+assert fields[0].confidence == "high"
+assert render_struct_fields(fields).find("paired lifted load/store") >= 0
+print("struct field tests: ok")

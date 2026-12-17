@@ -10,6 +10,10 @@ by the machine semantics:
 - calls, mixed phi inputs, and unknown memory remain `unknown`.
 - moves and register arithmetic propagate a previously proven source type;
 - resolved memory values propagate their known type with explicit provenance.
+- ABI arguments used as memory bases are marked pointer-like;
+- call results used as memory bases are marked pointer-like;
+- `fields-raw` groups repeated memory accesses by base, offset and width and
+  reports read/write evidence without manufacturing a source-level struct.
 
 Every fact carries confidence and provenance. Later passes can refine these
 facts using ABI arguments, symbol/debug metadata, memory access widths, JNI

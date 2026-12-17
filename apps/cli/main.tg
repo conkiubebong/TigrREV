@@ -41,6 +41,7 @@ from engine.indirect_flow import (detect_indirect_flow,
                                   render_indirect_flow)
 from engine.runtime_relocations import annotate_runtime_targets
 from engine.ssa import SsaFunction, build_ssa
+from engine.structs import infer_struct_fields, render_struct_fields
 from engine.symbols import (RelocationInfo, SymbolInfo, parse_dex_method_names,
                             parse_elf_relocations, parse_symbols)
 from engine.strings import extract_strings
@@ -60,6 +61,7 @@ def usage() -> None:
     print("       tigrrev disasm FILE OFFSET COUNT [ADDRESS]")
     print("       tigrrev disasm-raw ARCH FILE ADDRESS COUNT")
     print("       tigrrev analyze-raw ARCH FILE ADDRESS COUNT")
+    print("       tigrrev fields-raw ARCH FILE ADDRESS COUNT")
     print("       tigrrev abi-raw ARCH FILE ADDRESS COUNT")
     print("       tigrrev dispatch-raw ARCH FILE ADDRESS COUNT")
     print("       tigrrev dispatch FILE OFFSET COUNT [ADDRESS]")
@@ -825,6 +827,41 @@ def analyze_file(path: str, offset_text: str, count_text: str,
     return 1
 
 
+def fields_raw_file(architecture: str, path: str, address_text: str,
+                    count_text: str) -> int:
+    """Report conservative struct-field evidence for a raw code region."""
+    address: int = int(address_text)
+    count: int = int(count_text)
+    if address < 0 or count <= 0 or count > 1000000:
+        print("address/count is outside the bounded raw-analysis contract")
+        return 2
+    data: list[int] = fs.read_bytes(path)
+    instructions: list[IrInstruction] = []
+    if architecture == "arm64":
+        decoded_arm64 = decode_arm64_block(data, 0, address, count)
+        instructions = lift_arm64_block(decoded_arm64)
+    elif architecture == "arm32":
+        decoded_arm32 = decode_arm32_block(data, 0, address, count)
+        instructions = lift_arm32_block(decoded_arm32)
+    elif architecture == "thumb":
+        decoded_thumb = decode_thumb_block(data, 0, address, count)
+        instructions = lift_arm32_block(decoded_thumb)
+    elif architecture == "riscv":
+        decoded_riscv = decode_riscv_block(data, 0, address, count)
+        instructions = lift_riscv_block(decoded_riscv)
+    elif architecture == "x86-64":
+        decoded_x86 = decode_block(data, 0, address, count)
+        instructions = lift_block(decoded_x86)
+    else:
+        print("unsupported raw architecture=" + architecture)
+        return 2
+    function: SsaFunction = build_ssa(build_cfg(instructions), instructions)
+    print("raw_architecture=" + architecture + " address=" + str(address)
+          + " count=" + str(count))
+    print(render_struct_fields(infer_struct_fields(function)))
+    return 0
+
+
 def analyze_section_file(path: str, section_name: str,
                          max_bytes_text: str = "") -> int:
     data: list[int] = fs.read_bytes(path)
@@ -1112,6 +1149,7 @@ def main() -> None:
             or args[0] == "disasm" or args[0] == "analyze"
             or args[0] == "disasm-raw"
             or args[0] == "analyze-raw"
+            or args[0] == "fields-raw"
             or args[0] == "abi-raw"
             or args[0] == "dispatch-raw"
             or args[0] == "dispatch"
@@ -1145,6 +1183,9 @@ def main() -> None:
     if count == 5 and args[base] == "analyze-raw":
         sys.exit(analyze_raw_file(args[base + 1], args[base + 2],
                                   args[base + 3], args[base + 4]))
+    if count == 5 and args[base] == "fields-raw":
+        sys.exit(fields_raw_file(args[base + 1], args[base + 2],
+                                 args[base + 3], args[base + 4]))
     if count == 5 and args[base] == "abi-raw":
         sys.exit(abi_raw_file(args[base + 1], args[base + 2],
                               args[base + 3], args[base + 4]))

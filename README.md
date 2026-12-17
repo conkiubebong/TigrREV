@@ -171,6 +171,11 @@ the snapshot a complete executable.
 candidate type, confidence and provenance. Unknown pointer/structure evidence
 remains unknown and must not be forced into the shared-library wrapper ABI.
 
+`fields-raw ARCH FILE ADDRESS COUNT` reports conservative struct-field
+evidence from lifted memory accesses: base register, offset, access width,
+read/write counts, confidence and provenance. It does not invent a C struct;
+the evidence can later be joined with runtime maps or debug metadata.
+
 For protected AArch64 code that uses an indirect dispatcher,
 `dispatch-raw arm64 FILE ADDRESS COUNT` recognizes the bounded
 `address.make -> memory.load -> br/blr` chain and reports a candidate table
