@@ -166,10 +166,17 @@ try {
             # while the baseline decoder keeps the condition in operands.
             $arm32TigrMnemonic = $tigrRows[$index].Mnemonic
             $arm32ObjdumpMnemonic = $objdumpRows[$index].Mnemonic
+            if ($Architecture -eq "arm32-thumb") {
+                $arm32ObjdumpMnemonic = $arm32ObjdumpMnemonic -replace '^(b(?:[a-z]{2})?)\.n$', '$1'
+                $aliasMatch = $aliasMatch -or ($arm32TigrMnemonic -eq $arm32ObjdumpMnemonic)
+                $aliasMatch = $aliasMatch -or ($arm32TigrMnemonic -in @("mov", "add", "sub") -and
+                    $arm32ObjdumpMnemonic -eq ($arm32TigrMnemonic + "s"))
+            }
             $arm32ConditionalBase = @("b", "bl", "blx", "bx", "cmp", "mov", "ldr", "str", "add", "sub")
             foreach ($base in $arm32ConditionalBase) {
-                $conditionPattern = "(eq|ne|cs|cc|mi|pl|vs|vc|hi|ls|ge|lt|gt|le|al)"
-                if (($arm32TigrMnemonic -eq $base -or $arm32TigrMnemonic -match ("^" + $base + "\." + $conditionPattern + "$")) -and $arm32ObjdumpMnemonic -match ("^" + $base + $conditionPattern + "?$")) {
+                $conditionPattern = "(eq|ne|cs|cc|mi|pl|vs|vc|hi|ls|ge|lt|gt|le)"
+                if ($arm32TigrMnemonic -match ("^" + $base + "\." + $conditionPattern + "$") -and
+                        $arm32ObjdumpMnemonic -eq ($base + $Matches[1])) {
                     $aliasMatch = $true
                 }
             }

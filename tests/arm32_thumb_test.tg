@@ -36,8 +36,62 @@ def test_thumb_bl_and_bounds() -> None:
     assert instruction.mnemonic == "bl"
     assert instruction.operands == "8196"
     assert decode_one([0x00], 0, 0x2000).size == 0
+    assert decode_one([0x00, 0xF0, 0x00], 0, 0x2000).size == 0
+    # BL T1 with both J bits clear, beyond the previous decoder's mask.
+    far_call = decode_one([0x00, 0xF0, 0x00, 0xD0], 0, 0x2000)
+    assert far_call.mnemonic == "bl"
+    assert far_call.operands == "12591108"
+    # Unhandled Thumb-2 instruction followed by BX LR.
+    unhandled = decode_block([0x40, 0xF2, 0x01, 0x00, 0x70, 0x47], 0, 0, 3)
+    assert len(unhandled) == 2
+    assert unhandled[0].mnemonic == "word"
+    assert unhandled[0].size == 4
+    assert unhandled[1].address == 4
+    lifted = lift_arm32_block(unhandled)
+    assert lifted[1].opcode == "control.return"
+
+
+def test_thumb_compiler_encodings() -> None:
+    code: list[int] = [
+        0x42, 0x1A,               # subs r2, r0, r1
+        0x08, 0x44,               # add r0, r1
+        0x50, 0x40,               # eors r0, r2
+        0x70, 0x47,               # bx lr
+        0x50, 0xF8, 0x21, 0x00,   # ldr.w r0, [r0, r1, lsl #2]
+        0x80, 0xF0, 0x05, 0x00,   # eor.w r0, r0, #5
+        0x59, 0xB1,               # cbz r1, +22 from PC
+        0x0D, 0x46,               # mov r5, r1
+        0x56, 0xF8, 0x04, 0x0B,   # ldr.w r0, [r6], #4
+        0x05, 0x1D,               # adds r5, r0, #4
+        0x09, 0xBB,               # cbnz r1, +66 from PC
+    ]
+    rows = decode_block(code, 0, 0, len(code))
+    assert len(rows) == 11
+    assert rows[0].mnemonic == "sub"
+    assert rows[0].operands == "r2, r0, r1"
+    assert rows[1].mnemonic == "add"
+    assert rows[1].operands == "r0, r1"
+    assert rows[2].mnemonic == "eors"
+    assert rows[2].operands == "r0, r2"
+    assert rows[3].operands == "lr"
+    assert rows[4].mnemonic == "ldr.w"
+    assert rows[4].operands == "r0, [r0, r1, lsl #2]"
+    assert rows[5].mnemonic == "eor.w"
+    assert rows[5].operands == "r0, r0, #5"
+    assert rows[6].operands == "r1, 42"
+    assert rows[7].operands == "r5, r1"
+    assert rows[8].operands == "r0, [r6], #4"
+    assert rows[9].operands == "r5, r0, #4"
+    assert rows[10].operands == "r1, 96"
+    lifted = lift_arm32_block(rows)
+    assert lifted[6].opcode == "control.branch_zero"
+    assert lifted[6].reads[0] == "r1"
+    assert lifted[6].target == 42
+    assert lifted[10].opcode == "control.branch_nonzero"
+    assert lifted[10].target == 96
 
 
 test_thumb_baseline()
 test_thumb_bl_and_bounds()
+test_thumb_compiler_encodings()
 print("arm32 Thumb tests: ok")

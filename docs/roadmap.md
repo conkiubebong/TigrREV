@@ -70,8 +70,13 @@ Acceptance commands:
 
 ## Verified workspace evidence
 
-- `scripts\release-check.ps1` passes the Windows, Linux, Android executable,
-  macOS, and WASM artifact matrix.
+- An earlier `scripts\release-check.ps1` run passed the Windows, Linux,
+  Android executable, macOS, and WASM artifact matrix.
+- A later full test with DaoMai 0.2.29 reproduced bootstrap stack-frame
+  limits in `architectures.arm64.decode_one_core` on both the Thumb
+  acceptance change and its base commit. The affected native CLI targets
+  are Android ARM64, Android ARMv7, and macOS ARM64. The Android ARM64 trace
+  and memory targets also hit this compiler limit.
 - GNU `objdump` comparison and aligned sampling matched TigrRev on authorized
   AArch64 windows from `libnzxkjmfw.so`, `libmediapage.so`, and the recorded
   `libil2cpp.so` sample, plus a 32-instruction x86-64 PE window from the local
@@ -96,8 +101,9 @@ equivalence.
 
 The current acceptance corpus has verified strict GNU `objdump` windows for
 x86-64 and ARM64, plus source-backed ARM32, Thumb, and RISC-V windows assembled
-with GNU Binutils 2.44. Broader compiler-generated samples for ARM32, Thumb,
-and RISC-V remain open. See [Independent objdump comparison](objdump-comparison.md).
+with GNU Binutils 2.44. A linked Clang Thumb-2 ELF adds a strict window across
+its entire `.text` section. Broader compiler-generated coverage for ARM32 and
+RISC-V remains open. See [Independent objdump comparison](objdump-comparison.md).
 
 ## V0.9 integration
 

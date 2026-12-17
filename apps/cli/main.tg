@@ -4,7 +4,7 @@ import sys
 import fs
 from engine.binary import BinaryInfo, SectionInfo, inspect_bytes
 from apps.cli.decompile import (decompile_file, decompile_name_file, find_range,
-                                merge_function_seeds, normalize_thumb_symbols)
+                                merge_function_seeds, normalize_thumb_addresses)
 from engine.callgraph import callee_label, indirect_slot_target
 from engine.diff import BinaryDiff, diff_bytes
 from engine.export_policy import is_export_path_allowed
@@ -1028,6 +1028,7 @@ def analyze_file(path: str, offset_text: str, count_text: str,
         return 0
     if info.machine == "arm":
         if thumb_mode:
+            normalize_thumb_addresses(info, symbols)
             decoded_arm32 = decode_thumb_block(data, offset, address, count)
         else:
             decoded_arm32 = decode_arm32_block(data, offset, address, count)
@@ -1199,7 +1200,7 @@ def callgraph_file(path: str, max_bytes_text: str = "",
         return 2
     symbols: list[SymbolInfo] = parse_symbols(data)
     if info.machine == "arm":
-        normalize_thumb_symbols(symbols)
+        normalize_thumb_addresses(info, symbols)
     relocations: list[RelocationInfo] = []
     unwind_starts: list[int] = []
     instructions: list[IrInstruction] = []

@@ -47,8 +47,9 @@ def find_range(ranges: list[FunctionRange], address: int) -> FunctionRange:
     return missing
 
 
-def normalize_thumb_symbols(symbols: list[SymbolInfo]) -> None:
+def normalize_thumb_addresses(info: BinaryInfo, symbols: list[SymbolInfo]) -> None:
     """Remove ARM's Thumb mode marker for range/file-offset arithmetic."""
+    info.entry = info.entry & ~1
     for symbol in symbols:
         if symbol.kind == "func" and (symbol.address & 1) != 0:
             symbol.address = symbol.address - 1
@@ -84,7 +85,7 @@ def decompile_binary(data: list[int], info: BinaryInfo, symbols: list[SymbolInfo
         return 1
     unwind_starts: list[int] = parse_eh_frame_hdr(data, info)
     if info.machine == "arm" and thumb_mode:
-        normalize_thumb_symbols(symbols)
+        normalize_thumb_addresses(info, symbols)
     if info.format == "DEX":
         method_names: list[str] = parse_dex_method_names(data)
         for symbol in symbols:

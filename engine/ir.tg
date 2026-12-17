@@ -1291,6 +1291,13 @@ def lift_arm32_instruction(instruction: Arm32Instruction) -> IrInstruction:
                 ir.opcode = "control.branch_condition"
                 ir.condition = mnemonic[2:]
             ir.effects.append("branch")
+    elif mnemonic == "cbz" or mnemonic == "cbnz":
+        if len(parts) == 2 and is_register(parts[0]):
+            ir.opcode = "control.branch_zero" if mnemonic == "cbz" \
+                else "control.branch_nonzero"
+            ir.reads.append(parts[0])
+            ir.target = int(parts[1])
+            ir.effects.append("branch")
     elif mnemonic == "bl":
         ir.opcode = "control.call"
         ir.effects.append("call")

@@ -116,7 +116,43 @@ The checked `arm.o` had SHA-256
 `DD1440D9E2672A31D0CDDB941252A9802A949BDC4B9F7E6870CDCA3D0665ECE4`.
 Use the offsets and instruction counts above with `-StrictCount`. These
 windows cover the fixture instructions. Broader compiler-generated coverage
-for ARM32, Thumb, and RISC-V remains open.
+for ARM32 and RISC-V remains open.
+
+## Compiler-generated Thumb-2 ELF
+
+Clang 21.0.0 from Android NDK `30.0.16138531` compiled
+`tests/fixtures/acceptance-compiler.c` for ARMv7 Thumb with optimization.
+The linked ELF resolves the loop's call to `mix`. GNU Binutils 2.44 and
+TigrRev matched instruction boundaries and mnemonic aliases across its
+entire `.text` section. The 24-instruction window starts at file offset
+`252` and virtual address `0x200FC`. The ELF SHA-256 was
+`B2DC7321D1882C9B96269F5865C745560308460F7DE30BD7592C71A794A9C3E1`.
+
+From the repository root in WSL, with `clang` set to the NDK compiler path:
+
+```sh
+mkdir -p work/compiler-decoder
+"$clang" --target=armv7a-linux-gnueabihf -O2 -ffreestanding \
+  -nostdlib -static -fuse-ld=lld -Wl,-e,arithmetic -mthumb \
+  tests/fixtures/acceptance-compiler.c -o work/compiler-decoder/thumb.elf
+arm-linux-gnueabihf-objdump -dh work/compiler-decoder/thumb.elf
+sha256sum work/compiler-decoder/thumb.elf
+```
+
+```powershell
+.\scripts\compare-objdump.ps1 -InputPath work\compiler-decoder\thumb.elf `
+  -FileOffset 252 -Address 0x200FC -InstructionCount 24 `
+  -Architecture arm32-thumb -StrictCount -ArtifactLabel clang-thumb
+```
+
+Check the offsets against GNU `objdump -h` after changing toolchains. The
+Thumb regression test also checks the operands of high-register operations,
+indexed and post-indexed loads, and compare-and-branch. TigrIL models the
+zero/nonzero branches. The new wide memory and XOR forms currently have
+disassembly coverage only. Unsupported complete Thumb-2 encodings advance
+four bytes, and a truncated Thumb-2 instruction stops decoding.
+
+## RISC-V reconstruction
 
 The mixed-width window also exercises reconstruction. Link
 `acceptance-riscv-runner.s` with `rv.o` and run the result with
