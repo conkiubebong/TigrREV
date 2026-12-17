@@ -5,7 +5,7 @@ decoded direct branches, or a bounded pointer-table scan. It does not execute,
 decrypt, unpack, or infer Java semantics from opaque data.
 """
 
-from engine.binary import BinaryInfo, SectionInfo, read_u64
+from engine.binary import BinaryInfo, SectionInfo, read_u32
 from architectures.arm64 import decode_block
 from engine.symbols import (RelocationInfo, SymbolInfo, elf_virtual_to_file,
                              read_cstring)
@@ -104,6 +104,18 @@ def method_pointer(data: list[int], info: BinaryInfo, address: int) -> int:
     return offset
 
 
+def safe_pointer(data: list[int], offset: int) -> int:
+    """Read a bounded user-space ELF pointer without signed overflow."""
+    low: int = read_u32(data, offset)
+    high: int = read_u32(data, offset + 4)
+    # Current Android ELF fixtures use low canonical virtual addresses. A
+    # non-zero high word is rejected here so random bytes cannot reach a
+    # signed 64-bit multiplication in the portable Tigr runtime.
+    if low < 0 or high != 0:
+        return -1
+    return low
+
+
 def method_string(data: list[int], info: BinaryInfo, address: int) -> str:
     offset: int = method_pointer(data, info, address)
     if offset < 0:
@@ -115,20 +127,27 @@ def scan_native_method_tables(data: list[int], info: BinaryInfo,
                               result: list[JniNativeMethodEvidence]) -> None:
     """Scan non-executable mapped data for bounded JNINativeMethod triples."""
     scanned: int = 0
+    max_entries: int = 4096
     for section in info.sections:
+        if len(result) >= max_entries:
+            return
         if is_executable(section) or section.file_size < 24 \
                 or section.file_offset < 0 \
                 or section.file_offset + section.file_size > len(data):
             continue
         limit: int = section.file_size - 24
-        if limit > 8 * 1024 * 1024:
-            limit = 8 * 1024 * 1024
+        # This is heuristic evidence, not a full data-flow scan. Keep the
+        # worst-case work bounded on large Android libraries and avoid
+        # allocating a result for random pointer-shaped bytes.
+        if limit > 2 * 1024 * 1024:
+            limit = 2 * 1024 * 1024
         cursor: int = 0
-        while cursor <= limit and scanned < 250000:
+        while cursor <= limit and scanned < 65536 \
+                and len(result) < max_entries:
             entry: int = section.file_offset + cursor
-            name_address: int = read_u64(data, entry)
-            signature_address: int = read_u64(data, entry + 8)
-            target: int = read_u64(data, entry + 16)
+            name_address: int = safe_pointer(data, entry)
+            signature_address: int = safe_pointer(data, entry + 8)
+            target: int = safe_pointer(data, entry + 16)
             name: str = method_string(data, info, name_address)
             signature: str = method_string(data, info, signature_address)
             if printable_method_name(name) and jni_signature(signature) \
@@ -165,16 +184,26 @@ def scan_direct_registration_calls(data: list[int], info: BinaryInfo,
         count: int = section.file_size // 4
         if count > 1000000:
             count = 1000000
-        instructions = decode_block(data, section.file_offset,
-                                    section.address, count)
-        for instruction in instructions:
-            if instruction.mnemonic != "bl":
-                continue
-            target: int = int(instruction.operands)
-            for symbol_address in targets:
-                if target == symbol_address:
-                    add_call_site(result, JniCallSite(
-                        instruction.address, target, "RegisterNatives", "high"))
+        # Decode bounded chunks. A whole large .text segment can contain
+        # millions of instructions; materializing one list can overflow the
+        # runtime's collection-size arithmetic before any evidence is found.
+        chunk_size: int = 32768
+        cursor: int = 0
+        while cursor < count:
+            remaining: int = count - cursor
+            chunk_count: int = chunk_size if remaining > chunk_size else remaining
+            instructions = decode_block(
+                data, section.file_offset + cursor * 4,
+                section.address + cursor * 4, chunk_count)
+            for instruction in instructions:
+                if instruction.mnemonic != "bl":
+                    continue
+                target: int = int(instruction.operands)
+                for symbol_address in targets:
+                    if target == symbol_address:
+                        add_call_site(result, JniCallSite(
+                            instruction.address, target, "RegisterNatives", "high"))
+            cursor = cursor + chunk_count
 
 
 def analyze_jni_evidence(data: list[int], info: BinaryInfo,

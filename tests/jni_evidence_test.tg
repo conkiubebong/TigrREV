@@ -1,7 +1,7 @@
 """Focused tests for conservative ELF/AArch64 JNI evidence."""
 
 from engine.binary import BinaryInfo, SectionInfo
-from engine.jni_evidence import analyze_jni_evidence
+from engine.jni_evidence import analyze_jni_evidence, safe_pointer
 from engine.symbols import RelocationInfo, SymbolInfo
 
 
@@ -58,6 +58,12 @@ def test_jni_unsupported_input_is_explicit() -> None:
     assert len(result.warnings) == 1
 
 
+def test_high_bit_pointer_is_rejected_without_overflow() -> None:
+    high_bit: list[int] = [255, 255, 255, 255, 255, 255, 255, 255]
+    assert safe_pointer(high_bit, 0) == -1
+
+
 test_jni_registration_evidence()
 test_jni_unsupported_input_is_explicit()
+test_high_bit_pointer_is_rejected_without_overflow()
 print("JNI evidence tests: ok")
