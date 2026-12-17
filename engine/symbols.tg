@@ -372,7 +372,8 @@ def parse_dex_method_names(data: list[int]) -> list[str]:
 def parse_elf_plt_symbols(data: list[int], symbols: list[SymbolInfo]) -> None:
     """Map bounded ELF PLT relocation slots to imported function names."""
     info: BinaryInfo = inspect_bytes(data)
-    if info.format != "ELF" or info.bits != 64:
+    if info.format != "ELF" or info.bits != 64 \
+            or (info.machine != "arm64" and info.machine != "x86-64"):
         return
     sections: list[ElfSection] = elf_sections(data, info)
     if len(sections) != len(info.sections):
@@ -408,9 +409,10 @@ def parse_elf_plt_symbols(data: list[int], symbols: list[SymbolInfo]) -> None:
         imported: SymbolInfo = dyn_symbols[symbol_index]
         if imported.name == "" or imported.kind != "func":
             continue
-        # AArch64 ELF reserves the first 32 bytes of .plt for the resolver;
-        # each following jump slot is 16 bytes.
-        slot_address: int = plt.address + 32 + i * 16
+        # AArch64 reserves 32 bytes for the resolver. x86-64 reserves one
+        # 16-byte resolver entry. Both use 16-byte jump slots thereafter.
+        resolver_size: int = 32 if info.machine == "arm64" else 16
+        slot_address: int = plt.address + resolver_size + i * 16
         if slot_address < plt.address \
                 or slot_address + 16 > plt.address + plt.size:
             continue

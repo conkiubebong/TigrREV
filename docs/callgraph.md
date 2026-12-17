@@ -9,8 +9,8 @@ uncertainty:
 - caller selection uses the nearest discovered function start at or before the
   call site;
 - CLI and desktop output annotate resolved direct targets with their symbol
-  name when the function table contains one, including bounded AArch64 PLT
-  mappings;
+  name when the function table contains one, including bounded AArch64 and
+  x86-64 PLT mappings;
 - when no discovered function contains the call site, `caller=0` represents an
   unknown caller rather than a fabricated function;
 - duplicate edges are removed deterministically.

@@ -74,8 +74,8 @@ falls inside the requested code-unit window.
 `tigrrev symbols FILE` lists bounded ELF symbol-table records from `.dynsym`
 and `.symtab`, PE named exports, Mach-O `LC_SYMTAB` entries, and DEX method
 definitions with `code_off`, retaining names, addresses, sizes, kind, binding,
-and defined state. ELF AArch64 `.rela.plt` entries are also mapped to their
-`.plt` slots so imported calls can retain names such as `__stack_chk_fail`.
+and defined state. ELF 64-bit AArch64 and x86-64 `.rela.plt` entries are also
+mapped to their `.plt` slots so imported calls can retain API names.
 
 `tigrrev decompile FILE ADDRESS` uses a symbol/range when available and runs
 the selected bytes through TigrIL, CFG, SSA, and the semantic pseudocode
