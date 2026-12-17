@@ -1,6 +1,6 @@
 """ARMv7/A32 decoder tests."""
 
-from architectures.arm32 import decode_block
+from architectures.arm32 import decode_block, decode_one
 
 
 code: list[int] = [
@@ -16,4 +16,32 @@ assert instructions[1].mnemonic == "add"
 assert instructions[2].operands == "r1, [r0, #4]"
 assert instructions[3].operands == "4124"
 assert instructions[4].mnemonic == "bx"
+
+compiler_words: list[int] = [
+    0x01, 0x20, 0x40, 0xE0,  # sub r2, r0, r1
+    0x00, 0x00, 0x81, 0xE0,  # add r0, r1, r0
+    0x02, 0x00, 0x20, 0xE0,  # eor r0, r0, r2
+    0x01, 0x01, 0x90, 0xE7,  # ldr r0, [r0, r1, lsl #2]
+    0x70, 0x40, 0x2D, 0xE9,  # push {r4, r5, r6, lr}
+    0x04, 0x00, 0x96, 0xE4,  # ldr r0, [r6], #4
+    0x01, 0x40, 0x54, 0xE2,  # subs r4, r4, #1
+    0x70, 0x80, 0xBD, 0xE8,  # pop {r4, r5, r6, pc}
+]
+compiled = decode_block(compiler_words, 0, 0, 8)
+assert compiled[0].mnemonic == "sub" and compiled[0].operands == "r2, r0, r1"
+assert compiled[1].mnemonic == "add" and compiled[1].operands == "r0, r1, r0"
+assert compiled[2].mnemonic == "eor" and compiled[2].operands == "r0, r0, r2"
+assert compiled[3].mnemonic == "ldr" and compiled[3].operands == "r0, [r0, r1, lsl #2]"
+assert compiled[4].mnemonic == "push" and compiled[4].operands == "{r4, r5, r6, lr}"
+assert compiled[5].mnemonic == "ldr" and compiled[5].operands == "r0, [r6], #4"
+assert compiled[6].mnemonic == "subs" and compiled[6].operands == "r4, r4, #1"
+assert compiled[7].mnemonic == "pop" and compiled[7].operands == "{r4, r5, r6, pc}"
+
+byte_store = decode_one([0x04, 0x00, 0x62, 0xE5], 0, 0)
+assert byte_store.mnemonic == "strb" and byte_store.operands == "r0, [r2, #-4]!"
+post_unprivileged = decode_one([0x04, 0x00, 0xB6, 0xE4], 0, 0)
+assert post_unprivileged.mnemonic == "ldrt" and post_unprivileged.operands == "r0, [r6], #4"
+assert decode_one([0x91, 0x02, 0x00, 0xE0], 0, 0).mnemonic == "word"  # MUL
+assert decode_one([0x00, 0x00, 0x00, 0xFA], 0, 0).mnemonic == "word"  # BLX immediate
+assert decode_one([0x1E, 0xFF, 0x2F, 0x11], 0, 0).mnemonic == "bx.ne"
 print("arm32 tests: ok")

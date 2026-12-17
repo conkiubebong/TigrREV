@@ -115,8 +115,43 @@ The checked `arm.o` had SHA-256
 `a64.o` had SHA-256
 `DD1440D9E2672A31D0CDDB941252A9802A949BDC4B9F7E6870CDCA3D0665ECE4`.
 Use the offsets and instruction counts above with `-StrictCount`. These
-windows cover the fixture instructions. Broader compiler-generated coverage
-for ARM32 remains open.
+windows cover the fixture instructions.
+
+## Compiler-generated A32 ELF
+
+Clang 21.0.0 compiled `tests/fixtures/acceptance-compiler.c` with
+`--target=armv7a-linux-gnueabihf -O2 -ffreestanding -marm`. Linked with
+`-nostdlib -static -fuse-ld=lld -Wl,-e,arithmetic`, the ELF had SHA-256
+`4A080EFC03B29662B9C1ACBF58DCA22141EC69E34203A4A233BC817BFCC98545`.
+GNU Binutils 2.44 and TigrRev agreed across the 25 instructions in
+`.text`, starting at file offset 252 and virtual address `0x200FC`.
+
+```powershell
+.\scripts\compare-objdump.ps1 -InputPath work\compiler-decoder\a32.elf `
+  -FileOffset 252 -Address 0x200FC -InstructionCount 25 `
+  -Architecture arm32 -StrictCount -ArtifactLabel clang-a32
+.\out\tigrrev.exe decompile-name work\compiler-decoder\a32.elf arithmetic work\compiler-decoder\a32-arithmetic.tg
+.\scripts\package-tigr-candidate.ps1 -CandidatePath work\compiler-decoder\a32-arithmetic.tg `
+  -FunctionName arithmetic -Arity 2 -ProjectDir work\compiler-decoder\a32-candidate `
+  -OutputPath work\compiler-decoder\a32-arithmetic.so
+```
+
+From WSL, compile a reference runner with the same `$clang`:
+
+```sh
+"$clang" --target=armv7a-linux-gnueabihf -O2 -ffreestanding -marm \
+  -nostdlib -static -fuse-ld=lld tests/fixtures/acceptance-compiler.c \
+  tests/fixtures/acceptance-compiler-arm-runner.c -o work/compiler-decoder/a32-original
+qemu-arm work/compiler-decoder/a32-original > work/compiler-decoder/a32-results.bin
+python3 tests/fixtures/verify-a32-arithmetic.py work/compiler-decoder/a32-results.bin \
+  work/compiler-decoder/a32-arithmetic.so
+```
+
+The native A32 code and the Tigr library agreed on 1,073 pairs of
+unsigned 32-bit inputs, including overflow cases. Register arithmetic
+uses 32-bit results and AAPCS argument order. Indexed and write-back
+transfers and flag-setting arithmetic are decoded and remain unresolved
+in Tigr source.
 
 ## Compiler-generated Thumb-2 ELF
 

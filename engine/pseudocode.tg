@@ -27,6 +27,12 @@ def scalar_literal(value: int) -> str:
     return str(value)
 
 
+def result_expression(instruction: SsaInstruction, expression: str) -> str:
+    if "wrap_u32" in instruction.effects:
+        return "(" + expression + ") & 4294967295"
+    return expression
+
+
 def comparison_operands(instruction: SsaInstruction) -> list[str]:
     if instruction.opcode != "flags.compare" \
             or "unmodeled_compare_operand" in instruction.effects:
@@ -554,8 +560,8 @@ def render_instruction_with_symbols(instruction: SsaInstruction,
         for effect in instruction.effects:
             if effect.startswith("shift="):
                 right = "(" + right + " << " + effect[6:] + ")"
-        return destination + " = " + source + " " + operation + " " \
-            + right + ";"
+        return destination + " = " + result_expression(
+            instruction, source + " " + operation + " " + right) + ";"
     if instruction.opcode == "reg.and" or instruction.opcode == "reg.bic" \
             or instruction.opcode == "reg.orr" \
             or instruction.opcode == "reg.eor" or instruction.opcode == "reg.ands" \
@@ -578,8 +584,8 @@ def render_instruction_with_symbols(instruction: SsaInstruction,
                 invert_logic = True
         if invert_logic:
             right_logic = "~(" + right_logic + ")"
-        return destination + " = " + source + " " + operation_logic + " " \
-            + right_logic + ";"
+        return destination + " = " + result_expression(
+            instruction, source + " " + operation_logic + " " + right_logic) + ";"
     if instruction.opcode == "reg.tst":
         return "test(" + source + ", " + second(instruction.reads, "unknown") + ");"
     if instruction.opcode == "address.make":
@@ -588,9 +594,11 @@ def render_instruction_with_symbols(instruction: SsaInstruction,
                 return destination + " = &" + effect_address[11:] + ";"
         return destination + " = address(" + str(instruction.immediate) + ");"
     if instruction.opcode == "reg.add_imm":
-        return destination + " = " + source + " + " + str(instruction.immediate) + ";"
+        return destination + " = " + result_expression(
+            instruction, source + " + " + str(instruction.immediate)) + ";"
     if instruction.opcode == "reg.sub_imm":
-        return destination + " = " + source + " - " + str(instruction.immediate) + ";"
+        return destination + " = " + result_expression(
+            instruction, source + " - " + str(instruction.immediate)) + ";"
     if instruction.opcode == "reg.xor":
         return destination + " = xor(" + source + ");"
     if instruction.opcode == "stack.push":
@@ -847,6 +855,8 @@ def render_block_with_symbols(block: SsaBlock, lines: list[str],
         rendered: str = render_instruction_with_symbols(instruction, symbols)
         if instruction.opcode == "flags.compare":
             comparison = comparison_operands(instruction)
+        elif "clobber_flags" in instruction.effects:
+            comparison = []
         elif (instruction.opcode == "control.branch_zero"
               or instruction.opcode == "control.branch_nonzero"
               or instruction.opcode == "control.branch_condition") \
@@ -931,6 +941,8 @@ def render_function_typed_named_symbols(function: SsaFunction, name: str,
                                                                    symbols)
             if instruction.opcode == "flags.compare":
                 comparison_typed = comparison_operands(instruction)
+            elif "clobber_flags" in instruction.effects:
+                comparison_typed = []
             elif (instruction.opcode == "control.branch_zero"
                   or instruction.opcode == "control.branch_nonzero"
                   or instruction.opcode == "control.branch_condition") \

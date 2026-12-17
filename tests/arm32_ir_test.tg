@@ -5,6 +5,7 @@ from engine.cfg import build_cfg
 from engine.ir import lift_arm32_block
 from engine.pseudocode import render_function
 from engine.ssa import build_ssa
+from engine.tigr_source import render_tigr_source
 
 
 instructions: list[Instruction] = [
@@ -26,4 +27,41 @@ rendered: str = render_function(build_ssa(build_cfg(lifted), lifted))
 assert rendered.find("r0#1 = 7;") >= 0
 assert rendered.find("r0#3 = call sub_8192();") >= 0
 assert rendered.find("return r0#3;") >= 0
+
+arithmetic: list[Instruction] = [
+    Instruction(0x1000, 4, "sub", "r2, r0, r1"),
+    Instruction(0x1004, 4, "add", "r0, r1, r0"),
+    Instruction(0x1008, 4, "eor", "r0, r0, r2"),
+    Instruction(0x100C, 4, "bx", "lr"),
+]
+operations = lift_arm32_block(arithmetic)
+candidate = render_tigr_source(build_ssa(build_cfg(operations), operations))
+assert candidate.complete
+assert candidate.source.find("(arg_r0: int, arg_r1: int)") >= 0
+assert candidate.source.find("(arg_r0 - arg_r1) & 4294967295") >= 0
+assert candidate.source.find("(r0_v1 ^ r2_v1) & 4294967295") >= 0
+assert candidate.source.find("r2_v1 = u32") >= 0
+
+complex: list[Instruction] = [
+    Instruction(0, 4, "ldr", "r0, [r0, r1, lsl #2]"),
+    Instruction(4, 4, "ldr", "r0, [r6], #4"),
+    Instruction(8, 4, "strb", "r0, [r2, #-4]!"),
+    Instruction(12, 4, "subs", "r4, r4, #1"),
+]
+unmodeled = lift_arm32_block(complex)
+assert unmodeled[0].opcode == "unknown" and len(unmodeled[0].memory_reads) == 0
+assert unmodeled[1].opcode == "unknown" and len(unmodeled[1].memory_reads) == 0
+assert unmodeled[2].opcode == "unknown" and len(unmodeled[2].memory_writes) == 0
+assert unmodeled[3].opcode == "unknown" and "clobber_flags" in unmodeled[3].effects
+
+flags: list[Instruction] = [
+    Instruction(0, 4, "cmp", "r0, r1"),
+    Instruction(4, 4, "subs", "r4, r4, #1"),
+    Instruction(8, 4, "b.ne", "16"),
+    Instruction(12, 4, "bx", "lr"),
+    Instruction(16, 4, "bx", "lr"),
+]
+flag_operations = lift_arm32_block(flags)
+flag_text: str = render_function(build_ssa(build_cfg(flag_operations), flag_operations))
+assert flag_text.find("arg_r0 != arg_r1") < 0
 print("ARM32 TigrIL tests: ok")

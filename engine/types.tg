@@ -147,7 +147,10 @@ def infer_types(function: SsaFunction) -> list[TypeFact]:
             for value in instruction.writes:
                 type_name: str = instruction_type(instruction, value)
                 provenance: str = "register semantics"
-                if len(instruction.reads) > 0 and \
+                if "wrap_u32" in instruction.effects:
+                    type_name = "u32"
+                    provenance = "32-bit result"
+                elif len(instruction.reads) > 0 and \
                         (instruction.opcode == "reg.move"
                          or instruction.opcode == "reg.add_imm"
                          or instruction.opcode == "reg.sub_imm"

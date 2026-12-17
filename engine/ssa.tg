@@ -95,7 +95,8 @@ class MemoryState:
 
 
 def register_names() -> list[str]:
-    return ["rax", "rbx", "rcx", "rdx", "rsi", "rdi", "rsp", "rbp", "r0",
+    return ["rax", "rbx", "rcx", "rdx", "rsi", "rdi", "rsp", "rbp",
+            "r0", "r1", "r2", "r3", "r4", "r5", "r6", "r7", "lr",
             "rip", "eax", "r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15",
             "sp", "x0", "x1", "x2", "x3", "x4", "x5",
             "x6", "x7", "x8", "x9", "x10", "x11", "x12", "x13",
@@ -309,6 +310,13 @@ def seed_entry_arguments(state: RegisterState, architecture: str) -> None:
             set_value(state, register, argument_value(register))
         set_value(state, "x2", "stack_entry")
         set_value(state, "x1", "return_link")
+        return
+    if architecture == "arm32" or architecture == "thumb":
+        arm_registers: list[str] = call_argument_registers(architecture)
+        for register in arm_registers:
+            set_value(state, register, argument_value(register))
+        set_value(state, "sp", "stack_entry")
+        set_value(state, "lr", "return_link")
         return
     registers: list[str] = argument_registers()
     for register in registers:

@@ -140,6 +140,8 @@ def render_fallback_block(block: SsaBlock, lines: list[str],
         rendered: str = render_instruction_with_symbols(instruction, symbols)
         if instruction.opcode == "flags.compare":
             comparison = comparison_operands(instruction)
+        elif "clobber_flags" in instruction.effects:
+            comparison = []
         elif (instruction.opcode == "control.branch_zero"
               or instruction.opcode == "control.branch_nonzero"
               or instruction.opcode == "control.branch_condition") \
@@ -233,6 +235,8 @@ def render_structured_function_named_symbols(function: SsaFunction, name: str,
         for candidate in block.instructions:
             if candidate.opcode == "flags.compare":
                 comparison_structured = comparison_operands(candidate)
+            elif "clobber_flags" in candidate.effects:
+                comparison_structured = []
         if is_conditional(last) and index + 1 < len(function.blocks):
             fallthrough: SsaBlock = function.blocks[index + 1]
             target_index: int = block_index(function, last.target)

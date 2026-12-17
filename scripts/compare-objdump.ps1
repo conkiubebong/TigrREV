@@ -172,13 +172,9 @@ try {
                 $aliasMatch = $aliasMatch -or ($arm32TigrMnemonic -in @("mov", "add", "sub") -and
                     $arm32ObjdumpMnemonic -eq ($arm32TigrMnemonic + "s"))
             }
-            $arm32ConditionalBase = @("b", "bl", "blx", "bx", "cmp", "mov", "ldr", "str", "add", "sub")
-            foreach ($base in $arm32ConditionalBase) {
-                $conditionPattern = "(eq|ne|cs|cc|mi|pl|vs|vc|hi|ls|ge|lt|gt|le)"
-                if ($arm32TigrMnemonic -match ("^" + $base + "\." + $conditionPattern + "$") -and
-                        $arm32ObjdumpMnemonic -eq ($base + $Matches[1])) {
-                    $aliasMatch = $true
-                }
+            if ($arm32TigrMnemonic -match '^([a-z]+)\.(eq|ne|cs|cc|mi|pl|vs|vc|hi|ls|ge|lt|gt|le)$' -and
+                    $arm32ObjdumpMnemonic -eq ($Matches[1] + $Matches[2])) {
+                $aliasMatch = $true
             }
         }
         if ($Architecture -eq "x86-64") {

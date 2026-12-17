@@ -55,6 +55,87 @@ def rotated_immediate(word: int) -> int:
     return immediate
 
 
+def with_condition(name: str, condition: str) -> str:
+    return name + "." + condition if condition != "" else name
+
+
+def shifted_register(word: int) -> str:
+    register: str = reg_name(word & 15)
+    amount: int = (word >> 7) & 31
+    shift: int = (word >> 5) & 3
+    if (word & 0x10) == 0 and amount == 0:
+        if shift == 0:
+            return register
+        if shift == 3:
+            return register + ", rrx"
+        amount = 32
+    shifts: list[str] = ["lsl", "lsr", "asr", "ror"]
+    value: str = reg_name((word >> 8) & 15) if (word & 0x10) != 0 else "#" + str(amount)
+    return register + ", " + shifts[shift] + " " + value
+
+
+def decode_data_processing(word: int, address: int, condition: str) -> Instruction:
+    opcode: int = (word >> 21) & 15
+    set_flags: bool = (word & 0x00100000) != 0
+    immediate: bool = (word & 0x02000000) != 0
+    flags_only: bool = opcode >= 8 and opcode <= 11
+    rn: int = (word >> 16) & 15
+    rd: int = (word >> 12) & 15
+    unary: bool = opcode == 13 or opcode == 15
+    # Register encodings with both fixed bits set include multiply and
+    # extra load/store forms. S=0 in the test/compare slots selects other opcodes.
+    if (not immediate and (word & 0x90) == 0x90) \
+            or (flags_only and (not set_flags or rd != 0)) \
+            or (unary and rn != 0):
+        return Instruction(address, 4, "word", str(word))
+    names: list[str] = ["and", "eor", "sub", "rsb", "add", "adc",
+                        "sbc", "rsc", "tst", "teq", "cmp", "cmn",
+                        "orr", "mov", "bic", "mvn"]
+    name: str = names[opcode]
+    operand2: str = "#" + str(rotated_immediate(word)) if immediate \
+        else shifted_register(word)
+    if flags_only:
+        operands: str = reg_name(rn) + ", " + operand2
+    elif unary:
+        operands = reg_name(rd) + ", " + operand2
+    else:
+        operands = reg_name(rd) + ", " + reg_name(rn) + ", " + operand2
+    if set_flags and not flags_only:
+        name = name + "s"
+    return Instruction(address, 4, with_condition(name, condition), operands)
+
+
+def decode_single_transfer(word: int, address: int, condition: str) -> Instruction:
+    register_offset: bool = (word & 0x02000000) != 0
+    if register_offset and (word & 0x10) != 0:
+        return Instruction(address, 4, "word", str(word))
+    pre_index: bool = (word & 0x01000000) != 0
+    up: bool = (word & 0x00800000) != 0
+    byte_transfer: bool = (word & 0x00400000) != 0
+    writeback: bool = (word & 0x00200000) != 0
+    load: bool = (word & 0x00100000) != 0
+    base: str = reg_name((word >> 16) & 15)
+    value: str = reg_name((word >> 12) & 15)
+    displacement: int = word & 0xFFF
+    sign: str = "" if up else "-"
+    offset: str = sign + shifted_register(word) if register_offset \
+        else "#" + sign + str(displacement)
+    memory: str = "[" + base + "]"
+    if pre_index:
+        if register_offset or displacement != 0:
+            memory = "[" + base + ", " + offset + "]"
+        if writeback:
+            memory = memory + "!"
+    else:
+        memory = memory + ", " + offset
+    name: str = "ldr" if load else "str"
+    if byte_transfer:
+        name = name + "b"
+    if not pre_index and writeback:
+        name = name + "t"
+    return Instruction(address, 4, with_condition(name, condition), value + ", " + memory)
+
+
 def decode_one(data: list[int], offset: int, address: int) -> Instruction:
     word: int = u32(data, offset)
     if word < 0:
@@ -63,56 +144,33 @@ def decode_one(data: list[int], offset: int, address: int) -> Instruction:
         return Instruction(address, 4, "nop", "")
     if word == 0xEF000000:
         return Instruction(address, 4, "svc", "")
+    if (word >> 28) == 15:
+        return Instruction(address, 4, "word", str(word))
+    condition: str = condition_name(word >> 28)
     indirect: int = word & 0x0FFFFFF0
     if indirect == 0x012FFF10 or indirect == 0x012FFF30:
         name: str = "bx" if indirect == 0x012FFF10 else "blx"
-        return Instruction(address, 4, name, reg_name(word & 0xF))
+        return Instruction(address, 4, with_condition(name, condition), reg_name(word & 15))
     if (word & 0x0E000000) == 0x0A000000:
         link: bool = (word & 0x01000000) != 0
         target: int = address + 8 + (signed_bits(word & 0xFFFFFF, 24) << 2)
         name = "bl" if link else "b"
-        suffix: str = condition_name((word >> 28) & 0xF)
-        if suffix != "":
-            name = name + "." + suffix
-        return Instruction(address, 4, name, str(target))
-    if (word & 0x0C000000) == 0x00000000 \
-            and (word & 0x02000000) != 0:
-        opcode: int = (word >> 21) & 0xF
-        names: list[str] = ["and", "eor", "sub", "rsb", "add", "adc",
-                            "sbc", "rsc", "tst", "teq", "cmp", "cmn",
-                            "orr", "mov", "bic", "mvn"]
-        name = names[opcode]
-        condition = condition_name((word >> 28) & 0xF)
-        if name in ["tst", "teq", "cmp", "cmn"]:
-            operands: str = reg_name((word >> 16) & 0xF) + ", #" \
-                + str(rotated_immediate(word))
-        elif name == "mov" or name == "mvn":
-            operands = reg_name((word >> 12) & 0xF) + ", #" \
-                + str(rotated_immediate(word))
-        else:
-            operands = reg_name((word >> 12) & 0xF) + ", " \
-                + reg_name((word >> 16) & 0xF) + ", #" \
-                + str(rotated_immediate(word))
-        if condition != "":
-            name = name + "." + condition
-        return Instruction(address, 4, name, operands)
+        return Instruction(address, 4, with_condition(name, condition), str(target))
+    if (word & 0x0C000000) == 0:
+        return decode_data_processing(word, address, condition)
     if (word & 0x0C000000) == 0x04000000:
-        load: bool = (word & 0x00100000) != 0
-        up: bool = (word & 0x00800000) != 0
-        writeback: bool = (word & 0x00200000) != 0
-        displacement: int = word & 0xFFF
-        if not up:
-            displacement = -displacement
-        base: str = reg_name((word >> 16) & 0xF)
-        memory: str = "[" + base
-        if displacement != 0:
-            memory = memory + ", #" + str(displacement)
-        memory = memory + "]"
-        if writeback:
-            memory = memory + "!"
-        name = "ldr" if load else "str"
-        return Instruction(address, 4, name, reg_name((word >> 12) & 0xF)
-                           + ", " + memory)
+        return decode_single_transfer(word, address, condition)
+    stack_class: int = word & 0x0FFF0000
+    register_mask: int = word & 0xFFFF
+    if (stack_class == 0x092D0000 or stack_class == 0x08BD0000) \
+            and register_mask != 0 and (register_mask & 0x2000) == 0:
+        registers: list[str] = []
+        for register in range(16):
+            if (register_mask & (1 << register)) != 0:
+                registers.append(reg_name(register))
+        name = "push" if stack_class == 0x092D0000 else "pop"
+        return Instruction(address, 4, with_condition(name, condition),
+                           "{" + ", ".join(registers) + "}")
     return Instruction(address, 4, "word", str(word))
 
 
