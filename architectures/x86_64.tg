@@ -86,6 +86,13 @@ def decode_one(data: list[int], offset: int, address: int) -> Instruction:
         target: int = address + 5 + signed32(displacement)
         mnemonic: str = "call" if op == 0xE8 else "jmp"
         return Instruction(address, 5, mnemonic, str(target))
+    if op == 0xFF and byte_at(data, offset + 1) == 0x15:
+        displacement_indirect: int = u32(data, offset + 2)
+        if displacement_indirect < 0:
+            return invalid(address)
+        indirect_target: int = address + 6 + signed32(displacement_indirect)
+        return Instruction(address, 6, "call_indirect",
+                           memory_operand("rip", indirect_target))
     if op == 0x74 or op == 0x75:
         displacement8: int = byte_at(data, offset + 1)
         if displacement8 < 0:

@@ -110,6 +110,9 @@ def render_instruction_with_symbols(instruction: SsaInstruction,
     if instruction.opcode == "control.call":
         return "call " + callee_name(symbols, instruction.target) + "();"
     if instruction.opcode == "control.indirect_call":
+        if len(instruction.memory_reads) > 0:
+            return "call_indirect(memory[" + instruction.memory_reads[0] \
+                + "]);"
         return "call_indirect(" + source + ");"
     if instruction.opcode == "control.jump":
         return "goto block_" + str(instruction.target) + ";"
