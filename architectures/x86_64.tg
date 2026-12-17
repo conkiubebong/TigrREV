@@ -62,6 +62,14 @@ def register64(index: int) -> str:
     if index >= 0 and index < len(names):
         return names[index]
     return "r" + str(index)
+
+
+def jcc_name(code: int) -> str:
+    names: list[str] = ["o", "no", "b", "ae", "e", "ne", "be", "a",
+                        "s", "ns", "p", "np", "l", "ge", "le", "g"]
+    if code >= 0 and code < len(names):
+        return "j" + names[code]
+    return "jcc"
 def decode_one(data: list[int], offset: int, address: int) -> Instruction:
     op: int = byte_at(data, offset)
     if op < 0:
@@ -103,22 +111,21 @@ def decode_one(data: list[int], offset: int, address: int) -> Instruction:
         indirect_target: int = address + 6 + signed32(displacement_indirect)
         return Instruction(address, 6, "call_indirect",
                            memory_operand("rip", indirect_target))
-    if op == 0x74 or op == 0x75:
+    if op >= 0x70 and op <= 0x7F:
         displacement8: int = byte_at(data, offset + 1)
         if displacement8 < 0:
             return invalid(address)
         target8: int = address + 2 + signed8(displacement8)
-        mnemonic8: str = "je" if op == 0x74 else "jne"
-        return Instruction(address, 2, mnemonic8, str(target8))
+        return Instruction(address, 2, jcc_name(op - 0x70), str(target8))
     if op == 0x0F:
         branch: int = byte_at(data, offset + 1)
-        if branch == 0x84 or branch == 0x85:
+        if branch >= 0x80 and branch <= 0x8F:
             displacement2: int = u32(data, offset + 2)
             if displacement2 < 0:
                 return invalid(address)
             target2: int = address + 6 + signed32(displacement2)
-            mnemonic2: str = "je" if branch == 0x84 else "jne"
-            return Instruction(address, 6, mnemonic2, str(target2))
+            return Instruction(address, 6, jcc_name(branch - 0x80),
+                               str(target2))
     if op == 0x48:
         op2: int = byte_at(data, offset + 1)
         op3: int = byte_at(data, offset + 2)

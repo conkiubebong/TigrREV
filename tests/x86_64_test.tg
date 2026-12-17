@@ -1,6 +1,7 @@
 """Decoder tests for common x86-64 prologue and branch instructions."""
 
 from architectures.x86_64 import Instruction, decode_block, decode_one
+from engine.ir import lift_block
 
 
 def test_prologue() -> None:
@@ -70,6 +71,20 @@ def test_common_modrm_and_register_stack_ops() -> None:
     assert instructions[3].mnemonic == "lea"
     assert instructions[3].operands == "rax, [rbp-24]"
     assert instructions[4].operands == "rbx"
+
+
+def test_all_common_jcc_forms() -> None:
+    short_code: list[int] = [0x7C, 0x02, 0x7D, 0x02, 0x7F, 0x02, 0x7E, 0x02]
+    short_instructions = decode_block(short_code, 0, 0x4000, 4)
+    assert short_instructions[0].mnemonic == "jl"
+    assert short_instructions[1].mnemonic == "jge"
+    assert short_instructions[2].mnemonic == "jg"
+    assert short_instructions[3].mnemonic == "jle"
+    near = decode_one([0x0F, 0x82, 0x02, 0, 0, 0], 0, 0x5000)
+    assert near.mnemonic == "jb"
+    lifted = lift_block(short_instructions)
+    assert lifted[0].opcode == "control.branch_condition"
+    assert lifted[0].condition == "l"
 
 
 test_prologue()

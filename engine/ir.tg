@@ -197,9 +197,16 @@ def lift_instruction(instruction: Instruction) -> IrInstruction:
         ir.effects.append("branch")
         if len(parts) == 1:
             ir.target = int(parts[0])
-    elif instruction.mnemonic == "je" or instruction.mnemonic == "jne":
-        ir.opcode = "control.branch_zero" if instruction.mnemonic == "je" else "control.branch_nonzero"
-        ir.condition = "eq" if instruction.mnemonic == "je" else "ne"
+    elif instruction.mnemonic.startswith("j") and instruction.mnemonic != "jmp":
+        if instruction.mnemonic == "je" or instruction.mnemonic == "jz":
+            ir.opcode = "control.branch_zero"
+            ir.condition = "eq"
+        elif instruction.mnemonic == "jne" or instruction.mnemonic == "jnz":
+            ir.opcode = "control.branch_nonzero"
+            ir.condition = "ne"
+        else:
+            ir.opcode = "control.branch_condition"
+            ir.condition = instruction.mnemonic[1:]
         ir.effects.append("branch")
         if len(parts) == 1:
             ir.target = int(parts[0])
