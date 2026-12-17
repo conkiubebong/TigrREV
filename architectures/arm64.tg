@@ -283,8 +283,9 @@ def decode_one_core(data: list[int], offset: int, address: int) -> Instruction:
         register_cb: int = word & 0x1F
         target_cb: int = branch_target(address, immediate_cb, 19, 2)
         mnemonic_cb: str = "cbz" if compare_branch == 0x34000000 else "cbnz"
+        is64_cb: bool = (word & 0x80000000) != 0
         return Instruction(address, 4, mnemonic_cb,
-                           reg_name(register_cb) + ", " + str(target_cb))
+                           reg_name_width(register_cb, is64_cb) + ", " + str(target_cb))
 
     # ADD/SUB (immediate), for both W and X forms.  The flag-setting form
     # with WZR/XZR as destination is rendered as CMP.

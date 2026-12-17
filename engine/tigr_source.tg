@@ -253,12 +253,12 @@ def discovered_arguments(function: SsaFunction) -> list[str]:
             for value in instruction.memory_values:
                 if value.startswith("arg_") and value not in result:
                     result.append(value)
-    if function.architecture == "riscv":
+    if function.architecture == "riscv" or function.architecture == "arm64":
         # Preserve the positional ABI even when a register is read out of
         # order or an earlier argument slot is unused by the body.
         ordered: list[str] = []
         used_count: int = 0
-        registers: list[str] = call_argument_registers("riscv")
+        registers: list[str] = call_argument_registers(function.architecture)
         for register in registers:
             argument: str = argument_value(register)
             ordered.append(argument)

@@ -52,14 +52,15 @@ def render_phi_lines(block: SsaBlock, lines: list[str], indent: str) -> None:
 
 
 def render_body(block: SsaBlock, lines: list[str], symbols: list[SymbolInfo],
-                omit_terminal: bool, include_phis: bool = True) -> None:
+                omit_terminal: bool, include_phis: bool = True,
+                indent: str = "        ") -> None:
     if include_phis:
-        render_phi_lines(block, lines, "        ")
+        render_phi_lines(block, lines, indent)
     limit: int = len(block.instructions)
     if omit_terminal and limit > 0:
         limit = limit - 1
     for index in range(limit):
-        lines.append("        " + render_instruction_with_symbols(
+        lines.append(indent + render_instruction_with_symbols(
             block.instructions[index], symbols))
 
 
@@ -215,7 +216,8 @@ def render_structured_function_named_symbols(function: SsaFunction, name: str,
                 # Loop: the fall-through body jumps back to the condition.
                 if jump_to(fallthrough, block.start):
                     lines.append("    /* structured loop from CFG evidence */")
-                    render_body(block, lines, symbols, True, include_header_phis)
+                    render_body(block, lines, symbols, True,
+                                include_header_phis, "    ")
                     lines.append("    while (" + negate_condition(
                         condition_text(last, comparison_structured)) + ") {")
                     render_body(fallthrough, lines, symbols, True)
@@ -228,7 +230,14 @@ def render_structured_function_named_symbols(function: SsaFunction, name: str,
                 fallthrough_last: SsaInstruction = last_instruction(fallthrough)
                 target_last: SsaInstruction = last_instruction(target_block)
                 direct_condition: str = direct_branch_condition(last)
-                if target_index == index + 2 and direct_condition != "" \
+                return_condition: str = direct_condition
+                if len(last.reads) == 1 and last.reads[0] != "undef" \
+                        and ((last.opcode == "control.branch_zero"
+                              and last.condition == "zero")
+                             or (last.opcode == "control.branch_nonzero"
+                                 and last.condition == "nonzero")):
+                    return_condition = condition_text(last, comparison_structured)
+                if target_index == index + 2 and return_condition != "" \
                         and fallthrough_last.opcode == "control.return" \
                         and target_last.opcode == "control.return" \
                         and len(fallthrough.predecessors) == 1 \
@@ -236,8 +245,9 @@ def render_structured_function_named_symbols(function: SsaFunction, name: str,
                         and len(target_block.predecessors) == 1 \
                         and target_block.predecessors[0] == block.start:
                     lines.append("    /* structured branch from CFG evidence */")
-                    render_body(block, lines, symbols, True, include_header_phis)
-                    lines.append("    if (" + direct_condition + ") {")
+                    render_body(block, lines, symbols, True,
+                                include_header_phis, "    ")
+                    lines.append("    if (" + return_condition + ") {")
                     render_body(target_block, lines, symbols, False)
                     lines.append("    } else {")
                     render_body(fallthrough, lines, symbols, False)
@@ -266,7 +276,8 @@ def render_structured_function_named_symbols(function: SsaFunction, name: str,
                         target_falls_through = False
                     if join_index > target_index and (target_jumps or target_falls_through):
                         lines.append("    /* structured branch from CFG evidence */")
-                        render_body(block, lines, symbols, True, include_header_phis)
+                        render_body(block, lines, symbols, True,
+                                    include_header_phis, "    ")
                         join: SsaBlock = function.blocks[join_index]
                         lower_phis: bool = target_index == index + 2 \
                             and join_index == target_index + 1 \

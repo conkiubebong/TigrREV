@@ -1,6 +1,9 @@
 """Tigr source candidate emission tests."""
 
-from engine.ssa import SsaBlock, SsaFunction, SsaInstruction
+from architectures.arm64 import decode_block
+from engine.cfg import build_cfg
+from engine.ir import lift_arm64_block
+from engine.ssa import SsaBlock, SsaFunction, SsaInstruction, build_ssa
 from engine.symbols import SymbolInfo
 from engine.tigr_source import (normalize_value, render_tigr_source,
                                  render_tigr_source_named_symbols,
@@ -199,6 +202,28 @@ def test_structured_branch_is_tigr_control_flow() -> None:
     assert output.source.find("evidence comment") < 0
 
 
+def test_arm64_cbz_and_sparse_abi() -> None:
+    code: list[int] = [
+        0x40, 0x00, 0x00, 0xCB, 0x60, 0x00, 0x00, 0xB4,
+        0x00, 0x14, 0x00, 0x91, 0xC0, 0x03, 0x5F, 0xD6,
+        0x00, 0x1C, 0x00, 0x91, 0xC0, 0x03, 0x5F, 0xD6,
+    ]
+    lifted = lift_arm64_block(decode_block(code, 0, 0, 6))
+    function = build_ssa(build_cfg(lifted), lifted)
+    result = render_tigr_source(function)
+    assert result.complete
+    assert result.source.find("(arg_x0: int, arg_x1: int, arg_x2: int)") >= 0
+    assert result.source.find("\n    x0_v1 = arg_x2 - arg_x0\n    if (") >= 0
+
+    code[7] = 0x34  # W0 tests only the low 32 bits, so do not substitute X0.
+    decoded_w = decode_block(code, 0, 0, 6)
+    assert decoded_w[1].operands == "w0, 16"
+    lifted_w = lift_arm64_block(decoded_w)
+    result_w = render_tigr_source(build_ssa(build_cfg(lifted_w), lifted_w))
+    assert not result_w.complete
+    assert "undefined SSA input remains in source" in result_w.warnings
+
+
 test_straight_line_source()
 test_condition_literals_are_valid_tigr()
 test_condition_runtime_gap_is_explicit()
@@ -211,4 +236,5 @@ test_known_call_stub_preserves_prototype_arity()
 test_indirect_call_preserves_used_return_value()
 test_indirect_jump_gets_evidence_stub()
 test_structured_branch_is_tigr_control_flow()
+test_arm64_cbz_and_sparse_abi()
 print("Tigr source tests: ok")

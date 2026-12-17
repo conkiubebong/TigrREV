@@ -121,6 +121,16 @@ input/output cases through the direct export and callback. Per-run artifacts
 are saved under `work/reconstruction/` with labeled disassembly logs under
 `work/external/`.
 
+The AArch64 fixture `tests/fixtures/acceptance-aarch64-branch.s` reads
+`x2` before `x0` and leaves `x1` unused. Assemble with
+`aarch64-linux-gnu-as`, link statically with `aarch64-linux-gnu-ld`,
+and run the original with `qemu-aarch64`. Export `arm64_difference` by
+name from the linked ELF and package it with arity 3. The Linux x86-64
+candidate retained the three argument positions and matched both
+`cbz` paths: `-11,77,-11` returned `7` and `22,1,2` returned `-15`.
+The W-register form is decoded at its proper width. Reconstruction
+warns when its 32-bit SSA input cannot be resolved.
+
 The combined helper performs packaging and, when both traces are provided,
 fails unless `trace-compare` reports matching calls, effects and ABI register
 checkpoints:
