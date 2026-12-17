@@ -188,12 +188,18 @@ def render_instruction_with_symbols(instruction: SsaInstruction,
         return destination + " = wide_imm(" + str(instruction.immediate) + ");"
     if instruction.opcode == "reg.neg":
         return destination + " = -" + source + ";"
-    if instruction.opcode == "reg.lsr" or instruction.opcode == "reg.asr":
+    if instruction.opcode == "reg.lsl" or instruction.opcode == "reg.lsr" \
+            or instruction.opcode == "reg.asr":
         shift_name: str = ">>"
+        if instruction.opcode == "reg.lsl":
+            shift_name = "<<"
         if instruction.opcode == "reg.asr":
             shift_name = ">>s"
+        shift_amount: str = str(instruction.immediate)
+        if len(instruction.reads) >= 2:
+            shift_amount = instruction.reads[1]
         return destination + " = " + source + " " + shift_name + " " \
-            + str(instruction.immediate) + ";"
+            + shift_amount + ";"
     if instruction.opcode == "reg.ror":
         return destination + " = rotate_right(" + source + ", " \
             + str(instruction.immediate) + ");"

@@ -594,6 +594,27 @@ def test_fixture_vector_modified_immediate() -> None:
     assert "vector_broadcast_byte(106)" in rendered
 
 
+def test_fixture_variable_register_shifts() -> None:
+    data: list[int] = []
+    # lsl x14, x14, x10; lsr w11, w11, w13.
+    put_u32(data, 0x9ACA21CE)
+    put_u32(data, 0x1ACD256B)
+    left = decode_one(data, 0, 0x1542B4)
+    right = decode_one(data, 4, 0x1542B8)
+    assert left.mnemonic == "lsl"
+    assert left.operands == "x14, x14, x10"
+    assert right.mnemonic == "lsr"
+    assert right.operands == "w11, w11, w13"
+    lifted = lift_arm64_block([left, right])
+    assert lifted[0].opcode == "reg.lsl"
+    assert lifted[0].reads[1] == "x10"
+    assert lifted[1].opcode == "reg.lsr"
+    rendered: str = render_function(build_ssa(
+        build_cfg(lifted), lifted))
+    assert "<<" in rendered
+    assert ">>" in rendered
+
+
 test_fixture_words()
 test_fixture_pair_words()
 test_fixture_scalar_memory_and_mask()
@@ -622,4 +643,5 @@ test_fixture_conditional_compare_register()
 test_fixture_vector_extract_and_umov()
 test_fixture_rev_w_register()
 test_fixture_vector_modified_immediate()
+test_fixture_variable_register_shifts()
 print("ARM64 fixture instruction tests: ok")

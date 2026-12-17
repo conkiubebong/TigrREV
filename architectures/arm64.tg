@@ -364,6 +364,29 @@ def decode_one(data: list[int], offset: int, address: int) -> Instruction:
                 + ", " + reg_name_width(register_second, register_is64)
         return Instruction(address, 4, register_mnemonic, register_text)
 
+    # Variable register shifts (LSLV/LSRV/ASRV/RORV), used by optimized
+    # arithmetic and bit-manipulation helpers. The shift amount is read from
+    # a second register rather than encoded as an immediate.
+    variable_shift_class: int = word & 0x1FE0FC00
+    if variable_shift_class == 0x1AC02000 \
+            or variable_shift_class == 0x1AC02400 \
+            or variable_shift_class == 0x1AC02800 \
+            or variable_shift_class == 0x1AC02C00:
+        variable_shift_is64: bool = (word & 0x80000000) != 0
+        variable_shift_name: str = "lsl"
+        if variable_shift_class == 0x1AC02400:
+            variable_shift_name = "lsr"
+        elif variable_shift_class == 0x1AC02800:
+            variable_shift_name = "asr"
+        elif variable_shift_class == 0x1AC02C00:
+            variable_shift_name = "ror"
+        return Instruction(address, 4, variable_shift_name,
+                           reg_name_width(word & 0x1F, variable_shift_is64)
+                           + ", " + reg_name_width((word >> 5) & 0x1F,
+                                                     variable_shift_is64)
+                           + ", " + reg_name_width((word >> 16) & 0x1F,
+                                                     variable_shift_is64))
+
     # Logical shifted-register operations. ANDS with XZR is the TST alias.
     logical_class: int = word & 0x1F000000
     if logical_class == 0x0A000000:

@@ -75,3 +75,6 @@ Byte-vector `ext` and `umov` lane extraction are preserved as vector/lane
 operations, including their byte offset and lane index.
 AdvSIMD modified-immediate byte broadcasts (`movi vN.16b, #imm8`) decode the
 architectural `abcdefgh` field directly and retain the broadcast value.
+Variable register shifts (`lsl`, `lsr`, `asr`, and `ror`) preserve both source
+registers through decoding, TigrIL, and pseudocode; this covers shift amounts
+computed at runtime rather than encoded as immediates.
