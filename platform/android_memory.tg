@@ -1,8 +1,32 @@
 """Android ARM64 process-memory reader using bionic libc."""
 
 import mem
-import fs
 from engine.memory import MemoryRange, can_read, parse_maps
+
+
+@extern("C", dll="libc.so", name="calloc")
+def calloc(count: int, size: int) -> int:
+    pass
+
+
+@extern("C", dll="libc.so", name="free")
+def free(address: int) -> None:
+    pass
+
+
+@extern("C", dll="libc.so", name="open")
+def open_file(path: int, flags: int, mode: int) -> i32:
+    pass
+
+
+@extern("C", dll="libc.so", name="read")
+def read_file(fd: i32, buffer: int, size: int) -> int:
+    pass
+
+
+@extern("C", dll="libc.so", name="close")
+def close_file(fd: i32) -> i32:
+    pass
 
 
 @extern("C", dll="libc.so", name="getpid")
@@ -38,6 +62,39 @@ def current_pid() -> int:
     return int(getpid())
 
 
+def c_string(text: str) -> int:
+    result: int = calloc(1, len(text) + 1)
+    for index in range(len(text)):
+        mem.write_u8(result + index, ord(text[index]))
+    mem.write_u8(result + len(text), 0)
+    return result
+
+
+def readable_maps(pid: int) -> list[MemoryRange]:
+    """Read /proc maps through bounded libc I/O; procfs has no file size."""
+    if pid <= 0:
+        return []
+    path: int = c_string("/proc/" + str(pid) + "/maps")
+    fd: i32 = open_file(path, 0, 0)
+    if fd < i32(0):
+        free(path)
+        return []
+    buffer: int = calloc(1, 131072)
+    total: int = 0
+    while total < 131071:
+        count: int = read_file(fd, buffer + total, 131071 - total)
+        if count <= 0:
+            break
+        total += count
+    close_file(fd)
+    free(path)
+    chars: list[str] = []
+    for index in range(total):
+        chars.append(chr(mem.read_u8(buffer + index)))
+    free(buffer)
+    return parse_maps("".join(chars))
+
+
 def read_process(pid: int, address: int, length: int) -> ReadResult:
     result: ReadResult = ReadResult()
     if pid <= 0 or address < 0 or length <= 0 or length > 16777216:
@@ -49,9 +106,9 @@ def read_process(pid: int, address: int, length: int) -> ReadResult:
     if not can_read(readable_maps(pid), address, length):
         result.error = 14
         return result
-    local_buffer: int = mem.alloc(length)
-    local_iov: int = mem.alloc(16)
-    remote_iov: int = mem.alloc(16)
+    local_buffer: int = calloc(1, length)
+    local_iov: int = calloc(1, 16)
+    remote_iov: int = calloc(1, 16)
     mem.write_u64(local_iov, local_buffer)
     mem.write_u64(local_iov + 8, length)
     mem.write_u64(remote_iov, address)
@@ -65,17 +122,7 @@ def read_process(pid: int, address: int, length: int) -> ReadResult:
         for i in range(transferred):
             result.data[i] = int(mem.read_u8(local_buffer + i))
         result.ok = True
-    mem.free(remote_iov)
-    mem.free(local_iov)
-    mem.free(local_buffer)
+    free(remote_iov)
+    free(local_iov)
+    free(local_buffer)
     return result
-
-
-def readable_maps(pid: int) -> list[MemoryRange]:
-    """Read Android /proc maps; SELinux/UID policy may deny the request."""
-    if pid <= 0:
-        return []
-    path: str = "/proc/" + str(pid) + "/maps"
-    if not fs.exists(path):
-        return []
-    return parse_maps(fs.read_text(path))

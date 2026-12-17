@@ -19,6 +19,16 @@ def errno_location() -> int:
     pass
 
 
+@extern("C", dll="libc.so.6", name="calloc")
+def calloc(count: int, size: int) -> int:
+    pass
+
+
+@extern("C", dll="libc.so.6", name="free")
+def free(address: int) -> None:
+    pass
+
+
 PTRACE_PEEK: int = 2
 PTRACE_POKE: int = 5
 PTRACE_CONT: int = 7
@@ -47,14 +57,14 @@ def read_thread_registers(thread_id: int) -> RegisterResult:
     if attached != 0:
         result.error = int(mem.read_i32(errno_location()))
         return result
-    status: int = mem.alloc(4)
+    status: int = calloc(1, 4)
     waited: i32 = waitpid(i32(thread_id), status, i32(0))
     if waited != i32(thread_id):
         result.error = int(mem.read_i32(errno_location()))
         ptrace(u64(PTRACE_DETACH), i32(thread_id), 0, 0)
-        mem.free(status)
+        free(status)
         return result
-    regs: int = mem.alloc(216)
+    regs: int = calloc(1, 216)
     read_ok: int = ptrace(u64(PTRACE_GETREGS), i32(thread_id), 0, regs)
     if read_ok == 0:
         result.snapshot.values.append(RegisterValue("rax", int(mem.read_u64(regs + 80))))
@@ -70,6 +80,6 @@ def read_thread_registers(thread_id: int) -> RegisterResult:
     else:
         result.error = int(mem.read_i32(errno_location()))
     ptrace(u64(PTRACE_DETACH), i32(thread_id), 0, 0)
-    mem.free(regs)
-    mem.free(status)
+    free(regs)
+    free(status)
     return result

@@ -19,6 +19,16 @@ def errno_location() -> int:
     pass
 
 
+@extern("C", dll="libc.so", name="calloc")
+def calloc(count: int, size: int) -> int:
+    pass
+
+
+@extern("C", dll="libc.so", name="free")
+def free(address: int) -> None:
+    pass
+
+
 PTRACE_GETREGSET: int = 0x4204
 PTRACE_ATTACH: int = 16
 PTRACE_DETACH: int = 17
@@ -45,15 +55,15 @@ def read_thread_registers(thread_id: int) -> RegisterResult:
     if attached != 0:
         result.error = int(mem.read_i32(errno_location()))
         return result
-    status: int = mem.alloc(4)
+    status: int = calloc(1, 4)
     waited: i32 = waitpid(i32(thread_id), status, i32(0))
     if waited != i32(thread_id):
         result.error = int(mem.read_i32(errno_location()))
         ptrace(u64(PTRACE_DETACH), i32(thread_id), 0, 0)
-        mem.free(status)
+        free(status)
         return result
-    regs: int = mem.alloc(272)
-    iov: int = mem.alloc(16)
+    regs: int = calloc(1, 272)
+    iov: int = calloc(1, 16)
     mem.write_u64(iov, regs)
     mem.write_u64(iov + 8, 272)
     read_ok: int = ptrace(u64(PTRACE_GETREGSET), i32(thread_id),
@@ -71,7 +81,7 @@ def read_thread_registers(thread_id: int) -> RegisterResult:
     else:
         result.error = int(mem.read_i32(errno_location()))
     ptrace(u64(PTRACE_DETACH), i32(thread_id), 0, 0)
-    mem.free(iov)
-    mem.free(regs)
-    mem.free(status)
+    free(iov)
+    free(regs)
+    free(status)
     return result
