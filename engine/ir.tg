@@ -1089,9 +1089,19 @@ def lift_arm64_instruction(instruction: Arm64Instruction) -> IrInstruction:
         ir.opcode = "flags.compare"
         if instruction.mnemonic == "cmn":
             ir.effects.append("add_compare")
+        if len(parts) > 2:
+            ir.effects.append("unmodeled_compare_operand")
         for part in parts:
             if is_register(part):
                 ir.reads.append(part)
+            elif part.startswith("#"):
+                ir.effects.append("immediate=" + part[1:])
+        if instruction.mnemonic == "cmp" and len(parts) == 2 \
+                and parts[0].startswith("x") and is_register(parts[0]) \
+                and ((parts[1].startswith("x") and is_register(parts[1]))
+                     or (parts[1].startswith("#")
+                         and parse_ir_number(parts[1][1:]) >= 0)):
+            ir.effects.append("plain_cmp64")
     elif instruction.mnemonic == "ccmp" or instruction.mnemonic == "ccmn":
         ir.opcode = "flags.conditional_compare"
         if instruction.mnemonic == "ccmn":

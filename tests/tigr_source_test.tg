@@ -270,6 +270,29 @@ def test_arm64_move_wide_lanes() -> None:
     assert result_high.source.find("(x0_v1 & -65536) | 1") >= 0
 
 
+def test_adjacent_arm64_signed_compare() -> None:
+    code: list[int] = [
+        0x1F, 0x00, 0x01, 0xEB, 0x6B, 0x00, 0x00, 0x54,
+        0x00, 0x00, 0x80, 0xD2, 0xC0, 0x03, 0x5F, 0xD6,
+        0x20, 0x00, 0x80, 0xD2, 0xC0, 0x03, 0x5F, 0xD6,
+    ]
+    lifted = lift_arm64_block(decode_block(code, 0, 0, 6))
+    result = render_tigr_source(build_ssa(build_cfg(lifted), lifted))
+    assert result.complete
+    assert result.source.find("if (arg_x0 < arg_x1):") >= 0
+    assert result.source.find("\n    compare(") < 0
+
+    # CMP X0, X1, LSL #1 does not prove the same condition.
+    code[1] = 4
+    shifted = decode_block(code, 0, 0, 6)
+    assert shifted[0].operands == "x0, x1, lsl #1"
+    lifted_shifted = lift_arm64_block(shifted)
+    shifted_result = render_tigr_source(build_ssa(build_cfg(lifted_shifted),
+                                                  lifted_shifted))
+    assert not shifted_result.complete
+    assert "shifted or extended compare operand is unresolved" in shifted_result.warnings
+
+
 test_straight_line_source()
 test_condition_literals_are_valid_tigr()
 test_condition_runtime_gap_is_explicit()
@@ -284,4 +307,5 @@ test_indirect_jump_gets_evidence_stub()
 test_structured_branch_is_tigr_control_flow()
 test_arm64_cbz_and_sparse_abi()
 test_arm64_move_wide_lanes()
+test_adjacent_arm64_signed_compare()
 print("Tigr source tests: ok")

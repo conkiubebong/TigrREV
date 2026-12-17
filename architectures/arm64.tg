@@ -391,6 +391,20 @@ def decode_one_core(data: list[int], offset: int, address: int) -> Instruction:
         if register_mnemonic == "cmp":
             register_text = reg_name_width(register_first, register_is64) \
                 + ", " + reg_name_width(register_second, register_is64)
+            if add_sub_register_class == 0x0B200000:
+                extensions: list[str] = ["uxtb", "uxth", "uxtw", "uxtx",
+                                         "sxtb", "sxth", "sxtw", "sxtx"]
+                extension: int = (word >> 13) & 0x7
+                rm_is64: bool = register_is64 and (extension == 3 or extension == 7)
+                register_text = reg_name_width(register_first, register_is64, True) \
+                    + ", " + reg_name_width(register_second, rm_is64) \
+                    + ", " + extensions[extension] + " #" + str((word >> 10) & 7)
+            else:
+                shift_kind: int = (word >> 22) & 3
+                if shift_kind != 0 or register_shift != 0:
+                    shifts: list[str] = ["lsl", "lsr", "asr", "reserved"]
+                    register_text = register_text + ", " + shifts[shift_kind] \
+                        + " #" + str(register_shift)
         return Instruction(address, 4, register_mnemonic, register_text)
 
     # Variable register shifts (LSLV/LSRV/ASRV/RORV), used by optimized

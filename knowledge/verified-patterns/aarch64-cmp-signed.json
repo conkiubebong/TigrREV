@@ -1,0 +1,54 @@
+{
+  "schema": "tigrstudio-semantic-pattern/1",
+  "id": "aarch64-cmp-signed",
+  "architecture": "aarch64",
+  "claim": "An adjacent unshifted 64-bit CMP and B.LT with two flag-independent terminal return arms can use a direct signed less-than comparison.",
+  "function": "arm64_signed_less",
+  "fixture": "tests/fixtures/acceptance-aarch64-compare.s",
+  "regression": "tests/tigr_source_test.tg",
+  "replay": "docs/architecture/semantic-research.md",
+  "inputDomain": "Two signed 64-bit integer arguments. Execution evidence covers only the listed cases.",
+  "observation": "Signed 64-bit return value; 1 for less than and 0 otherwise.",
+  "objectWindow": {
+    "fileOffset": 64,
+    "address": 0,
+    "instructions": 6
+  },
+  "assumptions": [
+    "The flag producer is the preceding plain 64-bit CMP.",
+    "Both terminal arms have a single predecessor and do not consume the incoming flags.",
+    "The fixture uses the scalar integer calling convention without external memory effects."
+  ],
+  "limitations": [
+    "Shifted or extended operands, 32-bit operands, unsigned conditions and nonadjacent flag producers are outside this record.",
+    "The execution evidence is sampled. The complete i64 cross-product was not tested."
+  ],
+  "verification": {
+    "method": "differential",
+    "original": "GNU AArch64 assembly and static link; QEMU AArch64 execution",
+    "candidate": "DaoMai native Linux x86-64 build; tigrrev-i64/1 direct export and callback",
+    "cases": [
+      {
+        "args": [
+          "-9223372036854775808",
+          "9223372036854775807"
+        ],
+        "result": "1"
+      },
+      {
+        "args": [
+          "9223372036854775807",
+          "-9223372036854775808"
+        ],
+        "result": "0"
+      },
+      {
+        "args": [
+          "-17",
+          "-17"
+        ],
+        "result": "0"
+      }
+    ]
+  }
+}

@@ -503,6 +503,8 @@ def render_tigr_source_named_symbols(function: SsaFunction, name: str,
                                                             symbols)
             if rendered.find("undef") >= 0:
                 add_warning(result, "undefined SSA input remains in source")
+            if "unmodeled_compare_operand" in instruction.effects:
+                add_warning(result, "shifted or extended compare operand is unresolved")
             if instruction.opcode == "memory.load" \
                     or instruction.opcode == "memory.store":
                 add_warning(result, "memory operations require a target runtime adapter")
