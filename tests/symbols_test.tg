@@ -80,6 +80,77 @@ def test_truncated_symbols() -> None:
     assert len(symbols) == 0
 
 
+def test_sectionless_elf_dynamic_symbols() -> None:
+    image: list[int] = []
+    for _i in range(2048):
+        image.append(0)
+    image[0] = 0x7F
+    image[1] = 0x45
+    image[2] = 0x4C
+    image[3] = 0x46
+    image[4] = 2
+    image[5] = 1
+    put_u64(image, 32, 64)
+    put_u16(image, 54, 56)
+    put_u16(image, 56, 2)
+    # One file-backed load segment containing the dynamic tables.
+    put_u32(image, 64, 1)
+    put_u32(image, 64 + 4, 5)
+    put_u64(image, 64 + 32, 2048)
+    put_u64(image, 64 + 40, 2048)
+    # PT_DYNAMIC at file/virtual address 512.
+    put_u32(image, 120, 2)
+    put_u64(image, 120 + 8, 512)
+    put_u64(image, 120 + 16, 512)
+    put_u64(image, 120 + 32, 176)
+    put_u64(image, 120 + 40, 176)
+    dynamic: int = 512
+    def dynamic_pair(tag: int, value: int, offset: int) -> None:
+        put_u64(image, offset, tag)
+        put_u64(image, offset + 8, value)
+    dynamic_pair(4, 280, dynamic)
+    dynamic_pair(5, 400, dynamic + 16)
+    dynamic_pair(10, 9, dynamic + 32)
+    dynamic_pair(6, 320, dynamic + 48)
+    dynamic_pair(11, 24, dynamic + 64)
+    dynamic_pair(0, 0, dynamic + 80)
+    # DT_HASH: one bucket and three dynsym entries, including the null entry.
+    put_u32(image, 280, 1)
+    put_u32(image, 284, 3)
+    put_u32(image, 288, 1)
+    put_u32(image, 292, 0)
+    put_u32(image, 296, 0)
+    image[400] = 0
+    image[401] = ord("f")
+    image[402] = ord("o")
+    image[403] = ord("o")
+    image[404] = 0
+    image[405] = ord("b")
+    image[406] = ord("a")
+    image[407] = ord("r")
+    image[408] = 0
+    # dynsym[1] = foo, dynsym[2] = bar.
+    put_u32(image, 320 + 24, 1)
+    image[320 + 24 + 4] = 0x12
+    put_u16(image, 320 + 24 + 6, 1)
+    put_u64(image, 320 + 24 + 8, 0x1000)
+    put_u64(image, 320 + 24 + 16, 12)
+    put_u32(image, 320 + 48, 5)
+    image[320 + 48 + 4] = 0x12
+    put_u16(image, 320 + 48 + 6, 1)
+    put_u64(image, 320 + 48 + 8, 0x1010)
+    put_u64(image, 320 + 48 + 16, 4)
+    symbols: list[SymbolInfo] = parse_symbols(image)
+    foo: SymbolInfo = find_symbol(symbols, "foo")
+    bar: SymbolInfo = find_symbol(symbols, "bar")
+    assert foo.kind == "func"
+    assert foo.address == 0x1000
+    assert foo.size == 12
+    assert bar.address == 0x1010
+    assert bar.size == 4
+
+
 test_elf64_symbols()
 test_truncated_symbols()
+test_sectionless_elf_dynamic_symbols()
 print("symbol tests: ok")

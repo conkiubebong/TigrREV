@@ -201,6 +201,141 @@ def parse_symbol_section(data: list[int], info: BinaryInfo,
             symbols.append(candidate)
 
 
+def elf_virtual_to_file(data: list[int], info: BinaryInfo, address: int,
+                        size: int) -> int:
+    """Map a virtual address through a load segment recovered from ELF PHDRs."""
+    if address < 0 or size < 0:
+        return -1
+    for section in info.sections:
+        if address < section.address or address > section.address + section.file_size:
+            continue
+        delta: int = address - section.address
+        if delta < 0 or delta > section.file_size \
+                or size > section.file_size - delta:
+            continue
+        offset: int = section.file_offset + delta
+        if offset >= 0 and offset + size <= len(data):
+            return offset
+    return -1
+
+
+def parse_elf_dynamic_symbols(data: list[int], info: BinaryInfo,
+                              symbols: list[SymbolInfo]) -> None:
+    """Recover dynsym from PT_DYNAMIC when section headers were removed."""
+    if info.format != "ELF" or len(info.sections) == 0:
+        return
+    if info.bits == 64:
+        program_offset: int = read_u64(data, 32)
+        entry_size: int = read_u16(data, 54)
+        count: int = read_u16(data, 56)
+    elif info.bits == 32:
+        program_offset = read_u32(data, 28)
+        entry_size = read_u16(data, 42)
+        count = read_u16(data, 44)
+    else:
+        return
+    if program_offset < 0 or entry_size < (56 if info.bits == 64 else 32) \
+            or count <= 0 or count > 512 \
+            or program_offset + entry_size * count > len(data):
+        return
+
+    dynamic_offset: int = -1
+    dynamic_size: int = 0
+    for index in range(count):
+        header: int = program_offset + index * entry_size
+        kind: int = read_u32(data, header)
+        if kind != 2:
+            continue
+        if info.bits == 64:
+            file_offset: int = read_u64(data, header + 8)
+            file_size: int = read_u64(data, header + 32)
+        else:
+            file_offset = read_u32(data, header + 4)
+            file_size = read_u32(data, header + 16)
+        if file_offset >= 0 and file_size > 0 \
+                and file_offset + file_size <= len(data):
+            dynamic_offset = file_offset
+            dynamic_size = file_size
+            break
+    if dynamic_offset < 0 or dynamic_size < (16 if info.bits == 64 else 8):
+        return
+
+    string_address: int = -1
+    symbol_address: int = -1
+    string_size: int = -1
+    symbol_entry_size: int = 24 if info.bits == 64 else 16
+    hash_address: int = -1
+    cursor: int = dynamic_offset
+    limit: int = dynamic_offset + dynamic_size
+    dynamic_entry_size: int = 16 if info.bits == 64 else 8
+    while cursor + dynamic_entry_size <= limit:
+        tag: int = read_u64(data, cursor) if info.bits == 64 \
+            else read_u32(data, cursor)
+        value: int = read_u64(data, cursor + 8) if info.bits == 64 \
+            else read_u32(data, cursor + 4)
+        if tag < 0 or value < 0:
+            return
+        if tag == 0:
+            break
+        if tag == 4:
+            hash_address = value
+        elif tag == 5:
+            string_address = value
+        elif tag == 6:
+            symbol_address = value
+        elif tag == 10:
+            string_size = value
+        elif tag == 11:
+            symbol_entry_size = value
+        cursor = cursor + dynamic_entry_size
+    if string_address < 0 or symbol_address < 0 or string_size <= 0 \
+            or symbol_entry_size < (24 if info.bits == 64 else 16):
+        return
+    strings_offset: int = elf_virtual_to_file(data, info, string_address,
+                                               string_size)
+    symbols_offset: int = elf_virtual_to_file(data, info, symbol_address,
+                                               symbol_entry_size)
+    if strings_offset < 0 or symbols_offset < 0:
+        return
+
+    symbol_count: int = 0
+    if hash_address >= 0:
+        hash_offset: int = elf_virtual_to_file(data, info, hash_address, 8)
+        if hash_offset >= 0:
+            symbol_count = read_u32(data, hash_offset + 4)
+    if symbol_count <= 0:
+        return
+    if symbol_count > 1000000:
+        symbol_count = 1000000
+    for index in range(symbol_count):
+        entry: int = symbols_offset + index * symbol_entry_size
+        if entry < 0 or entry + symbol_entry_size > len(data):
+            break
+        if info.bits == 64:
+            name_offset: int = read_u32(data, entry)
+            kind_binding: int = data[entry + 4]
+            section_index_value: int = read_u16(data, entry + 6)
+            address: int = read_u64(data, entry + 8)
+            size: int = read_u64(data, entry + 16)
+        else:
+            name_offset = read_u32(data, entry)
+            address = read_u32(data, entry + 4)
+            size = read_u32(data, entry + 8)
+            kind_binding = data[entry + 12]
+            section_index_value = read_u16(data, entry + 14)
+        if name_offset < 0 or name_offset >= string_size \
+                or address < 0 or size < 0 or section_index_value < 0:
+            continue
+        name: str = read_cstring(data, strings_offset + name_offset,
+                                 string_size - name_offset)
+        candidate: SymbolInfo = SymbolInfo(name, address, size,
+                                            symbol_kind(kind_binding),
+                                            symbol_binding(kind_binding),
+                                            section_index_value != 0)
+        if not duplicate_symbol(symbols, candidate):
+            symbols.append(candidate)
+
+
 def parse_macho_symbols(data: list[int], symbols: list[SymbolInfo]) -> None:
     """Read the bounded LC_SYMTAB/nlist table from little-endian Mach-O."""
     info: BinaryInfo = inspect_bytes(data)
@@ -711,6 +846,8 @@ def parse_symbols(data: list[int]) -> list[SymbolInfo]:
         return result
     for i in range(len(sections)):
         parse_symbol_section(data, info, sections, i, result)
+    if info.format == "ELF" and len(sections) == 0:
+        parse_elf_dynamic_symbols(data, info, result)
     parse_elf_plt_symbols(data, result)
     parse_elf_got_symbols(data, result)
     return result
