@@ -117,6 +117,11 @@ try {
             $objdumpMnemonic = $matches[2].ToLowerInvariant()
             $operandIndex = 3
             $objdumpOperands = if ($null -eq $matches[$operandIndex]) { "" } else { $matches[$operandIndex].Trim() }
+            if ($Architecture -eq "x86-64" -and $objdumpMnemonic -match '^rex(?:\.[a-z]+)?$' -and $objdumpOperands -ne "") {
+                $prefixParts = $objdumpOperands -split '\s+', 2
+                $objdumpMnemonic = $prefixParts[0].ToLowerInvariant()
+                $objdumpOperands = if ($prefixParts.Count -gt 1) { $prefixParts[1] } else { "" }
+            }
             $objdumpRows += [pscustomobject]@{
                 Address = $objdumpAddress
                 Mnemonic = $objdumpMnemonic
@@ -150,6 +155,12 @@ try {
         }
         if ($Architecture -eq "x86-64") {
             $aliasMatch = $aliasMatch -or (($tigrRows[$index].Mnemonic -eq "call_indirect" -or $tigrRows[$index].Mnemonic -eq "jmp_indirect") -and ($objdumpRows[$index].Mnemonic -eq "call" -or $objdumpRows[$index].Mnemonic -eq "jmp")) -or ($tigrRows[$index].Mnemonic -eq "cmp" -and ($objdumpRows[$index].Mnemonic -eq "cmpl" -or $objdumpRows[$index].Mnemonic -eq "cmpq" -or $objdumpRows[$index].Mnemonic -eq "cmpw" -or $objdumpRows[$index].Mnemonic -eq "cmpb"))
+            $x86BaseMnemonics = @("mov", "add", "sub", "lea", "cmp", "test", "and", "or", "xor", "push", "pop", "imul", "shl", "shr", "sar")
+            foreach ($x86BaseMnemonic in $x86BaseMnemonics) {
+                if ($tigrRows[$index].Mnemonic -eq $x86BaseMnemonic -and $objdumpRows[$index].Mnemonic -match ("^" + $x86BaseMnemonic + "[bwlq]$")) {
+                    $aliasMatch = $true
+                }
+            }
         }
         if ($tigrRows[$index].Mnemonic -ne $objdumpRows[$index].Mnemonic -and -not $aliasMatch) {
             throw ("mnemonic mismatch at address " + $tigrRows[$index].Address + ": tigrrev=" + $tigrRows[$index].Mnemonic + " objdump=" + $objdumpRows[$index].Mnemonic)

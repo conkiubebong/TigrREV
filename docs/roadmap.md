@@ -71,7 +71,8 @@ Acceptance commands:
 - `scripts\release-check.ps1` passes the Windows, Linux, Android executable,
   macOS, and WASM artifact matrix.
 - GNU `objdump` comparison and aligned sampling matched TigrRev on authorized
-  AArch64 windows from `libnzxkjmfw.so`, `libmediapage.so`, and `libil2cpp.so`.
+  AArch64 windows from `libnzxkjmfw.so`, `libmediapage.so`, and `libil2cpp.so`,
+  plus a 32-instruction x86-64 PE window from the local native CLI build.
 - The external-fixture workflow records input SHA-256, JNI evidence, bounded
   decompilation output, and candidate artifact manifests under ignored `work/`.
 - Android shared-library emission remains an explicit toolchain gap in DaoMai;

@@ -64,3 +64,22 @@ only mismatch summaries, and leaves detailed comparison files under the
 ignored `work\external\` directory. It never copies or commits the fixture.
 For x86-64, because instruction lengths vary, each sampled offset must be an
 instruction boundary discovered from symbols or a prior disassembly pass.
+
+## Verified x86-64 window
+
+The native Windows CLI PE was compared through WSL at its `.text` entry:
+
+```powershell
+.\scripts\compare-objdump.ps1 `
+  -InputPath out\tigrrev.exe `
+  -FileOffset 1024 `
+  -Address 0x140001000 `
+  -InstructionCount 32 `
+  -Architecture x86-64
+```
+
+The 32-instruction window matched boundaries and mnemonics. The input was the
+local build with SHA-256
+`F17953B170F15B71C86BE541267A65AF39B52554088EA96ABBD5D66F785F637C`;
+rebuilds must record their own hash because the executable is ignored and is
+not an acceptance fixture in Git.

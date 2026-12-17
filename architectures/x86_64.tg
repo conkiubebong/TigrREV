@@ -124,6 +124,15 @@ def decode_one(data: list[int], offset: int, address: int) -> Instruction:
         rex_op: int = byte_at(data, offset + 1)
         if rex_op < 0:
             return invalid(address)
+        if (op == 0x4C or op == 0x4D) and rex_op == 0x8B \
+                and byte_at(data, offset + 2) == 0x4D:
+            rex_frame_disp: int = byte_at(data, offset + 3)
+            if rex_frame_disp < 0:
+                return invalid(address)
+            frame_base: str = "rbp" if op == 0x4C else "r13"
+            return Instruction(address, 4, "mov", "r9d, "
+                               + memory_operand(frame_base,
+                                                 signed8(rex_frame_disp)))
         if not rex_w and rex_op >= 0x50 and rex_op <= 0x5F:
             if rex_op <= 0x57:
                 return Instruction(address, 2, "push",
@@ -170,6 +179,40 @@ def decode_one(data: list[int], offset: int, address: int) -> Instruction:
                                        rex_left32 + ", " + rex_right32)
                 return Instruction(address, 3, "cmp",
                                    rex_right32 + ", " + rex_left32)
+        if not rex_w and (rex_op == 0x89 or rex_op == 0x8B):
+            rex_memory_modrm: int = byte_at(data, offset + 2)
+            if rex_memory_modrm < 0:
+                return invalid(address)
+            rex_memory_mode: int = (rex_memory_modrm >> 6) & 0x3
+            rex_memory_base: int = rex_memory_modrm & 0x7
+            rex_memory_reg: str = register32_extended(
+                ((rex_memory_modrm >> 3) & 0x7) + rex_r)
+            if rex_memory_mode == 1 and rex_memory_base != 4:
+                rex_memory_disp8: int = byte_at(data, offset + 3)
+                if rex_memory_disp8 < 0:
+                    return invalid(address)
+                rex_memory_text: str = memory_operand(
+                    register64_extended(rex_memory_base + rex_b),
+                    signed8(rex_memory_disp8))
+                if rex_op == 0x8B:
+                    return Instruction(address, 4, "mov",
+                                       rex_memory_reg + ", "
+                                       + rex_memory_text)
+                return Instruction(address, 4, "mov",
+                                   rex_memory_text + ", " + rex_memory_reg)
+            if rex_memory_mode == 2 and rex_memory_base != 4:
+                rex_memory_disp32: int = u32(data, offset + 3)
+                if rex_memory_disp32 < 0:
+                    return invalid(address)
+                rex_memory_text32: str = memory_operand(
+                    register64_extended(rex_memory_base + rex_b),
+                    signed32(rex_memory_disp32))
+                if rex_op == 0x8B:
+                    return Instruction(address, 8, "mov",
+                                       rex_memory_reg + ", "
+                                       + rex_memory_text32)
+                return Instruction(address, 8, "mov",
+                                   rex_memory_text32 + ", " + rex_memory_reg)
         if rex_w and (rex_op == 0x8B or rex_op == 0x89
                 or rex_op == 0x8D):
             rex_stack_modrm: int = byte_at(data, offset + 2)
@@ -235,6 +278,29 @@ def decode_one(data: list[int], offset: int, address: int) -> Instruction:
                                        rex_rm + ", " + rex_reg)
                 return Instruction(address, 3, "cmp",
                                    rex_reg + ", " + rex_rm)
+        if rex_w and rex_op == 0xC7:
+            rex_imm_modrm: int = byte_at(data, offset + 2)
+            rex_imm_value: int = u32(data, offset + 3)
+            rex_imm_operation: int = (rex_imm_modrm >> 3) & 0x7 \
+                if rex_imm_modrm >= 0 else -1
+            if rex_imm_modrm >= 0 and rex_imm_operation == 0 \
+                    and (rex_imm_modrm & 0xC7) == 0x05:
+                rex_rip_disp: int = u32(data, offset + 3)
+                rex_rip_value: int = u32(data, offset + 7)
+                if rex_rip_disp >= 0 and rex_rip_value >= 0:
+                    rex_rip_target: int = address + 11 \
+                        + signed32(rex_rip_disp)
+                    return Instruction(address, 11, "mov",
+                                       memory_operand("rip", rex_rip_target)
+                                       + ", " + str(rex_rip_value))
+            if rex_imm_modrm >= 0 and rex_imm_value >= 0 \
+                    and ((rex_imm_modrm >> 6) & 0x3) == 3 \
+                    and rex_imm_operation == 0:
+                rex_imm_register: str = register64_extended(
+                    (rex_imm_modrm & 0x7) + rex_b)
+                return Instruction(address, 7, "mov",
+                                   rex_imm_register + ", "
+                                   + str(signed32(rex_imm_value)))
         if rex_w and rex_op == 0xFF:
             rex_indirect: int = byte_at(data, offset + 2)
             if rex_indirect >= 0 and ((rex_indirect >> 6) & 0x3) == 3:
