@@ -13,6 +13,12 @@ operations. `complete=false` is expected for functions whose CFG still needs
 manual or future structured reconstruction; the exporter must not silently
 claim that such a file is ready to build.
 
+The emitted candidate includes small Tigr adapter stubs for bounded runtime
+operations such as `memory_read`, `memory_write`, register access, and indirect
+calls, so the generated file remains syntactically compilable. These stubs do
+not reproduce the target process; the corresponding warnings remain evidence
+that a real runtime adapter is required for behavioral equivalence.
+
 Proven entry arguments such as `arg_x0` and `arg_rdi` are emitted as typed
 parameters in the generated function signature. Their names are ABI evidence,
 not recovered source-level names.

@@ -1,7 +1,7 @@
 """Tigr source candidate emission tests."""
 
 from engine.ssa import SsaBlock, SsaFunction, SsaInstruction
-from engine.tigr_source import normalize_value, render_tigr_source
+from engine.tigr_source import normalize_value, render_tigr_source, tigr_line
 
 
 def test_straight_line_source() -> None:
@@ -39,6 +39,9 @@ def test_control_warning() -> None:
 def test_immediate_normalization() -> None:
     assert normalize_value("[sp, #-8]") == "[sp, -8]"
     assert normalize_value("x0#3") == "x0_v3"
+    assert tigr_line("x0 = memory[x1, #8];") == "x0 = memory_read(0)"
+    assert tigr_line("memory[stack+8] = x0;") == "memory_write(0, x0)"
+    assert tigr_line("x0 = x1 /* memory evidence */;") == "x0 = x1"
 
 
 def test_abi_arguments_in_signature() -> None:
