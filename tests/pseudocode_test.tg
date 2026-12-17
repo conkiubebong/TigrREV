@@ -8,7 +8,8 @@ from engine.pseudocode import (render_function, render_function_named,
                                render_instruction_with_symbols,
                                render_function_typed_named_symbols)
 from engine.symbols import SymbolInfo
-from engine.ssa import SsaInstruction, build_ssa
+from engine.ssa import SsaBlock, SsaFunction, SsaInstruction, build_ssa
+from engine.structured import render_structured_function
 
 
 def test_render() -> None:
@@ -47,6 +48,50 @@ def test_named_callee() -> None:
     named: str = render_function_typed_named_symbols(
         build_ssa(build_cfg(lifted), lifted), "caller", symbols)
     assert named.find("call known_api();") >= 0
+
+
+def test_structured_diamond_and_loop() -> None:
+    diamond = SsaFunction(0x1000)
+    first_block = SsaBlock(0x1000)
+    branch = SsaInstruction(0x1000, "control.branch_zero")
+    branch.reads.append("x0#1")
+    branch.condition = "zero"
+    branch.target = 0x1030
+    first_block.instructions.append(branch)
+    then_block = SsaBlock(0x1010)
+    then_jump = SsaInstruction(0x1010, "control.jump")
+    then_jump.target = 0x1040
+    then_block.instructions.append(then_jump)
+    else_block = SsaBlock(0x1030)
+    else_jump = SsaInstruction(0x1030, "control.jump")
+    else_jump.target = 0x1040
+    else_block.instructions.append(else_jump)
+    join_block = SsaBlock(0x1040)
+    join_block.instructions.append(SsaInstruction(0x1040, "control.return"))
+    diamond.blocks = [first_block, then_block, else_block, join_block]
+    diamond_text: str = render_structured_function(diamond)
+    assert "if (x0#1 == 0)" in diamond_text
+    assert "} else {" in diamond_text
+
+    loop = SsaFunction(0x2000)
+    header = SsaBlock(0x2000)
+    loop_branch = SsaInstruction(0x2000, "control.branch_nonzero")
+    loop_branch.reads.append("x1#1")
+    loop_branch.condition = "nonzero"
+    loop_branch.target = 0x2030
+    header.instructions.append(loop_branch)
+    body = SsaBlock(0x2010)
+    body_jump = SsaInstruction(0x2010, "control.jump")
+    body_jump.target = 0x2000
+    body.instructions.append(body_jump)
+    exit_block = SsaBlock(0x2030)
+    exit_block.instructions.append(SsaInstruction(0x2030, "control.return"))
+    loop.blocks = [header, body, exit_block]
+    loop_text: str = render_structured_function(loop)
+    assert "while (x1#1 == 0)" in loop_text
+
+
+test_structured_diamond_and_loop()
 
 
 test_named_callee()

@@ -14,6 +14,7 @@ from engine.ir import (IrInstruction, lift_arm32_block, lift_arm64_block,
                        lift_block, lift_riscv_block)
 from engine.ranges import FunctionRange, infer_ranges
 from engine.pseudocode import render_function_typed_named_symbols
+from engine.structured import render_structured_function_named_symbols
 from engine.dex_decompiler import render_dex_method
 from engine.wasm_decompiler import render_wasm_method
 from engine.ssa import SsaFunction, build_ssa
@@ -442,8 +443,8 @@ def decompile_file(path: str, address_text: str) -> int:
     print("function=" + selected.name + " start=" + str(selected.start)
           + " end=" + str(selected.end) + " confidence="
           + selected.confidence)
-    print(render_function_typed_named_symbols(function_ssa, selected.name,
-                                               symbols))
+    print(render_structured_function_named_symbols(function_ssa, selected.name,
+                                                   symbols))
     return 0
 
 

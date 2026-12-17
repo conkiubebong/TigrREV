@@ -81,7 +81,9 @@ imported calls can retain API names.
 
 `tigrrev decompile FILE ADDRESS` uses a symbol/range when available and runs
 the selected bytes through TigrIL, CFG, SSA, and the semantic pseudocode
-renderer for x86-64, ARM32, ARM64, and RISC-V native images; DEX `code_off`
+renderer for x86-64, ARM32, ARM64, and RISC-V native images. Proven simple CFG
+diamonds and back-edges are rendered as `if/else` and `while`; uncertain graphs
+retain explicit blocks and gotos. DEX `code_off`
 methods use the bounded Dalvik renderer described above.
 
 The Windows desktop can attach read-only to an authorized process with

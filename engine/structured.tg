@@ -1,0 +1,182 @@
+"""Conservative structured rendering for simple CFG diamonds and loops."""
+
+from engine.pseudocode import (first, infer_types, render_instruction_with_symbols,
+                               safe_function_name)
+from engine.ssa import SsaBlock, SsaFunction, SsaInstruction
+from engine.symbols import SymbolInfo
+
+
+def block_index(function: SsaFunction, start: int) -> int:
+    for index in range(len(function.blocks)):
+        if function.blocks[index].start == start:
+            return index
+    return -1
+
+
+def last_instruction(block: SsaBlock) -> SsaInstruction:
+    if len(block.instructions) == 0:
+        return SsaInstruction(block.start, "unknown")
+    source: SsaInstruction = block.instructions[len(block.instructions) - 1]
+    result: SsaInstruction = SsaInstruction(source.address, source.opcode)
+    for value in source.reads:
+        result.reads.append(value)
+    for value in source.writes:
+        result.writes.append(value)
+    for value in source.effects:
+        result.effects.append(value)
+    for value in source.memory_reads:
+        result.memory_reads.append(value)
+    for value in source.memory_writes:
+        result.memory_writes.append(value)
+    for value in source.memory_values:
+        result.memory_values.append(value)
+    result.condition = source.condition
+    result.immediate = source.immediate
+    result.target = source.target
+    return result
+
+
+def is_conditional(instruction: SsaInstruction) -> bool:
+    return instruction.opcode == "control.branch_zero" \
+        or instruction.opcode == "control.branch_nonzero" \
+        or instruction.opcode == "control.branch_condition"
+
+
+def render_phi_lines(block: SsaBlock, lines: list[str], indent: str) -> None:
+    for phi in block.phis:
+        lines.append(indent + phi.result + " = phi(" + ", ".join(phi.incoming)
+                     + ");")
+
+
+def render_body(block: SsaBlock, lines: list[str], symbols: list[SymbolInfo],
+                omit_terminal: bool) -> None:
+    render_phi_lines(block, lines, "        ")
+    limit: int = len(block.instructions)
+    if omit_terminal and limit > 0:
+        limit = limit - 1
+    for index in range(limit):
+        lines.append("        " + render_instruction_with_symbols(
+            block.instructions[index], symbols))
+
+
+def condition_text(instruction: SsaInstruction) -> str:
+    source: str = first(instruction.reads, "flags")
+    if instruction.opcode == "control.branch_zero":
+        if instruction.condition == "zero":
+            return source + " == 0"
+        if instruction.condition == "eq":
+            return "compare_equal"
+        return "flags_zero"
+    if instruction.opcode == "control.branch_nonzero":
+        if instruction.condition == "nonzero":
+            return source + " != 0"
+        if instruction.condition == "ne":
+            return "compare_not_equal"
+        return "flags_nonzero"
+    return "compare_" + instruction.condition
+
+
+def negate_condition(condition: str) -> str:
+    if condition == "compare_equal":
+        return "compare_not_equal"
+    if condition == "compare_not_equal":
+        return "compare_equal"
+    if condition == "compare_ge":
+        return "compare_lt"
+    if condition == "compare_lt":
+        return "compare_ge"
+    if condition == "compare_gt":
+        return "compare_le"
+    if condition == "compare_le":
+        return "compare_gt"
+    if condition.endswith(" == 0"):
+        return condition[:-5] + " != 0"
+    if condition.endswith(" != 0"):
+        return condition[:-5] + " == 0"
+    return "!(" + condition + ")"
+
+
+def jump_to(block: SsaBlock, target: int) -> bool:
+    last: SsaInstruction = last_instruction(block)
+    return last.opcode == "control.jump" and last.target == target
+
+
+def render_fallback_block(block: SsaBlock, lines: list[str],
+                          symbols: list[SymbolInfo]) -> None:
+    lines.append("block_" + str(block.start) + ":")
+    render_phi_lines(block, lines, "    ")
+    for instruction in block.instructions:
+        lines.append("    " + render_instruction_with_symbols(instruction,
+                                                               symbols))
+
+
+def render_structured_function_named_symbols(function: SsaFunction, name: str,
+                                             symbols: list[SymbolInfo]) -> str:
+    lines: list[str] = ["void " + safe_function_name(name) + "() {"]
+    facts = infer_types(function)
+    fact_count: int = 0
+    for fact in facts:
+        if fact_count >= 12:
+            break
+        lines.append("    /* type " + fact.value + " = " + fact.type_name
+                     + " [" + fact.confidence + "; " + fact.provenance
+                     + "] */")
+        fact_count = fact_count + 1
+    if len(facts) > fact_count:
+        lines.append("    /* additional type facts omitted from compact view */")
+
+    visited: list[int] = []
+    index: int = 0
+    while index < len(function.blocks):
+        if index in visited:
+            index = index + 1
+            continue
+        block: SsaBlock = function.blocks[index]
+        last: SsaInstruction = last_instruction(block)
+        if is_conditional(last) and index + 1 < len(function.blocks):
+            fallthrough: SsaBlock = function.blocks[index + 1]
+            target_index: int = block_index(function, last.target)
+            if target_index > index + 1:
+                target_block: SsaBlock = function.blocks[target_index]
+                # Loop: the fall-through body jumps back to the condition.
+                if jump_to(fallthrough, block.start):
+                    lines.append("    /* structured loop from CFG evidence */")
+                    render_body(block, lines, symbols, True)
+                    lines.append("    while (" + negate_condition(
+                        condition_text(last)) + ") {")
+                    render_body(fallthrough, lines, symbols, True)
+                    lines.append("    }")
+                    visited.append(index)
+                    visited.append(index + 1)
+                    index = target_index
+                    continue
+                # Diamond: both arms jump to the same join block.
+                fallthrough_last: SsaInstruction = last_instruction(fallthrough)
+                target_last: SsaInstruction = last_instruction(target_block)
+                if fallthrough_last.opcode == "control.jump" \
+                        and target_last.opcode == "control.jump" \
+                        and fallthrough_last.target == target_last.target:
+                    join_index: int = block_index(function,
+                                                   fallthrough_last.target)
+                    if join_index > target_index:
+                        lines.append("    /* structured branch from CFG evidence */")
+                        render_body(block, lines, symbols, True)
+                        lines.append("    if (" + condition_text(last) + ") {")
+                        render_body(target_block, lines, symbols, True)
+                        lines.append("    } else {")
+                        render_body(fallthrough, lines, symbols, True)
+                        lines.append("    }")
+                        visited.append(index)
+                        visited.append(index + 1)
+                        visited.append(target_index)
+                        index = join_index
+                        continue
+        render_fallback_block(block, lines, symbols)
+        visited.append(index)
+        index = index + 1
+    lines.append("}")
+    return "\n".join(lines)
+
+
+def render_structured_function(function: SsaFunction) -> str:
+    return render_structured_function_named_symbols(function, "reconstructed", [])
