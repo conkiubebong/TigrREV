@@ -244,6 +244,8 @@ def lift_instruction(instruction: Instruction) -> IrInstruction:
                 ir.opcode = "reg.add_reg" if instruction.mnemonic == "add" \
                     else "reg.sub_reg"
                 ir.reads.append(parts[1])
+                if instruction.mnemonic == "sub" and instruction.operand_bits == 64:
+                    ir.effects.append("wrap_sub_i64")
             else:
                 ir.immediate = int(parts[1])
     elif instruction.mnemonic == "xor":

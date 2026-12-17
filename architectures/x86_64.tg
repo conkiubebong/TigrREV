@@ -6,13 +6,15 @@ class Instruction:
     size: int
     mnemonic: str
     operands: str
+    operand_bits: int
 
     def __init__(self, address: int, size: int, mnemonic: str,
-                 operands: str) -> None:
+                 operands: str, operand_bits: int = 0) -> None:
         self.address = address
         self.size = size
         self.mnemonic = mnemonic
         self.operands = operands
+        self.operand_bits = operand_bits
 
 
 def invalid(address: int) -> Instruction:
@@ -156,7 +158,7 @@ def decode_one(data: list[int], offset: int, address: int) -> Instruction:
                 reg: str = register64_extended(((sub_modrm >> 3) & 7) + rex_r)
                 operands_sub: str = rm + ", " + reg if rex_op == 0x29 \
                     else reg + ", " + rm
-                return Instruction(address, 3, "sub", operands_sub)
+                return Instruction(address, 3, "sub", operands_sub, 64)
         if not rex_w and rex_op >= 0xB8 and rex_op <= 0xBF:
             value_rex32: int = u32(data, offset + 2)
             if value_rex32 < 0:

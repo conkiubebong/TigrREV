@@ -523,6 +523,8 @@ def render_instruction_with_symbols(instruction: SsaInstruction,
     if instruction.opcode == "reg.add_reg" or instruction.opcode == "reg.sub_reg":
         operation: str = "+" if instruction.opcode == "reg.add_reg" else "-"
         right: str = second(instruction.reads, "unknown")
+        if "wrap_sub_i64" in instruction.effects:
+            return destination + " = wrap_sub_i64(" + source + ", " + right + ");"
         for effect in instruction.effects:
             if effect.startswith("shift="):
                 right = "(" + right + " << " + effect[6:] + ")"

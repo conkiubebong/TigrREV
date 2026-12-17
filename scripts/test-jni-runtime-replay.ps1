@@ -84,15 +84,18 @@ try {
         "call signature=(II)I left=-7 right=19 result=-26"
         "call signature=(JJ)J left=4294967296 right=1 result=4294967295"
         "call signature=(JJ)J left=-4294967296 right=7 result=-4294967303"
+        "call signature=(JJ)J left=-9223372036854775808 right=1 result=9223372036854775807"
+        "call signature=(JJ)J left=9223372036854775807 right=-1 result=-9223372036854775808"
+        "corpus signature=(JJ)J seed=12345 edge_pairs=49 random_pairs=1024"
     )
     foreach ($variant in @("original", "rebuilt")) {
-        $observations = @($traces[$variant] -match '^(registration|call) ')
+        $observations = @($traces[$variant] -match '^(registration|call|corpus) ')
         if (($expected -join "`n") -cne ($observations -join "`n")) {
             throw "$variant JNI observations did not match the expected ordered trace"
         }
     }
     $expected | Write-Host
-    Write-Host "JNI runtime replay: ok registrations=2 calls=4 artifacts=$work"
+    Write-Host "JNI runtime replay: ok registrations=2 explicit_calls=6 corpus_pairs=1073 artifacts=$work"
 } finally {
     Pop-Location
 }

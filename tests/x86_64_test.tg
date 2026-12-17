@@ -2,6 +2,9 @@
 
 from architectures.x86_64 import Instruction, decode_block, decode_one
 from engine.ir import lift_block
+from engine.cfg import build_cfg
+from engine.ssa import build_ssa
+from engine.tigr_source import render_tigr_source
 
 
 def test_prologue() -> None:
@@ -282,10 +285,15 @@ def test_register_subtraction_and_byte_window() -> None:
     decoded = decode_block(code, 0, 0x1000, len(code), 7)
     assert len(decoded) == 3 and decoded[2].mnemonic == "ret"
     assert decoded[1].mnemonic == "sub" and decoded[1].operands == "rax, rsi"
+    assert decoded[1].operand_bits == 64
     assert len(decode_block(code, 0, 0x1000, len(code), 5)) == 1
     lifted = lift_block(decoded)
     assert lifted[1].opcode == "reg.sub_reg"
     assert lifted[1].reads[0] == "rax" and lifted[1].reads[1] == "rsi"
+    assert "wrap_sub_i64" in lifted[1].effects
+    candidate = render_tigr_source(build_ssa(build_cfg(lifted), lifted))
+    assert candidate.complete
+    assert candidate.source.find("wrap_sub_i64(rax_v1, arg_rsi)") >= 0
 
     alternate = decode_one([0x4D, 0x2B, 0xC8], 0, 0x1000)
     assert alternate.mnemonic == "sub" and alternate.operands == "r9, r8"

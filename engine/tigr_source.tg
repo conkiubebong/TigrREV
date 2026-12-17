@@ -307,11 +307,14 @@ def render_tigr_source_named_symbols(function: SsaFunction, name: str,
         -> TigrSourceResult:
     result: TigrSourceResult = TigrSourceResult()
     return_type: str = "None"
+    has_wrapped_subtraction: bool = False
     for block_return in function.blocks:
         for instruction_return in block_return.instructions:
             if instruction_return.opcode == "control.return" \
                     and len(instruction_return.reads) > 0:
                 return_type = "int"
+            if "wrap_sub_i64" in instruction_return.effects:
+                has_wrapped_subtraction = True
     arguments: list[str] = known_abi_arguments(name)
     discovered: list[str] = discovered_arguments(function)
     for argument in discovered:
@@ -331,6 +334,14 @@ def render_tigr_source_named_symbols(function: SsaFunction, name: str,
         lines.append("# ABI contract: JNI_OnLoad(JavaVM*, void*) -> jint")
     if name == "JNI_OnUnload":
         lines.append("# ABI contract: JNI_OnUnload(JavaVM*, void*) -> void")
+    if has_wrapped_subtraction:
+        lines.append("")
+        lines.append("def wrap_sub_i64(left: int, right: int) -> int:")
+        lines.append("    # The low-bit subtraction fits in i64; its sign is the borrow.")
+        lines.append("    mask: int = 9223372036854775807")
+        lines.append("    low: int = (left & mask) - (right & mask)")
+        lines.append("    sign: int = (left ^ right ^ low) & (-9223372036854775807 - 1)")
+        lines.append("    return (low & mask) | sign")
     support_lines: list[str] = [
         "# Symbolic incoming stack base; concrete value requires a runtime adapter.",
         "stack_entry: int = 0",
@@ -467,7 +478,7 @@ def render_tigr_source_named_symbols(function: SsaFunction, name: str,
         "goto_indirect",
         "compare", "compare_equal", "compare_not_equal", "compare_ge",
         "compare_lt", "compare_gt", "compare_le", "stack_save",
-        "stack_restore", "__stack_chk_fail", "nop",
+        "stack_restore", "__stack_chk_fail", "nop", "wrap_sub_i64",
         "vector_zero", "select", "condition", "condition_mask"
     ]
     call_stubs: list[str] = discovered_call_stubs(function, symbols)

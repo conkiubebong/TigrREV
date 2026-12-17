@@ -117,7 +117,11 @@ and records the actual registration status. `dladdr` and SHA-256 check
 which helper supplied the function. The gate compares the ordered
 registration and call observations. [JNI registration contract](https://docs.oracle.com/en/java/javase/25/docs/specs/jni/functions.html#registernatives)
 
-The evidence covers a Linux JVM and four signed input pairs whose
-subtractions fit the result type. The common bridge stays in C. Android
-ART, APK installation, and application-specific behavior still need their
-own replay. Both traces and binaries remain in `work/jni-runtime-replay/`.
+The evidence covers a Linux JVM, six explicit cases (including both signed
+overflow directions), and a 64-bit corpus checked against Java subtraction.
+The corpus combines 49 pairs from seven boundary values and 1,024
+pseudorandom pairs from seed 12345. The x86-64 register SUB candidate uses
+modular subtraction for the value result. Flags are outside this fixture.
+The common bridge stays in C. Android ART, APK installation, and
+application-specific behavior still need their own replay. Both traces
+and binaries remain in `work/jni-runtime-replay/`.
