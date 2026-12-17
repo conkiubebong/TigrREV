@@ -21,9 +21,10 @@ work products under ignored paths; they are never milestone fixtures.
 - Desktop native file open, analysis refresh, live-memory refresh, and Tigr
   source export actions.
 
-## Current milestone: V0.8 analysis quality
+## Current milestone: V1.0 release hardening
 
-The next work is evidence-driven quality on real, authorized binaries:
+The V0.8/V0.9 implementation work is present; release hardening now requires
+evidence-driven quality on real, authorized binaries:
 
 1. Expand function-boundary evidence without inventing ranges.
 2. Add architecture-specific acceptance windows against GNU `objdump` for
@@ -33,6 +34,9 @@ The next work is evidence-driven quality on real, authorized binaries:
 4. Extend regression coverage from the current ARM32 Thumb symbol-mode and
    WASM body-index tests to real authorized samples without tracking them.
 5. Keep the external-fixture workflow compiling generated Tigr candidates.
+
+6. Record repeatable native loader/decoder/analysis baselines with
+   `scripts\benchmark.ps1`, always keyed by input SHA-256 and build target.
 
 Acceptance commands:
 

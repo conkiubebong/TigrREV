@@ -99,7 +99,13 @@ def is_register(text: str) -> bool:
             return True
     return text == "rax" or text == "rbx" or text == "rcx" or text == "rdx" \
         or text == "rsi" or text == "rdi" or text == "rsp" or text == "rbp" \
-        or text == "rip" or text == "eax" or text == "r8" or text == "r9"
+        or text == "rip" or text == "eax" or text == "ebx" \
+        or text == "ecx" or text == "edx" or text == "esi" \
+        or text == "edi" or text == "esp" or text == "ebp" \
+        or text == "r8d" or text == "r9d" or text == "r10d" \
+        or text == "r11d" or text == "r12d" or text == "r13d" \
+        or text == "r14d" or text == "r15d" or text == "r8" \
+        or text == "r9"
 
 
 def memory_slot(text: str) -> str:
@@ -185,7 +191,19 @@ def lift_instruction(instruction: Instruction) -> IrInstruction:
             ir.reads.append(parts[0])
             ir.writes.append(parts[0])
         if len(parts) >= 2:
-            ir.immediate = int(parts[1])
+            if "[" in parts[1]:
+                # A memory arithmetic form is not an immediate operation.
+                # Preserve the address evidence without coercing it to an
+                # integer or inventing an arithmetic semantic.
+                ir.opcode = "unknown"
+                ir.effects.append("read_memory")
+                ir.memory_reads.append(memory_slot(parts[1]))
+            elif is_register(parts[1]):
+                ir.opcode = "reg.add_reg" if instruction.mnemonic == "add" \
+                    else "reg.sub_reg"
+                ir.reads.append(parts[1])
+            else:
+                ir.immediate = int(parts[1])
     elif instruction.mnemonic == "xor":
         ir.opcode = "reg.xor"
         for part in parts:
