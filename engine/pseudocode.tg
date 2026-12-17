@@ -13,6 +13,25 @@ def second(values: list[str], fallback: str) -> str:
     return values[1] if len(values) > 1 else fallback
 
 
+def memory_access_name(instruction: SsaInstruction) -> str:
+    width: str = ""
+    signed: bool = False
+    for effect in instruction.effects:
+        if effect.startswith("width="):
+            width = effect[6:]
+        elif effect == "sign_extend":
+            signed = True
+    if signed and width == "32":
+        return "memory_i32"
+    if width == "8":
+        return "memory_u8"
+    if width == "16":
+        return "memory_u16"
+    if width == "32":
+        return "memory_u32"
+    return "memory"
+
+
 def callee_name(symbols: list[SymbolInfo], target: int) -> str:
     for symbol in symbols:
         if symbol.address == target and symbol.name != "" \
@@ -38,6 +57,7 @@ def render_instruction_with_symbols(instruction: SsaInstruction,
     memory_read: str = first(instruction.memory_reads, "memory")
     memory_write: str = first(instruction.memory_writes, "memory")
     resolved_memory: str = first(instruction.memory_values, "undef")
+    memory_name: str = memory_access_name(instruction)
     if instruction.opcode == "reg.move":
         if len(instruction.reads) == 0:
             return destination + " = " + str(instruction.immediate) + ";"
@@ -106,12 +126,16 @@ def render_instruction_with_symbols(instruction: SsaInstruction,
     if instruction.opcode == "stack.leave":
         return "stack_leave();"
     if instruction.opcode == "memory.store":
-        return "memory[" + memory_write + "] = " + source + ";"
+        return memory_name + "[" + memory_write + "] = " + source + ";"
     if instruction.opcode == "memory.load":
         if resolved_memory != "undef":
-            return destination + " = " + resolved_memory + "; /* " \
-                + memory_read + " */"
-        return destination + " = memory[" + memory_read + "];"
+            if memory_name == "memory":
+                return destination + " = " + resolved_memory + "; /* " \
+                    + memory_read + " */"
+            return destination + " = " + memory_name + "(" \
+                    + resolved_memory + "); /* " \
+                    + memory_read + " */"
+        return destination + " = " + memory_name + "[" + memory_read + "];"
     if instruction.opcode == "stack.save":
         return "stack_save();"
     if instruction.opcode == "stack.restore":

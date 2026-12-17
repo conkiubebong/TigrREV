@@ -60,6 +60,27 @@ def memory(base: str, displacement: int, writeback: str = "") -> str:
     return text + writeback
 
 
+def load_store_mnemonic(opcode: int, size: int) -> str:
+    # AArch64 load/store encodings use opc in bits 23:22.  Keep byte and
+    # halfword operations explicit, and preserve the sign-extending ldrsw
+    # form instead of collapsing it into an ordinary 64-bit load.
+    if opcode == 0:
+        if size == 0:
+            return "strb"
+        if size == 1:
+            return "strh"
+        return "str"
+    if opcode == 1:
+        if size == 0:
+            return "ldrb"
+        if size == 1:
+            return "ldrh"
+        return "ldr"
+    if opcode == 2 and size == 2:
+        return "ldrsw"
+    return "word"
+
+
 def branch_target(address: int, immediate: int, bits: int,
                   scale: int) -> int:
     return address + (signed_bits(immediate, bits) << scale)
@@ -408,7 +429,9 @@ def decode_one(data: list[int], offset: int, address: int) -> Instruction:
         register_size: int = (word >> 30) & 0x3
         register_is64: bool = register_size == 3
         register_load: bool = register_load_store == 0x38600800
-        register_mnemonic: str = "ldr" if register_load else "str"
+        register_opcode: int = (word >> 22) & 0x3
+        register_mnemonic: str = load_store_mnemonic(register_opcode,
+                                                     register_size)
         register_target: str = reg_name_width(word & 0x1F, register_is64)
         register_base: str = reg_name_width((word >> 5) & 0x1F, True, True)
         register_index: str = reg_name_width((word >> 16) & 0x1F, True)
@@ -427,7 +450,8 @@ def decode_one(data: list[int], offset: int, address: int) -> Instruction:
         signed_is64: bool = signed_size == 3
         register_signed: str = reg_name_width(word & 0x1F, signed_is64)
         is_load_signed: bool = (word & 0x00400000) != 0
-        mnemonic_signed: str = "ldr" if is_load_signed else "str"
+        signed_opcode: int = (word >> 22) & 0x3
+        mnemonic_signed: str = load_store_mnemonic(signed_opcode, signed_size)
         mode_signed: int = signed_load_store & 0xC00
         if mode_signed == 0xC00:
             memory_signed: str = memory(base_signed, immediate_signed, "!")
@@ -453,11 +477,12 @@ def decode_one(data: list[int], offset: int, address: int) -> Instruction:
         register_ls: int = word & 0x1F
         base_ls: str = reg_name(source_ls, True)
         memory_ls: str = memory(base_ls, immediate_ls)
-        if (word & 0x00400000) == 0:
-            return Instruction(address, 4, "str",
-                reg_name_width(register_ls, load_size == 3) + ", "
-                + memory_ls)
-        return Instruction(address, 4, "ldr",
+        load_store_opcode: int = (word >> 22) & 0x3
+        load_store_name: str = load_store_mnemonic(load_store_opcode,
+                                                   load_size)
+        if load_store_name == "word":
+            return Instruction(address, 4, "word", str(word))
+        return Instruction(address, 4, load_store_name,
             reg_name_width(register_ls, load_size == 3) + ", " + memory_ls)
 
     # Register-pair loads/stores for both W and X registers, including
