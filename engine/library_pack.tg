@@ -59,7 +59,7 @@ def render_library_bridge(function_name: str, arity: int) -> str:
         + "    return len(_CONTRACT)\n\n" \
         + "@callback(\"C\")\n" \
         + "def tigr_i64_call_0(" + comma_join(annotations) + ") -> int:\n" \
-        + "    if output == 0 or capacity < 0 or capacity > 65536:\n" \
+        + "    if output == 0 or capacity < 8 or capacity > 65536:\n" \
         + "        return 255\n" \
         + "    try:\n" \
         + "        value: int = _tigr_candidate(" + call_arguments + ")\n" \

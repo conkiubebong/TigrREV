@@ -13,6 +13,7 @@ def test_library_pack_contract() -> None:
     assert bridge.find("tigr_i64_contract") >= 0
     assert bridge.find("tigr_i64_call_0(arg0: int") >= 0
     assert bridge.find("def identity(arg0: int) -> int:") >= 0
+    assert bridge.find("capacity < 8") >= 0
 
 
 test_library_pack_contract()

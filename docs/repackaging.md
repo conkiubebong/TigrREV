@@ -58,6 +58,24 @@ an ABI smoke test, not a claim that the candidate matches an arbitrary
 original library. For example, `-Arity 1 -Arguments 41 -ExpectedValue 42`
 checks an `add_one(arg0)` candidate.
 
+The RV64 fixture `tests/fixtures/acceptance-riscv-abi.s` reads `a2` before
+`a0` and skips `a1`. The Tigr export still takes three parameters in ABI
+order. QEMU's original and both Linux x86-64 candidate entry points agreed
+on these full-width return values:
+
+| Inputs | Result |
+| --- | ---: |
+| `7,777,40` | 33 |
+| `-7,8,19` | 26 |
+| `100,-12,-5` | -105 |
+
+Assemble the fixture with `riscv64-linux-gnu-as -march=rv64g` and link it
+statically with `riscv64-linux-gnu-ld`. Run the executable with
+`qemu-riscv64` to check the three cases. Export two instructions from file
+offset 64 and address 0 of the relocatable object using `decompile-region`,
+then call the resulting `runtime_0` with arity 3. The harness also verifies
+that the callback rejects a result buffer capacity below eight bytes.
+
 The combined helper performs packaging and, when both traces are provided,
 fails unless `trace-compare` reports matching calls, effects and ABI register
 checkpoints:

@@ -44,7 +44,10 @@ def call_return_register(architecture: str) -> str:
 
 
 def infer_architecture(instructions: list[IrInstruction]) -> str:
-    """Infer the lifted ISA from register names without requiring a decoder tag."""
+    """Prefer the lifter's ISA tag, then infer from unambiguous legacy inputs."""
+    for instruction in instructions:
+        if instruction.architecture != "":
+            return instruction.architecture
     for instruction in instructions:
         values: list[str] = []
         for value in instruction.reads:

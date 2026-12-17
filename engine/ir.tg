@@ -9,6 +9,7 @@ from architectures.riscv import Instruction as RiscvInstruction
 class IrInstruction:
     address: int
     size: int
+    architecture: str
     opcode: str
     reads: list[str]
     writes: list[str]
@@ -22,6 +23,7 @@ class IrInstruction:
     def __init__(self, address: int, size: int, opcode: str) -> None:
         self.address = address
         self.size = size
+        self.architecture = ""
         self.opcode = opcode
         self.reads = []
         self.writes = []
@@ -1300,6 +1302,7 @@ def riscv_immediate(text: str) -> int:
 def lift_riscv_instruction(instruction: RiscvInstruction) -> IrInstruction:
     ir: IrInstruction = IrInstruction(instruction.address, instruction.size,
                                       "unknown")
+    ir.architecture = "riscv"
     parts: list[str] = operand_parts(instruction.operands)
     if instruction.mnemonic == "c.addi" or instruction.mnemonic == "c.add":
         immediate_add: bool = instruction.mnemonic == "c.addi"

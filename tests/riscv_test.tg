@@ -5,6 +5,7 @@ from engine.ir import lift_riscv_block
 from engine.cfg import build_cfg
 from engine.ssa import build_ssa
 from engine.pseudocode import render_function
+from engine.tigr_source import render_tigr_source
 
 
 def test_common_instructions() -> None:
@@ -65,7 +66,19 @@ def test_mixed_width_data_flow() -> None:
     assert text.find(" + 32") >= 0
 
 
+def test_sparse_argument_slots() -> None:
+    code: list[int] = [0x33, 0x05, 0xA6, 0x40, 0x67, 0x80, 0, 0]
+    lifted = lift_riscv_block(decode_block(code, 0, 0, 2))
+    function = build_ssa(build_cfg(lifted), lifted)
+    assert function.architecture == "riscv"
+    result = render_tigr_source(function)
+    assert result.complete
+    assert result.source.find("(arg_x10: int, arg_x11: int, arg_x12: int)") >= 0
+    assert result.source.find("arg_x12 - arg_x10") >= 0
+
+
 test_common_instructions()
 test_branch_and_compressed_unknown()
 test_mixed_width_data_flow()
+test_sparse_argument_slots()
 print("riscv tests: ok")

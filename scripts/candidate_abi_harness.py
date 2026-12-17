@@ -33,6 +33,11 @@ def main() -> None:
                                          + [ctypes.c_void_p, ctypes.c_int])
     library.tigr_i64_call_0.restype = ctypes.c_int
     result_buffer = ctypes.create_string_buffer(8)
+    sentinel = b"\xA5" * 8
+    result_buffer.raw = sentinel
+    status = library.tigr_i64_call_0(*arguments, ctypes.addressof(result_buffer), 7)
+    if status != 255 or result_buffer.raw != sentinel:
+        raise SystemExit("callback did not reject an undersized result buffer")
     status = library.tigr_i64_call_0(*arguments, ctypes.addressof(result_buffer), 8)
     result = ctypes.c_longlong.from_buffer_copy(result_buffer.raw).value
     if status != 0 or result != expected:
