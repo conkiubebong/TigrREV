@@ -36,6 +36,19 @@ def test_condition_literals_are_valid_tigr() -> None:
         == "value = select(\"eq\", left, right)"
 
 
+def test_condition_runtime_gap_is_explicit() -> None:
+    function: SsaFunction = SsaFunction(0x1800)
+    block = SsaBlock(0x1800)
+    cset = SsaInstruction(0x1800, "reg.cset")
+    cset.condition = "ne"
+    cset.writes.append("x0#1")
+    block.instructions.append(cset)
+    function.blocks.append(block)
+    output = render_tigr_source(function)
+    assert output.source.find("condition(\"ne\")") >= 0
+    assert output.source.find("condition evaluation requires target flags/runtime adapter") >= 0
+
+
 def test_control_warning() -> None:
     function: SsaFunction = SsaFunction(0x2000)
     block = SsaBlock(0x2000)
@@ -183,6 +196,7 @@ def test_structured_branch_is_tigr_control_flow() -> None:
 
 test_straight_line_source()
 test_condition_literals_are_valid_tigr()
+test_condition_runtime_gap_is_explicit()
 test_control_warning()
 test_immediate_normalization()
 test_abi_arguments_in_signature()

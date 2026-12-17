@@ -454,6 +454,17 @@ def render_tigr_source_named_symbols(function: SsaFunction, name: str,
             if instruction.opcode == "memory.load" \
                     or instruction.opcode == "memory.store":
                 add_warning(result, "memory operations require a target runtime adapter")
+            if instruction.opcode == "reg.cset" \
+                    or instruction.opcode == "reg.csetm" \
+                    or instruction.opcode == "reg.csel" \
+                    or instruction.opcode == "reg.csinc" \
+                    or instruction.opcode == "reg.csinv" \
+                    or instruction.opcode == "reg.csneg" \
+                    or instruction.opcode == "reg.cinc" \
+                    or instruction.opcode == "reg.cneg" \
+                    or instruction.opcode == "fp.select":
+                add_warning(result,
+                            "condition evaluation requires target flags/runtime adapter")
             for memory_value in instruction.memory_values:
                 if memory_value.startswith("memory_phi_"):
                     add_warning(result,
