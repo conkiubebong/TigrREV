@@ -2,13 +2,18 @@ typedef unsigned int u32;
 
 #if defined(__riscv) && __riscv_xlen == 64
 typedef long result_register;
-#if defined(TEST_INDEXED_LOAD)
-extern result_register indexed_load_register(const volatile u32 *words, u32 index);
+#if defined(TEST_INDEXED_LOAD) || defined(TEST_SUM_CALLS)
+extern result_register memory_fixture_register(const volatile u32 *words, u32 value);
+#if defined(TEST_SUM_CALLS)
+#define MEMORY_FIXTURE_SYMBOL "sum_calls"
+#else
+#define MEMORY_FIXTURE_SYMBOL "indexed_load"
+#endif
 __asm__(".text\n"
-        ".globl indexed_load_register\n"
-        ".type indexed_load_register, @function\n"
-        "indexed_load_register:\n"
-        "tail indexed_load\n");
+        ".globl memory_fixture_register\n"
+        ".type memory_fixture_register, @function\n"
+        "memory_fixture_register:\n"
+        "tail " MEMORY_FIXTURE_SYMBOL "\n");
 #else
 extern result_register arithmetic_register(u32 left, u32 right);
 // The assembly entry forwards the call while exposing the whole a0 register.
@@ -49,7 +54,7 @@ struct case_result {
 static const u32 edges[] = {0, 1, 0x7fffffffu, 0x80000000u,
                             0x80000001u, 0xfffffffeu, 0xffffffffu};
 
-#if defined(TEST_INDEXED_LOAD)
+#if defined(TEST_INDEXED_LOAD) || defined(TEST_SUM_CALLS)
 static struct case_result results[16 * 16];
 static volatile u32 words[32];
 
@@ -59,7 +64,7 @@ static void fill_results(void) {
     for (unsigned base = 0; base < 16; ++base) {
         for (unsigned index = 0; index < 16; ++index)
             results[base * 16 + index] = (struct case_result){
-                base, index, indexed_load_register(words + base, index)
+                base, index, memory_fixture_register(words + base, index)
             };
     }
 }

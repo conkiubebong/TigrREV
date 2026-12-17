@@ -250,7 +250,7 @@ original with a bounded reader over a fixture-owned buffer.
 
 ```powershell
 .\out\tigrrev.exe decompile-name work\compiler-decoder\rv64.elf indexed_load work\compiler-decoder\rv64-indexed-load.tg
-wsl.exe -- python3 tests/fixtures/verify-rv64-indexed-load.py bind `
+wsl.exe -- python3 tests/fixtures/verify-rv64-memory.py bind `
   work/compiler-decoder/rv64-indexed-load.tg work/compiler-decoder/rv64-indexed-bound.tg
 .\scripts\package-tigr-candidate.ps1 -CandidatePath work\compiler-decoder\rv64-indexed-bound.tg `
   -FunctionName indexed_load -Arity 2 -ProjectDir work\compiler-decoder\rv64-indexed-project `
@@ -262,7 +262,7 @@ wsl.exe -- python3 tests/fixtures/verify-rv64-indexed-load.py bind `
   -nostdlib -static -fuse-ld=lld -DTEST_INDEXED_LOAD tests/fixtures/acceptance-compiler.c \
   tests/fixtures/acceptance-compiler-runner.c -o work/compiler-decoder/rv64-indexed-original
 qemu-riscv64 work/compiler-decoder/rv64-indexed-original > work/compiler-decoder/rv64-indexed-results.bin
-python3 tests/fixtures/verify-rv64-indexed-load.py verify work/compiler-decoder/rv64-indexed-results.bin \
+python3 tests/fixtures/verify-rv64-memory.py verify work/compiler-decoder/rv64-indexed-results.bin \
   work/compiler-decoder/rv64-indexed.so
 ```
 
@@ -295,9 +295,12 @@ matched the original under QEMU for five calls, including no iterations,
 
 For the compiler-generated `sum_calls`, both the outer branch and loop now
 use structured Tigr control flow. For the shared-library fixture in an APK,
-a digest-bound direct call contract preserves the argument to `mix`.
-The callee implementation, runtime memory reader and stack-memory join still
-require reconstruction evidence. See [APK call ABI declarations](architecture/apk-context.md#declare-the-abi-of-a-direct-rv64-call).
+a digest-bound direct call contract preserves the argument to `mix`. The
+fixture adapter supplies the separately exported `mix` body and a bounded
+guest buffer. It removes saves and restores only for the verified private
+frame. All 256 input pairs matched the full return register of the RV64
+reference under QEMU. The raw export still reports its unresolved memory
+effects and call stub. See [the APK fixture procedure](architecture/apk-context.md#verify-the-rv64-apk-fixture).
 
 The mixed-width window also exercises reconstruction. Link
 `acceptance-riscv-runner.s` with `rv.o` and run the result with

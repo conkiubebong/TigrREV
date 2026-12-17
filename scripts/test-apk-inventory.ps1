@@ -3,15 +3,32 @@ param(
     [switch]$IncludeElfFixture,
     [string]$WslAapt,
     [string]$WslFramework,
-    [string]$WslRv64Clang
+    [string]$WslRv64Clang,
+    [string]$WslRv64Objdump
 )
 
 $ErrorActionPreference = "Stop"
 $repoRoot = Split-Path -Parent $PSScriptRoot
 if (-not $ModuleRoot) { $ModuleRoot = Split-Path -Parent $repoRoot }
+if ($WslRv64Objdump -and -not $WslRv64Clang) {
+    throw 'pass -WslRv64Clang with -WslRv64Objdump to run the RV64 runtime fixture'
+}
 
 Add-Type -AssemblyName System.IO.Compression
 Add-Type -AssemblyName System.IO.Compression.FileSystem
+
+function Get-Rv64FixtureInstructions {
+    param([string]$Symbol, [string]$Path)
+    $dump = @(& wsl.exe -- $WslRv64Objdump "--disassemble=$Symbol" $Path)
+    if ($LASTEXITCODE -ne 0) { throw "GNU objdump failed for $Symbol in $Path" }
+    foreach ($line in $dump) {
+        if ($line -cmatch '^\s*[0-9a-f]+:\s+([0-9a-f]+)\s+(.*)$') {
+            $opcode = $Matches[1]
+            if ($Matches[2] -cmatch '^jal\s+[0-9a-f]+ <mix>$') { 'jal mix' }
+            else { $opcode }
+        }
+    }
+}
 
 function Write-ApkEntries {
     param([string]$Path, [string[]]$Names, [string]$DexPath, [string]$ManifestPath)
@@ -44,7 +61,8 @@ try {
         }
         $modulePaths += @("--path", $modulePath)
     }
-    $work = Join-Path $repoRoot ("work/apk-inventory/" + [guid]::NewGuid().ToString("N"))
+    $workRelative = "work/apk-inventory/" + [guid]::NewGuid().ToString("N")
+    $work = Join-Path $repoRoot $workRelative
     New-Item -ItemType Directory -Force -Path $work, "out" | Out-Null
     $cli = Join-Path $repoRoot "out/tigrrev-apk.exe"
     & daomai build --release apps/cli/apk_inspect.tg @modulePaths -o $cli
@@ -201,6 +219,55 @@ try {
         }
         [IO.File]::WriteAllLines($contractPath, [string[]]@($header, $digest, "$target|mix|i64|i64"))
         Write-Host 'RV64 APK direct call ABI: ok (SHA-256, exact target, a0, native build and rejected mismatches)'
+        if ($WslRv64Objdump) {
+            & wsl.exe -- $WslRv64Clang --target=riscv64-linux-gnu -march=rv64gc -O2 -ffreestanding `
+                -fPIC -nostdlib -static -fuse-ld=lld -DTEST_SUM_CALLS `
+                "$wslRepo/tests/fixtures/acceptance-compiler.c" `
+                "$wslRepo/tests/fixtures/acceptance-compiler-runner.c" -o "$wslWork/rv64-sum-original"
+            if ($LASTEXITCODE -ne 0) { throw 'could not build the native RV64 sum reference' }
+            foreach ($function in @(@('sum_calls', 25), @('mix', 2))) {
+                $memberCode = @(Get-Rv64FixtureInstructions $function[0] "$wslWork/libcall-contract.so")
+                $referenceCode = @(Get-Rv64FixtureInstructions $function[0] "$wslWork/rv64-sum-original")
+                if ($memberCode.Count -ne $function[1] -or
+                        ($memberCode -join ' ') -cne ($referenceCode -join ' ')) {
+                    throw "RV64 reference instructions differ for $($function[0])"
+                }
+                if ($function[0] -ceq 'sum_calls' -and (
+                        ($memberCode[0..4] -join ' ') -cne '1101 ec06 e822 e426 e04a' -or
+                        ($memberCode[19..24] -join ' ') -cne '60e2 6442 64a2 6902 6105 8082' -or
+                        @($memberCode -ceq 'jal mix').Count -ne 1)) {
+                    throw 'RV64 fixture no longer has the verified private frame and direct call'
+                }
+            }
+            $runOracle = 'import pathlib, subprocess, sys; pathlib.Path(sys.argv[2]).write_bytes(subprocess.check_output(sys.argv[3:]))'
+            & wsl.exe -- python3 -c $runOracle _ "$wslWork/sum-results.bin" qemu-riscv64 "$wslWork/rv64-sum-original"
+            if ($LASTEXITCODE -ne 0) { throw 'native RV64 sum reference failed under QEMU' }
+            $mix = Join-Path $work 'rv64-mix.tg'
+            $callee = @(& $cli decompile-native $apk $member mix $mix)
+            if ($LASTEXITCODE -ne 0 -or $callee -cnotcontains "exported=$mix complete=True warnings=0") {
+                throw 'mix export was incomplete'
+            }
+            $verifier = "$wslRepo/tests/fixtures/verify-rv64-memory.py"
+            & wsl.exe -- python3 $verifier bind "$wslWork/rv64-bound.tg" `
+                "$wslWork/sum-runtime.tg" --function sum_calls --mix "$wslWork/rv64-mix.tg"
+            if ($LASTEXITCODE -ne 0) { throw 'sum runtime adapter rejected the candidate' }
+            $altered = $source.Replace('memory[x2, 24]', 'memory[x2, 20]')
+            [IO.File]::WriteAllText((Join-Path $work 'bad-frame.tg'), $altered)
+            $expectFrameReject = 'import subprocess, sys; result = subprocess.run(sys.argv[2:], capture_output=True, text=True); sys.exit(0 if result.returncode == 1 and sys.argv[1] in result.stderr else 1)'
+            & wsl.exe -- python3 -c $expectFrameReject 'sum_calls no longer has the verified private frame' `
+                python3 $verifier bind "$wslWork/bad-frame.tg" `
+                "$wslWork/bad-runtime.tg" --function sum_calls --mix "$wslWork/rv64-mix.tg"
+            if ($LASTEXITCODE -ne 0 -or (Test-Path -LiteralPath (Join-Path $work 'bad-runtime.tg'))) {
+                throw 'sum runtime adapter did not report the expected frame rejection'
+            }
+            & daomai build --strict --release apps/cli/main.tg --path . -o out/tigrrev.exe
+            if ($LASTEXITCODE -ne 0) { throw 'could not build the native packaging CLI' }
+            & .\scripts\package-tigr-candidate.ps1 -CandidatePath "$work/sum-runtime.tg" `
+                -FunctionName sum_calls -Arity 2 -ProjectDir "$workRelative/sum-project" -OutputPath "$workRelative/sum-runtime.so"
+            if ($LASTEXITCODE -ne 0) { throw 'could not package the bound sum fixture' }
+            & wsl.exe -- python3 $verifier verify "$wslWork/sum-results.bin" "$wslWork/sum-runtime.so" --function sum_calls
+            if ($LASTEXITCODE -ne 0) { throw 'RV64 sum behavioral comparison failed' }
+        }
     }
     if ($WslAapt -or $WslFramework) {
         if (-not $WslAapt -or -not $WslFramework) {

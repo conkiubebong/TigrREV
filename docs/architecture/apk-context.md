@@ -290,6 +290,30 @@ The APK inventory gate can build the Clang fixture with
 `sum_calls` passes its loaded `a0` value to the declared `mix` target,
 builds the generated source, and rejects a wrong hash, address or name.
 
+### Verify the RV64 APK fixture
+
+Supply the WSL paths of Clang with an RV64 target and GNU RV64 objdump.
+WSL also needs Python 3 and `qemu-riscv64`, and the DaoMai toolchain needs
+the Linux x86-64 target.
+
+```powershell
+.\scripts\test-apk-inventory.ps1 -WslRv64Clang /path/to/clang -WslRv64Objdump /path/to/riscv64-linux-gnu-objdump
+```
+
+The gate builds a reference executable from the fixture source and checks
+both functions against the RV64 ELF member of the APK. The comparison allows
+the direct call to the same named `mix` symbol to move during linking.
+It runs the reference on QEMU and calls the rebuilt Tigr shared library on
+Linux x86-64. The adapter uses the `mix` body exported from the same member
+and maps reads to a 32-word test buffer. It removes the verified private
+stack saves and restores and rejects a changed stack slot.
+
+The gate compares the full signed 64-bit result for 256 base/count pairs
+against the RV64 reference and a separate expected result. It also checks
+that the ABI wrapper reports an out-of-bounds read and preserves the output
+slot. These results cover the fixture and its sampled inputs. The gate
+exercises the native function outside the Android and JNI runtime.
+
 ### Declare the ABI of an imported call
 
 `decompile-jni` accepts `--abi CONTRACT` after the output path. The file's first
