@@ -20,6 +20,9 @@ uncertainty:
   pointers.
 - A call through a named ELF/PE import slot is labeled `indirect-import`; the
   edge address is the slot address and the symbol name is retained separately.
+- A call through an exact relative-relocation slot is labeled
+  `indirect-relocation` and targets the relocation addend. This is an internal
+  image-relative edge with medium evidence, not a recovered source-level name.
 - ARM64 register indirect calls can use a bounded backwards slice through
   `address.make`, register-immediate arithmetic, and a memory load. The
   resulting slot is resolved only when it matches a named defined/import

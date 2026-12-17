@@ -13,7 +13,7 @@ from engine.wasm_functions import WasmFunction, parse_wasm_functions
 from engine.ssa import SsaFunction, build_ssa
 from engine.session import build_analysis_session
 from engine.symbols import (SymbolInfo, parse_dex_method_names,
-                            parse_symbols)
+                            parse_elf_relocations, parse_symbols)
 from engine.strings import extract_strings
 from engine.xrefs import XrefInfo, build_xrefs
 from engine.dex_decompiler import render_dex_method
@@ -104,6 +104,7 @@ def snapshot_from_file(path: str, requested_address: int = 0,
         if len(result.strings_lines) >= 64:
             break
     symbols: list[SymbolInfo] = parse_symbols(data)
+    relocations = parse_elf_relocations(data)
     for symbol in symbols:
         if symbol.name != "" and (not symbol.defined or symbol.kind == "import"):
             result.import_lines.append(symbol.name + "  kind=" + symbol.kind
@@ -259,7 +260,8 @@ def snapshot_from_file(path: str, requested_address: int = 0,
             lifted_arm64: list[IrInstruction] = lift_arm64_block(
                 decoded_arm64)
             graph = build_cfg(lifted_arm64)
-            session = build_analysis_session(lifted_arm64, info, symbols)
+            session = build_analysis_session(lifted_arm64, info, symbols, 0,
+                                             relocations)
             arm64_xrefs: list[XrefInfo] = build_xrefs(lifted_arm64)
             for xref in arm64_xrefs:
                 result.xref_lines.append(str(xref.source) + " -> "
@@ -283,7 +285,8 @@ def snapshot_from_file(path: str, requested_address: int = 0,
             lifted_arm32: list[IrInstruction] = lift_arm32_block(
                 decoded_arm32)
             graph = build_cfg(lifted_arm32)
-            session = build_analysis_session(lifted_arm32, info, symbols)
+            session = build_analysis_session(lifted_arm32, info, symbols, 0,
+                                             relocations)
             arm32_xrefs: list[XrefInfo] = build_xrefs(lifted_arm32)
             for xref in arm32_xrefs:
                 result.xref_lines.append(str(xref.source) + " -> "
@@ -304,7 +307,8 @@ def snapshot_from_file(path: str, requested_address: int = 0,
             lifted_riscv: list[IrInstruction] = lift_riscv_block(
                 decoded_riscv)
             graph = build_cfg(lifted_riscv)
-            session = build_analysis_session(lifted_riscv, info, symbols)
+            session = build_analysis_session(lifted_riscv, info, symbols, 0,
+                                             relocations)
             riscv_xrefs: list[XrefInfo] = build_xrefs(lifted_riscv)
             for xref in riscv_xrefs:
                 result.xref_lines.append(str(xref.source) + " -> "
@@ -324,7 +328,8 @@ def snapshot_from_file(path: str, requested_address: int = 0,
                                                            selected_size)
             lifted_x86: list[IrInstruction] = lift_block(decoded_x86)
             graph = build_cfg(lifted_x86)
-            session = build_analysis_session(lifted_x86, info, symbols)
+            session = build_analysis_session(lifted_x86, info, symbols, 0,
+                                             relocations)
             x86_xrefs: list[XrefInfo] = build_xrefs(lifted_x86)
             for xref in x86_xrefs:
                 result.xref_lines.append(str(xref.source) + " -> "

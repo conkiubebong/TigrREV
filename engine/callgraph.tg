@@ -3,6 +3,7 @@
 from engine.functions import FunctionInfo
 from engine.ir import IrInstruction
 from engine.symbols import SymbolInfo
+from engine.symbols import RelocationInfo
 
 
 class CallEdge:
@@ -71,6 +72,16 @@ def is_import_symbol(symbols: list[SymbolInfo], address: int) -> bool:
                 and (symbol.defined or symbol.kind == "import"):
             return symbol.kind == "import"
     return False
+
+
+def relative_relocation_target(relocations: list[RelocationInfo],
+                               slot: int) -> int:
+    for relocation in relocations:
+        if relocation.slot_address == slot \
+                and relocation.kind == "relative" \
+                and relocation.addend > 0:
+            return relocation.addend
+    return -1
 
 
 def indirect_memory_target(slot: str) -> int:
@@ -152,7 +163,8 @@ def register_value_at(instructions: list[IrInstruction], index: int,
 
 
 def resolved_indirect_target(instructions: list[IrInstruction], index: int,
-                             symbols: list[SymbolInfo]) -> int:
+                             symbols: list[SymbolInfo],
+                             relocations: list[RelocationInfo] = []) -> int:
     instruction: IrInstruction = instructions[index]
     target: int = indirect_slot_target(instructions, index)
     if target < 0:
@@ -161,7 +173,7 @@ def resolved_indirect_target(instructions: list[IrInstruction], index: int,
         if symbol.address == target and symbol.name != "" \
                 and (symbol.defined or symbol.kind == "import"):
             return target
-    return -1
+    return relative_relocation_target(relocations, target)
 
 
 def indirect_slot_target(instructions: list[IrInstruction], index: int) -> int:
@@ -176,7 +188,8 @@ def indirect_slot_target(instructions: list[IrInstruction], index: int) -> int:
 
 def build_call_graph(instructions: list[IrInstruction],
                     functions: list[FunctionInfo],
-                    symbols: list[SymbolInfo]) -> CallGraph:
+                    symbols: list[SymbolInfo],
+                    relocations: list[RelocationInfo] = []) -> CallGraph:
     graph: CallGraph = CallGraph(functions)
     for index in range(len(instructions)):
         instruction: IrInstruction = instructions[index]
@@ -184,12 +197,19 @@ def build_call_graph(instructions: list[IrInstruction],
         if instruction.opcode == "control.call":
             add_edge(graph, caller, instruction.target, "direct", "high")
         elif instruction.opcode == "control.indirect_call":
-            target: int = resolved_indirect_target(instructions, index, symbols)
+            target: int = resolved_indirect_target(instructions, index,
+                                                   symbols, relocations)
             if target >= 0:
                 edge_kind: str = "indirect-import" \
                     if is_import_symbol(symbols, target) \
+                    else "indirect-relocation" \
+                    if relative_relocation_target(
+                        relocations,
+                        indirect_slot_target(instructions, index)) >= 0 \
                     else "indirect-resolved"
-                add_edge(graph, caller, target, edge_kind, "high")
+                edge_confidence: str = "medium" \
+                    if edge_kind == "indirect-relocation" else "high"
+                add_edge(graph, caller, target, edge_kind, edge_confidence)
             else:
                 add_edge(graph, caller, 0, "indirect", "unknown")
     return graph

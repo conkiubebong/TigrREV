@@ -7,6 +7,7 @@ from engine.functions import (FunctionInfo, add_function, add_symbol_functions,
 from engine.ir import IrInstruction
 from engine.ranges import (FunctionRange, infer_ranges_from_instructions)
 from engine.symbols import SymbolInfo
+from engine.symbols import RelocationInfo
 
 
 class AnalysisSession:
@@ -32,16 +33,20 @@ class AnalysisSession:
 def build_analysis_session(instructions: list[IrInstruction],
                            info: BinaryInfo,
                            symbols: list[SymbolInfo],
-                           requested_address: int = 0) -> AnalysisSession:
+                           requested_address: int = 0,
+                           relocations: list[RelocationInfo] = []) \
+        -> AnalysisSession:
     """Build one shared analysis index from lifted instructions and metadata."""
     functions: list[FunctionInfo] = discover_functions(instructions,
                                                         info.sections,
-                                                        info.entry)
+                                                        info.entry,
+                                                        relocations)
     add_symbol_functions(functions, symbols, info.sections)
     if requested_address > 0 and not contains_function(functions,
                                                         requested_address):
         add_function(functions, requested_address, "requested", "low")
     ranges: list[FunctionRange] = infer_ranges_from_instructions(
         functions, info.sections, instructions)
-    call_graph: CallGraph = build_call_graph(instructions, functions, symbols)
+    call_graph: CallGraph = build_call_graph(instructions, functions, symbols,
+                                             relocations)
     return AnalysisSession(functions, ranges, call_graph)

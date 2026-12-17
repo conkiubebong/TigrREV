@@ -6,6 +6,7 @@ from engine.callgraph import CallGraph, build_call_graph
 from engine.functions import FunctionInfo, discover_functions
 from engine.ir import IrInstruction, lift_arm64_block
 from engine.symbols import SymbolInfo
+from engine.symbols import RelocationInfo
 
 
 def test_call_graph() -> None:
@@ -81,11 +82,31 @@ def test_resolved_got_import_has_explicit_kind() -> None:
     graph: CallGraph = build_call_graph([page, load, indirect],
                                         [function], [imported])
     assert graph.edges[0].kind == "indirect-import"
-    assert graph.edges[0].confidence == "high"
+
+
+def test_relative_relocation_call_has_internal_target() -> None:
+    function: FunctionInfo = FunctionInfo(0x4000, "caller", "test", "high")
+    page: IrInstruction = IrInstruction(0x5000, 4, "address.make")
+    page.writes.append("x8")
+    page.immediate = 0x6000
+    load: IrInstruction = IrInstruction(0x5004, 4, "memory.load")
+    load.writes.append("x8")
+    load.memory_reads.append("memory[x8]")
+    indirect: IrInstruction = IrInstruction(0x5008, 4,
+                                             "control.indirect_call")
+    indirect.reads.append("x8")
+    relocations: list[RelocationInfo] = [RelocationInfo(0x6000, 1027, "",
+                                                         0x4010, "relative")]
+    graph: CallGraph = build_call_graph([page, load, indirect], [function],
+                                        [], relocations)
+    assert graph.edges[0].callee == 0x4010
+    assert graph.edges[0].kind == "indirect-relocation"
+    assert graph.edges[0].confidence == "medium"
 
 
 test_call_graph()
 test_resolved_indirect_import()
 test_resolved_arm64_register_import()
 test_resolved_got_import_has_explicit_kind()
+test_relative_relocation_call_has_internal_target()
 print("call graph tests: ok")

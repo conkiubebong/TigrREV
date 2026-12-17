@@ -39,7 +39,7 @@ from engine.indirect_flow import (detect_indirect_flow,
                                   render_indirect_flow)
 from engine.runtime_relocations import annotate_runtime_targets
 from engine.ssa import SsaFunction, build_ssa
-from engine.symbols import (SymbolInfo, parse_dex_method_names,
+from engine.symbols import (RelocationInfo, SymbolInfo, parse_dex_method_names,
                             parse_elf_relocations, parse_symbols)
 from engine.strings import extract_strings
 from architectures.x86_64 import Instruction, decode_block
@@ -718,8 +718,10 @@ def package_candidate(candidate_path: str, function_name: str,
 
 def print_function_seeds(instructions: list[IrInstruction],
                          info: BinaryInfo,
-                         symbols: list[SymbolInfo]) -> None:
-    session = build_analysis_session(instructions, info, symbols)
+                         symbols: list[SymbolInfo],
+                         relocations: list[RelocationInfo] = []) -> None:
+    session = build_analysis_session(instructions, info, symbols, 0,
+                                     relocations)
     functions: list[FunctionInfo] = session.functions
     print("functions=" + str(len(functions)))
     for function in functions:
@@ -755,6 +757,7 @@ def analyze_file(path: str, offset_text: str, count_text: str,
     data: list[int] = fs.read_bytes(path)
     info: BinaryInfo = inspect_bytes(data)
     symbols: list[SymbolInfo] = parse_symbols(data)
+    relocations = parse_elf_relocations(data)
     if info.machine == "dex":
         window_end: int = offset + count * 2
         printed_methods: int = 0
@@ -770,7 +773,7 @@ def analyze_file(path: str, offset_text: str, count_text: str,
     if info.machine == "arm64":
         decoded_arm64 = decode_arm64_block(data, offset, address, count)
         lifted_arm64: list[IrInstruction] = lift_arm64_block(decoded_arm64)
-        print_function_seeds(lifted_arm64, info, symbols)
+        print_function_seeds(lifted_arm64, info, symbols, relocations)
         return 0
     if info.machine == "arm":
         if thumb_mode:
@@ -778,18 +781,18 @@ def analyze_file(path: str, offset_text: str, count_text: str,
         else:
             decoded_arm32 = decode_arm32_block(data, offset, address, count)
         lifted_arm32: list[IrInstruction] = lift_arm32_block(decoded_arm32)
-        print_function_seeds(lifted_arm32, info, symbols)
+        print_function_seeds(lifted_arm32, info, symbols, relocations)
         return 0
     if info.machine == "riscv":
         decoded_riscv = decode_riscv_block(data, offset, address, count)
         lifted_riscv: list[IrInstruction] = lift_riscv_block(decoded_riscv)
-        print_function_seeds(lifted_riscv, info, symbols)
+        print_function_seeds(lifted_riscv, info, symbols, relocations)
         return 0
     if info.machine == "x86-64":
         decoded_x86: list[Instruction] = decode_block(data, offset, address,
                                                        count)
         lifted_x86: list[IrInstruction] = lift_block(decoded_x86)
-        print_function_seeds(lifted_x86, info, symbols)
+        print_function_seeds(lifted_x86, info, symbols, relocations)
         return 0
     print("unsupported machine=" + info.machine)
     return 1
