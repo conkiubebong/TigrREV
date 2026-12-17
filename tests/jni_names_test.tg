@@ -1,0 +1,19 @@
+from engine.dex_native import DexNativeDeclaration
+from engine.jni_names import jni_short_name, jni_long_name
+
+
+def test_ascii_jni_name_and_overload_suffix() -> None:
+    method: DexNativeDeclaration = DexNativeDeclaration(
+        0, "Lpkg/My_Class$Inner;", "do_it", "([ILjava/lang/String;)J", True)
+    short_name: str = jni_short_name(method)
+    assert short_name == "Java_pkg_My_1Class_00024Inner_do_1it"
+    assert jni_long_name(method, short_name) \
+        == "Java_pkg_My_1Class_00024Inner_do_1it___3ILjava_lang_String_2"
+    no_args: DexNativeDeclaration = DexNativeDeclaration(1, "LA;", "f", "()V", False)
+    assert jni_long_name(no_args, jni_short_name(no_args)) == "Java_A_f__"
+    unsafe_escape: DexNativeDeclaration = DexNativeDeclaration(2, "Lpkg/1A;", "f", "()V", False)
+    assert jni_short_name(unsafe_escape) == ""
+
+
+test_ascii_jni_name_and_overload_suffix()
+print("JNI symbol spelling tests: ok")

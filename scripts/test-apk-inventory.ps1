@@ -159,13 +159,59 @@ try {
                 "content=elf path=lib/arm64-v8a/libmain.so bits=64 machine_id=183 abi=match dynamic=ok",
                 "content=elf path=lib/x86_64/libsupport.so bits=64 machine_id=183 abi=mismatch dynamic=ok",
                 "edge=DT_NEEDED from=lib/arm64-v8a/libmain.so name=libsupport.so status=package_candidate to=lib/arm64-v8a/libsupport.so",
-                "edge=DT_NEEDED from=lib/arm64-v8a/libmain.so name=liboutside.so status=not_packaged")) {
+                "edge=DT_NEEDED from=lib/arm64-v8a/libmain.so name=liboutside.so status=not_packaged",
+                "export=jni_symbol path=lib/arm64-v8a/libsupport.so name=JNI_OnLoad",
+                "edge=JNI_SYMBOL from=classes.dex owner=LExample; name=call signature=(I)I abi=arm64-v8a status=package_candidate symbol=Java_Example_call__I to=lib/arm64-v8a/libmain.so",
+                "edge=JNI_SYMBOL from=classes.dex owner=LExample; name=call signature=(J)I abi=arm64-v8a status=package_candidate symbol=Java_Example_call__J to=lib/arm64-v8a/libsupport.so")) {
             if ($graph -cnotcontains $expected) { throw "missing graph line: $expected" }
         }
         if ((Get-FileHash -LiteralPath $nativeApk).Hash -ne $nativeBefore) {
             throw "analysis modified the native APK"
         }
-        Write-Host "APK dependency graph: ok (AArch64 ELF, ABI mismatch, package and missing edges)"
+        if ($graph -ccontains "export=jni_symbol path=lib/arm64-v8a/libmain.so name=Java_Example_call__J" -or
+                $graph -match '^edge=JNI_SYMBOL .* abi=x86_64') {
+            throw "hidden or ABI-mismatched JNI symbol escaped filtering"
+        }
+
+        $ambiguousApk = Join-Path $work "native-ambiguous.apk"
+        [IO.File]::Copy($nativeApk, $ambiguousApk)
+        $zip = [System.IO.Compression.ZipFile]::Open(
+            $ambiguousApk, [System.IO.Compression.ZipArchiveMode]::Update)
+        try {
+            $null = [System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile(
+                $zip, (Join-Path $work "libsupport.so"), "lib/arm64-v8a/libother.so")
+        } finally {
+            $zip.Dispose()
+        }
+        $ambiguousGraph = @(& $cli analyze $ambiguousApk)
+        if ($LASTEXITCODE -ne 0 -or $ambiguousGraph -cnotcontains
+                "edge=JNI_SYMBOL from=classes.dex owner=LExample; name=call signature=(J)I abi=arm64-v8a status=ambiguous_libraries symbol=Java_Example_call__J" -or
+                $ambiguousGraph -match 'edge=JNI_SYMBOL .*signature=\(J\)I .*status=package_candidate') {
+            throw "same-ABI JNI provider ambiguity was lost"
+        }
+        & wsl.exe -- aarch64-linux-gnu-as --defsym short_only=1 -o "$wslWork/short.o" `
+            "$wslRepo/tests/fixtures/apk-native-support.s"
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        & wsl.exe -- aarch64-linux-gnu-ld -shared -o "$wslWork/libshort.so" "$wslWork/short.o"
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        $shortApk = Join-Path $work "native-short.apk"
+        $zip = [System.IO.Compression.ZipFile]::Open(
+            $shortApk, [System.IO.Compression.ZipArchiveMode]::Create)
+        try {
+            $null = $zip.CreateEntry("AndroidManifest.xml")
+            $null = [System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile(
+                $zip, $dexPath, "classes.dex")
+            $null = [System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile(
+                $zip, (Join-Path $work "libshort.so"), "lib/arm64-v8a/libshort.so")
+        } finally {
+            $zip.Dispose()
+        }
+        $shortGraph = @(& $cli analyze $shortApk)
+        if ($LASTEXITCODE -ne 0 -or
+                @($shortGraph -match 'status=ambiguous_short_name symbol=Java_Example_call$').Count -ne 2) {
+            throw "overloaded declarations were paired to an ambiguous short JNI name"
+        }
+        Write-Host "APK dependency graph: ok (native edges, JNI overloads, hidden symbols and ABI ambiguity)"
     }
     Write-Host "APK inventory: ok (multi-DEX, ABI metadata, ambiguous and malformed input)"
 } finally {

@@ -1,0 +1,92 @@
+"""Read visible, defined JNI function names from bounded ELF SHT_DYNSYM."""
+
+from engine.binary import read_u16, read_u32
+from engine.elf_dependencies import elf_value
+
+
+class ElfJniExports:
+    status: str
+    names: list[str]
+
+    def __init__(self) -> None:
+        self.status = "no_dynsym"
+        self.names = []
+
+
+def c_identifier(data: list[int], offset: int, limit: int) -> str:
+    name: str = ""
+    for index in range(min(limit, 1024)):
+        byte: int = data[offset + index]
+        if byte == 0:
+            return name
+        if not ((byte >= 65 and byte <= 90) or (byte >= 97 and byte <= 122)
+                or (byte >= 48 and byte <= 57) or byte == 95):
+            return ""
+        name = name + chr(byte)
+    return ""
+
+
+def read_elf_jni_exports(data: list[int], wide: bool) -> ElfJniExports:
+    result: ElfJniExports = ElfJniExports()
+    if len(data) < (64 if wide else 52) or read_u32(data, 0) != 0x464C457F \
+            or data[5] != 1 or data[4] != (2 if wide else 1):
+        result.status = "invalid_elf"
+        return result
+    section_start: int = elf_value(data, 40 if wide else 32, wide)
+    stride: int = read_u16(data, 58 if wide else 46)
+    count: int = read_u16(data, 60 if wide else 48)
+    if section_start == 0 and count == 0:
+        return result
+    if section_start < (64 if wide else 52) or section_start > len(data) \
+            or stride < (64 if wide else 40) or count <= 0 or count > 4096 \
+            or stride * count > len(data) - section_start:
+        result.status = "invalid_sections"
+        return result
+    scanned: int = 0
+    seen: dict[str, int] = {}
+    for index in range(count):
+        header: int = section_start + index * stride
+        if read_u32(data, header + 4) != 11:
+            continue
+        result.status = "invalid_dynsym"
+        offset: int = elf_value(data, header + (24 if wide else 16), wide)
+        size: int = elf_value(data, header + (32 if wide else 20), wide)
+        link: int = read_u32(data, header + (40 if wide else 24))
+        entry_size: int = elf_value(data, header + (56 if wide else 36), wide)
+        if offset < 0 or offset > len(data) or size < 0 or size > len(data) - offset \
+                or link < 0 or link >= count or entry_size < (24 if wide else 16) \
+                or size % entry_size != 0:
+            return result
+        strings: int = section_start + link * stride
+        string_base: int = elf_value(data, strings + (24 if wide else 16), wide)
+        string_size: int = elf_value(data, strings + (32 if wide else 20), wide)
+        if read_u32(data, strings + 4) != 3 or string_base < 0 \
+                or string_base > len(data) or string_size < 0 \
+                or string_size > len(data) - string_base:
+            return result
+        for slot in range(size // entry_size):
+            if scanned >= 65536 or len(result.names) >= 1024:
+                result.status = "symbol_budget"
+                return result
+            scanned = scanned + 1
+            entry: int = offset + slot * entry_size
+            binding_type: int = data[entry + (4 if wide else 12)]
+            visibility: int = data[entry + (5 if wide else 13)] & 3
+            section: int = read_u16(data, entry + (6 if wide else 14))
+            if (binding_type != 0x12 and binding_type != 0x22) \
+                    or (visibility != 0 and visibility != 3) \
+                    or section <= 0 or section >= count:
+                continue
+            name_offset: int = read_u32(data, entry)
+            if name_offset < 0 or name_offset > string_size - 4:
+                continue
+            start: int = string_base + name_offset
+            prefix: int = read_u32(data, start)
+            if prefix != 0x6176614A and prefix != 0x5F494E4A:
+                continue
+            name: str = c_identifier(data, start, string_size - name_offset)
+            if (name.startswith("Java_") or name == "JNI_OnLoad") and name not in seen:
+                seen[name] = 1
+                result.names.append(name)
+        result.status = "ok"
+    return result

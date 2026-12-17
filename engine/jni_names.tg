@@ -1,0 +1,49 @@
+"""Static JNI symbol spellings for the DEX reader's ASCII subset."""
+
+from engine.dex_native import DexNativeDeclaration
+
+
+def jni_escape_ascii(text: str) -> str:
+    output: str = ""
+    hex: str = "0123456789abcdef"
+    for ch in text:
+        code: int = ord(ch)
+        if code < 33 or code > 126:
+            return ""
+        if (ch >= "a" and ch <= "z") or (ch >= "A" and ch <= "Z") \
+                or (ch >= "0" and ch <= "9"):
+            if ch <= "3" and ch >= "0" and (output == "" or output.endswith("_")):
+                return ""
+            output = output + ch
+        elif ch == "/":
+            output = output + "_"
+        elif ch == "_":
+            output = output + "_1"
+        elif ch == ";":
+            output = output + "_2"
+        elif ch == "[":
+            output = output + "_3"
+        else:
+            output = output + "_000" + hex[code >> 4] + hex[code & 15]
+    return output
+
+
+def jni_short_name(method: DexNativeDeclaration) -> str:
+    if not method.owner.startswith("L") or not method.owner.endswith(";"):
+        return ""
+    owner: str = jni_escape_ascii(method.owner[1:-1])
+    name: str = jni_escape_ascii(method.name)
+    if owner == "" or name == "":
+        return ""
+    return "Java_" + owner + "_" + name
+
+
+def jni_long_name(method: DexNativeDeclaration, short_name: str) -> str:
+    close: int = method.signature.find(")")
+    if short_name == "" or not method.signature.startswith("(") or close < 1:
+        return ""
+    arguments: str = method.signature[1:close]
+    escaped: str = jni_escape_ascii(arguments)
+    if arguments != "" and escaped == "":
+        return ""
+    return short_name + "__" + escaped

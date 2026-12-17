@@ -46,6 +46,22 @@ candidate edge, an unresolved dependency and an ABI mismatch. The ordinary
 smoke test also checks two overloaded DEX native declarations with distinct
 prototypes.
 
+## Static JNI candidates
+
+For ABI-matching ELF members, `analyze` enumerates visible, defined JNI
+function symbols from the section-backed dynamic symbol table. It joins
+ASCII-compatible DEX owner, method and parameter descriptors to the short
+and long JNI spellings. Long names distinguish overloads using the parameter
+descriptor. [JNI naming specification](https://docs.oracle.com/en/java/javase/25/docs/specs/jni/design.html#resolving-native-method-names)
+
+An `edge=JNI_SYMBOL` with `status=package_candidate` identifies one
+matching symbol in the examined libraries for an ABI. Short names shared
+by overloads, multiple exporting libraries, and simultaneous short and
+long matches report ambiguity. A `JNI_OnLoad` export is a separate
+observation. Native loading order and `RegisterNatives` behavior remain
+unverified. Sectionless ELF symbol tables and non-ASCII DEX names are outside
+this matcher.
+
 The optional CLI uses the existing sibling checkouts `tigr_zip`,
 `tigr_deflate`, `tigr_checksums` and `tigr_bytesutil`. Pass `-ModuleRoot`
 to the smoke script if they live under a different directory. The default
