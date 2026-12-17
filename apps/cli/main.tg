@@ -40,17 +40,21 @@ def usage() -> None:
     print("       tigrrev diff LEFT RIGHT")
     print("       tigrrev plugins")
     print("       tigrrev plugin FILE NAME")
-    print("       tigrrev project-save FILE PROJECT ADDRESS NAME")
+    print("       tigrrev project-save FILE PROJECT ADDRESS NAME [SECTION] [MAX_BYTES]")
     print("       tigrrev project-show PROJECT")
 
 
 def project_save(binary_path: str, project_path: str,
-                 address_text: str, name: str) -> int:
+                 address_text: str, name: str, section: str = "",
+                 limit_text: str = "") -> int:
     project: ProjectState = ProjectState()
     project.valid = True
     project.binary_path = binary_path
     project.selected_address = int(address_text)
     project.selected_name = name
+    project.selected_section = section
+    if limit_text != "":
+        project.analysis_limit = int(limit_text)
     fs.write_text(project_path, serialize_project(project))
     print("saved=" + project_path)
     return 0
@@ -64,6 +68,8 @@ def project_show(project_path: str) -> int:
     print("binary=" + project.binary_path)
     print("address=" + str(project.selected_address))
     print("name=" + project.selected_name)
+    print("section=" + project.selected_section)
+    print("analysis_limit=" + str(project.analysis_limit))
     return 0
 
 
@@ -570,6 +576,13 @@ def main() -> None:
     if count == 5 and args[base] == "project-save":
         sys.exit(project_save(args[base + 1], args[base + 2],
                               args[base + 3], args[base + 4]))
+    if count == 6 and args[base] == "project-save":
+        sys.exit(project_save(args[base + 1], args[base + 2],
+                              args[base + 3], args[base + 4], args[base + 5]))
+    if count == 7 and args[base] == "project-save":
+        sys.exit(project_save(args[base + 1], args[base + 2],
+                              args[base + 3], args[base + 4], args[base + 5],
+                              args[base + 6]))
     if count == 2 and args[base] == "project-show":
         sys.exit(project_show(args[base + 1]))
     usage()

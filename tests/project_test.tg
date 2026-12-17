@@ -7,10 +7,20 @@ project: ProjectState = ProjectState()
 project.binary_path = "fixture/lib.so"
 project.selected_address = 1394216
 project.selected_name = "JNI_OnLoad"
+project.selected_section = ".text"
+project.analysis_limit = 4096
 loaded: ProjectState = parse_project(serialize_project(project))
 assert loaded.valid
 assert loaded.binary_path == project.binary_path
 assert loaded.selected_address == project.selected_address
 assert loaded.selected_name == project.selected_name
+assert loaded.version == 2
+assert loaded.selected_section == project.selected_section
+assert loaded.analysis_limit == project.analysis_limit
+legacy: ProjectState = parse_project("TIGRREV_PROJECT 1\n"
+    + "binary=fixture/lib.so\naddress=1394216\nname=JNI_OnLoad\n")
+assert legacy.valid
+assert legacy.version == 1
+assert legacy.selected_section == ""
 assert not parse_project("bad project\n").valid
 print("project tests: ok")

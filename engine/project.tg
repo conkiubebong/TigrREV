@@ -7,6 +7,8 @@ class ProjectState:
     binary_path: str
     selected_address: int
     selected_name: str
+    selected_section: str
+    analysis_limit: int
 
     def __init__(self) -> None:
         self.valid = False
@@ -14,20 +16,26 @@ class ProjectState:
         self.binary_path = ""
         self.selected_address = 0
         self.selected_name = ""
+        self.selected_section = ""
+        self.analysis_limit = 0
 
 
 def serialize_project(project: ProjectState) -> str:
-    return "TIGRREV_PROJECT 1\n" \
+    return "TIGRREV_PROJECT 2\n" \
         + "binary=" + project.binary_path + "\n" \
         + "address=" + str(project.selected_address) + "\n" \
-        + "name=" + project.selected_name + "\n"
+        + "name=" + project.selected_name + "\n" \
+        + "section=" + project.selected_section + "\n" \
+        + "analysis_limit=" + str(project.analysis_limit) + "\n"
 
 
 def parse_project(text: str) -> ProjectState:
     result: ProjectState = ProjectState()
     lines: list[str] = text.split("\n")
-    if len(lines) == 0 or lines[0] != "TIGRREV_PROJECT 1":
+    if len(lines) == 0 or (lines[0] != "TIGRREV_PROJECT 1"
+            and lines[0] != "TIGRREV_PROJECT 2"):
         return result
+    result.version = 2 if lines[0] == "TIGRREV_PROJECT 2" else 1
     result.valid = True
     for line in lines:
         separator: int = line.find("=")
@@ -41,6 +49,10 @@ def parse_project(text: str) -> ProjectState:
             result.selected_address = int(value)
         elif key == "name":
             result.selected_name = value
+        elif key == "section":
+            result.selected_section = value
+        elif key == "analysis_limit":
+            result.analysis_limit = int(value)
     if result.binary_path == "":
         result.valid = False
     return result
