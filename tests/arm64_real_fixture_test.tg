@@ -254,6 +254,19 @@ def test_fixture_load_store_forms() -> None:
     assert "sign_extend" in lifted[3].effects
 
 
+def test_fixture_unscaled_signed_halfword_load() -> None:
+    data: list[int] = []
+    # ldursh x9, [x9, #1] from the external Android fixture.
+    put_u32(data, 0x78801129)
+    instruction = decode_one(data, 0, 0xBAD6B0)
+    assert instruction.mnemonic == "ldursh"
+    assert instruction.operands == "x9, [x9, #1]"
+    lifted = lift_arm64_block([instruction])
+    assert lifted[0].opcode == "memory.load"
+    assert "width=16" in lifted[0].effects
+    assert "sign_extend" in lifted[0].effects
+
+
 def test_fixture_carry_and_cmn() -> None:
     data: list[int] = []
     # adc x0,x0,x2; adcs x21,x15,x10; sbcs x8,x8,x13; cmn x8,#1.
@@ -1230,6 +1243,7 @@ test_fixture_condition_and_multiply()
 test_fixture_select_high_multiply_and_bic()
 test_fixture_bit_manipulation_aliases()
 test_fixture_load_store_forms()
+test_fixture_unscaled_signed_halfword_load()
 test_fixture_carry_and_cmn()
 test_fixture_signed_bitfield_aliases_extended()
 test_fixture_scalar_fmov()

@@ -1,7 +1,8 @@
 """Bounded AArch64 decoder for common Android/ELF function instructions."""
 
 from architectures.arm64_extra import (across_mnemonic, across_operands,
-                                        cmeq_operands, smull_operands)
+                                        cmeq_operands, ldursh_operands,
+                                        smull_operands)
 
 
 class Instruction:
@@ -1333,10 +1334,10 @@ def decode_one_core(data: list[int], offset: int, address: int) -> Instruction:
         immediate_signed: int = signed_bits((word >> 12) & 0x1FF, 9)
         base_signed: str = reg_name((word >> 5) & 0x1F, True)
         signed_size: int = (word >> 30) & 0x3
+        signed_opcode: int = (word >> 22) & 0x3
         signed_is64: bool = signed_size == 3
         register_signed: str = reg_name_width(word & 0x1F, signed_is64)
         is_load_signed: bool = (word & 0x00400000) != 0
-        signed_opcode: int = (word >> 22) & 0x3
         mnemonic_signed: str = load_store_mnemonic(signed_opcode, signed_size)
         mode_signed: int = signed_load_store & 0xC00
         if mode_signed == 0xC00:
@@ -1417,6 +1418,8 @@ def decode_one(data: list[int], offset: int, address: int) -> Instruction:
                            across_operands(word))
     if (word & 0x9F20FC00) == 0x0E208C00:
         return Instruction(address, 4, "cmeq", cmeq_operands(word))
+    if (word & 0x3FC00C00) == 0x38800000:
+        return Instruction(address, 4, "ldursh", ldursh_operands(word))
     return decode_one_core(data, offset, address)
 
 

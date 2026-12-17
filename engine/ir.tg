@@ -707,16 +707,19 @@ def lift_arm64_instruction(instruction: Arm64Instruction) -> IrInstruction:
             or instruction.mnemonic == "ldrh" \
             or instruction.mnemonic == "ldrsw" \
             or instruction.mnemonic == "ldrsb" \
-            or instruction.mnemonic == "ldrsh":
+            or instruction.mnemonic == "ldrsh" \
+            or instruction.mnemonic == "ldursh":
         ir.opcode = "memory.load"
         ir.effects.append("read_memory")
         if instruction.mnemonic == "ldrb" or instruction.mnemonic == "ldrsb":
             ir.effects.append("width=8")
             if instruction.mnemonic == "ldrsb":
                 ir.effects.append("sign_extend")
-        elif instruction.mnemonic == "ldrh" or instruction.mnemonic == "ldrsh":
+        elif instruction.mnemonic == "ldrh" or instruction.mnemonic == "ldrsh" \
+                or instruction.mnemonic == "ldursh":
             ir.effects.append("width=16")
-            if instruction.mnemonic == "ldrsh":
+            if instruction.mnemonic == "ldrsh" \
+                    or instruction.mnemonic == "ldursh":
                 ir.effects.append("sign_extend")
         elif instruction.mnemonic == "ldrsw":
             ir.effects.append("width=32")

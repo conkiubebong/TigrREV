@@ -31,3 +31,14 @@ def cmeq_operands(word: int) -> str:
     return "q" + str(word & 0x1F) + ", q" \
         + str((word >> 5) & 0x1F) + ", q" \
         + str((word >> 16) & 0x1F)
+
+
+def ldursh_operands(word: int) -> str:
+    immediate: int = (word >> 12) & 0x1FF
+    if (immediate & 0x100) != 0:
+        immediate = immediate - 512
+    base: str = "x" + str((word >> 5) & 0x1F)
+    target: str = "x" + str(word & 0x1F)
+    suffix: str = ", #" + str(immediate) if immediate != 0 \
+        else ""
+    return target + ", [" + base + suffix + "]"

@@ -128,3 +128,5 @@ zero, and add-across forms (`smin`, `smax`, `mla`, `uaddw`, `shll`, `usra`,
 The next fixture-derived set retains scalar signed-long multiply (`smull`),
 across-vector signed extrema (`smaxv`/`sminv`), and vector register compare
 equal (`cmeq`) with their source/destination register classes.
+The unscaled signed-halfword load `ldursh` is also decoded explicitly and
+retains its 16-bit sign-extension effect instead of becoming an unknown word.
