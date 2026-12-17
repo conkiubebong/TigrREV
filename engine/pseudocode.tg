@@ -113,6 +113,8 @@ def render_instruction_with_symbols(instruction: SsaInstruction,
         if len(instruction.reads) == 0:
             return destination + " = " + str(instruction.immediate) + ";"
         return destination + " = " + source + ";"
+    if instruction.opcode == "reg.mvn":
+        return destination + " = ~(" + source + ");"
     if instruction.opcode == "reg.fmove":
         return destination + " = float_bits_move(" + source + ");"
     if instruction.opcode == "reg.dup":
@@ -200,6 +202,15 @@ def render_instruction_with_symbols(instruction: SsaInstruction,
         vector_operation: str = instruction.opcode[7:]
         return destination + " = vector_" + vector_operation + "(" \
             + source + ", " + vector_right + ");"
+    if instruction.opcode == "vector.bit":
+        return destination + " = vector_bit(" + source + ", " \
+            + second(instruction.reads, "unknown") + ");"
+    if instruction.opcode == "vector.cmhi":
+        return destination + " = vector_compare_high(" + source + ", " \
+            + second(instruction.reads, "unknown") + ");"
+    if instruction.opcode == "vector.uzp1":
+        return destination + " = vector_unzip_low(" + source + ", " \
+            + second(instruction.reads, "unknown") + ");"
     if instruction.opcode == "system.call":
         return "system_call();"
     if instruction.opcode == "reg.move_wide":
@@ -266,10 +277,11 @@ def render_instruction_with_symbols(instruction: SsaInstruction,
                 width_ubfiz = effect_ubfiz[6:]
         return destination + " = bit_insert(" + source + ", " \
             + lsb_ubfiz + ", " + width_ubfiz + ");"
-    if instruction.opcode == "reg.mul" or instruction.opcode == "reg.umulh":
+    if instruction.opcode == "reg.mul" or instruction.opcode == "reg.umulh" \
+            or instruction.opcode == "reg.smulh":
         right_multiply: str = second(instruction.reads, "unknown")
         operation_multiply: str = "*" if instruction.opcode == "reg.mul" \
-            else "umulh"
+            else "smulh" if instruction.opcode == "reg.smulh" else "umulh"
         return destination + " = " + source + " " + operation_multiply \
             + " " + right_multiply + ";"
     if instruction.opcode == "reg.adc" or instruction.opcode == "reg.adcs" \
@@ -288,6 +300,13 @@ def render_instruction_with_symbols(instruction: SsaInstruction,
             else "-"
         return destination + " = " + source + " * " + right_multiply \
             + " " + multiply_operation + " " + accumulator + ";"
+    if instruction.opcode == "reg.umaddl":
+        accumulator_long: str = second(instruction.reads, "unknown")
+        if len(instruction.reads) >= 3:
+            accumulator_long = instruction.reads[2]
+        return destination + " = umaddl(" + source + ", " \
+            + second(instruction.reads, "unknown") + ", " \
+            + accumulator_long + ");"
     if instruction.opcode == "reg.add_reg" or instruction.opcode == "reg.sub_reg":
         operation: str = "+" if instruction.opcode == "reg.add_reg" else "-"
         right: str = second(instruction.reads, "unknown")

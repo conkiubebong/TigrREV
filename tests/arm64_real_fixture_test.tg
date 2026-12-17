@@ -717,6 +717,50 @@ def test_fixture_acquire_release_word_atomics() -> None:
     assert "atomic_store_u64_release" in rendered
 
 
+def test_fixture_integer_high_products_and_vector_masks() -> None:
+    data: list[int] = []
+    # umaddl, smulh, mvn, bit, cmhi, and uzp1 from the external fixture.
+    put_u32(data, 0x9BAC2DCE)
+    put_u32(data, 0x9B537F91)
+    put_u32(data, 0xAA2803E8)
+    put_u32(data, 0x2EA11C40)
+    put_u32(data, 0x6EA134A1)
+    put_u32(data, 0x4E411841)
+    umaddl = decode_one(data, 0, 0x15A53C)
+    smulh = decode_one(data, 4, 0x151064)
+    inverted = decode_one(data, 8, 0x148754)
+    bit = decode_one(data, 12, 0x1FED70)
+    compare = decode_one(data, 16, 0x1FED5C)
+    unzip = decode_one(data, 20, 0x1FED64)
+    assert umaddl.mnemonic == "umaddl"
+    assert umaddl.operands == "x14, w14, w12, x11"
+    assert smulh.mnemonic == "smulh"
+    assert smulh.operands == "x17, x28, x19"
+    assert inverted.mnemonic == "mvn"
+    assert inverted.operands == "x8, x8"
+    assert bit.mnemonic == "bit"
+    assert bit.operands == "q0, q2, q1"
+    assert compare.mnemonic == "cmhi"
+    assert compare.operands == "q1, q5, q1"
+    assert unzip.mnemonic == "uzp1"
+    assert unzip.operands == "q1, q2, q1"
+    lifted = lift_arm64_block([umaddl, smulh, inverted, bit, compare, unzip])
+    assert lifted[0].opcode == "reg.umaddl"
+    assert lifted[1].opcode == "reg.smulh"
+    assert lifted[2].opcode == "reg.mvn"
+    assert lifted[3].opcode == "vector.bit"
+    assert lifted[4].opcode == "vector.cmhi"
+    assert lifted[5].opcode == "vector.uzp1"
+    rendered: str = render_function(build_ssa(
+        build_cfg(lifted), lifted))
+    assert "umaddl" in rendered
+    assert "smulh" in rendered
+    assert "~(" in rendered
+    assert "vector_bit" in rendered
+    assert "vector_compare_high" in rendered
+    assert "vector_unzip_low" in rendered
+
+
 test_fixture_words()
 test_fixture_pair_words()
 test_fixture_scalar_memory_and_mask()
@@ -750,4 +794,5 @@ test_fixture_vector_table_and_narrowing()
 test_fixture_vector_right_shift_and_zip()
 test_fixture_acquire_release_byte_atomics()
 test_fixture_acquire_release_word_atomics()
+test_fixture_integer_high_products_and_vector_masks()
 print("ARM64 fixture instruction tests: ok")

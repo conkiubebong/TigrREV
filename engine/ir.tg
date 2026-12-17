@@ -165,6 +165,12 @@ def lift_instruction(instruction: Instruction) -> IrInstruction:
                     ir.immediate = int(parts[1])
             if ir.opcode == "memory.store" and is_register(parts[1]):
                 ir.reads.append(parts[1])
+    elif instruction.mnemonic == "mvn":
+        ir.opcode = "reg.mvn"
+        if len(parts) >= 1 and is_register(parts[0]):
+            ir.writes.append(parts[0])
+        if len(parts) >= 2 and is_register(parts[1]):
+            ir.reads.append(parts[1])
     elif instruction.mnemonic == "lea":
         ir.opcode = "address.make"
         if len(parts) == 2:
@@ -422,6 +428,23 @@ def lift_arm64_instruction(instruction: Arm64Instruction) -> IrInstruction:
                     ir.writes.append(parts[index])
                 else:
                     ir.reads.append(parts[index])
+    elif (instruction.mnemonic == "bit" or instruction.mnemonic == "cmhi") \
+            and len(parts) == 3 and parts[0].startswith("q"):
+        ir.opcode = "vector." + instruction.mnemonic
+        if is_register(parts[0]):
+            ir.writes.append(parts[0])
+        if is_register(parts[1]):
+            ir.reads.append(parts[1])
+        if is_register(parts[2]):
+            ir.reads.append(parts[2])
+    elif instruction.mnemonic == "uzp1" and len(parts) == 3:
+        ir.opcode = "vector.uzp1"
+        if is_register(parts[0]):
+            ir.writes.append(parts[0])
+        if is_register(parts[1]):
+            ir.reads.append(parts[1])
+        if is_register(parts[2]):
+            ir.reads.append(parts[2])
     elif instruction.mnemonic == "ldp":
         ir.opcode = "stack.restore"
         ir.effects.append("read_memory")
@@ -556,6 +579,12 @@ def lift_arm64_instruction(instruction: Arm64Instruction) -> IrInstruction:
                 ir.writes.append(parts[0])
             if is_register(parts[1]):
                 ir.reads.append(parts[1])
+    elif instruction.mnemonic == "mvn":
+        ir.opcode = "reg.mvn"
+        if len(parts) >= 1 and is_register(parts[0]):
+            ir.writes.append(parts[0])
+        if len(parts) >= 2 and is_register(parts[1]):
+            ir.reads.append(parts[1])
     elif instruction.mnemonic == "neg":
         ir.opcode = "reg.neg"
         if len(parts) == 2:
@@ -598,7 +627,9 @@ def lift_arm64_instruction(instruction: Arm64Instruction) -> IrInstruction:
             ir.writes.append(parts[0])
         if len(parts) >= 2:
             ir.condition = parts[1]
-    elif instruction.mnemonic == "mul" or instruction.mnemonic == "umulh":
+    elif instruction.mnemonic == "mul" or instruction.mnemonic == "umulh" \
+            or instruction.mnemonic == "smulh" \
+            or instruction.mnemonic == "umaddl":
         ir.opcode = "reg." + instruction.mnemonic
         for index in range(len(parts)):
             if is_register(parts[index]):

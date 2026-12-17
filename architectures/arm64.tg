@@ -391,6 +391,13 @@ def decode_one(data: list[int], offset: int, address: int) -> Instruction:
                            + ", " + reg_name_width((word >> 16) & 0x1F,
                                                      variable_shift_is64))
 
+    # ORN with XZR/WZR as the first source is the MVN alias. Recognize it
+    # before the generic logical class so inversion is not lost.
+    if (word & 0xFFE0FC00) == 0xAA200000:
+        return Instruction(address, 4, "mvn",
+                           reg_name(word & 0x1F) + ", "
+                           + reg_name((word >> 16) & 0x1F))
+
     # Logical shifted-register operations. ANDS with XZR is the TST alias.
     logical_class: int = word & 0x1F000000
     if logical_class == 0x0A000000:
@@ -542,6 +549,22 @@ def decode_one(data: list[int], offset: int, address: int) -> Instruction:
         return Instruction(address, 4, "rev",
             reg_name_width(word & 0x1F, rev_is64) + ", "
             + reg_name_width((word >> 5) & 0x1F, rev_is64))
+
+    # Unsigned multiply-add long: two W operands, a 64-bit accumulator, and
+    # a 64-bit result.
+    if (word & 0xFFE00000) == 0x9BA00000:
+        return Instruction(address, 4, "umaddl",
+                           "x" + str(word & 0x1F) + ", w"
+                           + str((word >> 5) & 0x1F) + ", w"
+                           + str((word >> 16) & 0x1F) + ", x"
+                           + str((word >> 10) & 0x1F))
+
+    # Signed high multiply has a distinct op bit from UMULH.
+    if (word & 0xFFE0FC00) == 0x9B407C00:
+        return Instruction(address, 4, "smulh",
+                           "x" + str(word & 0x1F) + ", x"
+                           + str((word >> 5) & 0x1F) + ", x"
+                           + str((word >> 16) & 0x1F))
 
     # UMULH uses the high-product variant of the integer multiply encoding.
     multiply_high_class: int = word & 0x1F800000
@@ -836,6 +859,25 @@ def decode_one(data: list[int], offset: int, address: int) -> Instruction:
                            + str((word >> 16) & 0x1F))
     if (word & 0xFFB0FC00) == 0x6EA04400:
         return Instruction(address, 4, "ushl",
+                           "q" + str(word & 0x1F) + ", q"
+                           + str((word >> 5) & 0x1F) + ", q"
+                           + str((word >> 16) & 0x1F))
+    vector_bit_class: int = word & 0xFFB0FC00
+    if vector_bit_class == 0x2EA01C00 \
+            or vector_bit_class == 0x6EA01C00:
+        return Instruction(address, 4, "bit",
+                           "q" + str(word & 0x1F) + ", q"
+                           + str((word >> 5) & 0x1F) + ", q"
+                           + str((word >> 16) & 0x1F))
+    vector_compare_class: int = word & 0xFFB0FC00
+    if vector_compare_class == 0x2EA03400 \
+            or vector_compare_class == 0x6EA03400:
+        return Instruction(address, 4, "cmhi",
+                           "q" + str(word & 0x1F) + ", q"
+                           + str((word >> 5) & 0x1F) + ", q"
+                           + str((word >> 16) & 0x1F))
+    if (word & 0xFFB0FC00) == 0x4E001800:
+        return Instruction(address, 4, "uzp1",
                            "q" + str(word & 0x1F) + ", q"
                            + str((word >> 5) & 0x1F) + ", q"
                            + str((word >> 16) & 0x1F))
