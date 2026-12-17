@@ -53,6 +53,12 @@ tigrrev trace-compare work\trace-original.txt work\trace-rebuilt.txt
 The trace files may be produced by an external authorized runtime adapter. They
 are local work products and must remain under ignored paths.
 
+The built-in target adapters can contribute observed control-flow events:
+Linux x86-64 uses `trace-calls TID OUTPUT MAX_STEPS`, while Android ARM64 uses
+the same command through bionic. The Linux runtime gate exercises a forked
+child and observes direct and indirect call targets; Android is compile-gated
+until an authorized debuggable device is available.
+
 `engine/runtime_capture.tg` is the shared adapter contract. A platform adapter
 must establish executable/readable/writable ranges from an authorized maps or
 debugger source before recording an event. Out-of-range transfers and memory

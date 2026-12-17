@@ -204,6 +204,12 @@ Behavioral events `return`, `memory_read`, `memory_write`, and `error` are also
 compared by ordered metadata keys (address, result/target, and size); raw
 memory contents are never stored by this trace contract.
 
+On an authorized Linux x86-64 child/debug target, the target CLI can produce
+observed call edges with `tigrrev-memory-linux trace-calls TID OUTPUT
+MAX_STEPS`. Android ARM64 exposes the analogous bionic command through
+`tigrrev-memory-android`. Both require ptrace permission, bounded executable
+maps, and an explicit step limit; they are not system-wide tracers.
+
 For the limited signed-64-bit ABI, `tigrrev package-candidate CANDIDATE
 FUNCTION ARITY PROJECT_DIR` creates a scratch `--lib` project. The helper
 `scripts\package-tigr-candidate.ps1` then builds the selected native target.
