@@ -58,19 +58,27 @@ try {
     }
     $tigrRows = @()
     foreach ($line in (Get-Content -LiteralPath $tigrOutput)) {
-        if ($line -match '^\s*(\d+):\s+(\S+)') {
+        if ($line -match '^\s*(\d+):\s+(\S+)(?:\s+(.*))?$') {
+            $tigrAddress = [int64]$matches[1]
+            $tigrMnemonic = $matches[2].ToLowerInvariant()
+            $tigrOperands = if ($null -eq $matches[3]) { "" } else { $matches[3].Trim() }
             $tigrRows += [pscustomobject]@{
-                Address = [int64]$matches[1]
-                Mnemonic = $matches[2].ToLowerInvariant()
+                Address = $tigrAddress
+                Mnemonic = $tigrMnemonic
+                Operands = $tigrOperands
             }
         }
     }
     $objdumpRows = @()
     foreach ($line in (Get-Content -LiteralPath $objdumpOutput)) {
-        if ($line -match '^\s*([0-9a-fA-F]+):\s+[0-9a-fA-F]+\s+(\S+)') {
+        if ($line -match '^\s*([0-9a-fA-F]+):\s+[0-9a-fA-F]+\s+(\S+)(?:\s+(.*))?$') {
+            $objdumpAddress = [Convert]::ToInt64($matches[1], 16)
+            $objdumpMnemonic = $matches[2].ToLowerInvariant()
+            $objdumpOperands = if ($null -eq $matches[3]) { "" } else { $matches[3].Trim() }
             $objdumpRows += [pscustomobject]@{
-                Address = [Convert]::ToInt64($matches[1], 16)
-                Mnemonic = $matches[2].ToLowerInvariant()
+                Address = $objdumpAddress
+                Mnemonic = $objdumpMnemonic
+                Operands = $objdumpOperands
             }
         }
     }
@@ -84,9 +92,13 @@ try {
         if ($tigrRows[$index].Mnemonic -ne $objdumpRows[$index].Mnemonic) {
             throw ("mnemonic mismatch at address " + $tigrRows[$index].Address + ": tigrrev=" + $tigrRows[$index].Mnemonic + " objdump=" + $objdumpRows[$index].Mnemonic)
         }
+        if (($tigrRows[$index].Mnemonic -eq "mrs" -or $tigrRows[$index].Mnemonic -eq "msr") -and $tigrRows[$index].Operands -ne $objdumpRows[$index].Operands) {
+            throw ("system-register operand mismatch at address " + $tigrRows[$index].Address + ": tigrrev=" + $tigrRows[$index].Operands + " objdump=" + $objdumpRows[$index].Operands)
+        }
     }
     Write-Host ("instructions=" + $tigrRows.Count)
     Write-Host "boundaries and mnemonics: match"
+    Write-Host "system-register operands: match"
     Write-Host ("tigrrev=" + $tigrOutput)
     Write-Host ("objdump=" + $objdumpOutput)
     Write-Host "comparison artifacts are local under work\external"

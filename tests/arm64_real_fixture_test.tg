@@ -447,6 +447,17 @@ def test_fixture_nzcv_write() -> None:
     assert "write_flags" in rendered
 
 
+def test_fixture_named_system_register() -> None:
+    data: list[int] = []
+    # mrs x19, tpidr_el0 from JNI_OnLoad.
+    put_u32(data, 0xD53BD053)
+    decoded = decode_one(data, 0, 0x154638)
+    assert decoded.mnemonic == "mrs"
+    assert decoded.operands == "x19, tpidr_el0"
+    lifted = lift_arm64_block([decoded])
+    assert lifted[0].opcode == "system.read"
+
+
 def test_fixture_vector_memory_initialization() -> None:
     data: list[int] = []
     # ldur q0, [x12, #168]; ldp q2, q0, [x24]; movi v0.2d, #0.
@@ -1270,6 +1281,7 @@ test_fixture_wide_logical_mask()
 test_fixture_vector_lane_and_logic()
 test_fixture_conditional_compare()
 test_fixture_nzcv_write()
+test_fixture_named_system_register()
 test_fixture_vector_memory_initialization()
 test_fixture_vector_arithmetic_and_lane_extract()
 test_fixture_vector_broadcast_32()

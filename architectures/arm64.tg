@@ -2,6 +2,7 @@
 
 from architectures.arm64_extra import (across_mnemonic, across_operands,
                                         cmeq_operands, smull_operands,
+                                        mrs_system_name,
                                         unscaled_scalar_mnemonic,
                                         unscaled_scalar_operands)
 
@@ -1411,6 +1412,10 @@ def decode_one(data: list[int], offset: int, address: int) -> Instruction:
     word: int = u32(data, offset)
     if word < 0:
         return invalid(address)
+    if (word & 0xFFE00000) == 0xD5200000:
+        return Instruction(address, 4, "mrs",
+                           reg_name(word & 0x1F) + ", "
+                           + mrs_system_name(word))
     if (word & 0xFFE0FC00) == 0x9B207C00:
         return Instruction(address, 4, "smull", smull_operands(word))
     if (word & 0xFFB1FC00) == 0x4EB0A800 \

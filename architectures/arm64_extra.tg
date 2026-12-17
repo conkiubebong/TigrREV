@@ -72,3 +72,18 @@ def unscaled_scalar_operands(word: int) -> str:
     base: str = "x" + str((word >> 5) & 0x1F)
     suffix: str = ", #" + str(immediate) if immediate != 0 else ""
     return target_prefix + str(target) + ", [" + base + suffix + "]"
+
+
+def mrs_system_name(word: int) -> str:
+    encoded: int = word & 0xFFFFFFE0
+    if encoded == 0xD53BD040:
+        return "tpidr_el0"
+    if encoded == 0xD53BD060:
+        return "tpidrro_el0"
+    if encoded == 0xD53BE000:
+        return "cntfrq_el0"
+    if encoded == 0xD53BE020:
+        return "cntpct_el0"
+    if encoded == 0xD53BE040:
+        return "cntvct_el0"
+    return "system"
