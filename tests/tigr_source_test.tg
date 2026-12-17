@@ -45,6 +45,10 @@ def test_immediate_normalization() -> None:
         == "memory_write_slot(\"stack+8\", x0)"
     assert tigr_line("x0 = memory[memory[x19, 40]];") \
         == "x0 = memory_read_slot(\"memory[x19, 40]\")"
+    assert tigr_line("memory_u32[memory[x0, 16]] = 0;") \
+        == "memory_write_slot(\"memory[x0, 16]\", 0)"
+    assert tigr_line("x0 = memory_u16[x1, 4];") \
+        == "x0 = memory_read_slot(\"x1, 4\")"
     assert tigr_line("x0 = x1 /* memory evidence */;") == "x0 = x1"
 
 
@@ -61,6 +65,19 @@ def test_abi_arguments_in_signature() -> None:
     function.blocks.append(block)
     output = render_tigr_source(function)
     assert output.source.find("def reconstructed(arg_x0: int) -> int:") >= 0
+
+
+def test_external_call_gets_explicit_stub() -> None:
+    function: SsaFunction = SsaFunction(0x5000)
+    block = SsaBlock(0x5000)
+    call = SsaInstruction(0x5000, "control.call")
+    call.target = 0x6000
+    block.instructions.append(call)
+    function.blocks.append(block)
+    output = render_tigr_source(function)
+    assert output.source.find("def sub_24576() -> int:") >= 0
+    assert not output.complete
+    assert output.source.find("external call stub") >= 0
 
 
 def test_structured_branch_is_tigr_control_flow() -> None:
@@ -92,5 +109,6 @@ test_straight_line_source()
 test_control_warning()
 test_immediate_normalization()
 test_abi_arguments_in_signature()
+test_external_call_gets_explicit_stub()
 test_structured_branch_is_tigr_control_flow()
 print("Tigr source tests: ok")
