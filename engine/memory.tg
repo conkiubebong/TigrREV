@@ -38,6 +38,55 @@ class RegisterSnapshot:
         self.values = []
 
 
+def format_bytes(data: list[int], limit: int = 32) -> str:
+    digits: str = "0123456789ABCDEF"
+    text: str = ""
+    bounded: int = len(data) if len(data) < limit else limit
+    for index in range(bounded):
+        value: int = data[index]
+        if text != "":
+            text = text + " "
+        text = text + digits[value // 16] + digits[value % 16]
+    return text
+
+
+def render_memory_read(source: str, pid: int, address: int, requested: int,
+                       ok: bool, transferred: int, error: int,
+                       data: list[int]) -> list[str]:
+    result: list[str] = []
+    result.append("source=" + source + " pid=" + str(pid)
+                  + " address=" + str(address)
+                  + " requested=" + str(requested))
+    result.append("ok=" + str(ok) + " transferred=" + str(transferred)
+                  + " error=" + str(error))
+    if ok:
+        result.append("bytes=" + format_bytes(data))
+    return result
+
+
+def render_register_read(source: str, tid: int, ok: bool, error: int,
+                         snapshot: RegisterSnapshot) -> list[str]:
+    result: list[str] = []
+    result.append("source=" + source + " tid=" + str(tid)
+                  + " architecture=" + snapshot.architecture)
+    result.append("ok=" + str(ok) + " error=" + str(error))
+    for register in snapshot.values:
+        result.append("reg=" + register.name + " value=" + str(register.value))
+    return result
+
+
+def render_memory_ranges(source: str, pid: int,
+                         ranges: list[MemoryRange]) -> list[str]:
+    result: list[str] = []
+    result.append("source=" + source + " pid=" + str(pid)
+                  + " ranges=" + str(len(ranges)))
+    for item in ranges:
+        result.append(str(item.start) + "-" + str(item.end) + " "
+                      + str(item.readable) + str(item.writable)
+                      + str(item.executable) + " " + item.pathname)
+    return result
+
+
 def hex_digit(value: str) -> int:
     if value >= "0" and value <= "9":
         return ord(value) - ord("0")

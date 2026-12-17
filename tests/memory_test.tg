@@ -1,6 +1,9 @@
 """Portable tests for map parsing and read-range authorization."""
 
-from engine.memory import MemoryRange, can_read, parse_maps, parse_maps_line
+from engine.memory import (MemoryRange, RegisterSnapshot, RegisterValue,
+                           can_read, parse_maps, parse_maps_line,
+                           render_memory_ranges, render_memory_read,
+                           render_register_read)
 
 
 def test_maps() -> None:
@@ -29,6 +32,24 @@ def test_invalid() -> None:
     assert not can_read([], 0, 1)
 
 
+def test_unified_renderers() -> None:
+    read_lines = render_memory_read("linux", 7, 4096, 4, True, 4, 0,
+                                    [0, 1, 0xAB, 0xFF])
+    assert read_lines[0].find("source=linux") >= 0
+    assert read_lines[1].find("transferred=4") >= 0
+    assert read_lines[2] == "bytes=00 01 AB FF"
+    snapshot: RegisterSnapshot = RegisterSnapshot("x86-64")
+    snapshot.values.append(RegisterValue("rip", 4096))
+    register_lines = render_register_read("windows", 9, True, 0, snapshot)
+    assert register_lines[0].find("architecture=x86-64") >= 0
+    assert register_lines[2] == "reg=rip value=4096"
+    ranges = parse_maps(
+        "1000-2000 r-xp 00000000 00:00 0 /lib.so\n")
+    range_lines = render_memory_ranges("android", 9, ranges)
+    assert range_lines[0] == "source=android pid=9 ranges=1"
+
+
 test_maps()
 test_invalid()
+test_unified_renderers()
 print("memory tests: ok")

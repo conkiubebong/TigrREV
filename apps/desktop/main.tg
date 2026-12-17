@@ -8,7 +8,8 @@ import dialog_win as dialog
 import fs
 from apps.desktop.shell import ShellState, shell_frame
 from apps.desktop.model import AnalysisSnapshot, snapshot_from_file
-from engine.memory import parse_hex
+from engine.memory import (parse_hex, render_memory_read,
+                           render_register_read)
 from engine.project import ProjectState, parse_project
 from platform.windows_memory import (ReadResult, RegisterResult, read_process,
                                      read_thread_registers)
@@ -41,35 +42,19 @@ else:
     def append_live_memory(pid: int, tid: int, address: int, length: int) -> None:
         if pid > 0 and address >= 0 and length > 0:
             read_result: ReadResult = read_process(pid, address, length)
-            if not read_result.ok:
-                state.memory_lines.append("live read failed pid=" + str(pid)
-                    + " error=" + str(read_result.error))
-            else:
-                state.memory_lines.append("live read pid=" + str(pid)
-                    + " address=" + str(address) + " bytes="
-                    + str(read_result.transferred))
-                digits: str = "0123456789ABCDEF"
-                byte_line: str = "bytes:"
-                limit: int = read_result.transferred
-                if limit > 32:
-                    limit = 32
-                for byte_index in range(limit):
-                    byte_value: int = read_result.data[byte_index]
-                    byte_line = byte_line + " " + digits[byte_value // 16] \
-                        + digits[byte_value % 16]
-                state.memory_lines.append(byte_line)
+            for line in render_memory_read("windows", pid, address, length,
+                                            read_result.ok,
+                                            read_result.transferred,
+                                            read_result.error,
+                                            read_result.data):
+                state.memory_lines.append(line)
         if tid > 0:
             register_result: RegisterResult = read_thread_registers(tid)
-            if not register_result.ok:
-                state.memory_lines.append("register read failed tid="
-                    + str(tid) + " error=" + str(register_result.error))
-            else:
-                state.memory_lines.append("registers "
-                    + register_result.snapshot.architecture + " tid="
-                    + str(tid))
-                for register in register_result.snapshot.values:
-                    state.memory_lines.append(register.name + "="
-                        + str(register.value))
+            for line in render_register_read("windows", tid,
+                                             register_result.ok,
+                                             register_result.error,
+                                             register_result.snapshot):
+                state.memory_lines.append(line)
 
     def apply_snapshot(value: AnalysisSnapshot):
         state.file_name = value.file_name

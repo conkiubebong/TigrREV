@@ -1,6 +1,8 @@
 """Linux process inspector CLI for explicitly authorized targets."""
 
 import sys
+from engine.memory import (render_memory_ranges, render_memory_read,
+                            render_register_read)
 from platform.linux_memory import ReadResult, read_process, readable_maps
 from platform.linux_registers import RegisterResult, read_thread_registers
 
@@ -11,16 +13,6 @@ def usage() -> None:
     print("       tigrrev-memory-linux regs TID")
 
 
-def print_bytes(data: list[int]) -> None:
-    digits: str = "0123456789ABCDEF"
-    text: str = ""
-    for value in data:
-        if text != "":
-            text = text + " "
-        text = text + digits[value // 16] + digits[value % 16]
-    print("bytes=" + text)
-
-
 def main() -> None:
     args: list[str] = sys.argv
     base: int = 1
@@ -28,25 +20,27 @@ def main() -> None:
         base = 0
     if len(args) == base + 4 and args[base] == "read":
         read_result: ReadResult = read_process(int(args[base + 1]), int(args[base + 2]), int(args[base + 3]))
-        print("ok=" + str(read_result.ok) + " transferred=" + str(read_result.transferred)
-              + " error=" + str(read_result.error))
-        if read_result.ok:
-            print_bytes(read_result.data)
+        read_lines = render_memory_read("linux", int(args[base + 1]),
+                                        int(args[base + 2]),
+                                        int(args[base + 3]), read_result.ok,
+                                        read_result.transferred,
+                                        read_result.error, read_result.data)
+        for line in read_lines:
+            print(line)
         return
     if len(args) == base + 2 and args[base] == "maps":
         ranges = readable_maps(int(args[base + 1]))
-        print("ranges=" + str(len(ranges)))
-        for item in ranges:
-            print(str(item.start) + "-" + str(item.end) + " "
-                  + str(item.readable) + str(item.writable) + str(item.executable)
-                  + " " + item.pathname)
+        range_lines = render_memory_ranges("linux", int(args[base + 1]), ranges)
+        for line in range_lines:
+            print(line)
         return
     if len(args) == base + 2 and args[base] == "regs":
         register_result: RegisterResult = read_thread_registers(int(args[base + 1]))
-        print("ok=" + str(register_result.ok) + " error=" + str(register_result.error)
-              + " architecture=" + register_result.snapshot.architecture)
-        for value in register_result.snapshot.values:
-            print("reg=" + value.name + " value=" + str(value.value))
+        register_lines = render_register_read(
+            "linux", int(args[base + 1]), register_result.ok,
+            register_result.error, register_result.snapshot)
+        for line in register_lines:
+            print(line)
         return
     usage()
     sys.exit(2)

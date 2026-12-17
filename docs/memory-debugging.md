@@ -56,6 +56,11 @@ The portable model, live byte readers, and platform-specific register readers
 are kept separate so an unavailable privilege or target policy is reported as
 an explicit backend error rather than being confused with an empty snapshot.
 
+The three frontends share the bounded renderers in `engine/memory.tg` for read
+status, bytes, register values, and map ranges. Output retains source
+platform, PID/TID, address, requested length, transfer count, and native error
+so failed or partial reads are never presented as successful snapshots.
+
 The Windows byte-reader is now present in `platform/windows_memory.tg`. It is
 explicitly PID-scoped, limits one read to 16 MiB, requests only query/read
 access, checks the requested range with `VirtualQueryEx` for committed and
