@@ -91,9 +91,19 @@ def test_common_arithmetic_and_literals() -> None:
     assert instructions[6].mnemonic == "neg"
 
 
+def test_nzcv_system_register_operands() -> None:
+    code: list[int] = [0x00, 0x42, 0x3B, 0xD5, 0x00, 0x42, 0x1B, 0xD5]
+    instructions = decode_block(code, 0, 0, 2)
+    assert instructions[0].mnemonic == "mrs"
+    assert instructions[0].operands == "x0, nzcv"
+    assert instructions[1].mnemonic == "msr"
+    assert instructions[1].operands == "nzcv, x0"
+
+
 test_prologue_and_memory()
 test_branches_and_adrp()
 test_truncated()
 test_android_control_and_signed_memory()
 test_common_arithmetic_and_literals()
+test_nzcv_system_register_operands()
 print("arm64 tests: ok")

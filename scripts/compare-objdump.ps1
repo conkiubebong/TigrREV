@@ -8,7 +8,8 @@ param(
     [int]$InstructionCount = 128,
     [ValidateSet("arm32", "arm32-thumb", "arm64", "riscv", "x86-64")]
     [string]$Architecture = "arm64",
-    [switch]$StrictCount
+    [switch]$StrictCount,
+    [string]$WslObjdump
 )
 
 if ($InstructionCount -lt 1 -or $InstructionCount -gt 65536) {
@@ -40,26 +41,28 @@ if ($resolvedInput.Length -ge 3 -and $resolvedInput[1] -eq ':') {
         throw "Could not convert input path for WSL"
     }
 }
-$objdumpTool = switch ($Architecture) {
-    "arm64" {
-        (& wsl.exe bash -lc `
-            "if command -v aarch64-linux-gnu-objdump >/dev/null; then command -v aarch64-linux-gnu-objdump; else command -v objdump; fi").Trim()
+$objdumpTool = $WslObjdump
+if (-not $objdumpTool) {
+    $toolNames = switch ($Architecture) {
+        "arm64" { "aarch64-linux-gnu-objdump" }
+        { $_ -in @("arm32", "arm32-thumb") } {
+            "arm-linux-gnueabihf-objdump"
+            "arm-none-eabi-objdump"
+        }
+        "riscv" {
+            "riscv64-linux-gnu-objdump"
+            "riscv64-unknown-elf-objdump"
+        }
     }
-    "arm32" {
-        (& wsl.exe bash -lc `
-            "if command -v arm-linux-gnueabihf-objdump >/dev/null; then command -v arm-linux-gnueabihf-objdump; elif command -v arm-none-eabi-objdump >/dev/null; then command -v arm-none-eabi-objdump; else command -v objdump; fi").Trim()
+    foreach ($name in (@($toolNames | Where-Object { $_ }) + @("objdump"))) {
+        $resolvedTool = & wsl.exe -- which $name
+        if ($LASTEXITCODE -eq 0 -and $resolvedTool) {
+            $objdumpTool = $resolvedTool.Trim()
+            break
+        }
     }
-    "arm32-thumb" {
-        (& wsl.exe bash -lc `
-            "if command -v arm-linux-gnueabihf-objdump >/dev/null; then command -v arm-linux-gnueabihf-objdump; elif command -v arm-none-eabi-objdump >/dev/null; then command -v arm-none-eabi-objdump; else command -v objdump; fi").Trim()
-    }
-    "riscv" {
-        (& wsl.exe bash -lc `
-            "if command -v riscv64-linux-gnu-objdump >/dev/null; then command -v riscv64-linux-gnu-objdump; elif command -v riscv64-unknown-elf-objdump >/dev/null; then command -v riscv64-unknown-elf-objdump; else command -v objdump; fi").Trim()
-    }
-    default { (& wsl.exe bash -lc "command -v objdump").Trim() }
 }
-if ($LASTEXITCODE -ne 0 -or $objdumpTool -eq "") {
+if ([string]::IsNullOrWhiteSpace($objdumpTool)) {
     throw "No GNU objdump was found in WSL"
 }
 
@@ -79,7 +82,7 @@ try {
     }
     $objdumpArgs += @(("--start-address=" + $Address),
                       ("--stop-address=" + $stopAddress), "--", $wslInput)
-    & wsl.exe $objdumpTool @objdumpArgs | Out-File `
+    & wsl.exe -- $objdumpTool @objdumpArgs | Out-File `
         -LiteralPath $objdumpOutput -Encoding utf8
     if ($LASTEXITCODE -ne 0) {
         exit $LASTEXITCODE
@@ -175,6 +178,11 @@ try {
                 }
             }
         }
+        if ($Architecture -eq "riscv" -and
+                $tigrRows[$index].Mnemonic -eq "c.nop" -and
+                $objdumpRows[$index].Mnemonic -eq "nop") {
+            $aliasMatch = $true
+        }
         if ($tigrRows[$index].Mnemonic -ne $objdumpRows[$index].Mnemonic -and -not $aliasMatch) {
             throw ("mnemonic mismatch at address " + $tigrRows[$index].Address + ": tigrrev=" + $tigrRows[$index].Mnemonic + " objdump=" + $objdumpRows[$index].Mnemonic)
         }
@@ -185,7 +193,9 @@ try {
     Write-Host ("instructions=" + $tigrRows.Count)
     Write-Host ("architecture=" + $Architecture + " strict_count=" + [string]$StrictCount)
     Write-Host "boundaries and mnemonics: match"
-    Write-Host "system-register operands: match"
+    if ($Architecture -eq "arm64") {
+        Write-Host "system-register operands: match"
+    }
     Write-Host ("tigrrev=" + $tigrOutput)
     Write-Host ("objdump=" + $objdumpOutput)
     Write-Host "comparison artifacts are local under work\external"

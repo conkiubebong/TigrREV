@@ -94,10 +94,10 @@ These are reproducibility and evidence gates, not claims that stripped or
 obfuscated native code has been recovered with source-level semantic
 equivalence.
 
-The current local acceptance corpus has verified strict GNU `objdump` windows
-for x86-64 and ARM64. ARM32, Thumb, and RISC-V have decoder/unit coverage and
-comparator support, but are not marked as strict-corpus verified until an
-independent matching object is available in the authorized local corpus.
+The current acceptance corpus has verified strict GNU `objdump` windows for
+x86-64 and ARM64, plus source-backed ARM32, Thumb, and RISC-V windows assembled
+with GNU Binutils 2.44. Broader compiler-generated samples for ARM32, Thumb,
+and RISC-V remain open. See [Independent objdump comparison](objdump-comparison.md).
 
 ## V0.9 integration
 

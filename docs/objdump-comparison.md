@@ -21,8 +21,9 @@ operands. Documented aliases such as `movz`/`mov`, `movn`/`mov`, and
 `word`/`.inst` are accepted where appropriate.
 
 The script prefers architecture-specific GNU cross-objdump binaries when
-available, then falls back to `objdump`. It is a developer acceptance tool,
-not a runtime product dependency. `sample-objdump.ps1` can repeat the check
+available, then falls back to `objdump`. Pass `-WslObjdump` with the Linux
+path to the executable when using a locally extracted toolchain.
+`sample-objdump.ps1` can repeat the check
 over a bounded range without copying or committing the input fixture.
 
 Use `-StrictCount` for acceptance. TigrRev must emit exactly
@@ -80,3 +81,38 @@ On 2026-12-18, the local two-row manifest passed strict comparison:
 
 Both rows reported matching boundaries and mnemonics; ARM64 system-register
 operands also matched. The input libraries and comparison output remain local.
+
+## Source-backed ARM and RISC-V samples
+
+GNU Binutils 2.44 assembled the source fixtures and matched the following
+strict windows. The Thumb window includes a 32-bit `bl` among 16-bit
+instructions. The RISC-V window starts with the 16-bit `c.nop` encoding
+`0x0001` followed by four 32-bit instructions. The AArch64 window checks
+both the read and write operands for NZCV.
+
+| Architecture | Object | File offset | Address | Instructions |
+| --- | --- | ---: | ---: | ---: |
+| ARM32 | arm.o | 52 | 0 | 6 |
+| Thumb | arm.o | 76 | 24 | 5 |
+| RISC-V | rv.o | 64 | 0 | 5 |
+| AArch64 | a64.o | 64 | 0 | 3 |
+
+From the repository root in WSL:
+
+```sh
+mkdir -p work/cross-binutils
+arm-linux-gnueabihf-as -o work/cross-binutils/arm.o tests/fixtures/acceptance-arm.s
+riscv64-linux-gnu-as -march=rv64gc -o work/cross-binutils/rv.o tests/fixtures/acceptance-riscv.s
+aarch64-linux-gnu-as -o work/cross-binutils/a64.o tests/fixtures/acceptance-aarch64.s
+sha256sum work/cross-binutils/{arm,rv,a64}.o
+```
+
+The checked `arm.o` had SHA-256
+`5A40609FEB9056DAB0573F8766B26B19EB89504CCE002763023FB5E72AEAFEEC`;
+`rv.o` had SHA-256
+`242995732F9D4C2E949EE5569556A80CF695AEBF3B48CB269319BE8AC41A6129`;
+`a64.o` had SHA-256
+`DD1440D9E2672A31D0CDDB941252A9802A949BDC4B9F7E6870CDCA3D0665ECE4`.
+Use the offsets and instruction counts above with `-StrictCount`. These
+windows cover the fixture instructions. Broader compiler-generated coverage
+for ARM32, Thumb, and RISC-V remains open.

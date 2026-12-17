@@ -76,6 +76,8 @@ def unscaled_scalar_operands(word: int) -> str:
 
 def mrs_system_name(word: int) -> str:
     encoded: int = word & 0xFFFFFFE0
+    if encoded == 0xD53B4200:
+        return "nzcv"
     if encoded == 0xD53BD040:
         return "tpidr_el0"
     if encoded == 0xD53BD060:

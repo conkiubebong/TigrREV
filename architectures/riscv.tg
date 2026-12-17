@@ -46,7 +46,7 @@ def branch_target(address: int, immediate: int, bits: int) -> int:
 
 
 def decode_compressed(half: int, address: int) -> Instruction:
-    if half == 0:
+    if half == 0x0001:
         return Instruction(address, 2, "c.nop", "")
     return Instruction(address, 2, "c.half", str(half))
 

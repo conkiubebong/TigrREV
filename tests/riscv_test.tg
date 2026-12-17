@@ -33,8 +33,9 @@ def test_branch_and_compressed_unknown() -> None:
     instruction = decode_one(branch, 0, 0x2000)
     assert instruction.mnemonic == "beq"
     assert instruction.operands == "x1, x2, 8200"
-    compressed: list[int] = [0, 0]
+    compressed: list[int] = [1, 0, 0, 0]
     assert decode_one(compressed, 0, 0x3000).mnemonic == "c.nop"
+    assert decode_one(compressed, 2, 0x3002).mnemonic == "c.half"
 
 
 test_common_instructions()
