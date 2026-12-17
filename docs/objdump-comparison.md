@@ -1,7 +1,7 @@
 # Independent objdump comparison
 
 TigrRev does not depend on GNU binutils at runtime. For decoder acceptance,
-`scripts\compare-objdump.ps1` can run the same ARM64 or x86-64 window through
+`scripts\compare-objdump.ps1` can run the same ARM32, ARM64, RISC-V, or x86-64 window through
 the native TigrRev decoder and WSL GNU `objdump`:
 
 ```powershell
@@ -12,14 +12,14 @@ the native TigrRev decoder and WSL GNU `objdump`:
   -InstructionCount 49
 ```
 
-For x86-64, pass `-Architecture x86-64`; the file offset and address must be
+For ARM32, RISC-V, or x86-64, pass the matching `-Architecture` value; the file offset and address must be
 the same address space used by the ELF/PE loader:
 
 ```powershell
 .\scripts\compare-objdump.ps1 `
   -InputPath E:\path\to\external\program `
   -FileOffset 18240 -Address 18240 `
-  -InstructionCount 32 -Architecture x86-64
+  -InstructionCount 32 -Architecture riscv
 ```
 
 The two text outputs are written under `work\external\`, which is ignored by
@@ -33,7 +33,8 @@ and `movn`/`mov` aliases, plus `word`/`.inst` for an unsupported raw encoding,
 while the TigrRev fixture still checks register width and move-wide semantics.
 
 The script prefers `aarch64-linux-gnu-objdump` when available (needed by the
-Android ARM64 fixture), then falls back to `objdump`. It is an optional
+Android ARM64 fixture). ARM32 and RISC-V similarly prefer their GNU cross
+objdump binaries, then fall back to `objdump`. It is an optional
 developer acceptance tool. It does not execute the input binary or make GNU
 objdump a product dependency.
 
@@ -45,6 +46,10 @@ For repeatable sampling across a large executable section, use:
   -StartOffset 1340320 -EndOffset 12249088 `
   -Step 50000 -InstructionCount 8 -Architecture arm64
 ```
+
+For ARM32, sampled offsets must be A32 instruction boundaries. RISC-V samples
+may start at either a 16-bit compressed or 32-bit instruction boundary; the
+comparator uses an upper-bound stop window and checks the emitted addresses.
 
 The sampler passes the same external path to `compare-objdump.ps1`, reports
 only mismatch summaries, and leaves detailed comparison files under the

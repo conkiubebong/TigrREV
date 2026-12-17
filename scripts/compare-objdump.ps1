@@ -6,7 +6,7 @@ param(
     [Parameter(Mandatory = $true)]
     [int64]$Address,
     [int]$InstructionCount = 128,
-    [ValidateSet("arm64", "x86-64")]
+    [ValidateSet("arm32", "arm64", "riscv", "x86-64")]
     [string]$Architecture = "arm64"
 )
 
@@ -21,7 +21,9 @@ $repoRoot = Split-Path -Parent $PSScriptRoot
 $resolvedInput = (Resolve-Path -LiteralPath $InputPath -ErrorAction Stop).Path
 $workRoot = Join-Path $repoRoot "work\external"
 New-Item -ItemType Directory -Force -Path $workRoot | Out-Null
-$addressWidth = if ($Architecture -eq "arm64") { 4 } else { 16 }
+# RISC-V may use 16-bit compressed instructions; the stop window is sized for
+# the maximum 32-bit encoding so objdump can still emit InstructionCount rows.
+$addressWidth = if ($Architecture -eq "x86-64") { 16 } else { 4 }
 $stopAddress = $Address + ($InstructionCount * $addressWidth)
 $stamp = $Address.ToString("X")
 $tigrOutput = Join-Path $workRoot ("tigr-" + $Architecture + "-" + $stamp + ".txt")
@@ -37,11 +39,20 @@ if ($resolvedInput.Length -ge 3 -and $resolvedInput[1] -eq ':') {
         throw "Could not convert input path for WSL"
     }
 }
-$objdumpTool = if ($Architecture -eq "arm64") {
-    (& wsl.exe bash -lc `
-        "if command -v aarch64-linux-gnu-objdump >/dev/null; then command -v aarch64-linux-gnu-objdump; else command -v objdump; fi").Trim()
-} else {
-    (& wsl.exe bash -lc "command -v objdump").Trim()
+$objdumpTool = switch ($Architecture) {
+    "arm64" {
+        (& wsl.exe bash -lc `
+            "if command -v aarch64-linux-gnu-objdump >/dev/null; then command -v aarch64-linux-gnu-objdump; else command -v objdump; fi").Trim()
+    }
+    "arm32" {
+        (& wsl.exe bash -lc `
+            "if command -v arm-linux-gnueabihf-objdump >/dev/null; then command -v arm-linux-gnueabihf-objdump; elif command -v arm-none-eabi-objdump >/dev/null; then command -v arm-none-eabi-objdump; else command -v objdump; fi").Trim()
+    }
+    "riscv" {
+        (& wsl.exe bash -lc `
+            "if command -v riscv64-linux-gnu-objdump >/dev/null; then command -v riscv64-linux-gnu-objdump; elif command -v riscv64-unknown-elf-objdump >/dev/null; then command -v riscv64-unknown-elf-objdump; else command -v objdump; fi").Trim()
+    }
+    default { (& wsl.exe bash -lc "command -v objdump").Trim() }
 }
 if ($LASTEXITCODE -ne 0 -or $objdumpTool -eq "") {
     throw "No GNU objdump was found in WSL"
@@ -79,7 +90,7 @@ try {
     $objdumpRows = @()
     foreach ($line in (Get-Content -LiteralPath $objdumpOutput)) {
         $objdumpMatch = $false
-        if ($Architecture -eq "arm64" -and $line -match '^\s*([0-9a-fA-F]+):\s+[0-9a-fA-F]+\s+(\S+)(?:\s+(.*))?$') {
+        if (($Architecture -eq "arm32" -or $Architecture -eq "arm64" -or $Architecture -eq "riscv") -and $line -match '^\s*([0-9a-fA-F]+):\s+(?:(?=[0-9a-fA-F]*[0-9])[0-9a-fA-F]{2,8}\s+)+(\S+)(?:\s+(.*))?$') {
             $objdumpMatch = $true
         } elseif ($Architecture -eq "x86-64" -and $line -match '^\s*([0-9a-fA-F]+):\s+(?:(?:[0-9a-fA-F]{2})\s+)+(\S+)(?:\s+(.*))?$') {
             $candidateMnemonic = $matches[2]
@@ -94,9 +105,8 @@ try {
         }
         if ($objdumpMatch) {
             $objdumpAddress = [Convert]::ToInt64($matches[1], 16)
-            $mnemonicIndex = if ($Architecture -eq "arm64") { 2 } else { 2 }
-            $objdumpMnemonic = $matches[$mnemonicIndex].ToLowerInvariant()
-            $operandIndex = $mnemonicIndex + 1
+            $objdumpMnemonic = $matches[2].ToLowerInvariant()
+            $operandIndex = 3
             $objdumpOperands = if ($null -eq $matches[$operandIndex]) { "" } else { $matches[$operandIndex].Trim() }
             $objdumpRows += [pscustomobject]@{
                 Address = $objdumpAddress
@@ -105,7 +115,7 @@ try {
             }
         }
     }
-    if ($Architecture -eq "x86-64" -and $objdumpRows.Count -gt $tigrRows.Count) {
+    if (($Architecture -eq "x86-64" -or $Architecture -eq "riscv") -and $objdumpRows.Count -gt $tigrRows.Count) {
         $objdumpRows = @($objdumpRows | Select-Object -First $tigrRows.Count)
     }
     if ($tigrRows.Count -ne $objdumpRows.Count) {
@@ -116,6 +126,18 @@ try {
             throw ("address mismatch at index " + $index + ": tigrrev=" + $tigrRows[$index].Address + " objdump=" + $objdumpRows[$index].Address)
         }
         $aliasMatch = ($tigrRows[$index].Mnemonic -eq "movz" -and $objdumpRows[$index].Mnemonic -eq "mov") -or ($tigrRows[$index].Mnemonic -eq "mov" -and $objdumpRows[$index].Mnemonic -eq "movz") -or ($tigrRows[$index].Mnemonic -eq "movn" -and $objdumpRows[$index].Mnemonic -eq "mov") -or ($tigrRows[$index].Mnemonic -eq "mov" -and $objdumpRows[$index].Mnemonic -eq "movn") -or ($tigrRows[$index].Mnemonic -eq "word" -and $objdumpRows[$index].Mnemonic -eq ".inst")
+        if ($Architecture -eq "arm32") {
+            # GNU objdump decorates conditional ARM mnemonics (beq, blxne),
+            # while the baseline decoder keeps the condition in operands.
+            $arm32TigrMnemonic = $tigrRows[$index].Mnemonic
+            $arm32ObjdumpMnemonic = $objdumpRows[$index].Mnemonic
+            $arm32ConditionalBase = @("b", "bl", "blx", "bx", "cmp", "mov", "ldr", "str", "add", "sub")
+            foreach ($base in $arm32ConditionalBase) {
+                if ($arm32TigrMnemonic -eq $base -and $arm32ObjdumpMnemonic -match ("^" + $base + "(eq|ne|cs|cc|mi|pl|vs|vc|hi|ls|ge|lt|gt|le|al)?$")) {
+                    $aliasMatch = $true
+                }
+            }
+        }
         if ($Architecture -eq "x86-64") {
             $aliasMatch = $aliasMatch -or (($tigrRows[$index].Mnemonic -eq "call_indirect" -or $tigrRows[$index].Mnemonic -eq "jmp_indirect") -and ($objdumpRows[$index].Mnemonic -eq "call" -or $objdumpRows[$index].Mnemonic -eq "jmp")) -or ($tigrRows[$index].Mnemonic -eq "cmp" -and ($objdumpRows[$index].Mnemonic -eq "cmpl" -or $objdumpRows[$index].Mnemonic -eq "cmpq" -or $objdumpRows[$index].Mnemonic -eq "cmpw" -or $objdumpRows[$index].Mnemonic -eq "cmpb"))
         }
