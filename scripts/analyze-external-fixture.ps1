@@ -14,6 +14,7 @@ New-Item -ItemType Directory -Force -Path $workRoot | Out-Null
 $safeSymbol = $Symbol -replace '[^A-Za-z0-9_.-]', '_'
 $sourcePath = Join-Path $workRoot ($safeSymbol + ".tg")
 $binaryPath = Join-Path $workRoot ($safeSymbol + ".exe")
+$jniEvidencePath = Join-Path $workRoot ($safeSymbol + ".jni.txt")
 $hash = (Get-FileHash -LiteralPath $resolvedInput -Algorithm SHA256).Hash
 if ($ManifestPath -eq "") {
     $ManifestPath = Join-Path $workRoot ($safeSymbol + ".manifest.txt")
@@ -24,6 +25,7 @@ $manifestLines = @(
     "symbol=$Symbol",
     "source=$sourcePath",
     "candidate=$binaryPath",
+    "jni_evidence=$jniEvidencePath",
     "skip_build=$SkipBuild"
 )
 Set-Content -LiteralPath $ManifestPath -Value $manifestLines -Encoding utf8
@@ -33,6 +35,15 @@ try {
     Write-Host ("input=" + $resolvedInput)
     Write-Host ("sha256=" + $hash)
     Write-Host ("symbol=" + $Symbol)
+    $jniOutput = & (Join-Path $repoRoot "out\tigrrev.exe") `
+        jni $resolvedInput 2>&1
+    $jniExit = $LASTEXITCODE
+    $jniOutput | Set-Content -LiteralPath $jniEvidencePath -Encoding utf8
+    $jniOutput | ForEach-Object { Write-Host $_ }
+    Add-Content -LiteralPath $ManifestPath -Value "jni_exit=$jniExit"
+    if ($jniExit -ne 0) {
+        exit $jniExit
+    }
     $decompileOutput = & (Join-Path $repoRoot "out\tigrrev.exe") `
         decompile-name $resolvedInput $Symbol $sourcePath 2>&1
     $decompileExit = $LASTEXITCODE
