@@ -1,6 +1,8 @@
 """APK-scoped import ABI parsing and call-site binding tests."""
 
-from engine.import_contract import ApkImportContract, ImportAbiEntry, bind_call_abis, parse_apk_import_contract
+from engine.import_contract import (ApkImportContract, CallAbiEntry, ElfDirectCallContract,
+                                    bind_call_abis, parse_apk_import_contract,
+                                    parse_elf_direct_call_contract)
 from engine.pseudocode import render_instruction_with_symbols
 from engine.ssa import SsaBlock, SsaFunction, SsaInstruction
 from engine.symbols import SymbolInfo
@@ -44,12 +46,12 @@ def test_bind() -> None:
     block.instructions = [instruction, ret]
     function.blocks = [block]
     symbols: list[SymbolInfo] = [SymbolInfo("jni_subtract", 3296, 6, "import", "global", False, 20248)]
-    wrong: list[ImportAbiEntry] = [ImportAbiEntry(20256, "jni_subtract", 2)]
+    wrong: list[CallAbiEntry] = [CallAbiEntry(20256, "jni_subtract", 2)]
     assert bind_call_abis(function, symbols, wrong) != ""
     assert symbols[0].abi_arity == -1
-    unresolved: list[ImportAbiEntry] = [ImportAbiEntry(20248, "jni_subtract", 4)]
+    unresolved: list[CallAbiEntry] = [CallAbiEntry(20248, "jni_subtract", 4)]
     assert bind_call_abis(function, symbols, unresolved) != ""
-    valid: list[ImportAbiEntry] = [ImportAbiEntry(20248, "jni_subtract", 2)]
+    valid: list[CallAbiEntry] = [CallAbiEntry(20248, "jni_subtract", 2)]
     assert bind_call_abis(function, symbols, valid) == ""
     output = render_instruction_with_symbols(function.blocks[0].instructions[0], symbols)
     assert "call tigr_import_20248(left, right);" in output
@@ -61,4 +63,50 @@ def test_bind() -> None:
 
 test_parse()
 test_bind()
-print("APK import ABI contract tests: ok")
+
+
+def direct_contract_bytes(row: str) -> list[int]:
+    text: str = "TIGRSTUDIO_ELF_DIRECT_CALL_ABI/1\n" + "a" * 64 + "\n" + row + "\n"
+    data: list[int] = [ord(character) for character in text]
+    return data
+
+
+def test_direct_call_contract() -> None:
+    raw = direct_contract_bytes("4834|mix|i64|i64")
+    contract: ElfDirectCallContract = parse_elf_direct_call_contract(raw)
+    assert contract.digest != "" and len(contract.entries) == 1
+    assert contract.entries[0].address == 4834 and contract.entries[0].arity == 1
+    overflow = parse_elf_direct_call_contract(direct_contract_bytes("9223372036854775808|mix|i64|i64"))
+    assert overflow.digest == ""
+    duplicate = parse_elf_direct_call_contract(direct_contract_bytes("4834|mix|i64|i64\n4834|mix|i64|-"))
+    assert duplicate.digest == ""
+    eight = parse_elf_direct_call_contract(
+        direct_contract_bytes("4834|mix|i64|i64,i64,i64,i64,i64,i64,i64,i64"))
+    assert eight.entries[0].arity == 8
+
+    function: SsaFunction = SsaFunction(4840)
+    function.architecture = "riscv"
+    block: SsaBlock = SsaBlock(4840)
+    call: SsaInstruction = SsaInstruction(4866, "control.call")
+    call.target = 4834
+    call.call_arguments = ["x10#2", "undef"]
+    call.writes.append("x10#3")
+    call.call_result_used = True
+    block.instructions.append(call)
+    function.blocks.append(block)
+    symbols: list[SymbolInfo] = [SymbolInfo("mix", 4834, 6, "func", "global", True)]
+    assert bind_call_abis(function, symbols, contract.entries) != ""
+    indirect: list[SymbolInfo] = [SymbolInfo("mix", 4834, 6, "import", "global", False, 4834)]
+    assert bind_call_abis(function, indirect, contract.entries, True) != ""
+    assert bind_call_abis(function, symbols, eight.entries, True) != ""
+    assert bind_call_abis(function, symbols, contract.entries, True) == ""
+    output: str = render_instruction_with_symbols(function.blocks[0].instructions[0], symbols)
+    assert "call tigr_local_4834(x10#2);" in output
+    assert "ELF direct call ABI contract: i64 mix(i64)" in output
+    candidate = render_tigr_source_named_symbols(function, "caller", symbols)
+    assert "def tigr_local_4834(arg0: int) -> int:" in candidate.source
+    assert not candidate.complete
+
+
+test_direct_call_contract()
+print("APK import and ELF direct call ABI contract tests: ok")

@@ -259,6 +259,37 @@ the symbol identity. Argument count remains unresolved without a known
 prototype. In a sectionless ELF, decompilation checks direct-call targets
 against relocations recovered from `PT_DYNAMIC`.
 
+### Declare the ABI of a direct RV64 call
+
+`decompile-native` accepts `--call-abi CONTRACT` for a packaged RV64 ELF.
+Use the SHA-256 of the **ELF member bytes**, followed by one declaration
+per direct callee. Each row gives the callee's decimal ELF virtual
+address, defined function symbol, return register type, and argument
+register types in ABI order. The supported contract covers an `i64`
+result and up to eight `i64` argument registers. Use `-` for no arguments.
+
+```text
+TIGRSTUDIO_ELF_DIRECT_CALL_ABI/1
+<elf-member-sha256>
+4834|mix|i64|i64
+```
+
+```powershell
+.\out\tigrrev-apk.exe decompile-native work\fixture.apk lib/riscv64/libcall-contract.so `
+    sum_calls work\sum-calls.tg --call-abi work\rv64-call.abi
+```
+
+TigrRev checks the member digest, executable target, matching defined
+symbol, decoded direct call and required SSA register values. It emits
+the declared argument list and a stub named for the bound target.
+The declaration supplies a register contract. The stub still needs the
+implementation, and unresolved memory effects keep the export incomplete.
+
+The APK inventory gate can build the Clang fixture with
+`scripts\test-apk-inventory.ps1 -WslRv64Clang PATH`. It checks that
+`sum_calls` passes its loaded `a0` value to the declared `mix` target,
+builds the generated source, and rejects a wrong hash, address or name.
+
 ### Declare the ABI of an imported call
 
 `decompile-jni` accepts `--abi CONTRACT` after the output path. The file's first

@@ -4,7 +4,7 @@ from engine.ssa import SsaBlock, SsaFunction, SsaInstruction
 from engine.symbols import SymbolInfo
 from engine.types import TypeFact, infer_types
 from engine.import_prototypes import (prototype_for, prototype_text, rendered_prototype,
-                                      contracted_import_name)
+                                      contracted_call_name)
 from engine.abi import call_argument_registers
 
 
@@ -157,7 +157,7 @@ def memory_access_name(instruction: SsaInstruction) -> str:
 def callee_name(symbols: list[SymbolInfo], target: int) -> str:
     for symbol in symbols:
         if symbol.address == target and symbol.abi_arity >= 0:
-            return contracted_import_name(symbol)
+            return contracted_call_name(symbol)
     for symbol in symbols:
         if symbol.address == target and symbol.name != "" \
                 and (symbol.defined or symbol.kind == "import"):
@@ -188,9 +188,14 @@ def call_result_prefix(instruction: SsaInstruction) -> str:
     return ""
 
 
-def plt_call_evidence(instruction: SsaInstruction, symbols: list[SymbolInfo], name: str) -> str:
+def direct_call_evidence(instruction: SsaInstruction, symbols: list[SymbolInfo], name: str) -> str:
     for symbol in symbols:
-        if symbol.address != instruction.target or symbol.link_slot < 0:
+        if symbol.address != instruction.target:
+            continue
+        if symbol.link_slot < 0:
+            if symbol.abi_arity >= 0:
+                declared = rendered_prototype(symbols, name)
+                return " /* " + declared.provenance + ": " + prototype_text(declared) + " */"
             continue
         evidence: str = " /* x86-64 import thunk via GOT slot " + str(symbol.link_slot)
         prototype = rendered_prototype(symbols, name)
@@ -767,7 +772,7 @@ def render_instruction_with_symbols(instruction: SsaInstruction,
         direct_name: str = callee_name(symbols, instruction.target)
         arguments: str = call_argument_text(instruction, symbols, direct_name)
         return call_result_prefix(instruction) + "call " + direct_name \
-            + "(" + arguments + ");" + plt_call_evidence(instruction, symbols, direct_name)
+            + "(" + arguments + ");" + direct_call_evidence(instruction, symbols, direct_name)
     if instruction.opcode == "control.indirect_call":
         if instruction.indirect_target >= 0:
             for symbol in symbols:

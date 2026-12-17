@@ -2,7 +2,8 @@ param(
     [string]$ModuleRoot,
     [switch]$IncludeElfFixture,
     [string]$WslAapt,
-    [string]$WslFramework
+    [string]$WslFramework,
+    [string]$WslRv64Clang
 )
 
 $ErrorActionPreference = "Stop"
@@ -132,12 +133,74 @@ try {
         throw "oversized member was not skipped before body analysis"
     }
 
-    if ($IncludeElfFixture -or $WslAapt -or $WslFramework) {
+    if ($IncludeElfFixture -or $WslAapt -or $WslFramework -or $WslRv64Clang) {
         $wslWork = (& wsl.exe -- wslpath -a $work.Replace("\", "/")).Trim()
         $wslRepo = (& wsl.exe -- wslpath -a $repoRoot.Replace("\", "/")).Trim()
         if ($LASTEXITCODE -ne 0 -or -not $wslWork -or -not $wslRepo) {
             throw "could not map the test paths to WSL"
         }
+    }
+    if ($WslRv64Clang) {
+        $library = Join-Path $work 'libcall-contract.so'
+        $member = 'lib/riscv64/libcall-contract.so'
+        & wsl.exe -- $WslRv64Clang --target=riscv64-linux-gnu -march=rv64gc -O2 -ffreestanding `
+            -nostdlib -shared -fPIC -fuse-ld=lld '-Wl,-Bsymbolic-functions' `
+            "$wslRepo/tests/fixtures/acceptance-compiler.c" -o "$wslWork/libcall-contract.so"
+        if ($LASTEXITCODE -ne 0) { throw 'could not build the RV64 APK member' }
+        $symbols = @(& wsl.exe -- readelf -Ws "$wslWork/libcall-contract.so")
+        if ($LASTEXITCODE -ne 0) { throw 'could not read RV64 reference symbols' }
+        $targets = @($symbols | ForEach-Object {
+            if ($_ -cmatch '^\s*\d+:\s+([0-9a-f]+)\s+\d+\s+FUNC\s+.*\s+mix$') {
+                [Convert]::ToInt64($Matches[1], 16)
+            }
+        } | Sort-Object -Unique)
+        if ($targets.Count -ne 1) { throw 'expected one defined mix address' }
+        $target = $targets[0]
+        $apk = Join-Path $work 'rv64-call.apk'
+        $zip = [IO.Compression.ZipFile]::Open($apk, 'Create')
+        try {
+            $null = [IO.Compression.ZipFileExtensions]::CreateEntryFromFile(
+                $zip, (Join-Path $repoRoot 'tests/fixtures/AndroidManifest.xml'), 'AndroidManifest.xml')
+            $null = [IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip, $library, $member)
+        } finally {
+            $zip.Dispose()
+        }
+        $digest = (Get-FileHash -LiteralPath $library -Algorithm SHA256).Hash.ToLowerInvariant()
+        $contractPath = Join-Path $work 'rv64-call.abi'
+        $candidate = Join-Path $work 'rv64-bound.tg'
+        $unbound = Join-Path $work 'rv64-unbound.tg'
+        & $cli decompile-native $apk $member sum_calls $unbound | Out-Null
+        if ($LASTEXITCODE -ne 0 -or -not (Select-String -Quiet -LiteralPath $unbound -Pattern '= mix\(\)$')) {
+            throw 'uncontracted RV64 call lost its unresolved argument status'
+        }
+        $header = 'TIGRSTUDIO_ELF_DIRECT_CALL_ABI/1'
+        [IO.File]::WriteAllLines($contractPath, [string[]]@($header, $digest, "$target|mix|i64|i64"))
+        $report = @(& $cli decompile-native $apk $member sum_calls $candidate --call-abi $contractPath)
+        if ($LASTEXITCODE -ne 0 -or -not ($report -cmatch '^exported=.* complete=False warnings=')) {
+            throw 'RV64 direct call contract did not produce an evidence-scoped candidate'
+        }
+        $source = Get-Content -Raw -LiteralPath $candidate
+        if ($source -cnotmatch "def tigr_local_${target}\(arg0: int\) -> int:" -or
+                $source -cnotmatch "= tigr_local_${target}\(x10_v[0-9]+\) # ELF direct call ABI contract: i64 mix\(i64\)") {
+            throw 'RV64 direct call did not retain the a0 value or declaration'
+        }
+        & daomai build --strict --release $candidate -o (Join-Path $work 'rv64-bound.exe')
+        if ($LASTEXITCODE -ne 0) { throw 'RV64 call candidate failed native build' }
+
+        $refused = Join-Path $work 'rv64-refused.tg'
+        foreach ($invalid in @(
+                @{ Digest = ('0' * 64); Row = "$target|mix|i64|i64"; Error = 'does not match the member SHA-256' },
+                @{ Digest = $digest; Row = "$($target + 2)|mix|i64|i64"; Error = 'no direct call matches target' },
+                @{ Digest = $digest; Row = "$target|sum_calls|i64|i64"; Error = 'no direct call matches target' })) {
+            [IO.File]::WriteAllLines($contractPath, [string[]]@($header, $invalid.Digest, $invalid.Row))
+            $report = @(& $cli decompile-native $apk $member sum_calls $refused --call-abi $contractPath)
+            if ($LASTEXITCODE -ne 1 -or -not ($report -cmatch $invalid.Error) -or
+                    (Test-Path -LiteralPath $refused)) {
+                throw "RV64 contract accepted invalid evidence: $($invalid.Row)"
+            }
+        }
+        [IO.File]::WriteAllLines($contractPath, [string[]]@($header, $digest, "$target|mix|i64|i64"))
+        Write-Host 'RV64 APK direct call ABI: ok (SHA-256, exact target, a0, native build and rejected mismatches)'
     }
     if ($WslAapt -or $WslFramework) {
         if (-not $WslAapt -or -not $WslFramework) {

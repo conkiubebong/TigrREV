@@ -1,5 +1,6 @@
 """Read-only APK member inventory using the file-backed Tigr ZIP module."""
 
+import fs
 import sys
 from zip_file import ZipFile
 from zip_sys import sys_open_read, sys_size, sys_read_at, sys_close
@@ -13,7 +14,8 @@ from engine.elf_jni_exports import ElfJniExports, read_elf_jni_exports
 from engine.jni_names import jni_short_name, jni_long_name
 from engine.android_manifest import ManifestMetadata, read_android_manifest
 from engine.apk_graph_dot import ApkGraphOutput
-from engine.import_contract import ApkImportContract, ImportAbiEntry, parse_apk_import_contract
+from engine.import_contract import (ApkImportContract, CallAbiEntry, ElfDirectCallContract,
+                                    parse_apk_import_contract, parse_elf_direct_call_contract)
 from engine.apk_jni_trace import (ApkJniTrace, ApkJniRegistration, read_apk_jni_trace,
                                   apk_jni_rva_is_executable, jni_method_fields)
 
@@ -444,7 +446,7 @@ def apk_export_member(archive: ZipFile, member: str) -> list[int]:
 
 def decompile_apk_bytes(data: list[int], member: str, symbol: str, output: str,
                         rva: int = -1, next_rva: int = 0,
-                        call_abis: list[ImportAbiEntry] = []) -> int:
+                        call_abis: list[CallAbiEntry] = []) -> int:
     if len(data) == 0:
         return 1
     abi: str = native_abi(member)
@@ -457,19 +459,26 @@ def decompile_apk_bytes(data: list[int], member: str, symbol: str, output: str,
     if rva >= 0:
         return decompile_trace_entry(data, info, rva, output, APK_FUNCTION_EXPORT_LIMIT, next_rva, call_abis)
     else:
-        return decompile_named_bytes(data, info, symbol, output, APK_FUNCTION_EXPORT_LIMIT, True)
+        return decompile_named_bytes(data, info, symbol, output, APK_FUNCTION_EXPORT_LIMIT, True, call_abis)
 
 
-def decompile_apk_member(path: str, member: str, symbol: str, output: str) -> int:
+def decompile_apk_member(path: str, member: str, symbol: str, output: str,
+                         abi_path: str = "") -> int:
     if native_abi(member) == "" or symbol == "" or not output.endswith(".tg"):
         print("expected a lib/<abi>/<library>.so member, a symbol and a .tg destination")
         return 2
-    if path == output or not decompile_output_allowed(output):
+    if path == output or abi_path == output or not decompile_output_allowed(output):
         return 2
     try:
         archive: ZipFile = ZipFile(path)
         data: list[int] = apk_export_member(archive, member)
         archive.close()
+        if abi_path != "":
+            contract: ElfDirectCallContract = parse_elf_direct_call_contract(fs.read_bytes(abi_path))
+            if contract.digest == "" or contract.digest != sha256_hex(data):
+                print("ELF direct call ABI contract does not match the member SHA-256")
+                return 1
+            return decompile_apk_bytes(data, member, symbol, output, -1, 0, contract.entries)
         return decompile_apk_bytes(data, member, symbol, output)
     except Exception as error:
         print("APK export error: could not read the archive or write the candidate")
@@ -510,7 +519,7 @@ def decompile_apk_jni(path: str, trace_path: str, method: str, output: str, abi_
             archive.close()
             print("JNI callback is outside a canonical APK library path")
             return 1
-        call_abis: list[ImportAbiEntry] = []
+        call_abis: list[CallAbiEntry] = []
         if abi_path != "":
             abi_data: list[int] = read_small_apk_input(abi_path)
             contract: ApkImportContract = parse_apk_import_contract(abi_data)
@@ -559,6 +568,10 @@ def main() -> None:
     if (count == 7 or count == 8) and arguments[count - 7] == "decompile-jni":
         method: str = jni_method_fields(arguments[count - 4], arguments[count - 3], arguments[count - 2])
         sys.exit(decompile_apk_jni(arguments[count - 6], arguments[count - 5], method, arguments[count - 1]))
+    if (count == 7 or count == 8) and arguments[count - 7] == "decompile-native" \
+            and arguments[count - 2] == "--call-abi" and arguments[count - 1] != "":
+        sys.exit(decompile_apk_member(arguments[count - 6], arguments[count - 5],
+                                     arguments[count - 4], arguments[count - 3], arguments[count - 1]))
     if (count == 5 or count == 6) and arguments[count - 5] == "decompile-native":
         sys.exit(decompile_apk_member(arguments[count - 4], arguments[count - 3],
                                       arguments[count - 2], arguments[count - 1]))
@@ -576,7 +589,7 @@ def main() -> None:
     print("usage: tigrrev-apk inspect|analyze APK")
     print("       tigrrev-apk analyze-runtime APK TRACE")
     print("       tigrrev-apk graph-dot APK [TRACE]")
-    print("       tigrrev-apk decompile-native APK MEMBER SYMBOL OUTPUT.tg")
+    print("       tigrrev-apk decompile-native APK MEMBER SYMBOL OUTPUT.tg [--call-abi CONTRACT]")
     print("       tigrrev-apk decompile-jni APK TRACE OWNER METHOD DESCRIPTOR OUTPUT.tg [--abi CONTRACT]")
     sys.exit(2)
 

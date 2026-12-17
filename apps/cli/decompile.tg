@@ -8,7 +8,7 @@ from engine.export_policy import is_export_path_allowed
 from engine.functions import (FunctionInfo, add_function, add_symbol_functions,
                               discover_functions, executable_address, same_executable_section)
 from engine.ir import IrInstruction, lift_arm32_block, lift_arm64_block, lift_block, lift_riscv_block
-from engine.import_contract import ImportAbiEntry, bind_call_abis
+from engine.import_contract import CallAbiEntry, bind_call_abis
 from engine.ranges import FunctionRange, infer_ranges, infer_ranges_from_instructions
 from engine.session import build_analysis_session
 from engine.ssa import SsaFunction, build_ssa
@@ -74,7 +74,7 @@ def decompile_binary(data: list[int], info: BinaryInfo, symbols: list[SymbolInfo
                      address: int, output_path: str, thumb_mode: bool,
                      analysis_limit: int = 0, reject_oversize: bool = False,
                      output_symbol: str = "", trace_entry: bool = False,
-                     next_trace_address: int = 0, call_abis: list[ImportAbiEntry] = []) -> int:
+                     next_trace_address: int = 0, call_abis: list[CallAbiEntry] = []) -> int:
     if thumb_mode and (address & 1) != 0:
         address = address - 1
     if info.format == "unknown":
@@ -264,9 +264,10 @@ def decompile_binary(data: list[int], info: BinaryInfo, symbols: list[SymbolInfo
           + " end=" + str(selected.end) + " confidence="
           + selected.confidence)
     if output_path != "":
-        abi_error: str = bind_call_abis(function_ssa, symbols, call_abis)
+        direct: bool = info.machine == "riscv"
+        abi_error: str = bind_call_abis(function_ssa, symbols, call_abis, direct)
         if abi_error != "":
-            print("APK import ABI contract error: " + abi_error)
+            print(("ELF direct call" if direct else "APK import") + " ABI contract error: " + abi_error)
             return 1
         source = render_tigr_source_named_symbols(function_ssa,
                                                   display_name, symbols)
@@ -293,7 +294,7 @@ def decompile_binary(data: list[int], info: BinaryInfo, symbols: list[SymbolInfo
 
 def decompile_trace_entry(data: list[int], info: BinaryInfo, address: int,
                           output_path: str, analysis_limit: int, next_rva: int,
-                          call_abis: list[ImportAbiEntry] = []) -> int:
+                          call_abis: list[CallAbiEntry] = []) -> int:
     symbols: list[SymbolInfo] = parse_symbols(data)
     thumb_mode: bool = info.machine == "arm" and (address & 1) != 0
     start: int = address - 1 if thumb_mode else address
@@ -316,12 +317,20 @@ def decompile_file(path: str, address_text: str,
 
 def decompile_named_bytes(data: list[int], info: BinaryInfo, name: str,
                           output_path: str = "", analysis_limit: int = 0,
-                          require_unique: bool = False) -> int:
+                          require_unique: bool = False, call_abis: list[CallAbiEntry] = []) -> int:
     if info.format == "unknown":
         print("format=unknown")
         return 1
     if not decompile_output_allowed(output_path):
         return 2
+    if len(call_abis) > 0:
+        if info.format != "ELF" or info.machine != "riscv" or info.bits != 64 or output_path == "":
+            print("ELF direct call ABI contract requires an RV64 ELF export")
+            return 1
+        for entry in call_abis:
+            if not executable_address(info.sections, entry.address):
+                print("ELF direct call ABI target is outside executable sections=" + entry.name)
+                return 1
     symbols: list[SymbolInfo] = parse_symbols(data)
     selected_address: int = -1
     for symbol in symbols:
@@ -342,7 +351,7 @@ def decompile_named_bytes(data: list[int], info: BinaryInfo, name: str,
         return 1
     output_symbol: str = name if require_unique else ""
     return decompile_binary(data, info, symbols, selected_address, output_path, thumb_mode,
-                            analysis_limit, analysis_limit > 0, output_symbol)
+                            analysis_limit, analysis_limit > 0, output_symbol, False, 0, call_abis)
 
 
 def decompile_name_file(path: str, name: str, output_path: str = "") -> int:

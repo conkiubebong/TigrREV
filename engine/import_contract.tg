@@ -1,16 +1,17 @@
-"""Explicit SysV integer import contracts scoped to a verified ELF GOT slot."""
+"""Explicit scalar call contracts scoped to verified ELF call targets."""
 
+from engine.library_pack import valid_identifier
 from engine.ssa import SsaFunction
 from engine.symbols import SymbolInfo
 
 
-class ImportAbiEntry:
-    slot: int
+class CallAbiEntry:
+    address: int
     name: str
     arity: int
 
-    def __init__(self, slot: int, name: str, arity: int) -> None:
-        self.slot = slot
+    def __init__(self, address: int, name: str, arity: int) -> None:
+        self.address = address
         self.name = name
         self.arity = arity
 
@@ -18,7 +19,7 @@ class ImportAbiEntry:
 class ApkImportContract:
     digest: str
     member: str
-    entries: list[ImportAbiEntry]
+    entries: list[CallAbiEntry]
 
     def __init__(self) -> None:
         self.digest = ""
@@ -26,75 +27,116 @@ class ApkImportContract:
         self.entries = []
 
 
-def parse_apk_import_contract(data: list[int]) -> ApkImportContract:
-    result: ApkImportContract = ApkImportContract()
+class ElfDirectCallContract:
+    digest: str
+    entries: list[CallAbiEntry]
+
+    def __init__(self) -> None:
+        self.digest = ""
+        self.entries = []
+
+
+def abi_contract_lines(data: list[int], header: str, first_entry: int) -> list[str]:
     if len(data) > 16384:
-        return result
+        return []
     text: str = ""
     for value in data:
         if value != 10 and value != 13 and (value < 32 or value > 126):
-            return result
+            return []
         text = text + chr(value)
     lines: list[str] = text.replace("\r\n", "\n").strip().split("\n")
-    if len(lines) < 4 or len(lines) > 67 or lines[0] != "TIGRSTUDIO_APK_CALL_ABI/1":
-        return result
+    if len(lines) <= first_entry or len(lines) > first_entry + 64 or lines[0] != header:
+        return []
     digest: str = lines[1]
-    member: str = lines[2]
-    if len(digest) != 64 or member == "":
-        return result
+    if len(digest) != 64:
+        return []
     for digit in digest:
         if digit not in "0123456789abcdef":
-            return result
-    slots: dict[int, bool] = {}
-    for index in range(3, len(lines)):
+            return []
+    return lines
+
+
+def parse_abi_entries(lines: list[str], first_entry: int, max_arity: int) -> list[CallAbiEntry]:
+    entries: list[CallAbiEntry] = []
+    addresses: dict[int, bool] = {}
+    for index in range(first_entry, len(lines)):
         fields: list[str] = lines[index].split("|")
-        if len(fields) != 4 or len(fields[0]) == 0 or len(fields[0]) > 12 \
+        if len(fields) != 4 or len(fields[0]) == 0 or len(fields[0]) > 19 \
                 or fields[1] == "" or fields[2] != "i64":
-            return result
-        slot: int = 0
+            return []
+        address: int = 0
         for digit in fields[0]:
             if digit not in "0123456789":
-                return result
-            slot = slot * 10 + ord(digit) - 48
-        if slot <= 0 or slot in slots:
-            return result
+                return []
+            value: int = ord(digit) - 48
+            if address > (9223372036854775807 - value) // 10:
+                return []
+            address = address * 10 + value
+        if address <= 0 or address in addresses:
+            return []
         name: str = fields[1]
-        allowed: str = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_"
-        if name[0] not in allowed:
-            return result
-        for character in name:
-            if character not in allowed and character not in "0123456789":
-                return result
+        if not valid_identifier(name):
+            return []
         arity: int = 0
         if fields[3] != "-":
             arguments: list[str] = fields[3].split(",")
             arity = len(arguments)
-            if arity > 6:
-                return result
+            if arity > max_arity:
+                return []
             for kind in arguments:
                 if kind != "i64":
-                    return result
-        slots[slot] = True
-        result.entries.append(ImportAbiEntry(slot, name, arity))
-    result.digest = digest
-    result.member = member
+                    return []
+        addresses[address] = True
+        entries.append(CallAbiEntry(address, name, arity))
+    return entries
+
+
+def parse_apk_import_contract(data: list[int]) -> ApkImportContract:
+    result: ApkImportContract = ApkImportContract()
+    lines: list[str] = abi_contract_lines(data, "TIGRSTUDIO_APK_CALL_ABI/1", 3)
+    if len(lines) == 0 or lines[2] == "":
+        return result
+    result.entries = parse_abi_entries(lines, 3, 6)
+    if len(result.entries) > 0:
+        result.digest = lines[1]
+        result.member = lines[2]
     return result
 
 
-def bind_call_abis(function: SsaFunction, symbols: list[SymbolInfo], entries: list[ImportAbiEntry]) -> str:
+def parse_elf_direct_call_contract(data: list[int]) -> ElfDirectCallContract:
+    result: ElfDirectCallContract = ElfDirectCallContract()
+    lines: list[str] = abi_contract_lines(data, "TIGRSTUDIO_ELF_DIRECT_CALL_ABI/1", 2)
+    result.entries = parse_abi_entries(lines, 2, 8)
+    if len(result.entries) > 0:
+        result.digest = lines[1]
+    return result
+
+
+def bind_call_abis(function: SsaFunction, symbols: list[SymbolInfo], entries: list[CallAbiEntry],
+                   direct: bool = False) -> str:
     if len(entries) == 0:
         return ""
-    if function.architecture != "x86-64":
+    if direct and function.architecture != "riscv":
+        return "declared direct call ABI requires RISC-V LP64"
+    if not direct and function.architecture != "x86-64":
         return "declared call ABI requires x86-64 SysV"
-    # Only bind direct calls resolved to a specific GOT relocation.
     for entry in entries:
         matched: bool = False
-        adapter_name: str = "tigr_import_" + str(entry.slot)
+        max_arity: int = 8 if direct else 6
+        if entry.arity < 0 or entry.arity > max_arity:
+            return "invalid register argument count for " + entry.name
+        adapter_name: str = ("tigr_local_" if direct else "tigr_import_") + str(entry.address)
         for symbol in symbols:
             if symbol.name == adapter_name:
                 return "adapter name conflicts with existing symbol " + adapter_name
         for symbol in symbols:
-            if symbol.link_slot != entry.slot or symbol.name != entry.name:
+            if symbol.name != entry.name:
+                continue
+            if direct:
+                if symbol.address != entry.address or not symbol.defined \
+                        or symbol.kind != "func" or symbol.link_slot >= 0:
+                    continue
+            elif symbol.link_slot != entry.address:
                 continue
             for block in function.blocks:
                 for instruction in block.instructions:
@@ -108,5 +150,6 @@ def bind_call_abis(function: SsaFunction, symbols: list[SymbolInfo], entries: li
                     symbol.abi_arity = entry.arity
                     matched = True
         if not matched:
-            return "no direct call matches GOT slot " + str(entry.slot) + " and symbol " + entry.name
+            role: str = "target " if direct else "GOT slot "
+            return "no direct call matches " + role + str(entry.address) + " and symbol " + entry.name
     return ""

@@ -294,8 +294,10 @@ matched the original under QEMU for five calls, including no iterations,
 128 iterations and signed 32-bit overflow.
 
 For the compiler-generated `sum_calls`, both the outer branch and loop now
-use structured Tigr control flow. The call to `mix`, the runtime memory
-reader and the stack-memory join still require reconstruction evidence.
+use structured Tigr control flow. For the shared-library fixture in an APK,
+a digest-bound direct call contract preserves the argument to `mix`.
+The callee implementation, runtime memory reader and stack-memory join still
+require reconstruction evidence. See [APK call ABI declarations](architecture/apk-context.md#declare-the-abi-of-a-direct-rv64-call).
 
 The mixed-width window also exercises reconstruction. Link
 `acceptance-riscv-runner.s` with `rv.o` and run the result with

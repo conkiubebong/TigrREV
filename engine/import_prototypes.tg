@@ -101,17 +101,20 @@ def prototype_text(prototype: ImportPrototype) -> str:
         + argument_text + ")"
 
 
-def contracted_import_name(symbol: SymbolInfo) -> str:
-    return "tigr_import_" + str(symbol.link_slot)
+def contracted_call_name(symbol: SymbolInfo) -> str:
+    if symbol.link_slot >= 0:
+        return "tigr_import_" + str(symbol.link_slot)
+    return "tigr_local_" + str(symbol.address)
 
 
 def rendered_prototype(symbols: list[SymbolInfo], name: str) -> ImportPrototype:
     for symbol in symbols:
-        if symbol.abi_arity >= 0 and contracted_import_name(symbol) == name:
+        if symbol.abi_arity >= 0 and contracted_call_name(symbol) == name:
             result: ImportPrototype = ImportPrototype(symbol.name)
             result.return_type = "i64"
             result.confidence = "declared"
-            result.provenance = "APK import ABI contract"
+            result.provenance = "APK import ABI contract" if symbol.link_slot >= 0 \
+                else "ELF direct call ABI contract"
             for _index in range(symbol.abi_arity):
                 result.arguments.append("i64")
             return result
