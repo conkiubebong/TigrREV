@@ -119,8 +119,11 @@ def render_instruction_with_symbols(instruction: SsaInstruction,
         return destination + " = wide_imm(" + str(instruction.immediate) + ");"
     if instruction.opcode == "reg.neg":
         return destination + " = -" + source + ";"
-    if instruction.opcode == "reg.lsr":
-        return destination + " = " + source + " >> " \
+    if instruction.opcode == "reg.lsr" or instruction.opcode == "reg.asr":
+        shift_name: str = ">>"
+        if instruction.opcode == "reg.asr":
+            shift_name = ">>s"
+        return destination + " = " + source + " " + shift_name + " " \
             + str(instruction.immediate) + ";"
     if instruction.opcode == "reg.ror":
         return destination + " = rotate_right(" + source + ", " \
@@ -160,6 +163,16 @@ def render_instruction_with_symbols(instruction: SsaInstruction,
                 width = effect_ubfx[6:]
         return destination + " = bit_extract(" + source + ", " + lsb \
             + ", " + width + ");"
+    if instruction.opcode == "reg.ubfiz":
+        lsb_ubfiz: str = "0"
+        width_ubfiz: str = "0"
+        for effect_ubfiz in instruction.effects:
+            if effect_ubfiz.startswith("lsb="):
+                lsb_ubfiz = effect_ubfiz[4:]
+            elif effect_ubfiz.startswith("width="):
+                width_ubfiz = effect_ubfiz[6:]
+        return destination + " = bit_insert(" + source + ", " \
+            + lsb_ubfiz + ", " + width_ubfiz + ");"
     if instruction.opcode == "reg.mul" or instruction.opcode == "reg.umulh":
         right_multiply: str = second(instruction.reads, "unknown")
         operation_multiply: str = "*" if instruction.opcode == "reg.mul" \

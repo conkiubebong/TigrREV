@@ -282,6 +282,26 @@ def test_fixture_carry_and_cmn() -> None:
     assert "compare_add" in rendered
 
 
+def test_fixture_signed_bitfield_aliases() -> None:
+    data: list[int] = []
+    # asr x27,x13,#2; ubfiz x8,x8,#1,#52.
+    put_u32(data, 0x9342FDBB)
+    put_u32(data, 0xD37FCD08)
+    asr = decode_one(data, 0, 0x155500)
+    ubfiz = decode_one(data, 4, 0x155504)
+    assert asr.mnemonic == "asr"
+    assert asr.operands == "x27, x13, #2"
+    assert ubfiz.mnemonic == "ubfiz"
+    assert ubfiz.operands == "x8, x8, #1, #52"
+    lifted = lift_arm64_block([asr, ubfiz])
+    assert lifted[0].opcode == "reg.asr"
+    assert lifted[1].opcode == "reg.ubfiz"
+    rendered: str = render_function(build_ssa(
+        build_cfg(lifted), lifted))
+    assert ">>s 2" in rendered
+    assert "bit_insert" in rendered
+
+
 test_fixture_words()
 test_fixture_pair_words()
 test_fixture_scalar_memory_and_mask()
@@ -293,4 +313,5 @@ test_fixture_select_high_multiply_and_bic()
 test_fixture_bit_manipulation_aliases()
 test_fixture_load_store_forms()
 test_fixture_carry_and_cmn()
+test_fixture_signed_bitfield_aliases()
 print("ARM64 fixture instruction tests: ok")

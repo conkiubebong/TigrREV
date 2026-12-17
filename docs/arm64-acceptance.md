@@ -49,3 +49,5 @@ regression fixture. `tbz`/`tbnz` bit-test branches retain their tested
 register, bit index, and target through CFG and pseudocode instead of falling
 back to an unknown instruction. Carry arithmetic (`adc`/`adcs`/`sbc`/`sbcs`)
 retains carry and flag effects, while `cmn` remains an additive comparison.
+Signed bitfield aliases such as `asr` and `ubfiz` are preserved separately
+from logical `lsr`/`ubfm` operations.

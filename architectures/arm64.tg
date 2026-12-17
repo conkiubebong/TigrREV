@@ -480,21 +480,29 @@ def decode_one(data: list[int], offset: int, address: int) -> Instruction:
             + str(rotate_alias))
     if bitfield_class == 0x13000000:
         bitfield_is64: bool = (word & 0x80000000) != 0
+        bitfield_signed: bool = (word & 0x40000000) == 0
         bitfield_width: int = 64 if bitfield_is64 else 32
         rotate: int = (word >> 16) & 0x3F
         mask: int = (word >> 10) & 0x3F
         if mask == bitfield_width - 1:
-            return Instruction(address, 4, "lsr",
+            bitfield_alias: str = "asr" if bitfield_signed else "lsr"
+            return Instruction(address, 4, bitfield_alias,
                 reg_name_width(word & 0x1F, bitfield_is64) + ", "
                 + reg_name_width((word >> 5) & 0x1F, bitfield_is64)
                 + ", #" + str(rotate))
+        if not bitfield_signed and rotate > mask:
+            return Instruction(address, 4, "ubfiz",
+                reg_name_width(word & 0x1F, bitfield_is64) + ", "
+                + reg_name_width((word >> 5) & 0x1F, bitfield_is64)
+                + ", #" + str(bitfield_width - rotate) + ", #"
+                + str(mask + 1))
         if rotate <= mask:
             return Instruction(address, 4, "ubfx",
                 reg_name_width(word & 0x1F, bitfield_is64) + ", "
                 + reg_name_width((word >> 5) & 0x1F, bitfield_is64)
                 + ", #" + str(rotate) + ", #"
                 + str(mask - rotate + 1))
-        return Instruction(address, 4, "ubfm",
+        return Instruction(address, 4, "sbfm" if bitfield_signed else "ubfm",
             reg_name_width(word & 0x1F, bitfield_is64) + ", "
             + reg_name_width((word >> 5) & 0x1F, bitfield_is64)
             + ", #" + str(rotate) + ", #" + str(mask))

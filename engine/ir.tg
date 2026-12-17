@@ -366,8 +366,10 @@ def lift_arm64_instruction(instruction: Arm64Instruction) -> IrInstruction:
                 ir.writes.append(parts[0])
             if is_register(parts[1]):
                 ir.reads.append(parts[1])
-    elif instruction.mnemonic == "lsr":
+    elif instruction.mnemonic == "lsr" or instruction.mnemonic == "asr":
         ir.opcode = "reg.lsr"
+        if instruction.mnemonic == "asr":
+            ir.opcode = "reg.asr"
         if len(parts) >= 2:
             if is_register(parts[0]):
                 ir.writes.append(parts[0])
@@ -409,6 +411,16 @@ def lift_arm64_instruction(instruction: Arm64Instruction) -> IrInstruction:
             ir.immediate = int(parts[3].replace("#", ""))
     elif instruction.mnemonic == "ubfx":
         ir.opcode = "reg.ubfx"
+        if len(parts) >= 2 and is_register(parts[0]):
+            ir.writes.append(parts[0])
+        if len(parts) >= 2 and is_register(parts[1]):
+            ir.reads.append(parts[1])
+        if len(parts) >= 3:
+            ir.effects.append("lsb=" + parts[2].replace("#", ""))
+        if len(parts) >= 4:
+            ir.effects.append("width=" + parts[3].replace("#", ""))
+    elif instruction.mnemonic == "ubfiz":
+        ir.opcode = "reg.ubfiz"
         if len(parts) >= 2 and is_register(parts[0]):
             ir.writes.append(parts[0])
         if len(parts) >= 2 and is_register(parts[1]):
