@@ -23,7 +23,10 @@ source and the optional candidate binary are ignored by Git.
 The script also writes a text manifest beside the generated files by default;
 use `-ManifestPath` to choose another local-work destination. The manifest
 records the input hash, selected symbol, command exit codes, warnings and
-build status, but never embeds the input or candidate binary. When the optional
+build status, plus explicit `candidate_complete` and
+`candidate_warning_count` fields parsed from the decompiler summary. A
+successful build therefore remains distinct from a semantically complete
+reconstruction. The manifest never embeds the input or candidate binary. When the optional
 objdump parameters are supplied, the workflow invokes strict comparison and
 records its output and exit code in the manifest. All four parameters are
 required together so the workflow never guesses a runtime/file-address

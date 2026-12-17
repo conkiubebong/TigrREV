@@ -94,6 +94,21 @@ try {
     $decompileOutput | ForEach-Object {
         Add-Content -LiteralPath $ManifestPath -Value ("decompile=" + $_)
     }
+    $decompileSummary = $decompileOutput | Where-Object {
+        $_ -match '^exported=.* complete=(True|False) warnings=([0-9]+)$'
+    } | Select-Object -First 1
+    if ($null -ne $decompileSummary) {
+        if ($decompileSummary -match 'complete=(True|False)') {
+            Add-Content -LiteralPath $ManifestPath `
+                -Value ("candidate_complete=" + $Matches[1].ToLower())
+        }
+        if ($decompileSummary -match 'warnings=([0-9]+)$') {
+            Add-Content -LiteralPath $ManifestPath `
+                -Value ("candidate_warning_count=" + $Matches[1])
+        }
+    } else {
+        Add-Content -LiteralPath $ManifestPath -Value "candidate_complete=unknown"
+    }
     if ($decompileExit -ne 0) {
         exit $decompileExit
     }
