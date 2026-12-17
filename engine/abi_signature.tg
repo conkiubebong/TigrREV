@@ -116,6 +116,38 @@ def infer_abi_signature(instructions: list[IrInstruction],
     return result
 
 
+def apply_known_abi_contract(signature: AbiSignature, name: str) -> None:
+    """Add an exact, caller-supplied ABI contract without hiding raw evidence."""
+    if name != "JNI_OnLoad" and name != "JNI_OnUnload":
+        return
+    registers: list[str] = abi_registers(signature.architecture)
+    if len(registers) < 2:
+        return
+    required: list[str] = [registers[0], registers[1]]
+    for register in required:
+        found: bool = False
+        for argument in signature.arguments:
+            if argument.register == register:
+                argument.type_name = "ptr"
+                argument.confidence = "high"
+                argument.provenance = "JNI entry-point ABI contract: " + name
+                found = True
+        if not found:
+            signature.arguments.append(AbiArgument(
+                register, "ptr", "high",
+                "JNI entry-point ABI contract: " + name))
+    signature.return_register = return_register(signature.architecture)
+    signature.return_type = "int" if name == "JNI_OnLoad" else "void"
+    signature.return_confidence = "high"
+    # Keep the two mandatory JNI parameters in ABI order even when raw
+    # evidence discovered x1 before the contract added x0.
+    if len(signature.arguments) >= 2:
+        if signature.arguments[0].register == required[1] \
+                and signature.arguments[1].register == required[0]:
+            signature.arguments[0].register = required[0]
+            signature.arguments[1].register = required[1]
+
+
 def render_abi_signature(signature: AbiSignature) -> str:
     lines: list[str] = ["architecture=" + signature.architecture]
     for argument in signature.arguments:

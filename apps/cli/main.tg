@@ -37,7 +37,8 @@ from engine.reconstruction_validation import (
 from engine.library_pack import (render_library_bridge,
                                   render_library_manifest,
                                   validate_library_contract)
-from engine.abi_signature import infer_abi_signature, render_abi_signature
+from engine.abi_signature import (apply_known_abi_contract,
+                                  infer_abi_signature, render_abi_signature)
 from engine.memory import normalize_cli_argument, parse_decimal, parse_maps
 from engine.indirect_flow import (detect_indirect_flow,
                                   annotate_static_targets,
@@ -74,7 +75,7 @@ def usage() -> None:
     print("       tigrrev analyze-raw ARCH FILE ADDRESS COUNT")
     print("       tigrrev fields-raw ARCH FILE ADDRESS COUNT")
     print("       tigrrev syscalls-raw ARCH FILE ADDRESS COUNT")
-    print("       tigrrev abi-raw ARCH FILE ADDRESS COUNT")
+    print("       tigrrev abi-raw ARCH FILE ADDRESS COUNT [SYMBOL]")
     print("       tigrrev dispatch-raw ARCH FILE ADDRESS COUNT")
     print("       tigrrev dispatch FILE OFFSET COUNT [ADDRESS]")
     print("       tigrrev dispatch-runtime IMAGE CAPTURE CAPTURE_ADDRESS MAPS OFFSET COUNT [ADDRESS]")
@@ -643,7 +644,7 @@ def analyze_raw_file(architecture: str, path: str, address_text: str,
 
 
 def abi_raw_file(architecture: str, path: str, address_text: str,
-                 count_text: str) -> int:
+                 count_text: str, symbol_name: str = "") -> int:
     """Report ABI evidence for a raw runtime region without guessing types."""
     address: int = int(address_text)
     count: int = int(count_text)
@@ -674,6 +675,8 @@ def abi_raw_file(architecture: str, path: str, address_text: str,
     else:
         print("unsupported raw architecture=" + architecture)
         return 2
+    if symbol_name != "":
+        apply_known_abi_contract(signature, symbol_name)
     print(render_abi_signature(signature))
     return 0
 
@@ -1820,6 +1823,9 @@ def main() -> None:
     if count == 5 and args[base] == "abi-raw":
         sys.exit(abi_raw_file(args[base + 1], args[base + 2],
                               args[base + 3], args[base + 4]))
+    if count == 6 and args[base] == "abi-raw":
+        sys.exit(abi_raw_file(args[base + 1], args[base + 2],
+                              args[base + 3], args[base + 4], args[base + 5]))
     if count == 5 and args[base] == "dispatch-raw":
         sys.exit(dispatch_raw_file(args[base + 1], args[base + 2],
                                    args[base + 3], args[base + 4]))

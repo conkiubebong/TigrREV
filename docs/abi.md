@@ -21,3 +21,9 @@ For raw runtime captures, `tigrrev abi-raw ARCH FILE ADDRESS COUNT` reports
 the same facts with explicit confidence/provenance. Memory-base use may support
 `ptr`, but it does not distinguish `JNIEnv*`, `char*`, a struct pointer or a
 buffer without additional observations.
+
+When the symbol name is independently established, pass it explicitly as the
+optional sixth argument. For example, `abi-raw arm64 FILE ADDRESS COUNT
+JNI_OnLoad` adds the standard JNI entry-point contract (`JavaVM*`, `void*`,
+`jint`) with high-confidence provenance. This annotates the named entry point;
+it does not apply JNI types to an unnamed function.

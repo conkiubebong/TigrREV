@@ -1,4 +1,5 @@
-from engine.abi_signature import (infer_abi_signature,
+from engine.abi_signature import (apply_known_abi_contract,
+                                  infer_abi_signature,
                                   render_abi_signature)
 from engine.ir import IrInstruction
 
@@ -33,6 +34,26 @@ def test_abi_signature_tracks_sysv_integer_argument() -> None:
     assert signature.return_type == "i64"
 
 
+def test_known_jni_contract_is_explicit() -> None:
+    signature = infer_abi_signature([], "arm64")
+    apply_known_abi_contract(signature, "JNI_OnLoad")
+    assert len(signature.arguments) == 2
+    assert signature.arguments[0].type_name == "ptr"
+    assert signature.arguments[0].confidence == "high"
+    assert signature.arguments[0].provenance.find("JNI") >= 0
+    assert signature.return_type == "int"
+    assert signature.return_confidence == "high"
+
+
+def test_unknown_name_does_not_get_jni_contract() -> None:
+    signature = infer_abi_signature([], "arm64")
+    apply_known_abi_contract(signature, "sub_1234")
+    assert len(signature.arguments) == 0
+    assert signature.return_type == "unknown"
+
+
 test_abi_signature_preserves_pointer_uncertainty()
 test_abi_signature_tracks_sysv_integer_argument()
+test_known_jni_contract_is_explicit()
+test_unknown_name_does_not_get_jni_contract()
 print("ABI signature tests: ok")
