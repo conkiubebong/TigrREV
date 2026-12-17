@@ -7,7 +7,8 @@ param(
     [int64]$Address,
     [int]$InstructionCount = 128,
     [ValidateSet("arm32", "arm32-thumb", "arm64", "riscv", "x86-64")]
-    [string]$Architecture = "arm64"
+    [string]$Architecture = "arm64",
+    [switch]$StrictCount
 )
 
 if ($InstructionCount -lt 1 -or $InstructionCount -gt 65536) {
@@ -129,8 +130,20 @@ try {
             }
         }
     }
-    if (($Architecture -eq "x86-64" -or $Architecture -eq "riscv") -and $objdumpRows.Count -gt $tigrRows.Count) {
-        $objdumpRows = @($objdumpRows | Select-Object -First $tigrRows.Count)
+if ($StrictCount -and $tigrRows.Count -gt 0 -and
+        ($Architecture -eq "x86-64" -or $Architecture -eq "riscv")) {
+    # The byte stop window can contain more variable-width instructions than
+    # the requested row count. Keep only rows through TigrRev's final address;
+    # unlike Select-Object -First, this still exposes a missing row or address
+    # gap before the requested endpoint.
+    $lastTigrAddress = $tigrRows[$tigrRows.Count - 1].Address
+    $objdumpRows = @($objdumpRows | Where-Object {
+        $_.Address -le $lastTigrAddress
+    })
+} elseif (-not $StrictCount -and
+        ($Architecture -eq "x86-64" -or $Architecture -eq "riscv") -and
+        $objdumpRows.Count -gt $tigrRows.Count) {
+    $objdumpRows = @($objdumpRows | Select-Object -First $tigrRows.Count)
     }
     if ($tigrRows.Count -ne $objdumpRows.Count) {
         throw ("instruction count mismatch: tigrrev=" + $tigrRows.Count + " objdump=" + $objdumpRows.Count)
@@ -170,6 +183,7 @@ try {
         }
     }
     Write-Host ("instructions=" + $tigrRows.Count)
+    Write-Host ("architecture=" + $Architecture + " strict_count=" + [string]$StrictCount)
     Write-Host "boundaries and mnemonics: match"
     Write-Host "system-register operands: match"
     Write-Host ("tigrrev=" + $tigrOutput)

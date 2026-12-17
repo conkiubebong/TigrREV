@@ -1,8 +1,9 @@
 # Independent objdump comparison
 
 TigrRev does not depend on GNU binutils at runtime. For decoder acceptance,
-`scripts\compare-objdump.ps1` can run the same ARM32, ARM32 Thumb, ARM64, RISC-V, or x86-64 window through
-the native TigrRev decoder and WSL GNU `objdump`:
+`scripts\compare-objdump.ps1` can run the same ARM32, ARM32 Thumb, ARM64,
+RISC-V, or x86-64 window through the native TigrRev decoder and WSL GNU
+`objdump`.
 
 ```powershell
 .\scripts\compare-objdump.ps1 `
@@ -12,58 +13,43 @@ the native TigrRev decoder and WSL GNU `objdump`:
   -InstructionCount 49
 ```
 
-For ARM32, ARM32 Thumb, RISC-V, or x86-64, pass the matching `-Architecture` value; the file offset and address must be
-the same address space used by the ELF/PE loader:
+For ARM32, ARM32 Thumb, RISC-V, or x86-64, pass the matching `-Architecture`
+value. File offset and address must use the address spaces expected by the
+loader. Outputs are written under ignored `work\external\`; the script checks
+instruction count, address boundaries, mnemonics, and ARM64 system-register
+operands. Documented aliases such as `movz`/`mov`, `movn`/`mov`, and
+`word`/`.inst` are accepted where appropriate.
 
-```powershell
-.\scripts\compare-objdump.ps1 `
-  -InputPath E:\path\to\external\program `
-  -FileOffset 18240 -Address 18240 `
-  -InstructionCount 32 -Architecture riscv
+The script prefers architecture-specific GNU cross-objdump binaries when
+available, then falls back to `objdump`. It is a developer acceptance tool,
+not a runtime product dependency. `sample-objdump.ps1` can repeat the check
+over a bounded range without copying or committing the input fixture.
+
+Use `-StrictCount` for acceptance. For variable-width x86-64 and compressed
+RISC-V, it compares rows through TigrRev's final decoded address instead of
+silently truncating GNU output. A missing row or address gap before that
+endpoint therefore fails; extra instructions after the requested window do
+not create a false failure.
+
+Repeatable multi-architecture runs use a local CSV manifest:
+
+```text
+architecture,input,sha256,file_offset,address,instruction_count
+x86-64,E:\\path\\sample.exe,HEX_SHA256,1024,5368713216,32
+arm64,E:\\path\\sample.so,HEX_SHA256,1394216,1394216,32
 ```
 
-The two text outputs are written under `work\external\`, which is ignored by
-Git. The script parses both outputs and fails if instruction count, address
-boundaries, or mnemonics differ. `FileOffset` is the file byte position used
-by TigrRev; `Address` is the virtual address used for PC-relative targets.
-This keeps the comparison explicit when a format's virtual address and file
-offset differ. For `mrs` and `msr`, the script also compares the decoded
-system-register operands. The comparison accepts the documented `movz`/`mov`
-and `movn`/`mov` aliases, plus `word`/`.inst` for an unsupported raw encoding,
-while the TigrRev fixture still checks register width and move-wide semantics.
-
-The script prefers `aarch64-linux-gnu-objdump` when available (needed by the
-Android ARM64 fixture). ARM32, ARM32 Thumb, and RISC-V similarly prefer their GNU cross
-objdump binaries, then fall back to `objdump`. It is an optional
-developer acceptance tool. It does not execute the input binary or make GNU
-objdump a product dependency.
-
-For repeatable sampling across a large executable section, use:
+Run:
 
 ```powershell
-.\scripts\sample-objdump.ps1 `
-  -InputPath E:\path\to\external\lib.so `
-  -StartOffset 1340320 -EndOffset 12249088 `
-  -Step 50000 -InstructionCount 8 -Architecture arm64
+.\scripts\validate-architecture-acceptance.ps1 `
+  -ManifestPath work\architecture-acceptance.csv
 ```
 
-When the ELF virtual address differs from the file offset, pass the explicit
-delta with `-AddressBias` (for example, an ELF text mapping at file offset
-`43236160` and virtual address `43252544` uses `-AddressBias 16384`). The
-sampler always retains the separate file offset and virtual address when
-calling the comparator.
-
-For ARM32, sampled offsets must be A32 instruction boundaries. RISC-V samples
-may start at either a 16-bit compressed or 32-bit instruction boundary; the
-comparator uses an upper-bound stop window and checks the emitted addresses.
-For `arm32-thumb`, use halfword-aligned Thumb boundaries; the comparator passes
-`-M force-thumb` to GNU objdump and uses the explicit `disasm-thumb` CLI path.
-
-The sampler passes the same external path to `compare-objdump.ps1`, reports
-only mismatch summaries, and leaves detailed comparison files under the
-ignored `work\external\` directory. It never copies or commits the fixture.
-For x86-64, because instruction lengths vary, each sampled offset must be an
-instruction boundary discovered from symbols or a prior disassembly pass.
+Add `-RequireAllArchitectures` when the authorized local corpus contains a
+sample for every supported decoder. The validator checks each SHA-256 before
+invoking strict comparison. The manifest, binaries, and logs remain local
+work products.
 
 ## Verified x86-64 window
 
@@ -78,8 +64,5 @@ The native Windows CLI PE was compared through WSL at its `.text` entry:
   -Architecture x86-64
 ```
 
-The 32-instruction window matched boundaries and mnemonics. The input was the
-local build with SHA-256
-`F17953B170F15B71C86BE541267A65AF39B52554088EA96ABBD5D66F785F637C`;
-rebuilds must record their own hash because the executable is ignored and is
-not an acceptance fixture in Git.
+The input is a local build and its SHA-256 must be recorded for each rebuild;
+the executable is ignored and is not an acceptance fixture in Git.

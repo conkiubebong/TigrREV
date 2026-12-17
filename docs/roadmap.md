@@ -29,6 +29,8 @@ evidence-driven quality on real, authorized binaries:
 1. Expand function-boundary evidence without inventing ranges.
 2. Add architecture-specific acceptance windows against GNU `objdump` for
    every supported native decoder, keeping sampled inputs outside Git.
+   `scripts\validate-architecture-acceptance.ps1` verifies local sample hashes
+   and invokes the comparator in strict-count mode.
 3. Improve register/memory data-flow joins and preserve uncertainty through
    decompilation.
 4. Extend regression coverage from the current ARM32 Thumb symbol-mode and
