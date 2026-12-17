@@ -3,6 +3,7 @@ from engine.runtime_capture import (contains_range, record_code_region,
                                     record_execute, record_memory_effect,
                                     record_register, record_return,
                                     record_code_digest,
+                                    record_decrypt_write,
                                     set_image_range)
 from engine.runtime_trace import RuntimeTrace, runtime_effect_sequence
 
@@ -24,6 +25,8 @@ data: MemoryRange = mapped(0x3000, 0x4000, True, True, False, "/lib/x.so")
 readonly: MemoryRange = mapped(0x5000, 0x6000, True, False, False,
                                "/lib/readonly.so")
 ranges: list[MemoryRange] = [code, data, readonly]
+jit: MemoryRange = mapped(0x6000, 0x7000, True, True, True, "[jit]")
+ranges.append(jit)
 trace: RuntimeTrace = RuntimeTrace()
 assert contains_range(ranges, 0x1100, 4, executable=True)
 assert not contains_range(ranges, 0x2100, 4, executable=True)
@@ -49,5 +52,7 @@ assert not record_code_digest(trace, ranges, 0x3100, bad_digest_bytes, 4)
 assert record_register(trace, "x0", 0x1234, 4)
 assert not record_register(trace, "", 0x1234, 4)
 assert not record_memory_effect(trace, ranges, "memory_write", 0x2100, 8)
-assert len(runtime_effect_sequence(trace)) == 3
+assert record_decrypt_write(trace, ranges, 0x6100, 16, 4)
+assert not record_decrypt_write(trace, ranges, 0x5100, 16, 4)
+assert len(runtime_effect_sequence(trace)) == 4
 print("runtime capture tests: ok")

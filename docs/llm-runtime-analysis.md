@@ -91,6 +91,10 @@ adapter, verifies that the range is readable and executable, and stores only a
 32-bit FNV-style digest. `trace-compare` checks the digest sequence and set;
 raw captured bytes remain outside the trace and repository.
 
+`record_decrypt_write` records only the destination and size of an observed
+write into a bounded writable/executable region. It never stores the written
+bytes, but the event participates in ordered behavioral comparison.
+
 After a bounded capture, use the explicit raw decoder path:
 
 ```text

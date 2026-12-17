@@ -126,6 +126,16 @@ def test_trace_compare_checks_code_digests() -> None:
     assert not comparison.same_code_digest_set
 
 
+def test_trace_compare_checks_decrypt_writes() -> None:
+    original: RuntimeTrace = RuntimeTrace()
+    rebuilt: RuntimeTrace = RuntimeTrace()
+    add_observation(original, "decrypt_write", 0x5000, 0, 32)
+    add_observation(rebuilt, "decrypt_write", 0x5000, 0, 16)
+    comparison = compare_runtime_calls(original, rebuilt)
+    assert not comparison.exact_effect_sequence
+    assert not comparison.same_effect_set
+
+
 test_trace_compare_reports_call_differences()
 test_trace_compare_accepts_identical_call_edges()
 test_runtime_trace_round_trip()
@@ -135,4 +145,5 @@ test_trace_compare_checks_return_and_memory_effects()
 test_trace_compare_accepts_matching_behavior_effects()
 test_trace_compare_checks_register_observations()
 test_trace_compare_checks_code_digests()
+test_trace_compare_checks_decrypt_writes()
 print("trace comparison tests: ok")

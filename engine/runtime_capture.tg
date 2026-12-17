@@ -82,6 +82,22 @@ def record_code_digest(trace: RuntimeTrace, ranges: list[MemoryRange],
     return True
 
 
+def record_decrypt_write(trace: RuntimeTrace, ranges: list[MemoryRange],
+                         destination: int, size: int, thread: int = 0,
+                         note: str = "") -> bool:
+    """Record a bounded write observed into a writable/executable code span."""
+    if destination <= 0 or size <= 0 or size > 16777216:
+        return False
+    writable: bool = contains_range(ranges, destination, size, writable=True)
+    executable: bool = contains_range(ranges, destination, size,
+                                      executable=True)
+    if not writable and not executable:
+        return False
+    add_observation(trace, "decrypt_write", destination, 0, size, thread,
+                    "observed", note if note != "" else "runtime code write")
+    return True
+
+
 def record_execute(trace: RuntimeTrace, ranges: list[MemoryRange],
                    address: int, target: int, thread: int = 0) -> bool:
     if not contains_range(ranges, address, 1, executable=True):

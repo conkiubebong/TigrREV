@@ -101,7 +101,8 @@ def runtime_call_sequence(trace: RuntimeTrace) -> list[str]:
 
 def is_behavior_effect(kind: str) -> bool:
     return kind == "return" or kind == "memory_read" \
-        or kind == "memory_write" or kind == "error"
+        or kind == "memory_write" or kind == "decrypt_write" \
+        or kind == "error"
 
 
 def runtime_effect_sequence(trace: RuntimeTrace) -> list[str]:
