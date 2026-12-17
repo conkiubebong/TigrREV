@@ -84,7 +84,7 @@ def usage() -> None:
     print("       tigrrev analyze FILE OFFSET COUNT [ADDRESS]")
     print("       tigrrev analyze-thumb FILE OFFSET COUNT [ADDRESS]")
     print("       tigrrev analyze-section FILE SECTION [MAX_BYTES]")
-    print("       tigrrev callgraph FILE [MAX_BYTES]")
+    print("       tigrrev callgraph FILE [MAX_BYTES] [arm|thumb]")
     print("       tigrrev decompile FILE ADDRESS")
     print("       tigrrev decompile-thumb FILE ADDRESS [OUTPUT]")
     print("       tigrrev decompile-name FILE SYMBOL [OUTPUT]")
@@ -1075,7 +1075,8 @@ def analyze_section_file(path: str, section_name: str,
                         str(selected_section.address))
 
 
-def callgraph_file(path: str, max_bytes_text: str = "") -> int:
+def callgraph_file(path: str, max_bytes_text: str = "",
+                   mode_text: str = "") -> int:
     """Build a bounded whole-file native call graph from executable sections."""
     data: list[int] = fs.read_bytes(path)
     info: BinaryInfo = inspect_bytes(data)
@@ -1086,6 +1087,13 @@ def callgraph_file(path: str, max_bytes_text: str = "") -> int:
             and info.machine != "riscv" and info.machine != "x86-64":
         print("callgraph unsupported machine=" + info.machine)
         return 1
+    thumb_mode: bool = False
+    if mode_text != "":
+        if info.machine != "arm" or (mode_text != "arm"
+                                      and mode_text != "thumb"):
+            print("callgraph mode must be arm or thumb for ARM32")
+            return 2
+        thumb_mode = mode_text == "thumb"
     max_bytes: int = 8 * 1024 * 1024
     if max_bytes_text != "":
         max_bytes = parse_decimal(max_bytes_text)
@@ -1133,8 +1141,12 @@ def callgraph_file(path: str, max_bytes_text: str = "") -> int:
             lifted = lift_arm64_block(decode_arm64_block(
                 section_data, 0, section.address, count))
         elif info.machine == "arm":
-            lifted = lift_arm32_block(decode_arm32_block(
-                section_data, 0, section.address, count))
+            if thumb_mode:
+                lifted = lift_arm32_block(decode_thumb_block(
+                    section_data, 0, section.address, count * 2))
+            else:
+                lifted = lift_arm32_block(decode_arm32_block(
+                    section_data, 0, section.address, count))
         elif info.machine == "riscv":
             lifted = lift_riscv_block(decode_riscv_block(
                 section_data, 0, section.address, count))
@@ -1161,8 +1173,11 @@ def callgraph_file(path: str, max_bytes_text: str = "") -> int:
             graph_relocations.append(relocation)
     session = build_analysis_session(instructions, info, graph_symbols, 0,
                                      graph_relocations, unwind_starts)
+    mode_suffix: str = ""
+    if info.machine == "arm":
+        mode_suffix = " mode=" + ("thumb" if thumb_mode else "arm")
     print("format=" + info.format + " machine=" + info.machine
-          + " bytes=" + str(consumed)
+          + mode_suffix + " bytes=" + str(consumed)
           + " instructions=" + str(len(instructions)))
     print("functions=" + str(len(session.functions)))
     for function in session.functions:
@@ -1539,6 +1554,8 @@ def main() -> None:
         sys.exit(callgraph_file(args[base + 1]))
     if count == 3 and args[base] == "callgraph":
         sys.exit(callgraph_file(args[base + 1], args[base + 2]))
+    if count == 4 and args[base] == "callgraph":
+        sys.exit(callgraph_file(args[base + 1], args[base + 2], args[base + 3]))
     if count == 3 and args[base] == "decompile":
         sys.exit(decompile_file(args[base + 1], args[base + 2]))
     if count == 4 and args[base] == "export-tigr":

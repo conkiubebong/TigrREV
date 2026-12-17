@@ -55,7 +55,7 @@ Use the bounded whole-file command to inspect relationships across executable
 sections rather than only the currently selected function:
 
 ```text
-tigrrev callgraph FILE [MAX_BYTES]
+tigrrev callgraph FILE [MAX_BYTES] [arm|thumb]
 ```
 
 The default scan limit is 8 MiB and the accepted maximum is 64 MiB. The
@@ -66,6 +66,7 @@ function seeds and edges with
 `callee=unknown`. The input file and any captured runtime data remain local
 work products.
 
-For ARM32, the command uses the A32 decoder. Thumb analysis remains explicit
-through `analyze-thumb`/`decompile-thumb` until a mixed ARM/Thumb function
-mode map is available.
+For ARM32, the command defaults to the A32 decoder. Pass `thumb` to select
+the Thumb decoder for a Thumb region; a mixed ARM/Thumb image still needs
+separate region analyses because the binary does not provide one universal
+instruction mode.

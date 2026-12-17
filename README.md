@@ -91,7 +91,7 @@ external `objdump` offset calculation. The optional byte limit keeps large
 shared libraries responsive; omitted limits use the complete file-backed
 section.
 
-`tigrrev callgraph FILE [MAX_BYTES]` lifts executable sections up to the
+`tigrrev callgraph FILE [MAX_BYTES] [arm|thumb]` lifts executable sections up to the
 bounded scan limit (8 MiB by default, 64 MiB maximum) and prints
 evidence-backed function and call relationships. Unknown indirect targets
 remain `unknown`; the command does not invent dispatcher edges.
