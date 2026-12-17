@@ -21,6 +21,7 @@ class ShellState:
     function_addresses: list[int]
     assembly_lines: list[str]
     pseudocode_lines: list[str]
+    abi_lines: list[str]
     cfg_lines: list[str]
     call_lines: list[str]
     hex_lines: list[str]
@@ -49,6 +50,7 @@ class ShellState:
         self.function_addresses = []
         self.assembly_lines = []
         self.pseudocode_lines = []
+        self.abi_lines = []
         self.cfg_lines = []
         self.call_lines = []
         self.hex_lines = []
@@ -263,6 +265,12 @@ def shell_frame(ui: Ui, state: ShellState) -> int:
     if len(pseudocode_lines) == 0:
         pseudocode_lines.append("No semantic pseudocode")
     shell_panel(ui, "Pseudocode", pseudocode_lines)
+    abi_lines: list[str] = []
+    for line in state.abi_lines:
+        abi_lines.append(line)
+    if len(abi_lines) == 0:
+        abi_lines.append("No ABI evidence")
+    shell_panel(ui, "ABI Evidence", abi_lines)
     hex_lines: list[str] = []
     for line in state.hex_lines:
         hex_lines.append(line)

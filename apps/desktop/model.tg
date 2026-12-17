@@ -54,6 +54,7 @@ class AnalysisSnapshot:
     function_addresses: list[int]
     assembly_lines: list[str]
     pseudocode_lines: list[str]
+    abi_lines: list[str]
     cfg_lines: list[str]
     call_lines: list[str]
     hex_lines: list[str]
@@ -80,6 +81,7 @@ class AnalysisSnapshot:
         self.function_addresses = []
         self.assembly_lines = []
         self.pseudocode_lines = []
+        self.abi_lines = []
         self.cfg_lines = []
         self.call_lines = []
         self.hex_lines = []
@@ -580,6 +582,7 @@ def snapshot_from_file(path: str, requested_address: int = 0,
         apply_known_abi_contract(abi_signature, selected_name)
         abi_text: str = render_abi_signature(abi_signature).replace(
             "\n", "; ")
+        result.abi_lines = render_abi_signature(abi_signature).split("\n")
         result.pseudocode_lines.append("ABI evidence: " + abi_text)
         rendered_lines: list[str] = rendered.split("\n")
         for line in rendered_lines:

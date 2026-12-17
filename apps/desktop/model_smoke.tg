@@ -47,6 +47,8 @@ assert has_line(snapshot.export_lines, "JNI_OnLoad")
 assert has_line(snapshot.pseudocode_lines, "Function: JNI_OnLoad")
 assert has_line(snapshot.pseudocode_lines, "ABI evidence: architecture=arm64")
 assert has_line(snapshot.pseudocode_lines, "JNI entry-point ABI contract")
+assert len(snapshot.abi_lines) > 0
+assert has_line(snapshot.abi_lines, "provenance=JNI entry-point ABI contract")
 assert has_line(snapshot.pseudocode_lines,
                 "int JNI_OnLoad(void* vm, void* reserved)")
 assert has_line(snapshot.pseudocode_lines, "type x29")

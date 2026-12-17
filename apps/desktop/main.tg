@@ -70,6 +70,7 @@ else:
         state.function_addresses = value.function_addresses
         state.assembly_lines = value.assembly_lines
         state.pseudocode_lines = value.pseudocode_lines
+        state.abi_lines = value.abi_lines
         state.cfg_lines = value.cfg_lines
         state.call_lines = value.call_lines
         state.hex_lines = value.hex_lines
