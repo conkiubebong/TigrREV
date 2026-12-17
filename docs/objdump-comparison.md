@@ -66,3 +66,17 @@ The native Windows CLI PE was compared through WSL at its `.text` entry:
 
 The input is a local build and its SHA-256 must be recorded for each rebuild;
 the executable is ignored and is not an acceptance fixture in Git.
+
+## Verified strict matrix samples
+
+On 2026-12-18, the local two-row manifest passed strict comparison:
+
+- x86-64 PE `out\tigrrev.exe`, SHA-256
+  `45B1A6C9DB37970A762A68B944C78CB402891E7B29EBF3A5A2CA63861B60EE78`,
+  8 instructions at file offset `1024` / address `5368713216`;
+- authorized ARM64 `libnzxkjmfw.so`, SHA-256
+  `AD10EA46930FA48E19DCF55E90F4980B8DDB98EF2137B03FC72CA5B1CAE04541`,
+  49 instructions at offset/address `1394216`.
+
+Both rows reported matching boundaries and mnemonics; ARM64 system-register
+operands also matched. The input libraries and comparison output remain local.

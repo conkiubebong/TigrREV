@@ -29,6 +29,10 @@ stack memory operations, indirect call, comparison, and conditional branch.
 Register names and formatting may differ from objdump, but an unsupported
 instruction must not silently become a fabricated high-level operation.
 
+The same 49-instruction window also passed the strict multi-architecture
+acceptance validator on 2026-12-18. It matched GNU `objdump` boundaries,
+mnemonics, and system-register operands for the SHA-256 recorded above.
+
 The fixture also contains optimized 32-bit register sequences. Regression
 coverage in `tests/arm64_real_fixture_test.tg` verifies `str w`, `ldr w`,
 `add w`, `lsr w`, `mov w`, and W-register `stp/ldp` encodings observed in the
