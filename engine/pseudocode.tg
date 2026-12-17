@@ -144,6 +144,16 @@ def render_instruction_with_symbols(instruction: SsaInstruction,
     if instruction.opcode == "vector.ld4":
         return destination + " = vector_load_interleaved4(" \
             + memory_read + ");"
+    if instruction.opcode == "vector.ld1_lane":
+        lane_load: str = "?"
+        element_load: str = "?"
+        for lane_load_effect in instruction.effects:
+            if lane_load_effect.startswith("lane="):
+                lane_load = lane_load_effect[5:]
+            elif lane_load_effect.startswith("element="):
+                element_load = lane_load_effect[8:]
+        return destination + " = vector_load_lane(" + memory_read + ", " \
+            + element_load + ", " + lane_load + ");"
     if instruction.opcode == "reg.vector_zero":
         return destination + " = vector_zero();"
     if instruction.opcode == "reg.vector_movi":

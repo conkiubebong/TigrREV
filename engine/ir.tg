@@ -341,6 +341,22 @@ def lift_arm64_instruction(instruction: Arm64Instruction) -> IrInstruction:
         if len(parts) >= 2:
             ir.memory_reads.append(memory_slot(parts[1]))
         ir.effects.append("read_memory")
+    elif instruction.mnemonic == "ld1" and len(parts) == 2:
+        ir.opcode = "vector.ld1_lane"
+        ir.effects.append("read_memory")
+        lane_text: str = parts[0].replace("{", "").replace("}", "")
+        lane_start: int = lane_text.find("[")
+        lane_end: int = lane_text.find("]")
+        dot_position: int = lane_text.find(".")
+        if lane_start > 0 and lane_end > lane_start:
+            ir.effects.append("lane=" + lane_text[lane_start + 1:lane_end])
+        if dot_position > 0 and lane_start > dot_position:
+            ir.effects.append("element=" + lane_text[dot_position + 1:lane_start])
+        if dot_position > 0:
+            vector_lane_name: str = lane_text[:dot_position]
+            if vector_lane_name.startswith("v"):
+                ir.writes.append("q" + vector_lane_name[1:])
+        ir.memory_reads.append(memory_slot(parts[1]))
     elif instruction.mnemonic == "movi":
         ir.opcode = "reg.vector_zero" if len(parts) >= 2 \
             and parts[1] == "#0" else "reg.vector_movi"

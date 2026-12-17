@@ -908,6 +908,29 @@ def test_fixture_vector_high_half_and_pairwise_ops() -> None:
     assert "vector_pairwise_add" in rendered
 
 
+def test_fixture_vector_lane_loads() -> None:
+    data: list[int] = []
+    # ld1 {v5.b}[4], [x1] and ld1 {v0.s}[2], [x13].
+    put_u32(data, 0x0D401025)
+    put_u32(data, 0x4D4081A0)
+    byte_lane = decode_one(data, 0, 0x2D7300)
+    word_lane = decode_one(data, 4, 0x2D7338)
+    assert byte_lane.mnemonic == "ld1"
+    assert byte_lane.operands == "{v5.b}[4], [x1]"
+    assert word_lane.mnemonic == "ld1"
+    assert word_lane.operands == "{v0.s}[2], [x13]"
+    lifted = lift_arm64_block([byte_lane, word_lane])
+    assert lifted[0].opcode == "vector.ld1_lane"
+    assert lifted[1].opcode == "vector.ld1_lane"
+    assert lifted[0].writes[0] == "q5"
+    assert "lane=4" in lifted[0].effects
+    assert "element=b" in lifted[0].effects
+    assert "lane=2" in lifted[1].effects
+    rendered: str = render_function(build_ssa(
+        build_cfg(lifted), lifted))
+    assert "vector_load_lane" in rendered
+
+
 test_fixture_words()
 test_fixture_pair_words()
 test_fixture_scalar_memory_and_mask()
@@ -946,4 +969,5 @@ test_fixture_signed_bitfield_aliases()
 test_fixture_scalar_aliases_and_vector_bif()
 test_fixture_signed_divide_and_bit_reverse()
 test_fixture_vector_high_half_and_pairwise_ops()
+test_fixture_vector_lane_loads()
 print("ARM64 fixture instruction tests: ok")

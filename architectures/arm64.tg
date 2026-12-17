@@ -862,6 +862,28 @@ def decode_one(data: list[int], offset: int, address: int) -> Instruction:
                            "q" + str(word & 0x1F) + ", q"
                            + str((word >> 5) & 0x1F) + ", lane #1")
 
+    # LD1 single-lane structure loads used by the vector initialization paths.
+    # The lane encoding is compacted into bits 15:10 and Q extends the lane
+    # number for the 32/64-bit element forms.
+    if (word & 0x3F200000) == 0x0D000000:
+        lane_encoding: int = (word >> 10) & 0x3F
+        lane_q: int = (word >> 30) & 1
+        lane_element: str = "b"
+        lane_index: int = lane_encoding
+        if lane_encoding >= 16 and lane_encoding < 32:
+            lane_element = "h"
+            lane_index = (lane_encoding - 16) // 2
+        elif lane_encoding >= 32 and (lane_encoding & 1) == 0:
+            lane_element = "s"
+            lane_index = (lane_encoding - 32) // 4 + lane_q * 2
+        elif lane_encoding >= 32:
+            lane_element = "d"
+            lane_index = lane_q
+        return Instruction(address, 4, "ld1",
+                           "{v" + str(word & 0x1F) + "." + lane_element
+                           + "}[" + str(lane_index) + "], ["
+                           + reg_name((word >> 5) & 0x1F, True) + "]")
+
     # Common AdvSIMD lane move and byte-wise logical operations. Normalize
     # V-register spellings to Q registers while retaining the vector domain.
     if (word & 0xFFB0FC00) == 0x4E101C00:

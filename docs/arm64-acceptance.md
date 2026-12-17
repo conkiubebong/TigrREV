@@ -101,3 +101,6 @@ pseudocode.
 The vector set now also retains high-half widening (`uxtl2`), 64-bit lane
 reversal (`rev64`), high-half interleave (`zip2`), and pairwise addition
 (`addp`) as explicit vector IR operations.
+Single-lane `ld1` loads retain the vector lane, element width, and base
+address as a bounded `vector.ld1_lane` operation; scalar vector loads are not
+classified as lane loads.
