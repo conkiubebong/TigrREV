@@ -134,9 +134,9 @@ which helper supplied the function. The gate compares the ordered
 registration and call observations. [JNI registration contract](https://docs.oracle.com/en/java/javase/25/docs/specs/jni/functions.html#registernatives)
 
 The evidence covers six explicit cases (including both signed overflow
-directions) and a 64-bit corpus checked against Java subtraction.
-The corpus combines 49 pairs from seven boundary values and 1,024
-pseudorandom pairs from seed 12345. The x86-64 register SUB candidate uses
+directions) and separate 32-bit and 64-bit corpora checked against Java
+subtraction. Each corpus combines 49 pairs from seven boundary values and
+1,024 pseudorandom pairs from seed 12345. The x86-64 register SUB candidate uses
 modular subtraction for the value result. Flags are outside this fixture.
 The common bridge stays in C. Both traces and binaries remain in
 `work/jni-runtime-replay/`.
@@ -187,7 +187,7 @@ path against the installed package directory, and compares its SHA-256 and
 ordered JNI trace with the expected values. This runs the native dependency
 through the installed application's Android linker and class loader. Both
 variants passed on the API 35 x86-64 emulator with the same two registrations,
-six explicit calls and 1,073 corpus pairs. Running `tigrrev-apk analyze` on
+six explicit calls and 1,073 corpus pairs per overload. Running `tigrrev-apk analyze` on
 each signed APK identified the two DEX native declarations, `JNI_OnLoad`, and
 the `DT_NEEDED` edge from the bridge to its packaged helper. Instrumentation
 confirmed both dynamic registrations. Activity lifecycle, ARM64, and general
@@ -288,6 +288,23 @@ callback with test-local stack and helper adapters in a host-native executable.
 That additional gate checks 49 boundary pairs and 1,024 seeded full-width
 inputs. The Android A/B replay separately checks the original and rebuilt
 helper inside their signed APKs.
+
+### Run the reconstructed int callback inside an installed APK
+
+The installed replay also builds a third APK. The fixture binder verifies
+the exact emitted callback body before lowering its two private dword frame
+slots to invocation-local Tigr values. It connects the declared import to
+the reconstructed scalar helper. The resulting `libjni-callback.so` uses
+the same ELF section metadata packaging as the standalone Tigr helper.
+
+The package retains a C adapter for the JNI `jint` and pointer calling
+convention. It loads the callback library from the installed native library
+directory during `JNI_OnLoad` and invokes `tigr_jni_callback` for `(II)I`.
+Instrumentation records the callback library's loaded path and SHA-256 and
+checks the same expected behavior as the other APKs. The `(JJ)J` overload
+continues to exercise the separate scalar helper. The frame binder is
+specific to the two known private slots in this fixture and rejects changes
+to the emitted body that it cannot account for.
 
 ### Export the package relationships as a diagram
 

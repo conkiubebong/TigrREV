@@ -18,6 +18,10 @@ public final class Example {
         trace.println("implementation_path=" + path);
     }
 
+    private static void recordCallbackImplementation(String path) {
+        trace.println("callback_implementation_path=" + path);
+    }
+
     private static void recordRegistration(String name, String signature, int status, String path, long rva) {
         trace.printf(Locale.ROOT, "registration owner=Lorg/tigrrev/jnifixture/Example; name=%s signature=%s status=%d%n",
                      name, signature, status);
@@ -59,6 +63,29 @@ public final class Example {
                           seed, edges.length * edges.length, randomPairs);
     }
 
+    private static void verifyIntPair(int left, int right) {
+        int expected = left - right;
+        int actual = subtract(left, right);
+        if (actual != expected)
+            throw new AssertionError("int pair " + left + ", " + right
+                + " expected " + expected + " but got " + actual);
+    }
+
+    private static void verifyIntCorpus() {
+        int[] edges = {Integer.MIN_VALUE, Integer.MIN_VALUE + 1, -1, 0, 1,
+                       Integer.MAX_VALUE - 1, Integer.MAX_VALUE};
+        for (int left : edges)
+            for (int right : edges)
+                verifyIntPair(left, right);
+        long seed = 12345;
+        int randomPairs = 1024;
+        Random random = new Random(seed);
+        for (int i = 0; i < randomPairs; i++)
+            verifyIntPair(random.nextInt(), random.nextInt());
+        trace.printf(Locale.ROOT, "corpus signature=(II)I seed=%d edge_pairs=%d random_pairs=%d%n",
+                     seed, edges.length * edges.length, randomPairs);
+    }
+
     public static void main(String[] args) throws Exception {
         run(Paths.get(args[0]), System.out);
     }
@@ -90,6 +117,9 @@ public final class Example {
         Path implementation = bridge.resolveSibling("libjni-logic.so");
         trace.println("fixture=TIGRSTUDIO_JNI_REPLAY/1 vm=" + System.getProperty("java.vm.name"));
         trace.println("implementation_sha256=" + sha256(implementation));
+        Path callback = bridge.resolveSibling("libjni-callback.so");
+        if (Files.isRegularFile(callback))
+            trace.println("callback_implementation_sha256=" + sha256(callback));
         System.load(bridge.toString());
         Example instance = new Example();
         check("(II)I", 27, -2, subtract(27, -2), 29);
@@ -98,6 +128,7 @@ public final class Example {
         check("(JJ)J", -4294967296L, 7L, instance.subtract(-4294967296L, 7L), -4294967303L);
         check("(JJ)J", Long.MIN_VALUE, 1L, instance.subtract(Long.MIN_VALUE, 1L), Long.MAX_VALUE);
         check("(JJ)J", Long.MAX_VALUE, -1L, instance.subtract(Long.MAX_VALUE, -1L), Long.MIN_VALUE);
+        verifyIntCorpus();
         instance.verifyLongCorpus();
     }
 }

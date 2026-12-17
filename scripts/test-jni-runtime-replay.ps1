@@ -32,7 +32,9 @@ function New-FixtureApk {
         '--manifest', "$variantWsl/AndroidManifest.xml", '-o', "$variantWsl/unsigned.apk") | Write-Host
     $zip = [IO.Compression.ZipFile]::Open((Join-Path $repoRoot "$variantWork/unsigned.apk"), 'Update')
     try {
-        foreach ($library in @('libjni-logic.so', 'libjni-bridge.so')) {
+        $libraries = @('libjni-logic.so', 'libjni-bridge.so')
+        if ($Variant -ceq 'callback') { $libraries += 'libjni-callback.so' }
+        foreach ($library in $libraries) {
             $null = [IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip,
                 (Join-Path $repoRoot "$variantWork/$library"), "lib/x86_64/$library")
         }
@@ -80,6 +82,13 @@ function Invoke-InstalledReplay {
         if ($raw -cnotcontains "INSTRUMENTATION_RESULT: fixture_apk_sha256=$apkHash") {
             throw "$Variant reported an unexpected installed APK digest"
         }
+        if ($Variant -ceq 'callback') {
+            $callbackHash = (Get-FileHash -Algorithm SHA256 -LiteralPath "$variantWork/libjni-callback.so").Hash.ToLowerInvariant()
+            if ($trace -cnotcontains "callback_implementation_path=$libraryDir/libjni-callback.so" -or
+                    $trace -cnotcontains "callback_implementation_sha256=$callbackHash") {
+                throw 'Android did not load the expected reconstructed callback library'
+            }
+        }
         $registrationRows = @('TIGRSTUDIO_APK_JNI_TRACE/1', $apkHash)
         foreach ($observation in @($trace -cmatch '^registration_target ')) {
             if ($observation -cnotmatch '^registration_target owner=(\S+) name=(\S+) signature=(\S+) path=(\S+) rva=([0-9]+)$' -or
@@ -93,6 +102,19 @@ function Invoke-InstalledReplay {
         return @{ trace = $trace; helper = "$libraryDir/libjni-logic.so" }
     } finally {
         Invoke-ReplayCommand $AdbPath ($adb + @('uninstall', $Package)) | Write-Host
+    }
+}
+
+function Publish-ArtFixture {
+    param([string]$NativePath, [string]$AndroidPath)
+    Invoke-ReplayCommand $sectionTool @($NativePath, $AndroidPath)
+    $before = [IO.File]::ReadAllBytes((Join-Path $repoRoot $NativePath))
+    $after = [IO.File]::ReadAllBytes((Join-Path $repoRoot $AndroidPath))
+    if ($after.Length -le $before.Length) { throw 'expected appended ELF section metadata' }
+    for ($i = 0; $i -lt $before.Length; $i++) {
+        if (($i -lt 40 -or ($i -ge 48 -and $i -lt 58) -or $i -ge 64) -and $after[$i] -ne $before[$i]) {
+            throw "Android fixture packaging changed existing ELF payload at offset $i"
+        }
     }
 }
 
@@ -229,21 +251,13 @@ try {
 
     $traces = @{}
     $loaderPaths = @{}
+    $variants = @('original', 'rebuilt')
     if ($AndroidSerial) {
         $sectionTool = "$work/package-art-fixture.exe"
         $rebuiltHelper = "$work/rebuilt/libjni-logic.so"
         Invoke-ReplayCommand daomai @('build', '--strict', '--release', '--path', '.',
             'tests/fixtures/jni-runtime/package_art_fixture.tg', '-o', $sectionTool)
-        Invoke-ReplayCommand $sectionTool @($nativeHelper, $rebuiltHelper)
-        $before = [IO.File]::ReadAllBytes((Join-Path $repoRoot $nativeHelper))
-        $after = [IO.File]::ReadAllBytes((Join-Path $repoRoot $rebuiltHelper))
-        if ($after.Length -le $before.Length) { throw "expected appended ELF section metadata" }
-        for ($i = 0; $i -lt $before.Length; $i++) {
-            if (($i -lt 40 -or ($i -ge 48 -and $i -lt 58) -or $i -ge 64) -and
-                    $after[$i] -ne $before[$i]) {
-                throw "Android fixture packaging changed existing ELF payload at offset $i"
-            }
-        }
+        Publish-ArtFixture $nativeHelper $rebuiltHelper
         $adb = @('-s', $AndroidSerial)
         if ($WslAndroidJar) {
             New-FixtureApk 'rebuilt' "org.tigrrev.jnifixture.r$runId.rebuilt"
@@ -292,6 +306,25 @@ try {
                 "$wslWork/rebuilt/jni-callback-int.tg", "$wslWork/rebuilt/jni-callback-int-smoke.tg")
             Invoke-ReplayCommand daomai @('build', '--strict', '--release', $smokeSource, '-o', $smokeExe)
             Invoke-ReplayCommand $smokeExe @() | Write-Host
+
+            $callbackRuntime = "$work/callback-runtime.tg"
+            New-Item -ItemType Directory -Path "$work/callback" | Out-Null
+            Invoke-ReplayCommand wsl.exe @('--', 'python3', "$fixtures/bind_callback_fixture.py",
+                "$wslWork/rebuilt/jni-callback-int.tg", "$wslWork/jni-subtract.tg", "$wslWork/callback-runtime.tg")
+            & .\scripts\package-tigr-candidate.ps1 -CandidatePath $callbackRuntime -FunctionName tigr_jni_callback `
+                -Arity 4 -ProjectDir "$work/callback-project" -OutputPath "$work/tigr/libjni-callback.so"
+            if ($LASTEXITCODE -ne 0) { throw 'could not package the reconstructed callback' }
+            Publish-ArtFixture "$work/tigr/libjni-callback.so" "$work/callback/libjni-callback.so"
+            Copy-Item -LiteralPath $rebuiltHelper -Destination "$work/callback/libjni-logic.so"
+            Invoke-ReplayCommand wsl.exe @('--', $clang, '--target=x86_64-linux-android26',
+                '-DTIGR_CALLBACK', '-shared', '-fPIC', '-Wall', '-Wextra', '-Werror',
+                '-o', "$wslWork/callback/libjni-bridge.so", "$fixtures/jni-bridge.c",
+                "-L$wslWork/original", '-Wl,-z,defs', '-ljni-logic', '-ldl')
+            New-FixtureApk 'callback' "org.tigrrev.jnifixture.r$runId.callback"
+            $callbackReplay = Invoke-InstalledReplay 'callback' "org.tigrrev.jnifixture.r$runId.callback"
+            $traces.callback = $callbackReplay.trace
+            $loaderPaths.callback = $callbackReplay.helper
+            $variants += 'callback'
         } else {
             $remote = "/data/local/tmp/tigr-jni-replay-$runId"
             Invoke-ReplayCommand $AdbPath ($adb + @('shell', 'mkdir', $remote))
@@ -329,7 +362,7 @@ try {
         }
     }
     $hashes = @{}
-    foreach ($variant in @("original", "rebuilt")) {
+    foreach ($variant in $variants) {
         $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath "$work/$variant/libjni-logic.so").Hash
         $hashes[$variant] = $hash
         $lines = $traces[$variant]
@@ -354,9 +387,10 @@ try {
         "call signature=(JJ)J left=-4294967296 right=7 result=-4294967303"
         "call signature=(JJ)J left=-9223372036854775808 right=1 result=9223372036854775807"
         "call signature=(JJ)J left=9223372036854775807 right=-1 result=-9223372036854775808"
+        "corpus signature=(II)I seed=12345 edge_pairs=49 random_pairs=1024"
         "corpus signature=(JJ)J seed=12345 edge_pairs=49 random_pairs=1024"
     )
-    foreach ($variant in @("original", "rebuilt")) {
+    foreach ($variant in $variants) {
         $observations = @($traces[$variant] -match '^(registration|call|corpus) ')
         if (($expected -join "`n") -cne ($observations -join "`n")) {
             throw "$variant JNI observations did not match the expected ordered trace"
@@ -365,7 +399,7 @@ try {
     $expected | Write-Host
     $runtime = if ($AndroidSerial) { "android-art-x86_64 api=$api" } else { 'openjdk-linux-x64' }
     if ($WslAndroidJar) { $runtime += ' mode=installed-apk' }
-    Write-Host "JNI runtime replay: ok runtime=$runtime registrations=2 explicit_calls=6 corpus_pairs=1073 artifacts=$work"
+    Write-Host "JNI runtime replay: ok runtime=$runtime variants=$($variants.Count) registrations=2 explicit_calls=6 corpus_pairs_per_overload=1073 artifacts=$work"
 } finally {
     Pop-Location
 }

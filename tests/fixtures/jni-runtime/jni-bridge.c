@@ -2,15 +2,59 @@
 #include <dlfcn.h>
 #include <jni.h>
 #include <stdint.h>
+#ifdef TIGR_CALLBACK
+#include <limits.h>
+#include <stdio.h>
+#include <string.h>
+#endif
 
 /* This shared adapter is used with both implementations of the scalar helper. */
 extern jlong jni_subtract(jlong left, jlong right);
 
+#ifdef TIGR_CALLBACK
+static jlong (*reconstructed_int)(jlong, jlong, jlong, jlong);
+
+static int load_int_callback(JNIEnv *env, jclass owner, const char *helper_path)
+{
+    const char *separator = strrchr(helper_path, '/');
+    if (separator == NULL)
+        return JNI_ERR;
+    char path[PATH_MAX];
+    int length = snprintf(path, sizeof path, "%.*s/libjni-callback.so",
+                          (int)(separator - helper_path), helper_path);
+    if (length < 0 || (size_t)length >= sizeof path)
+        return JNI_ERR;
+    void *module = dlopen(path, RTLD_NOW | RTLD_LOCAL);
+    if (module == NULL)
+        return JNI_ERR;
+    void *entry = dlsym(module, "tigr_jni_callback");
+    Dl_info location;
+    if (entry == NULL || dladdr(entry, &location) == 0 || location.dli_fname == NULL)
+        return JNI_ERR;
+    jmethodID record = (*env)->GetStaticMethodID(env, owner, "recordCallbackImplementation",
+                                                "(Ljava/lang/String;)V");
+    if (record == NULL)
+        return JNI_ERR;
+    jstring callback_path = (*env)->NewStringUTF(env, location.dli_fname);
+    if (callback_path == NULL)
+        return JNI_ERR;
+    (*env)->CallStaticVoidMethod(env, owner, record, callback_path);
+    if ((*env)->ExceptionCheck(env))
+        return JNI_ERR;
+    reconstructed_int = (jlong (*)(jlong, jlong, jlong, jlong))entry;
+    return JNI_OK;
+}
+#endif
+
 static jint subtract_int(JNIEnv *env, jclass owner, jint left, jint right)
 {
+#ifdef TIGR_CALLBACK
+    return (jint)reconstructed_int((jlong)(uintptr_t)env, (jlong)(uintptr_t)owner, left, right);
+#else
     (void)env;
     (void)owner;
     return (jint)jni_subtract(left, right);
+#endif
 }
 
 static jlong subtract_long(JNIEnv *env, jobject receiver, jlong left, jlong right)
@@ -46,6 +90,10 @@ JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *vm, void *reserved)
     (*env)->CallStaticVoidMethod(env, owner, record_path, path);
     if ((*env)->ExceptionCheck(env))
         return JNI_ERR;
+#ifdef TIGR_CALLBACK
+    if (load_int_callback(env, owner, location.dli_fname) != JNI_OK)
+        return JNI_ERR;
+#endif
 
     const JNINativeMethod methods[] = {
         {"subtract", "(II)I", (void *)subtract_int},

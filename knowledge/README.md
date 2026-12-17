@@ -7,6 +7,7 @@
 - [x86-64 dword sign extension](#x86-64-dword-sign-extension) records the register and memory forms used by the stripped JNI fixture.
 - [x86-64 import thunks](#x86-64-import-thunks) records import-name recovery from the encoded GOT jump, including the sectionless JNI bridge case.
 - [Declared APK import ABI](../docs/architecture/apk-context.md#declare-the-abi-of-an-imported-call) records the exact GOT slot, callee and register positions used by the JNI callback fixture, with a host-native adapter check over 1,073 pairs.
+- [Installed callback replay](../docs/architecture/apk-context.md#run-the-reconstructed-int-callback-inside-an-installed-apk) verifies the reconstructed `int` callback through ART while retaining the C JNI ABI boundary and validating the loaded Tigr callback library's path and hash.
 
 ## x86-64 dword sign extension
 
