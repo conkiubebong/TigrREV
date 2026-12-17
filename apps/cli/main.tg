@@ -802,12 +802,13 @@ def dispatch_runtime_file(image_path: str, capture_path: str,
 
 
 def export_raw_tigr_instructions(instructions: list[IrInstruction],
-                                  address: int, output_path: str) -> int:
+                                  address: int, output_path: str,
+                                  rv64_stack_locals: bool = False) -> int:
     if not is_export_path_allowed(output_path):
         print("refusing export outside ignored work path: " + output_path)
         return 2
     function_ssa: SsaFunction = build_ssa(build_cfg(instructions),
-                                          instructions)
+                                          instructions, rv64_stack_locals)
     symbols: list[SymbolInfo] = []
     source = render_tigr_source_named_symbols(
         function_ssa, "runtime_" + str(address), symbols)
@@ -886,7 +887,7 @@ def decompile_region_file(path: str, offset_text: str, count_text: str,
         print("unsupported machine=" + info.machine)
         return 2
     result: int = export_raw_tigr_instructions(instructions, address,
-                                                output_path)
+        output_path, info.machine == "riscv" and info.bits == 64)
     print("container=" + path + " format=" + info.format
           + " machine=" + info.machine + " offset=" + str(offset)
           + " address=" + str(address) + " symbols=" + str(len(symbols)))
@@ -1428,7 +1429,8 @@ def decompile_file(path: str, address_text: str,
             probe_count_riscv: int = probe_size // 2
             probe_decoded_riscv = decode_riscv_block(data, probe_offset,
                                                        selected.start,
-                                                       probe_count_riscv)
+                                                       probe_count_riscv,
+                                                       probe_size)
             probe_instructions = lift_riscv_block(
                 probe_decoded_riscv)
             merge_function_seeds(functions, discover_functions(
@@ -1482,9 +1484,10 @@ def decompile_file(path: str, address_text: str,
     elif info.machine == "riscv":
         count_riscv: int = byte_size // 2
         decoded_riscv = decode_riscv_block(data, offset, selected.start,
-                                           count_riscv)
+                                           count_riscv, byte_size)
         lifted_riscv: list[IrInstruction] = lift_riscv_block(decoded_riscv)
-        function_ssa = build_ssa(build_cfg(lifted_riscv), lifted_riscv)
+        function_ssa = build_ssa(build_cfg(lifted_riscv), lifted_riscv,
+                                 info.bits == 64)
         final_session = build_analysis_session(lifted_riscv, info, symbols,
                                                address, [], unwind_starts)
     elif info.machine == "x86-64":

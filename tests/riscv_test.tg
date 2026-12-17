@@ -54,6 +54,8 @@ def test_mixed_width_data_flow() -> None:
     assert instructions[3].mnemonic == "c.add"
     assert instructions[4].address == 0x1A and instructions[4].size == 4
     assert instructions[5].address == 0x1E and instructions[5].size == 2
+    assert len(decode_block(code, 0, 0x12, 8, 10)) == 4
+    assert len(decode_block(code, 0, 0x12, 8, 12)) == 5
     lifted = lift_riscv_block(instructions)
     assert lifted[0].immediate == 7
     assert lifted[1].immediate == -3 and lifted[1].reads[0] == "x10"
@@ -147,10 +149,40 @@ def test_register_phi_uses_the_taken_edge() -> None:
     assert "register phi requires a resolved predecessor" in result_shared.warnings
 
 
+def test_rv64_private_stack_spill() -> None:
+    code: list[int] = [
+        0x13, 0x01, 0x01, 0xFF, 0x33, 0x85, 0xA5, 0x40,
+        0x23, 0x34, 0xA1, 0x00, 0x13, 0x05, 0x75, 0x00,
+        0x03, 0x36, 0x81, 0x00, 0x33, 0x05, 0xC5, 0x00,
+        0x13, 0x01, 0x01, 0x01, 0x67, 0x80, 0x00, 0x00,
+    ]
+    lifted = lift_riscv_block(decode_block(code, 0, 0, 8))
+    graph = build_cfg(lifted)
+    original = render_tigr_source(build_ssa(graph, lifted))
+    assert not original.complete
+    result = render_tigr_source(build_ssa(graph, lifted, True))
+    assert result.complete
+    assert result.source.find("x12_v1 = x10_v1") >= 0
+
+    # A narrow store leaves part of the loaded doubleword unknown.
+    code[9] = 0x24
+    narrow = lift_riscv_block(decode_block(code, 0, 0, 8))
+    narrow_result = render_tigr_source(build_ssa(build_cfg(narrow), narrow, True))
+    assert not narrow_result.complete
+    assert "memory operations require a target runtime adapter" in narrow_result.warnings
+
+    # Offset 16 points outside the frame allocated by the prologue.
+    code[9] = 0x38
+    outside = lift_riscv_block(decode_block(code, 0, 0, 8))
+    outside_result = render_tigr_source(build_ssa(build_cfg(outside), outside, True))
+    assert not outside_result.complete
+
+
 test_common_instructions()
 test_branch_and_compressed_unknown()
 test_mixed_width_data_flow()
 test_sparse_argument_slots()
 test_direct_branch_returns()
 test_register_phi_uses_the_taken_edge()
+test_rv64_private_stack_spill()
 print("riscv tests: ok")

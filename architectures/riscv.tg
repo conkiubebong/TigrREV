@@ -174,11 +174,18 @@ def decode_one(data: list[int], offset: int, address: int) -> Instruction:
 
 
 def decode_block(data: list[int], offset: int, address: int,
-                 count: int) -> list[Instruction]:
+                 count: int, byte_limit: int = -1) -> list[Instruction]:
     result: list[Instruction] = []
     cursor: int = offset
     pc: int = address
     for _i in range(count):
+        if byte_limit >= 0:
+            remaining: int = byte_limit - (cursor - offset)
+            if remaining < 2:
+                break
+            half: int = u16(data, cursor)
+            if half < 0 or ((half & 0x3) == 0x3 and remaining < 4):
+                break
         instruction: Instruction = decode_one(data, cursor, pc)
         if instruction.size == 0:
             break

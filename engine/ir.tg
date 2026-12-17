@@ -1353,6 +1353,8 @@ def lift_riscv_instruction(instruction: RiscvInstruction) -> IrInstruction:
             or instruction.mnemonic == "lb":
         ir.opcode = "memory.load"
         ir.effects.append("read_memory")
+        if instruction.mnemonic == "ld":
+            ir.effects.append("width=64")
         if len(parts) == 2:
             ir.memory_reads.append(memory_slot(parts[1]))
             if is_register(parts[0]):
@@ -1361,6 +1363,8 @@ def lift_riscv_instruction(instruction: RiscvInstruction) -> IrInstruction:
             or instruction.mnemonic == "sb":
         ir.opcode = "memory.store"
         ir.effects.append("write_memory")
+        if instruction.mnemonic == "sd":
+            ir.effects.append("width=64")
         if len(parts) == 2:
             ir.memory_writes.append(memory_slot(parts[1]))
             if is_register(parts[0]):

@@ -3,7 +3,7 @@
 from engine.cfg import BasicBlock, ControlFlowGraph, block_index
 from engine.abi import (argument_registers, argument_value, call_argument_registers,
                          call_return_register, infer_architecture)
-from engine.ir import IrInstruction
+from engine.ir import IrInstruction, parse_ir_number
 from engine.callgraph import indirect_slot_target
 
 
@@ -372,7 +372,89 @@ def incoming_memory(graph: ControlFlowGraph, block: BasicBlock,
     return result
 
 
-def build_ssa(graph: ControlFlowGraph, instructions: list[IrInstruction]) -> SsaFunction:
+def rv64_frame_adjustment(instruction: IrInstruction) -> bool:
+    return instruction.opcode == "reg.add_imm" and len(instruction.reads) == 1 \
+        and instruction.reads[0] == "x2" and len(instruction.writes) == 1 \
+        and instruction.writes[0] == "x2"
+
+
+def rv64_stack_slot_is_local(slots: list[str], frame_size: int) -> bool:
+    prefix: str = "memory[x2, #"
+    if len(slots) != 1 or not slots[0].startswith(prefix) \
+            or not slots[0].endswith("]"):
+        return False
+    slot: str = slots[0]
+    offset: int = parse_ir_number(slot[len(prefix):-1])
+    return offset >= 0 and offset % 8 == 0 and offset <= frame_size - 8
+
+
+def promote_rv64_stack_locals(function: SsaFunction,
+                              instructions: list[IrInstruction]) -> None:
+    """Replace isolated, initialized RV64 frame slots in a straight-line candidate."""
+    count: int = len(instructions)
+    if function.architecture != "riscv" or len(function.blocks) != 1 \
+            or count < 5 or len(function.blocks[0].instructions) != count:
+        return
+    allocate: IrInstruction = instructions[0]
+    restore: IrInstruction = instructions[count - 2]
+    frame_size: int = -allocate.immediate
+    if not rv64_frame_adjustment(allocate) or not rv64_frame_adjustment(restore) \
+            or frame_size <= 0 or frame_size % 16 != 0 \
+            or restore.immediate != frame_size \
+            or instructions[count - 1].opcode != "control.return":
+        return
+    readable: list[str] = ["x0", "x5", "x6", "x7", "x10", "x11", "x12",
+                           "x13", "x14", "x15", "x16", "x17", "x28",
+                           "x29", "x30", "x31"]
+    scalar_operations: list[str] = ["nop", "reg.move", "reg.add_imm",
+                                    "reg.add_reg", "reg.sub_reg"]
+    loaded: bool = False
+    for index in range(1, count - 2):
+        instruction: IrInstruction = instructions[index]
+        for read in instruction.reads:
+            if read not in readable:
+                return
+        for write in instruction.writes:
+            if write == "x0" or write not in readable:
+                return
+        if instruction.opcode == "memory.load":
+            if "width=64" not in instruction.effects \
+                    or not rv64_stack_slot_is_local(instruction.memory_reads,
+                                                    frame_size):
+                return
+            load: SsaInstruction = function.blocks[0].instructions[index]
+            if len(load.memory_values) != 1 or load.memory_values[0] == "undef":
+                return
+            loaded = True
+        elif instruction.opcode == "memory.store":
+            if "width=64" not in instruction.effects \
+                    or not rv64_stack_slot_is_local(instruction.memory_writes,
+                                                    frame_size):
+                return
+        elif instruction.opcode not in scalar_operations:
+            return
+    if not loaded:
+        return
+    for ssa_index in range(count - 1):
+        item: SsaInstruction = function.blocks[0].instructions[ssa_index]
+        if item.opcode == "memory.load":
+            value: str = item.memory_values[0]
+            item.opcode = "reg.move"
+            item.reads = [value]
+            item.memory_reads = []
+            item.memory_values = []
+            item.effects = []
+        elif ssa_index == 0 or ssa_index == count - 2 \
+                or item.opcode == "memory.store":
+            item.opcode = "nop"
+            item.reads = []
+            item.writes = []
+            item.memory_writes = []
+            item.effects = []
+
+
+def build_ssa(graph: ControlFlowGraph, instructions: list[IrInstruction],
+              rv64_stack_locals: bool = False) -> SsaFunction:
     counters: RegisterState = RegisterState()
     outputs: list[RegisterState] = []
     memory_outputs: list[MemoryState] = []
@@ -480,4 +562,6 @@ def build_ssa(graph: ControlFlowGraph, instructions: list[IrInstruction]) -> Ssa
                     for read_value in other_instruction.reads:
                         if read_value == result_value:
                             ssa_instruction_scan.call_result_used = True
+    if rv64_stack_locals:
+        promote_rv64_stack_locals(function, instructions)
     return function
