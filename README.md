@@ -208,6 +208,10 @@ Behavioral events `return`, `memory_read`, `memory_write`, and `error` are also
 compared by ordered metadata keys (address, result/target, and size); raw
 memory contents are never stored by this trace contract. Capture validation
 requires readable mappings for reads and writable mappings for writes.
+Linux and Android ptrace tracers also record ABI register checkpoints at
+observed call/return boundaries (`rax/rdi/rsi/rdx/rsp/rbp` on x86-64 and
+`x0-x3/x29/x30/sp` on AArch64). `trace-compare` reports register sequence and
+set mismatches separately from call and memory-effect mismatches.
 
 On an authorized Linux x86-64 child/debug target, the target CLI can produce
 observed call edges with `tigrrev-memory-linux trace-calls TID OUTPUT

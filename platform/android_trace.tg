@@ -3,7 +3,7 @@
 import mem
 from architectures.arm64 import decode_one
 from engine.memory import MemoryRange
-from engine.runtime_capture import set_image_range
+from engine.runtime_capture import record_register, set_image_range
 from engine.runtime_trace import RuntimeTrace, add_observation
 
 
@@ -93,6 +93,16 @@ def register_value(regs: int, operand: str) -> int:
     return int(mem.read_u64(regs + number * 8))
 
 
+def record_android_abi(trace: RuntimeTrace, regs: int, thread_id: int) -> None:
+    record_register(trace, "x0", int(mem.read_u64(regs)), thread_id)
+    record_register(trace, "x1", int(mem.read_u64(regs + 8)), thread_id)
+    record_register(trace, "x2", int(mem.read_u64(regs + 16)), thread_id)
+    record_register(trace, "x3", int(mem.read_u64(regs + 24)), thread_id)
+    record_register(trace, "x29", int(mem.read_u64(regs + 232)), thread_id)
+    record_register(trace, "x30", int(mem.read_u64(regs + 240)), thread_id)
+    record_register(trace, "sp", int(mem.read_u64(regs + 248)), thread_id)
+
+
 def trace_calls_arm64(thread_id: int, ranges: list[MemoryRange],
                       max_steps: int) -> TraceResult:
     result: TraceResult = TraceResult()
@@ -151,6 +161,8 @@ def trace_calls_arm64(thread_id: int, ranges: list[MemoryRange],
                 return_value: int = int(mem.read_u64(regs))
                 add_observation(result.trace, "return", pc, return_value, 0,
                                 thread_id, "observed", "x0 return value")
+            if is_call or instruction.mnemonic == "ret":
+                record_android_abi(result.trace, regs, thread_id)
             result.steps = result.steps + 1
     ptrace(u64(PTRACE_DETACH), i32(thread_id), 0, 0)
     free(iov)

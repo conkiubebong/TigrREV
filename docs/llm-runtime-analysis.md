@@ -53,6 +53,11 @@ tigrrev trace-compare work\trace-original.txt work\trace-rebuilt.txt
 The trace files may be produced by an external authorized runtime adapter. They
 are local work products and must remain under ignored paths.
 
+Linux and Android ptrace adapters may add ABI register checkpoints at
+call/return boundaries. These values are compared as an ordered metadata
+sequence, separately from call edges and memory effects; raw memory bytes are
+not placed in the trace.
+
 The built-in target adapters can contribute observed control-flow events:
 Linux x86-64 uses `trace-calls TID OUTPUT MAX_STEPS`, while Android ARM64 uses
 the same command through bionic. The Linux runtime gate exercises a forked

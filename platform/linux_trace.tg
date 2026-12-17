@@ -3,7 +3,7 @@
 import mem
 from architectures.x86_64 import decode_one
 from engine.memory import MemoryRange
-from engine.runtime_capture import set_image_range
+from engine.runtime_capture import record_register, set_image_range
 from engine.runtime_trace import RuntimeTrace, add_observation
 
 
@@ -85,6 +85,15 @@ def direct_call_target(operands: str) -> int:
         return -1
 
 
+def record_linux_abi(trace: RuntimeTrace, regs: int, thread_id: int) -> None:
+    record_register(trace, "rax", int(mem.read_u64(regs + 80)), thread_id)
+    record_register(trace, "rdi", int(mem.read_u64(regs + 112)), thread_id)
+    record_register(trace, "rsi", int(mem.read_u64(regs + 104)), thread_id)
+    record_register(trace, "rdx", int(mem.read_u64(regs + 96)), thread_id)
+    record_register(trace, "rsp", int(mem.read_u64(regs + 152)), thread_id)
+    record_register(trace, "rbp", int(mem.read_u64(regs + 32)), thread_id)
+
+
 def trace_calls(thread_id: int, ranges: list[MemoryRange],
                 max_steps: int) -> TraceResult:
     result: TraceResult = TraceResult()
@@ -133,6 +142,8 @@ def trace_calls(thread_id: int, ranges: list[MemoryRange],
                     add_observation(result.trace, "call", rip, target, 0,
                                     thread_id, "observed",
                                     "ptrace single-step call target")
+            if is_call or instruction.mnemonic == "ret":
+                record_linux_abi(result.trace, regs, thread_id)
             result.steps = result.steps + 1
     ptrace(u64(PTRACE_DETACH), i32(thread_id), 0, 0)
     free(regs)

@@ -1,7 +1,8 @@
 """Conservative comparison of metadata-only call traces."""
 
 from engine.runtime_trace import (RuntimeTrace, runtime_call_sequence,
-                                  runtime_edge_keys, runtime_effect_sequence)
+                                  runtime_edge_keys, runtime_effect_sequence,
+                                  runtime_register_sequence)
 
 
 class TraceComparison:
@@ -9,20 +10,28 @@ class TraceComparison:
     same_edge_set: bool
     exact_effect_sequence: bool
     same_effect_set: bool
+    exact_register_sequence: bool
+    same_register_set: bool
     missing: list[str]
     unexpected: list[str]
     missing_effects: list[str]
     unexpected_effects: list[str]
+    missing_registers: list[str]
+    unexpected_registers: list[str]
 
     def __init__(self) -> None:
         self.exact_sequence = True
         self.same_edge_set = True
         self.exact_effect_sequence = True
         self.same_effect_set = True
+        self.exact_register_sequence = True
+        self.same_register_set = True
         self.missing = []
         self.unexpected = []
         self.missing_effects = []
         self.unexpected_effects = []
+        self.missing_registers = []
+        self.unexpected_registers = []
 
 
 def contains(values: list[str], value: str) -> bool:
@@ -69,6 +78,22 @@ def compare_runtime_calls(original: RuntimeTrace,
         if not contains(expected_effects, effect):
             result.unexpected_effects.append(effect)
             result.same_effect_set = False
+    expected_registers: list[str] = runtime_register_sequence(original)
+    actual_registers: list[str] = runtime_register_sequence(rebuilt)
+    if len(expected_registers) != len(actual_registers):
+        result.exact_register_sequence = False
+    else:
+        for index in range(len(expected_registers)):
+            if expected_registers[index] != actual_registers[index]:
+                result.exact_register_sequence = False
+    for register in expected_registers:
+        if not contains(actual_registers, register):
+            result.missing_registers.append(register)
+            result.same_register_set = False
+    for register in actual_registers:
+        if not contains(expected_registers, register):
+            result.unexpected_registers.append(register)
+            result.same_register_set = False
     return result
 
 
@@ -78,10 +103,14 @@ def render_trace_comparison(comparison: TraceComparison) -> str:
         "same_edge_set=" + str(comparison.same_edge_set),
         "exact_effect_sequence=" + str(comparison.exact_effect_sequence),
         "same_effect_set=" + str(comparison.same_effect_set),
+        "exact_register_sequence=" + str(comparison.exact_register_sequence),
+        "same_register_set=" + str(comparison.same_register_set),
         "missing=" + str(len(comparison.missing)),
         "unexpected=" + str(len(comparison.unexpected)),
         "missing_effects=" + str(len(comparison.missing_effects)),
         "unexpected_effects=" + str(len(comparison.unexpected_effects)),
+        "missing_registers=" + str(len(comparison.missing_registers)),
+        "unexpected_registers=" + str(len(comparison.unexpected_registers)),
     ]
     for edge in comparison.missing:
         lines.append("missing_edge=" + edge)
@@ -91,4 +120,8 @@ def render_trace_comparison(comparison: TraceComparison) -> str:
         lines.append("missing_effect=" + effect)
     for effect in comparison.unexpected_effects:
         lines.append("unexpected_effect=" + effect)
+    for register in comparison.missing_registers:
+        lines.append("missing_register=" + register)
+    for register in comparison.unexpected_registers:
+        lines.append("unexpected_register=" + register)
     return "\n".join(lines)

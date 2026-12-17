@@ -1,7 +1,8 @@
 from engine.memory import MemoryRange
 from engine.runtime_capture import (contains_range, record_code_region,
                                     record_execute, record_memory_effect,
-                                    record_return, set_image_range)
+                                    record_register, record_return,
+                                    set_image_range)
 from engine.runtime_trace import RuntimeTrace, runtime_effect_sequence
 
 
@@ -34,6 +35,8 @@ assert record_return(trace, ranges, 0x1100, 7)
 assert record_memory_effect(trace, ranges, "memory_write", 0x3100, 8)
 assert not record_memory_effect(trace, ranges, "memory_write", 0x5100, 8)
 assert record_memory_effect(trace, ranges, "memory_read", 0x5100, 8)
+assert record_register(trace, "x0", 0x1234, 4)
+assert not record_register(trace, "", 0x1234, 4)
 assert not record_memory_effect(trace, ranges, "memory_write", 0x2100, 8)
 assert len(runtime_effect_sequence(trace)) == 3
 print("runtime capture tests: ok")

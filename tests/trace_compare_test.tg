@@ -35,11 +35,15 @@ def test_runtime_trace_round_trip() -> None:
     original: RuntimeTrace = RuntimeTrace()
     add_observation(original, "call", 0x1000, 0x2000, 4, 7, "observed")
     add_observation(original, "call", 0x1000, 0x2000, 4, 7, "observed")
+    add_observation(original, "register", 0, 0x1234, 0, 7,
+                    "observed", "x0")
     parsed: RuntimeTrace = parse_runtime_trace(render_runtime_trace(original))
     comparison = compare_runtime_calls(original, parsed)
     assert comparison.exact_sequence
     assert comparison.same_edge_set
-    assert len(parsed.observations) == 2
+    assert comparison.exact_register_sequence
+    assert comparison.same_register_set
+    assert len(parsed.observations) == 3
 
 
 def test_trace_compare_normalizes_proven_image_addresses() -> None:
@@ -98,6 +102,20 @@ def test_trace_compare_accepts_matching_behavior_effects() -> None:
     assert comparison.same_effect_set
 
 
+def test_trace_compare_checks_register_observations() -> None:
+    original: RuntimeTrace = RuntimeTrace()
+    rebuilt: RuntimeTrace = RuntimeTrace()
+    add_observation(original, "register", 0, 0x1234, 0, 4,
+                    "observed", "x0")
+    add_observation(rebuilt, "register", 0, 0x5678, 0, 4,
+                    "observed", "x0")
+    comparison = compare_runtime_calls(original, rebuilt)
+    assert not comparison.exact_register_sequence
+    assert not comparison.same_register_set
+    assert len(comparison.missing_registers) == 1
+    assert len(comparison.unexpected_registers) == 1
+
+
 test_trace_compare_reports_call_differences()
 test_trace_compare_accepts_identical_call_edges()
 test_runtime_trace_round_trip()
@@ -105,4 +123,5 @@ test_trace_compare_normalizes_proven_image_addresses()
 test_trace_compare_keeps_external_addresses_absolute()
 test_trace_compare_checks_return_and_memory_effects()
 test_trace_compare_accepts_matching_behavior_effects()
+test_trace_compare_checks_register_observations()
 print("trace comparison tests: ok")

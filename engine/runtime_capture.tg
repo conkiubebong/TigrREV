@@ -93,3 +93,13 @@ def record_memory_effect(trace: RuntimeTrace, ranges: list[MemoryRange],
     add_observation(trace, kind, address, 0, size, thread,
                     "observed", "bounded memory effect")
     return True
+
+
+def record_register(trace: RuntimeTrace, name: str, value: int,
+                    thread: int = 0) -> bool:
+    """Record one register value at a traced boundary; no memory bytes."""
+    if name == "" or value < 0:
+        return False
+    add_observation(trace, "register", 0, value, 0, thread,
+                    "observed", name)
+    return True

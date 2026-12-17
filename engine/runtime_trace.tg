@@ -120,6 +120,18 @@ def runtime_effect_sequence(trace: RuntimeTrace) -> list[str]:
     return result
 
 
+def runtime_register_sequence(trace: RuntimeTrace) -> list[str]:
+    """Return ordered ABI register observations without storing memory bytes."""
+    result: list[str] = []
+    for observation in trace.observations:
+        if observation.kind != "register" or observation.note == "":
+            continue
+        result.append(observation.note + "="
+                     + str(normalized_trace_address(trace,
+                                                     observation.target)))
+    return result
+
+
 def trace_field(line: str, key: str) -> str:
     marker: str = key + "="
     start: int = line.find(marker)
@@ -157,6 +169,7 @@ def parse_runtime_trace(text: str) -> RuntimeTrace:
         size_text: str = trace_field(line, "size")
         thread_text: str = trace_field(line, "thread")
         confidence: str = trace_field(line, "confidence")
+        note: str = trace_field(line, "note")
         if kind == "" or address_text == "" or target_text == "":
             continue
         try:
@@ -167,7 +180,7 @@ def parse_runtime_trace(text: str) -> RuntimeTrace:
         except:
             continue
         add_observation(trace, kind, address, target, size, thread,
-                        confidence if confidence != "" else "observed")
+                        confidence if confidence != "" else "observed", note)
     return trace
 
 
