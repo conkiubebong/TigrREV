@@ -99,3 +99,12 @@ Add `-RunAbiSmoke` to the validator to run the WSL export/callback check in the
 same workflow. Supply `-AbiArguments "41" -ExpectedValue 42` for the
 one-argument `add_one` example. The ABI smoke is intentionally separate from
 the trace-equivalence gate.
+
+## Latest local ABI smoke
+
+On 2026-12-18, `work\identity.tg` was packaged as a local Linux x86-64
+`ET_DYN` artifact and verified with the zero-argument `tigrrev-i64/1` contract.
+The artifact SHA-256 was
+`17C8C951A847C168019520C9E6520EDDAB0DE16AA2875F19A0C7D79BEAD509B1`, and the
+WSL call returned `7`. This proves the narrow packaging/call boundary only;
+it does not validate an arbitrary recovered JNI or ARM64 function.
