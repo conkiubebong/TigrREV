@@ -43,7 +43,8 @@ It starts the debug shell, calls both `ui.inspect_tree` and
 `ui.accessibility_tree` through the native stdio adapter, and checks the
 returned snapshot/accessibility payloads. It also verifies the HTTP read-only
 guards: wrong bearer token (`401`), non-loopback host (`403`), and non-GET
-method (`405`).
+method (`405`). It also rejects unknown tools, malformed JSON-RPC, and a
+frame larger than the 64 KiB input budget.
 
 The live HTTP/MCP adapter can be exercised with `-IncludeMcpServer`. The
 debug-only adapter uses the verified `tigr_winsock v0.3.0` bytearray ABI; this

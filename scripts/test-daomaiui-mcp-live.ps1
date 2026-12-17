@@ -28,6 +28,34 @@ function Assert-HttpStatus {
     }
 }
 
+function Invoke-McpStdio {
+    param(
+        [string]$Executable,
+        [string]$Payload
+    )
+    $start = New-Object System.Diagnostics.ProcessStartInfo
+    $start.FileName = $Executable
+    $start.Arguments = "18765 tigrrev-test"
+    $start.UseShellExecute = $false
+    $start.CreateNoWindow = $true
+    $start.RedirectStandardInput = $true
+    $start.RedirectStandardOutput = $true
+    $start.RedirectStandardError = $true
+    $mcp = New-Object System.Diagnostics.Process
+    $mcp.StartInfo = $start
+    $mcp.Start() | Out-Null
+    try {
+        $mcp.StandardInput.Write($Payload)
+        $mcp.StandardInput.Close()
+        $text = $mcp.StandardOutput.ReadToEnd()
+        $errorText = $mcp.StandardError.ReadToEnd()
+        $mcp.WaitForExit(10000)
+        return [pscustomobject]@{ Text = $text; Error = $errorText }
+    } finally {
+        if (-not $mcp.HasExited) { $mcp.Kill() }
+    }
+}
+
 Push-Location $repoRoot
 try {
     & (Join-Path $repoRoot "scripts\prepare-daomaiui-compat.ps1")
@@ -64,22 +92,9 @@ try {
             $payload = "{""jsonrpc"":""2.0"",""id"":1,""method"":""initialize"",""params"":{""protocolVersion"":""2025-06-18""}}`n"
             $payload += "{""jsonrpc"":""2.0"",""id"":2,""method"":""tools/list"",""params"":{}}`n"
             $payload += "{""jsonrpc"":""2.0"",""id"":3,""method"":""tools/call"",""params"":{""name"":""$tool"",""arguments"":{}}}`n"
-            $start = New-Object System.Diagnostics.ProcessStartInfo
-            $start.FileName = Join-Path $repoRoot $mcpOut
-            $start.Arguments = "18765 tigrrev-test"
-            $start.UseShellExecute = $false
-            $start.CreateNoWindow = $true
-            $start.RedirectStandardInput = $true
-            $start.RedirectStandardOutput = $true
-            $start.RedirectStandardError = $true
-            $mcp = New-Object System.Diagnostics.Process
-            $mcp.StartInfo = $start
-            $mcp.Start() | Out-Null
-            $mcp.StandardInput.Write($payload)
-            $mcp.StandardInput.Close()
-            $text = $mcp.StandardOutput.ReadToEnd()
-            $errorText = $mcp.StandardError.ReadToEnd()
-            $mcp.WaitForExit(10000)
+            $result = Invoke-McpStdio (Join-Path $repoRoot $mcpOut) $payload
+            $text = $result.Text
+            $errorText = $result.Error
             if ($text -notmatch '"serverInfo"' -or $text -notmatch [regex]::Escape($tool)) {
                 throw "MCP tools/call failed for ${tool}: $errorText output=$text"
             }
@@ -92,6 +107,21 @@ try {
             Write-Host ("MCP tools/call " + $tool + ": ok")
         }
         Write-Host "DaoMaiUI live MCP tools/call: ok"
+
+        $unknown = Invoke-McpStdio (Join-Path $repoRoot $mcpOut) ('{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"unknown.tool","arguments":{}}}' + "`n")
+        if ($unknown.Text -notmatch '"code":-32602') {
+            throw "unknown MCP tool was not rejected: $($unknown.Text)"
+        }
+        $malformed = Invoke-McpStdio (Join-Path $repoRoot $mcpOut) ('{not-json' + "`n")
+        if ($malformed.Text -notmatch '"code":-32700') {
+            throw "malformed MCP JSON was not rejected: $($malformed.Text)"
+        }
+        $oversizedLine = ('x' * 65537) + "`n"
+        $oversized = Invoke-McpStdio (Join-Path $repoRoot $mcpOut) $oversizedLine
+        if ($oversized.Text -notmatch '"code":-32700' -or $oversized.Text -notmatch 'frame too long') {
+            throw "oversized MCP frame was not rejected"
+        }
+        Write-Host "DaoMaiUI MCP malformed/tool/frame guards: ok"
     } finally {
         if (-not $debug.HasExited) { Stop-Process -Id $debug.Id -Force }
     }
