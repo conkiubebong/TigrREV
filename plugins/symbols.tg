@@ -1,0 +1,18 @@
+"""Built-in bounded symbol metadata plugin."""
+
+from engine.symbols import SymbolInfo, parse_symbols
+
+
+def symbol_lines(data: list[int]) -> list[str]:
+    result: list[str] = []
+    symbols: list[SymbolInfo] = parse_symbols(data)
+    for symbol in symbols:
+        if symbol.name == "":
+            continue
+        result.append("symbol=" + symbol.name + " address="
+                      + str(symbol.address) + " size=" + str(symbol.size)
+                      + " kind=" + symbol.kind + " defined="
+                      + str(symbol.defined))
+        if len(result) >= 4096:
+            break
+    return result

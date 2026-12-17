@@ -4,11 +4,14 @@ from sdk.plugin import PluginOutput, plugin_descriptors, run_plugin
 
 
 descriptors = plugin_descriptors()
-assert len(descriptors) >= 2
+assert len(descriptors) >= 3
 strings: PluginOutput = run_plugin("strings",
                                   [0, 65, 66, 67, 68, 0, 88, 89, 90, 0])
 assert strings.ok
 assert strings.lines[0] == "ABCD"
+symbols: PluginOutput = run_plugin("symbols", [0, 1, 2, 3])
+assert symbols.ok
+assert len(symbols.lines) == 0
 missing: PluginOutput = run_plugin("missing", [])
 assert not missing.ok
 assert missing.error.find("not found") >= 0

@@ -3,6 +3,7 @@
 from engine.binary import inspect_bytes
 from plugins.sections import section_lines
 from plugins.strings import extract_strings
+from plugins.symbols import symbol_lines
 
 
 class PluginDescriptor:
@@ -31,6 +32,7 @@ def plugin_descriptors() -> list[PluginDescriptor]:
     return [
         PluginDescriptor("strings", "0.1", "Extract printable byte strings"),
         PluginDescriptor("sections", "0.1", "Report bounded binary sections"),
+        PluginDescriptor("symbols", "0.1", "Report bounded symbol metadata"),
     ]
 
 
@@ -46,6 +48,10 @@ def run_plugin(name: str, data: list[int]) -> PluginOutput:
             result.error = "unsupported or malformed binary"
             return result
         result.lines = section_lines(info)
+        result.ok = True
+        return result
+    if name == "symbols":
+        result.lines = symbol_lines(data)
         result.ok = True
         return result
     result.error = "plugin not found: " + name
