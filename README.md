@@ -143,8 +143,9 @@ offsets in Function Explorer, and renders the selected bounded stack body.
 `tigrrev diff LEFT RIGHT` compares defined named ELF symbols and reports
 added, removed, changed, and unchanged address/size records deterministically.
 
-The plugin contract is in `sdk/plugin.tg`. Built-in Tigr plugins can be listed
-with `tigrrev plugins` and run read-only with `tigrrev plugin FILE NAME`.
+The versioned read-only plugin contract is in `sdk/plugin.tg`. Built-in Tigr
+plugins can be listed with `tigrrev plugins` (including SDK version and
+capabilities) and run with `tigrrev plugin FILE NAME`.
 
 Analysis state can be saved as a portable manifest with
 `tigrrev project-save FILE PROJECT ADDRESS NAME [SECTION] [MAX_BYTES] [SHA256]`

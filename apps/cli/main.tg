@@ -6,7 +6,8 @@ from engine.binary import BinaryInfo, SectionInfo, inspect_bytes
 from engine.callgraph import callee_label
 from engine.diff import BinaryDiff, diff_bytes
 from engine.export_policy import is_export_path_allowed
-from sdk.plugin import PluginOutput, plugin_descriptors, run_plugin
+from sdk.plugin import (PLUGIN_SDK_VERSION, PluginOutput, plugin_descriptors,
+                        run_plugin)
 from engine.project import ProjectState, parse_project, serialize_project
 from engine.cache import CacheIndex, build_cache_index, parse_cache, serialize_cache
 from engine.cfg import build_cfg
@@ -124,7 +125,11 @@ def list_plugins() -> int:
     descriptors = plugin_descriptors()
     for descriptor in descriptors:
         print("plugin=" + descriptor.name + " version=" + descriptor.version
+              + " sdk=" + descriptor.sdk_version
+              + " capabilities=" + ",".join(descriptor.capabilities)
+              + " read_only=" + str(descriptor.read_only)
               + " description=" + descriptor.description)
+    print("plugin_sdk=" + PLUGIN_SDK_VERSION)
     return 0
 
 

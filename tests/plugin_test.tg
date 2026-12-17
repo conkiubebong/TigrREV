@@ -1,10 +1,26 @@
 """TigrRev plugin registry and strings plugin tests."""
 
-from sdk.plugin import PluginOutput, plugin_descriptors, run_plugin
+from sdk.plugin import (PLUGIN_SDK_VERSION, PluginOutput, find_plugin,
+                        plugin_descriptors, plugin_has_capability,
+                        plugin_sdk_compatible, run_plugin)
 
 
 descriptors = plugin_descriptors()
 assert len(descriptors) >= 3
+assert PLUGIN_SDK_VERSION == "1.0"
+
+
+def test_descriptors() -> None:
+    local_descriptors = plugin_descriptors()
+    for descriptor in local_descriptors:
+        assert descriptor.sdk_version == PLUGIN_SDK_VERSION
+        assert descriptor.read_only
+        assert plugin_sdk_compatible(descriptor)
+
+
+test_descriptors()
+assert plugin_has_capability(find_plugin("strings"), "bytes.scan")
+assert not plugin_has_capability(find_plugin("strings"), "memory.write")
 strings: PluginOutput = run_plugin("strings",
                                   [0, 65, 66, 67, 68, 0, 88, 89, 90, 0])
 assert strings.ok

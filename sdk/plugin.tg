@@ -1,4 +1,4 @@
-"""Small read-only TigrRev plugin registry and execution contract."""
+"""Versioned, read-only TigrRev plugin registry and execution contract."""
 
 from engine.binary import inspect_bytes
 from plugins.sections import section_lines
@@ -6,15 +6,25 @@ from plugins.strings import extract_strings
 from plugins.symbols import symbol_lines
 
 
+PLUGIN_SDK_VERSION: str = "1.0"
+
+
 class PluginDescriptor:
     name: str
     version: str
     description: str
+    sdk_version: str
+    capabilities: list[str]
+    read_only: bool
 
-    def __init__(self, name: str, version: str, description: str) -> None:
+    def __init__(self, name: str, version: str, description: str,
+                 capabilities: list[str]) -> None:
         self.name = name
         self.version = version
         self.description = description
+        self.sdk_version = PLUGIN_SDK_VERSION
+        self.capabilities = capabilities
+        self.read_only = True
 
 
 class PluginOutput:
@@ -30,14 +40,61 @@ class PluginOutput:
 
 def plugin_descriptors() -> list[PluginDescriptor]:
     return [
-        PluginDescriptor("strings", "0.1", "Extract printable byte strings"),
-        PluginDescriptor("sections", "0.1", "Report bounded binary sections"),
-        PluginDescriptor("symbols", "0.1", "Report bounded symbol metadata"),
+        PluginDescriptor("strings", "0.1", "Extract printable byte strings",
+                         ["bytes.scan", "read_only"]),
+        PluginDescriptor("sections", "0.1", "Report bounded binary sections",
+                         ["binary.inspect", "read_only"]),
+        PluginDescriptor("symbols", "0.1", "Report bounded symbol metadata",
+                         ["symbols.read", "read_only"]),
     ]
+
+
+def major_version(value: str) -> int:
+    separator: int = value.find(".")
+    text: str = value if separator < 0 else value[:separator]
+    if text == "":
+        return -1
+    return int(text)
+
+
+def plugin_sdk_compatible(descriptor: PluginDescriptor) -> bool:
+    return major_version(descriptor.sdk_version) \
+        == major_version(PLUGIN_SDK_VERSION)
+
+
+def plugin_has_capability(descriptor: PluginDescriptor,
+                          capability: str) -> bool:
+    for item in descriptor.capabilities:
+        if item == capability:
+            return True
+    return False
+
+
+def find_plugin(name: str) -> PluginDescriptor:
+    result: PluginDescriptor = PluginDescriptor("", "", "", [])
+    descriptors: list[PluginDescriptor] = plugin_descriptors()
+    for descriptor in descriptors:
+        if descriptor.name == name:
+            result.name = descriptor.name
+            result.version = descriptor.version
+            result.description = descriptor.description
+            result.sdk_version = descriptor.sdk_version
+            result.read_only = descriptor.read_only
+            for capability in descriptor.capabilities:
+                result.capabilities.append(capability)
+            return result
+    return result
 
 
 def run_plugin(name: str, data: list[int]) -> PluginOutput:
     result: PluginOutput = PluginOutput()
+    descriptor: PluginDescriptor = find_plugin(name)
+    if descriptor.name == "":
+        result.error = "plugin not found: " + name
+        return result
+    if not plugin_sdk_compatible(descriptor):
+        result.error = "plugin SDK incompatible: " + name
+        return result
     if name == "strings":
         result.lines = extract_strings(data)
         result.ok = True
