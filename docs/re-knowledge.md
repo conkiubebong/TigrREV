@@ -40,8 +40,19 @@ named import slots identify an external call contract, while
 `R_AARCH64_RELATIVE` addends identify an image-relative pointer. Neither is
 treated as a runtime address until the load mapping or capture confirms it.
 
-The same selection is available through `tigrrev re-skills`; pass `true true`
-when a runtime trace exists and unresolved/obfuscated code is present.
+The generic selection is available through `tigrrev re-skills`; pass `true true`
+when a runtime trace exists and unresolved/obfuscated code is present. For a
+real binary, use the evidence-driven profile command:
+
+```powershell
+tigrrev re-skills-file E:\path\to\authorized\lib.so [TRACE] [ENCRYPTED_STRINGS]
+```
+
+It derives only bounded routing signals from the file: format/machine, JNI
+evidence, indirect JNI dispatch evidence, `.init_array`, defined-function
+presence, and an explicitly supplied runtime/encrypted-string observation.
+Specialized playbooks are omitted when their signal is absent; the command
+does not infer decryption, dispatcher targets, or semantic equivalence.
 
 The knowledge pack also distinguishes two runtime-only cases seen in external
 authorized notes: `runtime-integrity-gate` requires a trace of the exact

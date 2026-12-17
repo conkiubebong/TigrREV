@@ -151,6 +151,37 @@ def selected_re_skills(has_runtime_trace: bool, has_unknown: bool) \
     return result
 
 
+def recommend_re_skills(has_runtime_trace: bool, has_unknown: bool,
+                        has_jni: bool, has_indirect: bool,
+                        has_init_array: bool,
+                        has_encrypted_strings: bool) -> list[ReSkill]:
+    """Select playbooks from observed binary/runtime signals only.
+
+    This is a routing aid for the CLI/UI, not a classifier of semantics. A
+    missing signal removes a specialized playbook; it never creates a target
+    or upgrades confidence in the underlying analysis.
+    """
+    selected = selected_re_skills(has_runtime_trace, has_unknown)
+    result: list[ReSkill] = []
+    for skill in selected:
+        if skill.name == "jni-registration" and not has_jni:
+            continue
+        if skill.name == "loader-and-init-array" and not has_init_array:
+            continue
+        if (skill.name == "indirect-call-resolution"
+                or skill.name == "control-flow-flattening") \
+                and not has_indirect:
+            continue
+        if (skill.name == "runtime-string-table"
+                or skill.name == "lazy-runtime-string-lifecycle") \
+                and not has_encrypted_strings:
+            continue
+        copy: ReSkill = ReSkill(skill.name, skill.signal, skill.action,
+                                skill.evidence, skill.risk)
+        result.append(copy)
+    return result
+
+
 def render_re_skills(skills: list[ReSkill]) -> str:
     lines: list[str] = ["TIGRREV_RE_KNOWLEDGE/1"]
     for skill in skills:

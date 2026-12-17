@@ -353,6 +353,11 @@ Run the portable strict suite and native build with:
 Address, offset, count, and limit arguments accept decimal or `0x` hexadecimal
 notation, matching addresses copied from Rizin/Ghidra output.
 
+Use `tigrrev re-skills-file FILE [TRACE] [ENCRYPTED_STRINGS]` to render an
+evidence-driven RE playbook profile. It routes toward JNI, init-array,
+indirect-flow, runtime and string-lifecycle analysis only when the selected
+signals are present or explicitly supplied.
+
 Repeatable external-input baselines are available through
 `scripts\benchmark.ps1`; reports are written under ignored
 `work\benchmarks\` and include the input SHA-256.

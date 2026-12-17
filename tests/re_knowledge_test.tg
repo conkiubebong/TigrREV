@@ -1,5 +1,6 @@
 from engine.re_knowledge import (render_re_skills, re_skills,
-                                  selected_re_skills)
+                                  selected_re_skills,
+                                  recommend_re_skills)
 
 
 def test_re_knowledge_has_unpack_and_validation_paths() -> None:
@@ -27,6 +28,24 @@ def test_re_knowledge_does_not_select_runtime_without_observation() -> None:
     assert rendered.find("runtime-unpacking") < 0
 
 
+def test_re_knowledge_routes_only_observed_specialized_paths() -> None:
+    selected = recommend_re_skills(True, True, True, True, True, True)
+    rendered: str = render_re_skills(selected)
+    assert rendered.find("jni-registration") >= 0
+    assert rendered.find("loader-and-init-array") >= 0
+    assert rendered.find("control-flow-flattening") >= 0
+    assert rendered.find("lazy-runtime-string-lifecycle") >= 0
+
+    static_only = recommend_re_skills(False, False, False, False, False,
+                                      False)
+    static_rendered: str = render_re_skills(static_only)
+    assert static_rendered.find("jni-registration") < 0
+    assert static_rendered.find("loader-and-init-array") < 0
+    assert static_rendered.find("control-flow-flattening") < 0
+    assert static_rendered.find("runtime-string-table") < 0
+
+
 test_re_knowledge_has_unpack_and_validation_paths()
 test_re_knowledge_does_not_select_runtime_without_observation()
+test_re_knowledge_routes_only_observed_specialized_paths()
 print("RE knowledge tests: ok")

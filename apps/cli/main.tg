@@ -26,7 +26,8 @@ from engine.structured import render_structured_function_named_symbols
 from engine.tigr_source import render_tigr_source_named_symbols
 from engine.dex_decompiler import render_dex_method
 from engine.wasm_decompiler import render_wasm_method
-from engine.re_knowledge import render_re_skills, selected_re_skills
+from engine.re_knowledge import (render_re_skills, selected_re_skills,
+                                  recommend_re_skills)
 from engine.runtime_trace import parse_runtime_trace, render_runtime_trace
 from engine.runtime_graph import (join_runtime_calls,
                                   render_runtime_call_matches)
@@ -98,6 +99,7 @@ def usage() -> None:
     print("       tigrrev cache-build FILE CACHE [SHA256]")
     print("       tigrrev cache-show CACHE")
     print("       tigrrev re-skills [RUNTIME_TRACE] [UNKNOWN_CODE]")
+    print("       tigrrev re-skills-file FILE [RUNTIME_TRACE] [ENCRYPTED_STRINGS]")
     print("       tigrrev runtime-show TRACE")
     print("       tigrrev trace-compare ORIGINAL_TRACE REBUILT_TRACE")
     print("       tigrrev validate-reconstruction ORIGINAL REBUILT ORIGINAL_TRACE REBUILT_TRACE")
@@ -193,6 +195,44 @@ def list_re_skills(runtime_text: str = "false",
     has_runtime: bool = runtime_text == "true" or runtime_text == "1"
     has_unknown: bool = unknown_text == "true" or unknown_text == "1"
     skills = selected_re_skills(has_runtime, has_unknown)
+    print(render_re_skills(skills))
+    return 0
+
+
+def list_re_skills_file(path: str, runtime_path: str = "",
+                        encrypted_text: str = "false") -> int:
+    data: list[int] = fs.read_bytes(path)
+    info: BinaryInfo = inspect_bytes(data)
+    if info.format == "unknown":
+        print("unsupported or malformed binary")
+        return 2
+    symbols: list[SymbolInfo] = parse_symbols(data)
+    relocations = parse_elf_relocations(data)
+    jni = analyze_jni_evidence(data, info, symbols, relocations)
+    defined_symbols: int = 0
+    for symbol in symbols:
+        if symbol.defined and symbol.kind == "func":
+            defined_symbols += 1
+    has_jni: bool = len(jni.jni_onload) > 0 \
+        or len(jni.register_natives_imports) > 0
+    has_indirect: bool = len(jni.indirect_call_sites) > 0
+    has_init_array: bool = False
+    for section in info.sections:
+        if section.name == ".init_array" and section.size > 0:
+            has_init_array = True
+    has_runtime: bool = runtime_path != "" and fs.exists(runtime_path)
+    has_unknown: bool = defined_symbols == 0
+    has_encrypted: bool = encrypted_text == "true" or encrypted_text == "1"
+    print("profile_format=" + info.format)
+    print("profile_machine=" + info.machine)
+    print("profile_jni=" + str(has_jni))
+    print("profile_indirect=" + str(has_indirect))
+    print("profile_init_array=" + str(has_init_array))
+    print("profile_runtime_trace=" + str(has_runtime))
+    print("profile_unknown_code=" + str(has_unknown))
+    print("profile_encrypted_strings=" + str(has_encrypted))
+    skills = recommend_re_skills(has_runtime, has_unknown, has_jni,
+                                 has_indirect, has_init_array, has_encrypted)
     print(render_re_skills(skills))
     return 0
 
@@ -1715,6 +1755,7 @@ def main() -> None:
             or args[0] == "decompile-thumb"
             or args[0] == "decompile-name"
             or args[0] == "export-tigr-index" or args[0] == "re-skills"
+            or args[0] == "re-skills-file"
             or args[0] == "runtime-show" or args[0] == "trace-compare"
             or args[0] == "validate-reconstruction"
             or args[0] == "runtime-join" or args[0] == "callgraph"):
@@ -1865,6 +1906,13 @@ def main() -> None:
         sys.exit(list_re_skills(args[base + 1]))
     if count == 3 and args[base] == "re-skills":
         sys.exit(list_re_skills(args[base + 1], args[base + 2]))
+    if count == 2 and args[base] == "re-skills-file":
+        sys.exit(list_re_skills_file(args[base + 1]))
+    if count == 3 and args[base] == "re-skills-file":
+        sys.exit(list_re_skills_file(args[base + 1], args[base + 2]))
+    if count == 4 and args[base] == "re-skills-file":
+        sys.exit(list_re_skills_file(args[base + 1], args[base + 2],
+                                     args[base + 3]))
     if count == 2 and args[base] == "runtime-show":
         sys.exit(runtime_show(args[base + 1]))
     if count == 3 and args[base] == "trace-compare":
