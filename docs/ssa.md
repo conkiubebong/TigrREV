@@ -9,7 +9,10 @@ The register universe includes both the original x86 names and AArch64
 `x0`-`x30`/`sp` names. Memory reads and writes are carried through SSA
 instructions as address-based facts. Exact slot stores can now resolve later
 loads to the stored SSA value; conflicting predecessor values produce an
-explicit `memory_phi_<slot>` marker. Register phi inputs from completed
+explicit `memory_phi_<slot>` marker. The pseudocode renderer turns that marker
+into an explicit uncertain-memory read, and Tigr source export reports a
+semantic-gap warning instead of emitting the slot expression as if it were a
+known value. Register phi inputs from completed
 back-edges are refreshed after the forward pass, so loop-carried values are
 not left as provisional `undef` markers. Alias-aware memory versioning, flags,
 full fixed-point iteration, and indirect-flow joins remain explicit follow-up

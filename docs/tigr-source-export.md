@@ -16,6 +16,11 @@ back-edges are now emitted as Tigr `if`/`else`/`while` blocks using the same
 conservative structured pass as the pseudocode view. Irreducible or unresolved
 edges remain evidence comments with warnings.
 
+Conflicting memory values at a CFG join remain an explicit semantic warning.
+The generated candidate uses the bounded `memory_read` adapter for that access
+so the source remains syntactically buildable without pretending that one
+predecessor value was recovered.
+
 The emitted candidate includes small Tigr adapter stubs for bounded runtime
 operations such as `memory_read`, `memory_write`, register access, and indirect
 calls, so the generated file remains syntactically compilable. These stubs do

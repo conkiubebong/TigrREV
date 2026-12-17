@@ -4,6 +4,7 @@ from engine.cfg import build_cfg
 from engine.ir import IrInstruction
 from engine.pseudocode import render_function
 from engine.ssa import SsaFunction, build_ssa
+from engine.tigr_source import render_tigr_source
 
 
 def test_store_then_load() -> None:
@@ -25,5 +26,44 @@ def test_store_then_load() -> None:
     assert text.find("x1#1 = x0#1;") >= 0
 
 
+def test_conflicting_memory_join_is_explicit() -> None:
+    entry: IrInstruction = IrInstruction(0x2000, 4, "control.branch_zero")
+    entry.target = 0x2010
+    left_value: IrInstruction = IrInstruction(0x2004, 4, "reg.move")
+    left_value.writes.append("x0")
+    left_value.immediate = 1
+    left_store: IrInstruction = IrInstruction(0x2008, 4, "memory.store")
+    left_store.reads.append("x0")
+    left_store.memory_writes.append("stack+8")
+    left_jump: IrInstruction = IrInstruction(0x200C, 4, "control.jump")
+    left_jump.target = 0x2020
+    right_value: IrInstruction = IrInstruction(0x2010, 4, "reg.move")
+    right_value.writes.append("x0")
+    right_value.immediate = 2
+    right_store: IrInstruction = IrInstruction(0x2014, 4, "memory.store")
+    right_store.reads.append("x0")
+    right_store.memory_writes.append("stack+8")
+    right_jump: IrInstruction = IrInstruction(0x2018, 4, "control.jump")
+    right_jump.target = 0x2020
+    load: IrInstruction = IrInstruction(0x2020, 4, "memory.load")
+    load.writes.append("x1")
+    load.memory_reads.append("stack+8")
+    returned: IrInstruction = IrInstruction(0x2024, 4, "control.return")
+    returned.reads.append("x1")
+    instructions: list[IrInstruction] = [entry, left_value, left_store,
+                                          left_jump, right_value, right_store,
+                                          right_jump, load, returned]
+    function: SsaFunction = build_ssa(build_cfg(instructions), instructions)
+    joined_load = function.blocks[3].instructions[0]
+    assert joined_load.memory_values[0] == "memory_phi_stack+8"
+    rendered: str = render_function(function)
+    assert rendered.find("uncertain memory join") >= 0
+    source = render_tigr_source(function)
+    assert not source.complete
+    assert source.source.find("conflicting memory values") >= 0
+    assert source.source.find("memory_read(0)") >= 0
+
+
 test_store_then_load()
+test_conflicting_memory_join_is_explicit()
 print("memory SSA tests: ok")

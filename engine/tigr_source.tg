@@ -227,6 +227,10 @@ def render_tigr_source_named_symbols(function: SsaFunction, name: str,
             if instruction.opcode == "memory.load" \
                     or instruction.opcode == "memory.store":
                 add_warning(result, "memory operations require a target runtime adapter")
+            for memory_value in instruction.memory_values:
+                if memory_value.startswith("memory_phi_"):
+                    add_warning(result,
+                                "conflicting memory values remain at a CFG join")
             if instruction.opcode == "unknown" \
                     or instruction.opcode == "data.byte" \
                     or instruction.opcode == "data.word":

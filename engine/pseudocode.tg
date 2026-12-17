@@ -598,6 +598,9 @@ def render_instruction_with_symbols(instruction: SsaInstruction,
         return atomic_store_name + "(" + memory_write + ", " \
             + source + ");"
     if instruction.opcode == "memory.load":
+        if resolved_memory.startswith("memory_phi_"):
+            return destination + " = memory_read(0); /* uncertain memory join: " \
+                + memory_read + " */"
         if resolved_memory != "undef":
             if memory_name == "memory":
                 return destination + " = " + resolved_memory + "; /* " \
