@@ -20,6 +20,17 @@ that candidate unless `-SkipBuild` is supplied. It also writes a bounded
 analysis directions are preserved beside JNI evidence and the manifest. The
 input is read in place and is never copied into the repository. Both generated
 source and the optional candidate binary are ignored by Git.
+
+After a build, verify the manifest independently:
+
+```powershell
+.\scripts\verify-external-fixture-manifest.ps1 `
+  -ManifestPath work\external\JNI_OnLoad.manifest.txt
+```
+
+Add `-RequireObjdump` or `-RequireDispatch` when those evidence gates are part
+of the run. The verifier requires explicit candidate completeness and warning
+count fields, and checks the input hash before accepting the manifest.
 The script also writes a text manifest beside the generated files by default;
 use `-ManifestPath` to choose another local-work destination. The manifest
 records the input hash, selected symbol, command exit codes, warnings and
