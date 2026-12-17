@@ -163,6 +163,11 @@ TigrIL and reports function/range/call evidence with a synthetic `.runtime`
 section. The synthetic container is analysis metadata only; it does not make
 the snapshot a complete executable.
 
+`decompile-raw ARCH FILE ADDRESS COUNT OUTPUT` emits a bounded Tigr
+reconstruction candidate from that runtime region. It is rejected unless the
+output is in an ignored local-work path or an explicitly external absolute
+path, and it reports semantic warnings in the generated file.
+
 Runtime adapters can export metadata traces under ignored local-work paths.
 Inspect one with `tigrrev runtime-show TRACE` and compare original/rebuilt
 traces with `tigrrev trace-compare ORIGINAL_TRACE REBUILT_TRACE`. The command

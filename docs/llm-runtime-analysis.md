@@ -53,3 +53,7 @@ does not invent symbols or function boundaries.
 `analyze-raw` runs the same bounded lift, CFG seed and call-graph path over the
 raw region. It labels the input `RAW` and `.runtime`, so downstream consumers
 cannot confuse a partial runtime snapshot with a complete shared library.
+
+`decompile-raw` continues from the same lift through SSA and emits a Tigr
+reconstruction candidate. The candidate must still be compiled and checked
+against runtime traces; it is not claimed to be the original source.
