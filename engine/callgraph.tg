@@ -53,11 +53,24 @@ def caller_for(functions: list[FunctionInfo], address: int) -> int:
     return selected
 
 
-def callee_label(functions: list[FunctionInfo], address: int) -> str:
+def callee_label(functions: list[FunctionInfo], address: int,
+                 symbols: list[SymbolInfo] = []) -> str:
     for function in functions:
         if function.address == address and function.name != "":
             return function.name
+    for symbol in symbols:
+        if symbol.address == address and symbol.name != "" \
+                and (symbol.defined or symbol.kind == "import"):
+            return symbol.name
     return str(address)
+
+
+def is_import_symbol(symbols: list[SymbolInfo], address: int) -> bool:
+    for symbol in symbols:
+        if symbol.address == address and symbol.name != "" \
+                and (symbol.defined or symbol.kind == "import"):
+            return symbol.kind == "import"
+    return False
 
 
 def indirect_memory_target(slot: str) -> int:
@@ -167,7 +180,10 @@ def build_call_graph(instructions: list[IrInstruction],
         elif instruction.opcode == "control.indirect_call":
             target: int = resolved_indirect_target(instructions, index, symbols)
             if target >= 0:
-                add_edge(graph, caller, target, "indirect-resolved", "high")
+                edge_kind: str = "indirect-import" \
+                    if is_import_symbol(symbols, target) \
+                    else "indirect-resolved"
+                add_edge(graph, caller, target, edge_kind, "high")
             else:
                 add_edge(graph, caller, 0, "indirect", "unknown")
     return graph

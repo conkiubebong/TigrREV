@@ -18,6 +18,8 @@ uncertainty:
   confidence edges when the slot address matches a named defined/import symbol;
   this covers evidence-backed IAT/GOT/PLT targets without guessing arbitrary
   pointers.
+- A call through a named ELF/PE import slot is labeled `indirect-import`; the
+  edge address is the slot address and the symbol name is retained separately.
 - ARM64 register indirect calls can use a bounded backwards slice through
   `address.make`, register-immediate arithmetic, and a memory load. The
   resulting slot is resolved only when it matches a named defined/import

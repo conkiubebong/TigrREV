@@ -734,7 +734,7 @@ def print_function_seeds(instructions: list[IrInstruction],
     print("calls=" + str(len(graph.edges)))
     for edge in graph.edges:
         callee: str = "unknown" if edge.callee == 0 else str(edge.callee) \
-            + " (" + callee_label(functions, edge.callee) + ")"
+            + " (" + callee_label(functions, edge.callee, symbols) + ")"
         print("call=" + str(edge.caller) + "->" + callee
               + " kind=" + edge.kind + " confidence=" + edge.confidence)
 
