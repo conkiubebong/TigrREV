@@ -9,7 +9,8 @@ from platform.android_memory import ReadResult, read_process, readable_maps
 from platform.android_registers import RegisterResult, read_thread_registers
 from engine.runtime_regions import (discover_runtime_regions,
                                     render_runtime_regions)
-from engine.runtime_capture import (record_code_region, set_image_range)
+from engine.runtime_capture import (record_code_digest, record_code_region,
+                                    set_image_range)
 from engine.runtime_trace import RuntimeTrace, render_runtime_trace
 from platform.android_trace import TraceResult, trace_calls_arm64
 
@@ -21,6 +22,7 @@ def usage() -> None:
     print("       tigrrev-memory-android regions PID")
     print("       tigrrev-memory-android trace-regions PID OUTPUT [PATH]")
     print("       tigrrev-memory-android trace-calls TID OUTPUT MAX_STEPS")
+    print("       tigrrev-memory-android code-digest PID ADDRESS LENGTH OUTPUT [PATH]")
     print("       tigrrev-memory-android regs TID")
 
 
@@ -31,7 +33,8 @@ def main() -> None:
                           or args[0] == "maps"
                           or args[0] == "regions" or args[0] == "regs"
                           or args[0] == "trace-regions"
-                          or args[0] == "trace-calls"):
+                          or args[0] == "trace-calls"
+                          or args[0] == "code-digest"):
         base = 0
     if len(args) == base + 4 and args[base] == "read":
         read_result: ReadResult = read_process(int(args[base + 1]), int(args[base + 2]), int(args[base + 3]))
@@ -126,6 +129,30 @@ def main() -> None:
               + " error=" + str(trace_result.error))
         if not trace_result.ok:
             sys.exit(1)
+        return
+    if (len(args) == base + 5 or len(args) == base + 6) \
+            and args[base] == "code-digest":
+        pid_digest: int = int(args[base + 1])
+        address_digest: int = int(args[base + 2])
+        length_digest: int = int(args[base + 3])
+        output_digest: str = args[base + 4]
+        path_digest: str = args[base + 5] if len(args) == base + 6 else ""
+        if not is_export_path_allowed(output_digest):
+            print("refusing trace outside ignored work path: " + output_digest)
+            sys.exit(2)
+        maps_digest = readable_maps(pid_digest)
+        result_digest: ReadResult = read_process(pid_digest, address_digest,
+                                                 length_digest)
+        trace_digest: RuntimeTrace = RuntimeTrace()
+        set_image_range(trace_digest, maps_digest, path_digest)
+        if not result_digest.ok or not record_code_digest(
+                trace_digest, maps_digest, address_digest,
+                result_digest.data, 0, path_digest):
+            print("code digest rejected: read or executable-map check failed")
+            sys.exit(1)
+        fs.write_text(output_digest, render_runtime_trace(trace_digest))
+        print("trace=" + output_digest + " digest=recorded bytes="
+              + str(result_digest.transferred))
         return
     usage()
     sys.exit(2)

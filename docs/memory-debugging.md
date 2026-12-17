@@ -127,6 +127,12 @@ decoder. Its compile gate verifies the FFI/error path; execution still requires
 an authorized debuggable Android process because host Linux cannot prove an
 Android ptrace session.
 
+Both native CLIs also support `code-digest PID ADDRESS LENGTH OUTPUT [PATH]`.
+The adapter reads the bounded range, requires it to be readable and
+executable, and writes only a digest event to the ignored trace output. This
+is the preferred evidence path for runtime-decrypted code when retaining raw
+RAM bytes is unnecessary.
+
 For an explicitly authorized target, `capture PID ADDRESS LENGTH OUTPUT` adds
 one bounded byte snapshot. The output must be under an ignored local-work path
 or an explicitly external absolute path, and the complete mapped range is
