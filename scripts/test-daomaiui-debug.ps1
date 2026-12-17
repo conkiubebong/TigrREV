@@ -51,7 +51,7 @@ try {
         }
 
         if (-not $process.HasExited) { Stop-Process -Id $process.Id -Force }
-        & (Join-Path $repoRoot "scripts\test-daomaiui-mcp-contract.ps1")
+        & (Join-Path $repoRoot "scripts\test-daomaiui-mcp-live.ps1")
         if ($LASTEXITCODE -ne 0) { throw "DaoMaiUI MCP contract gate failed" }
         Write-Host "DaoMaiUI debug inspector/MCP: ok"
     } finally {

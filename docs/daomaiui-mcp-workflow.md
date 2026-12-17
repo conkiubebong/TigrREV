@@ -33,6 +33,16 @@ and accessibility tree. Validate the MCP tool advertisement separately with:
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts/test-daomaiui-mcp-contract.ps1
 ```
 
+For the full app-attached gate, including real `tools/call` requests, run:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/test-daomaiui-mcp-live.ps1
+```
+
+It starts the debug shell, calls both `ui.inspect_tree` and
+`ui.accessibility_tree` through the native stdio adapter, and checks the
+returned snapshot/accessibility payloads.
+
 The live HTTP/MCP adapter can be exercised with `-IncludeMcpServer`. The
 debug-only adapter uses the verified `tigr_winsock v0.3.0` bytearray ABI; this
 keeps the unstable native `tigr_net` socket path out of the inspector while

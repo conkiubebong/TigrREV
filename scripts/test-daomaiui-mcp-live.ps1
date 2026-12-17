@@ -1,0 +1,75 @@
+param(
+    [switch]$KeepArtifacts
+)
+
+$ErrorActionPreference = "Stop"
+$repoRoot = Split-Path -Parent $PSScriptRoot
+Push-Location $repoRoot
+try {
+    & (Join-Path $repoRoot "scripts\prepare-daomaiui-compat.ps1")
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+    $debugOut = "out\tigrrev-ui-debug-live.exe"
+    $mcpOut = "out\daomaiui-mcp-live.exe"
+    & daomai build --strict --features mcp apps\desktop\ui_debug_smoke.tg --path . --path modules\tigr_winsock --path modules\tigr_daomaiui --path modules\tigr_json -o $debugOut
+    if ($LASTEXITCODE -ne 0) { exit 1 }
+    & daomai build --strict --features mcp apps\desktop\mcp_main.tg --path . --path modules\tigr_winsock --path modules\tigr_daomaiui --path modules\tigr_json -o $mcpOut
+    if ($LASTEXITCODE -ne 0) { exit 1 }
+
+    $debugStdout = Join-Path $repoRoot "out\ui-debug-live.stdout"
+    $debugStderr = Join-Path $repoRoot "out\ui-debug-live.stderr"
+    $debug = Start-Process -FilePath (Join-Path $repoRoot $debugOut) -PassThru -WindowStyle Hidden -RedirectStandardOutput $debugStdout -RedirectStandardError $debugStderr
+    try {
+        $ready = $false
+        for ($attempt = 0; $attempt -lt 100; $attempt++) {
+            Start-Sleep -Milliseconds 50
+            try {
+                $health = Invoke-RestMethod -Uri "http://127.0.0.1:18765/health" -Headers @{ Authorization = "Bearer tigrrev-test" } -TimeoutSec 2
+                if ($health.ok -eq $true) { $ready = $true; break }
+            } catch { }
+            if ($debug.HasExited) { break }
+        }
+        if (-not $ready) { throw "live DaoMaiUI debug app did not become ready" }
+
+        foreach ($tool in @("ui.inspect_tree", "ui.accessibility_tree")) {
+            $payload = "{""jsonrpc"":""2.0"",""id"":1,""method"":""initialize"",""params"":{""protocolVersion"":""2025-06-18""}}`n"
+            $payload += "{""jsonrpc"":""2.0"",""id"":2,""method"":""tools/list"",""params"":{}}`n"
+            $payload += "{""jsonrpc"":""2.0"",""id"":3,""method"":""tools/call"",""params"":{""name"":""$tool"",""arguments"":{}}}`n"
+            $start = New-Object System.Diagnostics.ProcessStartInfo
+            $start.FileName = Join-Path $repoRoot $mcpOut
+            $start.Arguments = "18765 tigrrev-test"
+            $start.UseShellExecute = $false
+            $start.CreateNoWindow = $true
+            $start.RedirectStandardInput = $true
+            $start.RedirectStandardOutput = $true
+            $start.RedirectStandardError = $true
+            $mcp = New-Object System.Diagnostics.Process
+            $mcp.StartInfo = $start
+            $mcp.Start() | Out-Null
+            $mcp.StandardInput.Write($payload)
+            $mcp.StandardInput.Close()
+            $text = $mcp.StandardOutput.ReadToEnd()
+            $errorText = $mcp.StandardError.ReadToEnd()
+            $mcp.WaitForExit(10000)
+            if ($text -notmatch '"serverInfo"' -or $text -notmatch [regex]::Escape($tool)) {
+                throw "MCP tools/call failed for ${tool}: $errorText output=$text"
+            }
+            if ($tool -eq "ui.inspect_tree" -and $text -notmatch 'widgets') {
+                throw "snapshot tools/call did not return widgets: $text"
+            }
+            if ($tool -eq "ui.accessibility_tree" -and $text -notmatch 'tigr-ui-accessibility/1') {
+                throw "accessibility tools/call did not return the accessibility schema: $text"
+            }
+            Write-Host ("MCP tools/call " + $tool + ": ok")
+        }
+        Write-Host "DaoMaiUI live MCP tools/call: ok"
+    } finally {
+        if (-not $debug.HasExited) { Stop-Process -Id $debug.Id -Force }
+    }
+} finally {
+    if (-not $KeepArtifacts) {
+        Remove-Item -LiteralPath (Join-Path $repoRoot "out\ui-debug-live.stdout") -Force -ErrorAction SilentlyContinue
+        Remove-Item -LiteralPath (Join-Path $repoRoot "out\ui-debug-live.stderr") -Force -ErrorAction SilentlyContinue
+    }
+    Pop-Location
+}
