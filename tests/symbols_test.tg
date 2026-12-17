@@ -208,6 +208,45 @@ def test_sectionless_elf_dynamic_symbols() -> None:
     assert relocations[1].addend == 0x1030
     assert relocations[2].slot_address == 0x1218
     assert relocations[2].addend == 0x1220
+    # Malformed DT_RELRENT must not make the compressed table look valid.
+    put_u64(image, dynamic + 80, 36)
+    put_u64(image, dynamic + 88, 700)
+    put_u64(image, dynamic + 96, 35)
+    put_u64(image, dynamic + 104, 8)
+    put_u64(image, dynamic + 112, 37)
+    put_u64(image, dynamic + 120, 16)
+    put_u64(image, dynamic + 128, 0)
+    put_u64(image, dynamic + 136, 0)
+    relocations = parse_elf_relocations(image)
+    assert len(relocations) == 0
+    # A RELACOUNT larger than the bounded table is malformed and rejected.
+    put_u64(image, dynamic + 80, 7)
+    put_u64(image, dynamic + 88, 700)
+    put_u64(image, dynamic + 96, 8)
+    put_u64(image, dynamic + 104, 24)
+    put_u64(image, dynamic + 112, 9)
+    put_u64(image, dynamic + 120, 24)
+    put_u64(image, dynamic + 128, 0x6FFFFFF9)
+    put_u64(image, dynamic + 136, 2)
+    relocations = parse_elf_relocations(image)
+    assert len(relocations) == 0
+    # A sectionless table with a non-standard but valid RELA stride remains
+    # bounded: the parser reads only the ABI fields in each entry.
+    put_u64(image, dynamic + 80, 7)
+    put_u64(image, dynamic + 88, 700)
+    put_u64(image, dynamic + 96, 8)
+    put_u64(image, dynamic + 104, 32)
+    put_u64(image, dynamic + 112, 9)
+    put_u64(image, dynamic + 120, 32)
+    put_u64(image, dynamic + 128, 0)
+    put_u64(image, dynamic + 136, 0)
+    put_u64(image, 700, 0x1018)
+    put_u32(image, 708, 1027)
+    put_u32(image, 712, 0)
+    put_u64(image, 716, 0x1020)
+    relocations = parse_elf_relocations(image)
+    assert len(relocations) == 1
+    assert relocations[0].slot_address == 0x1018
 
 
 test_elf64_symbols()

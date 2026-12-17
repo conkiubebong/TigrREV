@@ -718,19 +718,20 @@ def parse_elf_got_symbols(data: list[int], symbols: list[SymbolInfo]) -> None:
 
 def append_dynamic_rela_table(data: list[int], info: BinaryInfo,
                               virtual_address: int, table_size: int,
+                              entry_size: int,
                               dyn_symbols: list[SymbolInfo],
                               result: list[RelocationInfo]) -> None:
-    if virtual_address < 0 or table_size <= 0:
+    if virtual_address < 0 or table_size <= 0 or entry_size < 24:
         return
     offset: int = elf_virtual_to_file(data, info, virtual_address,
                                       table_size)
-    if offset < 0 or table_size < 24 or table_size % 24 != 0:
+    if offset < 0 or table_size < entry_size or table_size % entry_size != 0:
         return
-    count: int = table_size // 24
+    count: int = table_size // entry_size
     if count > 1000000:
         count = 1000000
     for index in range(count):
-        entry: int = offset + index * 24
+        entry: int = offset + index * entry_size
         slot_address: int = read_u64(data, entry)
         relocation_type: int = read_u32(data, entry + 8)
         symbol_index: int = read_u32(data, entry + 12)
@@ -835,10 +836,13 @@ def parse_elf_dynamic_relocations(data: list[int], info: BinaryInfo) \
         return []
     rela_address: int = -1
     rela_size: int = 0
+    rela_entry_size: int = 24
+    rela_count: int = -1
     jump_rela_address: int = -1
     jump_rela_size: int = 0
     relr_address: int = -1
     relr_size: int = 0
+    relr_entry_size: int = 8
     cursor: int = dynamic_offset
     limit: int = dynamic_offset + dynamic_size
     while cursor + 16 <= limit:
@@ -852,6 +856,10 @@ def parse_elf_dynamic_relocations(data: list[int], info: BinaryInfo) \
             rela_address = value
         elif tag == 8:
             rela_size = value
+        elif tag == 9:
+            rela_entry_size = value
+        elif tag == 0x6FFFFFF9:
+            rela_count = value
         elif tag == 23:
             jump_rela_address = value
         elif tag == 2:
@@ -860,15 +868,25 @@ def parse_elf_dynamic_relocations(data: list[int], info: BinaryInfo) \
             relr_address = value
         elif tag == 35:
             relr_size = value
+        elif tag == 37:
+            relr_entry_size = value
         cursor = cursor + 16
+    if rela_entry_size < 24 or relr_entry_size != 8:
+        return []
+    if rela_count >= 0 and rela_size > 0 \
+            and rela_count > rela_size // rela_entry_size:
+        return []
     dyn_symbols: list[SymbolInfo] = []
     parse_elf_dynamic_symbols(data, info, dyn_symbols)
     result: list[RelocationInfo] = []
     append_dynamic_rela_table(data, info, rela_address, rela_size,
+                              rela_entry_size,
                               dyn_symbols, result)
     append_dynamic_rela_table(data, info, jump_rela_address, jump_rela_size,
+                              rela_entry_size,
                               dyn_symbols, result)
-    append_dynamic_relr_table(data, info, relr_address, relr_size, result)
+    if relr_entry_size == 8:
+        append_dynamic_relr_table(data, info, relr_address, relr_size, result)
     return result
 
 
