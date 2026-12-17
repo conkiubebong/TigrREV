@@ -230,12 +230,17 @@ def main() -> None:
         trace_watch: RuntimeTrace = RuntimeTrace()
         changed_watch: int = 0
         previous_digest: int = -1
+        region_recorded_watch: bool = False
         for sample_watch in range(samples_watch):
             maps_watch = readable_maps(pid_watch)
             if not is_executable_capture(maps_watch, address_watch,
                                           length_watch):
                 print("watch range is not readable/executable")
                 sys.exit(1)
+            if not region_recorded_watch:
+                record_code_region(trace_watch, address_watch, length_watch,
+                                   0, path_watch)
+                region_recorded_watch = True
             result_watch: ReadResult = read_process(pid_watch, address_watch,
                                                     length_watch)
             if not result_watch.ok or not record_code_digest(
