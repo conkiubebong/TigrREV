@@ -102,6 +102,16 @@ $fixtures = @(
         )
     }
     @{
+        Id = "guarded-loop"; Symbol = "rv_guarded_loop"; Count = 10; Arity = 2
+        Cases = @(
+            @{ Arguments = "-7,0"; Result = "0" }
+            @{ Arguments = "-7,1"; Result = "-7" }
+            @{ Arguments = "19,128"; Result = "2432" }
+            @{ Arguments = "2147483647,2"; Result = "-2" }
+            @{ Arguments = "1073741824,2"; Result = "-2147483648" }
+        )
+    }
+    @{
         Id = "stack"; Symbol = "rv_spill"; Count = 8; Arity = 2
         Cases = @(
             @{ Arguments = "41,42"; Result = "9" }

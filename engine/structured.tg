@@ -160,23 +160,38 @@ def loop_initial_edge(header: SsaBlock, preheader: int, back_edge: int) -> int:
     return initial
 
 
-def render_loop_initial_values(header: SsaBlock, initial: int, lines: list[str]) -> None:
+def render_loop_initial_values(header: SsaBlock, initial: int, lines: list[str],
+                               indent: str = "    ") -> None:
     for phi in header.phis:
-        lines.append("    " + phi.result + " = " + phi.incoming[initial] + ";")
+        lines.append(indent + phi.result + " = " + phi.incoming[initial] + ";")
 
 
-def render_loop_back_edge(header: SsaBlock, back: int, lines: list[str]) -> None:
+def render_loop_back_edge(header: SsaBlock, back: int, lines: list[str],
+                          indent: str = "        ") -> None:
     # Read all old phi values before changing any of them, including swaps.
     for phi in header.phis:
-        lines.append("        " + phi.result + "_next = " + phi.incoming[back] + ";")
+        lines.append(indent + phi.result + "_next = " + phi.incoming[back] + ";")
     for phi in header.phis:
-        lines.append("        " + phi.result + " = " + phi.result + "_next;")
+        lines.append(indent + phi.result + " = " + phi.result + "_next;")
 
 
-def render_loop_break(condition: str, lines: list[str]) -> None:
-    lines.append("        if (" + condition + ") {")
-    lines.append("            break;")
-    lines.append("        }")
+def render_loop_break(condition: str, lines: list[str], indent: str = "        ") -> None:
+    lines.append(indent + "if (" + condition + ") {")
+    lines.append(indent + "    break;")
+    lines.append(indent + "}")
+
+
+def render_trailing_loop(header: SsaBlock, initial: int, condition: str,
+                         lines: list[str], symbols: list[SymbolInfo],
+                         indent: str = "    ") -> None:
+    lines.append(indent + "/* structured loop from CFG evidence */")
+    render_loop_initial_values(header, initial, lines, indent)
+    lines.append(indent + "while (1 == 1) {")
+    body_indent: str = indent + "    "
+    render_body(header, lines, symbols, True, False, body_indent)
+    render_loop_break(negate_condition(condition), lines, body_indent)
+    render_loop_back_edge(header, 1 - initial, lines, body_indent)
+    lines.append(indent + "}")
 
 
 def render_fallback_block(block: SsaBlock, lines: list[str],
@@ -205,13 +220,16 @@ def render_fallback_block(block: SsaBlock, lines: list[str],
 
 def can_lower_join_phis(join: SsaBlock, header: int, taken: SsaBlock,
                         fallthrough: SsaBlock) -> bool:
-    if len(join.phis) == 0 or len(join.predecessors) != 2 \
-            or taken.start not in join.predecessors \
-            or fallthrough.start not in join.predecessors:
-        return False
     if len(taken.predecessors) != 1 or taken.predecessors[0] != header \
             or len(fallthrough.predecessors) != 1 \
             or fallthrough.predecessors[0] != header:
+        return False
+    return len(join.phis) > 0 and resolved_join_phis(join, taken.start, fallthrough.start)
+
+
+def resolved_join_phis(join: SsaBlock, taken: int, fallthrough: int) -> bool:
+    if len(join.predecessors) != 2 or taken not in join.predecessors \
+            or fallthrough not in join.predecessors:
         return False
     results: list[str] = []
     for phi in join.phis:
@@ -231,6 +249,52 @@ def render_join_moves(join: SsaBlock, predecessor: int,
     for phi in join.phis:
         lines.append("        " + phi.result + " = "
                      + phi.incoming[incoming_index] + ";")
+
+
+def has_only_predecessor(block: SsaBlock, predecessor: int) -> bool:
+    return len(block.predecessors) == 1 and block.predecessors[0] == predecessor
+
+
+def render_guarded_loop(function: SsaFunction, index: int, condition: str,
+                        lines: list[str], symbols: list[SymbolInfo],
+                        include_header_phis: bool) -> bool:
+    # Guard -> setup -> self-loop -> jump to join, or guard -> bypass -> join.
+    if condition == "" or index + 5 >= len(function.blocks):
+        return False
+    guard: SsaBlock = function.blocks[index]
+    setup: SsaBlock = function.blocks[index + 1]
+    loop: SsaBlock = function.blocks[index + 2]
+    loop_exit: SsaBlock = function.blocks[index + 3]
+    bypass: SsaBlock = function.blocks[index + 4]
+    join: SsaBlock = function.blocks[index + 5]
+    guard_branch: SsaInstruction = last_instruction(guard)
+    loop_branch: SsaInstruction = last_instruction(loop)
+    loop_condition: str = register_loop_condition(loop_branch)
+    if guard_branch.target != bypass.start or not has_only_predecessor(setup, guard.start) \
+            or not falls_through(setup) or loop_branch.target != loop.start \
+            or not is_conditional(loop_branch) or loop_condition == "" \
+            or not has_only_predecessor(loop_exit, loop.start) \
+            or not jump_to(loop_exit, join.start) \
+            or not has_only_predecessor(bypass, guard.start) or not falls_through(bypass) \
+            or not resolved_join_phis(join, bypass.start, loop_exit.start):
+        return False
+    initial: int = loop_initial_edge(loop, setup.start, loop.start)
+    if initial < 0:
+        return False
+    lines.append("    /* structured guard and loop from CFG evidence */")
+    render_body(guard, lines, symbols, True, include_header_phis, "    ")
+    for phi in join.phis:
+        lines.append("    " + phi.result + " = 0;")
+    lines.append("    if (" + condition + ") {")
+    render_body(bypass, lines, symbols, False)
+    render_join_moves(join, bypass.start, lines)
+    lines.append("    } else {")
+    render_body(setup, lines, symbols, False)
+    render_trailing_loop(loop, initial, loop_condition, lines, symbols, "        ")
+    render_body(loop_exit, lines, symbols, True)
+    render_join_moves(join, loop_exit.start, lines)
+    lines.append("    }")
+    return True
 
 
 def arm_consumes_no_flags(block: SsaBlock) -> bool:
@@ -291,6 +355,13 @@ def render_structured_function_named_symbols(function: SsaFunction, name: str,
             fallthrough: SsaBlock = function.blocks[index + 1]
             target_index: int = block_index(function, last.target)
             loop_condition: str = register_loop_condition(last)
+            if target_index == index + 4 and render_guarded_loop(
+                    function, index, loop_condition, lines, symbols, include_header_phis):
+                for covered in range(index, index + 5):
+                    visited.append(covered)
+                lowered_join_index = index + 5
+                index = lowered_join_index
+                continue
             unique_fallthrough: bool = len(fallthrough.predecessors) == 1 \
                 and fallthrough.predecessors[0] == block.start
             if index > 0 and (index - 1) in visited and loop_condition != "" \
@@ -299,13 +370,7 @@ def render_structured_function_named_symbols(function: SsaFunction, name: str,
                 if target_index == index and unique_fallthrough:
                     initial: int = loop_initial_edge(block, preheader, block.start)
                     if initial >= 0:
-                        lines.append("    /* structured loop from CFG evidence */")
-                        render_loop_initial_values(block, initial, lines)
-                        lines.append("    while (1 == 1) {")
-                        render_body(block, lines, symbols, True, False)
-                        render_loop_break(negate_condition(loop_condition), lines)
-                        render_loop_back_edge(block, 1 - initial, lines)
-                        lines.append("    }")
+                        render_trailing_loop(block, initial, loop_condition, lines, symbols)
                         visited.append(index)
                         index = index + 1
                         continue

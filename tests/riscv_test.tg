@@ -433,6 +433,36 @@ def test_pretested_loop_argument_from_phi() -> None:
     assert result.source.find("        if (x10_v1 == 0):\n            break") >= 0
 
 
+def test_guarded_loop_join_and_extra_entry() -> None:
+    # rv_guarded_loop from the linked acceptance fixture.
+    code: list[int] = [
+        0x63, 0x8E, 0x05, 0x00, 0x13, 0x87, 0x05, 0x00,
+        0x93, 0x05, 0x00, 0x00, 0xBB, 0x85, 0xA5, 0x00,
+        0x13, 0x07, 0xF7, 0xFF, 0xE3, 0x1C, 0x07, 0xFE,
+        0x6F, 0x00, 0x80, 0x00, 0x93, 0x05, 0x00, 0x00,
+        0x13, 0x85, 0x05, 0x00, 0x67, 0x80, 0x00, 0x00,
+    ]
+    lifted = lift_riscv_block(decode_block(code, 0, 0, 10))
+    function = build_ssa(build_cfg(lifted), lifted)
+    assert len(function.blocks[5].phis) == 1
+    phi = function.blocks[5].phis[0]
+    assert phi.incoming[0] == function.blocks[2].instructions[0].writes[0]
+    assert phi.incoming[1] == function.blocks[4].instructions[0].writes[0]
+    result = render_tigr_source(function)
+    assert result.complete
+    assert result.source.find("structured guard and loop from CFG evidence") >= 0
+    assert result.source.find("    if (arg_x11 == 0):") >= 0
+    assert result.source.find("        while (1 == 1):") >= 0
+    assert result.source.find("x11_v5 = x11_v3") >= 0
+
+    extra: IrInstruction = IrInstruction(40, 4, "control.jump")
+    extra.target = 28
+    lifted.append(extra)
+    ambiguous = render_tigr_source(build_ssa(build_cfg(lifted), lifted))
+    assert not ambiguous.complete
+    assert ambiguous.source.find("structured guard and loop from CFG evidence") < 0
+
+
 test_common_instructions()
 test_branch_and_compressed_unknown()
 test_compiler_compressed_instructions()
@@ -449,4 +479,5 @@ test_rv64_private_stack_spill()
 test_loop_register_joins()
 test_loop_definition_does_not_fill_an_undefined_entry_edge()
 test_pretested_loop_argument_from_phi()
+test_guarded_loop_join_and_extra_entry()
 print("riscv tests: ok")

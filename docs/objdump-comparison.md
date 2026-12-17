@@ -287,9 +287,15 @@ the structured renderer initializes the live phi values from the entry
 edge and stages all back-edge assignments before updating them. Extra
 incoming edges or undefined phi inputs keep the control flow unresolved.
 
-For the compiler-generated `sum_calls`, the loop body now uses the
-loop-carried accumulator and input cursor. The outer branch, call to
-`mix`, and stack-memory join still require reconstruction evidence.
+The guarded-loop fixture adds a bypass for an empty input. The renderer
+checks the entry, back edge, bypass and join before nesting the loop, then
+assigns the join's phi values from the exit edge of each arm. The fixture
+matched the original under QEMU for five calls, including no iterations,
+128 iterations and signed 32-bit overflow.
+
+For the compiler-generated `sum_calls`, both the outer branch and loop now
+use structured Tigr control flow. The call to `mix`, the runtime memory
+reader and the stack-memory join still require reconstruction evidence.
 
 The mixed-width window also exercises reconstruction. Link
 `acceptance-riscv-runner.s` with `rv.o` and run the result with
