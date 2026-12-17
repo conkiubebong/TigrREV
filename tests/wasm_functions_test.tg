@@ -1,0 +1,17 @@
+"""WASM code-section function index tests."""
+
+from engine.wasm_functions import parse_wasm_functions
+
+
+data: list[int] = [
+    0, 0x61, 0x73, 0x6D, 1, 0, 0, 0,
+    10, 6, 1, 4, 0, 0x41, 3, 0x0F,
+]
+functions = parse_wasm_functions(data)
+assert len(functions) == 1
+assert functions[0].index == 0
+assert functions[0].address == 13
+assert functions[0].size == 3
+truncated: list[int] = data[:12]
+assert len(parse_wasm_functions(truncated)) == 0
+print("WASM function index tests: ok")

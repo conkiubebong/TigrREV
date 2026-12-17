@@ -137,6 +137,8 @@ analysis model covers x86-64, AArch64, ARM A32, Thumb, and RISC-V functions;
 an ARM symbol with bit zero set is treated as an explicit Thumb-mode hint.
 For DEX inputs it selects a bounded method by `code_off` and displays the
 Dalvik pseudocode renderer in the same workspace.
+For WASM inputs it indexes code-section bodies, exposes their instruction
+offsets in Function Explorer, and renders the selected bounded stack body.
 
 `tigrrev diff LEFT RIGHT` compares defined named ELF symbols and reports
 added, removed, changed, and unchanged address/size records deterministically.
