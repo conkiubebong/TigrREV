@@ -252,6 +252,8 @@ def lift_arm64_instruction(instruction: Arm64Instruction) -> IrInstruction:
             ir.effects.append("width=16")
         elif len(parts) >= 1 and parts[0].startswith("w"):
             ir.effects.append("width=32")
+        elif len(parts) >= 1 and parts[0].startswith("q"):
+            ir.effects.append("width=128")
         else:
             ir.effects.append("width=64")
         if len(parts) == 2:
@@ -272,6 +274,8 @@ def lift_arm64_instruction(instruction: Arm64Instruction) -> IrInstruction:
             ir.effects.append("sign_extend")
         elif len(parts) >= 1 and parts[0].startswith("w"):
             ir.effects.append("width=32")
+        elif len(parts) >= 1 and parts[0].startswith("q"):
+            ir.effects.append("width=128")
         else:
             ir.effects.append("width=64")
         if len(parts) == 2:

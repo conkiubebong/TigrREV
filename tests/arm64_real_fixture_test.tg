@@ -123,6 +123,10 @@ def test_fixture_vector_and_zero_registers() -> None:
     assert lifted[0].writes[0] == "q0"
     assert lifted[1].reads[0] == "q0"
     assert lifted[2].reads[0] == "zero"
+    assert "width=128" in lifted[0].effects
+    assert "width=128" in lifted[1].effects
+    rendered: str = render_function(build_ssa(build_cfg(lifted), lifted))
+    assert "memory_v128" in rendered
 
 
 def test_fixture_rotate_alias() -> None:

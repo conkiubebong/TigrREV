@@ -29,6 +29,8 @@ def memory_access_name(instruction: SsaInstruction) -> str:
         return "memory_u16"
     if width == "32":
         return "memory_u32"
+    if width == "128":
+        return "memory_v128"
     return "memory"
 
 

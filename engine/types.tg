@@ -50,6 +50,8 @@ def instruction_type(instruction: SsaInstruction, value: str) -> str:
         return "ptr"
     if register == "eax":
         return "u32"
+    if register.startswith("q"):
+        return "v128"
     if instruction.opcode == "address.make":
         return "ptr"
     if instruction.opcode == "reg.add_imm" or instruction.opcode == "reg.sub_imm":

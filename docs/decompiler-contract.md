@@ -14,7 +14,8 @@ supported by the recovered evidence.
 3. **Data-flow correctness** — register, stack-slot, memory-read, and
    memory-write dependencies are represented without inventing values.
    Scalar memory widths and sign-extending loads remain explicit in the
-   pseudocode (`memory_u8`, `memory_u16`, `memory_u32`, `memory_i32`).
+   pseudocode (`memory_u8`, `memory_u16`, `memory_u32`, `memory_i32`, and
+   `memory_v128`).
 4. **Semantic equivalence** — generated pseudocode preserves observable return
    values, memory effects, calls, exceptions, and relevant side effects for
    the tested inputs and environment.
