@@ -13,6 +13,11 @@ def put_u32(data: list[int], offset: int, value: int) -> None:
         data[offset + i] = (value >> (8 * i)) & 255
 
 
+def put_u64(data: list[int], offset: int, value: int) -> None:
+    for i in range(8):
+        data[offset + i] = (value >> (8 * i)) & 255
+
+
 def test_pe_exports() -> None:
     image: list[int] = []
     for _i in range(1024):
@@ -53,12 +58,33 @@ def test_pe_exports() -> None:
     image[0x262] = ord("m")
     image[0x263] = ord("o")
     image[0x264] = 0
+    put_u32(image, optional + 120, 0x1180)
+    put_u32(image, optional + 124, 40)
+    put_u32(image, 0x380, 0x11D0)
+    put_u32(image, 0x38C, 0x11F0)
+    put_u32(image, 0x390, 0x11A0)
+    put_u64(image, 0x3D0, 0x11E0)
+    put_u64(image, 0x3D8, 0)
+    put_u64(image, 0x3A0, 0x11E0)
+    put_u64(image, 0x3A8, 0)
+    put_u16(image, 0x3E0, 0)
+    image[0x3E2] = ord("i")
+    image[0x3E3] = ord("m")
+    image[0x3E4] = ord("p")
+    image[0x3E5] = ord("f")
+    image[0x3E6] = ord("u")
+    image[0x3E7] = ord("n")
+    image[0x3E8] = ord("c")
+    image[0x3E9] = 0
     symbols: list[SymbolInfo] = parse_symbols(image)
-    assert len(symbols) == 1
+    assert len(symbols) == 2
     assert symbols[0].name == "demo"
     assert symbols[0].address == 0x1100
     assert symbols[0].kind == "func"
     assert symbols[0].defined
+    assert symbols[1].name == "impfunc"
+    assert symbols[1].kind == "import"
+    assert not symbols[1].defined
 
 
 def test_pe_truncated_export() -> None:
