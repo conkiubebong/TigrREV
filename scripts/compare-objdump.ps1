@@ -22,8 +22,8 @@ $repoRoot = Split-Path -Parent $PSScriptRoot
 $resolvedInput = (Resolve-Path -LiteralPath $InputPath -ErrorAction Stop).Path
 $workRoot = Join-Path $repoRoot "work\external"
 New-Item -ItemType Directory -Force -Path $workRoot | Out-Null
-# RISC-V may use 16-bit compressed instructions; the stop window is sized for
-# the maximum 32-bit encoding so objdump can still emit InstructionCount rows.
+# Size the byte window for the widest instruction encoding. The row comparison
+# below accounts for shorter encodings on x86-64, Thumb and RISC-V.
 $addressWidth = if ($Architecture -eq "x86-64") { 16 } else { 4 }
 $stopAddress = $Address + ($InstructionCount * $addressWidth)
 $stamp = $Address.ToString("X")
@@ -130,20 +130,20 @@ try {
             }
         }
     }
-if ($StrictCount -and $tigrRows.Count -gt 0 -and
-        ($Architecture -eq "x86-64" -or $Architecture -eq "riscv")) {
-    # The byte stop window can contain more variable-width instructions than
-    # the requested row count. Keep only rows through TigrRev's final address;
-    # unlike Select-Object -First, this still exposes a missing row or address
-    # gap before the requested endpoint.
-    $lastTigrAddress = $tigrRows[$tigrRows.Count - 1].Address
-    $objdumpRows = @($objdumpRows | Where-Object {
-        $_.Address -le $lastTigrAddress
-    })
-} elseif (-not $StrictCount -and
-        ($Architecture -eq "x86-64" -or $Architecture -eq "riscv") -and
-        $objdumpRows.Count -gt $tigrRows.Count) {
-    $objdumpRows = @($objdumpRows | Select-Object -First $tigrRows.Count)
+    if ($StrictCount -and $tigrRows.Count -ne $InstructionCount) {
+        throw ("strict instruction count mismatch: requested=" + $InstructionCount + " tigrrev=" + $tigrRows.Count)
+    }
+    $variableWidth = $Architecture -in @("x86-64", "arm32-thumb", "riscv")
+    if ($StrictCount -and $variableWidth) {
+        # Retain every reference row through the requested window's final
+        # instruction address so insertions and gaps still cause a mismatch.
+        $lastTigrAddress = $tigrRows[$tigrRows.Count - 1].Address
+        $objdumpRows = @($objdumpRows | Where-Object {
+            $_.Address -le $lastTigrAddress
+        })
+    } elseif (-not $StrictCount -and $variableWidth -and
+            $objdumpRows.Count -gt $tigrRows.Count) {
+        $objdumpRows = @($objdumpRows | Select-Object -First $tigrRows.Count)
     }
     if ($tigrRows.Count -ne $objdumpRows.Count) {
         throw ("instruction count mismatch: tigrrev=" + $tigrRows.Count + " objdump=" + $objdumpRows.Count)

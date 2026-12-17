@@ -25,11 +25,11 @@ available, then falls back to `objdump`. It is a developer acceptance tool,
 not a runtime product dependency. `sample-objdump.ps1` can repeat the check
 over a bounded range without copying or committing the input fixture.
 
-Use `-StrictCount` for acceptance. For variable-width x86-64 and compressed
-RISC-V, it compares rows through TigrRev's final decoded address instead of
-silently truncating GNU output. A missing row or address gap before that
-endpoint therefore fails; extra instructions after the requested window do
-not create a false failure.
+Use `-StrictCount` for acceptance. TigrRev must emit exactly
+`-InstructionCount` rows. For x86-64, Thumb, and RISC-V, the comparison uses
+every GNU row through TigrRev's final decoded address. A missing row or an
+address gap within the requested window fails the comparison, and GNU rows
+past that window are ignored.
 
 Repeatable multi-architecture runs use a local CSV manifest:
 
