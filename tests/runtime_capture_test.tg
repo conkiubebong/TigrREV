@@ -19,7 +19,9 @@ def mapped(start: int, end: int, read: bool, write: bool, execute: bool,
 
 code: MemoryRange = mapped(0x1000, 0x2000, True, False, True, "/lib/x.so")
 data: MemoryRange = mapped(0x3000, 0x4000, True, True, False, "/lib/x.so")
-ranges: list[MemoryRange] = [code, data]
+readonly: MemoryRange = mapped(0x5000, 0x6000, True, False, False,
+                               "/lib/readonly.so")
+ranges: list[MemoryRange] = [code, data, readonly]
 trace: RuntimeTrace = RuntimeTrace()
 assert contains_range(ranges, 0x1100, 4, executable=True)
 assert not contains_range(ranges, 0x2100, 4, executable=True)
@@ -30,6 +32,8 @@ assert record_code_region(trace, 0x1000, 0x1000)
 assert record_execute(trace, ranges, 0x1100, 0x1200)
 assert record_return(trace, ranges, 0x1100, 7)
 assert record_memory_effect(trace, ranges, "memory_write", 0x3100, 8)
+assert not record_memory_effect(trace, ranges, "memory_write", 0x5100, 8)
+assert record_memory_effect(trace, ranges, "memory_read", 0x5100, 8)
 assert not record_memory_effect(trace, ranges, "memory_write", 0x2100, 8)
-assert len(runtime_effect_sequence(trace)) == 2
+assert len(runtime_effect_sequence(trace)) == 3
 print("runtime capture tests: ok")

@@ -85,7 +85,10 @@ def record_memory_effect(trace: RuntimeTrace, ranges: list[MemoryRange],
         return False
     if size <= 0 or size > 16777216:
         return False
-    if not contains_range(ranges, address, size, readable=True):
+    if kind == "memory_read":
+        if not contains_range(ranges, address, size, readable=True):
+            return False
+    elif not contains_range(ranges, address, size, writable=True):
         return False
     add_observation(trace, kind, address, 0, size, thread,
                     "observed", "bounded memory effect")

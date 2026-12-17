@@ -206,7 +206,8 @@ inside that proven image range are compared as image-relative offsets, which
 avoids false mismatches from ASLR while leaving external targets absolute.
 Behavioral events `return`, `memory_read`, `memory_write`, and `error` are also
 compared by ordered metadata keys (address, result/target, and size); raw
-memory contents are never stored by this trace contract.
+memory contents are never stored by this trace contract. Capture validation
+requires readable mappings for reads and writable mappings for writes.
 
 On an authorized Linux x86-64 child/debug target, the target CLI can produce
 observed call edges with `tigrrev-memory-linux trace-calls TID OUTPUT

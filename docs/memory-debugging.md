@@ -154,3 +154,6 @@ tigrrev-desktop.exe app.dll --pid PID --tid TID --address ADDRESS --length N
 `--pid` plus `--address/--length` performs one bounded read, while `--tid`
 requests one named register snapshot. Permission, mapping, and API errors are
 shown in the panel; the UI does not scan or write target memory.
+Runtime memory-effect capture additionally requires readable mappings for
+reads and writable mappings for writes, and never stores captured bytes in the
+metadata trace.
