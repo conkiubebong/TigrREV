@@ -2,7 +2,8 @@ param(
     [ValidatePattern('^[a-zA-Z0-9._:-]+$')][string]$AndroidSerial,
     [string]$AdbPath = "$env:LOCALAPPDATA/Android/Sdk/platform-tools/adb.exe",
     [string]$WslNdkRoot,
-    [string]$WslD8
+    [string]$WslD8,
+    [string]$WslAndroidJar
 )
 
 $ErrorActionPreference = "Stop"
@@ -14,6 +15,63 @@ function Invoke-ReplayCommand {
     if ($LASTEXITCODE -ne 0) {
         throw ("exit " + $LASTEXITCODE + " from " + $Command +
             " " + ($Arguments -join " "))
+    }
+}
+
+function Invoke-InstalledReplay {
+    param([string]$Variant, [string]$Package)
+
+    $variantWork = "$work/$Variant"
+    $variantWsl = "$wslWork/$Variant"
+    $manifest = (Get-Content -LiteralPath 'tests/fixtures/jni-runtime/AndroidManifest.xml' -Raw).
+        Replace('="org.tigrrev.jnifixture"', ('="' + $Package + '"'))
+    [IO.File]::WriteAllText((Join-Path $repoRoot "$variantWork/AndroidManifest.xml"), $manifest)
+    Invoke-ReplayCommand wsl.exe @('--', "$tools/aapt2", 'link', '-I', $WslAndroidJar,
+        '--manifest', "$variantWsl/AndroidManifest.xml", '-o', "$variantWsl/unsigned.apk") | Write-Host
+    $zip = [IO.Compression.ZipFile]::Open((Join-Path $repoRoot "$variantWork/unsigned.apk"), 'Update')
+    try {
+        foreach ($library in @('libjni-logic.so', 'libjni-bridge.so')) {
+            $null = [IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip,
+                (Join-Path $repoRoot "$variantWork/$library"), "lib/x86_64/$library")
+        }
+        $null = [IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip,
+            (Join-Path $repoRoot "$work/classes.dex"), 'classes.dex')
+    } finally {
+        $zip.Dispose()
+    }
+    Invoke-ReplayCommand wsl.exe @('--', "$tools/zipalign", '-f', '4',
+        "$variantWsl/unsigned.apk", "$variantWsl/aligned.apk") | Write-Host
+    Invoke-ReplayCommand wsl.exe @('--', "$tools/apksigner", 'sign', '--ks', "$wslWork/fixture.p12",
+        '--ks-pass', 'pass:fixture-only', '--out', "$variantWsl/fixture.apk", "$variantWsl/aligned.apk") | Write-Host
+    Invoke-ReplayCommand wsl.exe @('--', "$tools/apksigner", 'verify', "$variantWsl/fixture.apk") | Write-Host
+
+    Invoke-ReplayCommand $AdbPath ($adb + @('install', '--no-incremental', '--user', '0',
+        "$variantWork/fixture.apk")) | Write-Host
+    try {
+        $installed = (Invoke-ReplayCommand $AdbPath ($adb + @('shell', 'pm', 'path', '--user', '0', $Package)))
+        $raw = @(Invoke-ReplayCommand $AdbPath ($adb + @('shell', 'timeout', '60', 'am', 'instrument', '-w', '-r',
+            '--user', '0', "$Package/org.tigrrev.jnifixture.ReplayInstrumentation")))
+        [IO.File]::WriteAllLines((Join-Path $repoRoot "$variantWork/instrumentation.txt"), [string[]]$raw)
+        if ($raw -cnotcontains 'INSTRUMENTATION_CODE: -1' -or
+                $raw -cnotcontains "INSTRUMENTATION_RESULT: fixture_package=$Package" -or
+                -not ($raw -match '^INSTRUMENTATION_RESULT: fixture_uid=[1-9][0-9]{4,}$')) {
+            throw "$Variant did not complete instrumentation in its app sandbox: $($raw -join ' ')"
+        }
+        $traceLine = @($raw -cmatch '^INSTRUMENTATION_RESULT: fixture_trace=[A-Za-z0-9+/=]+$')
+        $pathLine = @($raw -cmatch '^INSTRUMENTATION_RESULT: fixture_library_dir=/data/app/.+/lib/x86_64$')
+        if ($traceLine.Count -ne 1 -or $pathLine.Count -ne 1 -or
+                $installed -cnotmatch '^package:/data/app/.+/base.apk$') {
+            throw "$Variant did not report one trace and extracted native library directory"
+        }
+        $libraryDir = $pathLine[0] -creplace '^INSTRUMENTATION_RESULT: fixture_library_dir=', ''
+        if ($installed -cne ('package:' + ($libraryDir -creplace '/lib/x86_64$', '/base.apk'))) {
+            throw "$Variant loaded outside its installed APK directory"
+        }
+        $traceBytes = [Convert]::FromBase64String(($traceLine[0] -creplace '^INSTRUMENTATION_RESULT: fixture_trace=', ''))
+        $trace = [Text.Encoding]::UTF8.GetString($traceBytes).TrimEnd() -split '\r?\n'
+        return @{ trace = $trace; helper = "$libraryDir/libjni-logic.so" }
+    } finally {
+        Invoke-ReplayCommand $AdbPath ($adb + @('uninstall', $Package)) | Write-Host
     }
 }
 
@@ -31,9 +89,11 @@ try {
     $work = "work/jni-runtime-replay/$runId"
     $wslWork = "$wslRoot/$work"
     $fixtures = "$wslRoot/tests/fixtures/jni-runtime"
+    $fixtureClass = 'org.tigrrev.jnifixture.Example'
     New-Item -ItemType Directory -Force -Path "$work/original", "$work/rebuilt",
         "$work/classes", "out" | Out-Null
 
+    if ($WslAndroidJar -and -not $AndroidSerial) { throw '-WslAndroidJar requires -AndroidSerial' }
     if ($AndroidSerial) {
         if (-not $WslNdkRoot -or -not $WslD8) {
             throw "Android replay requires -WslNdkRoot and -WslD8"
@@ -44,6 +104,13 @@ try {
         $api = (Invoke-ReplayCommand $AdbPath @('-s', $AndroidSerial, 'shell',
             'getprop', 'ro.build.version.sdk')).Trim()
         if ([int]$api -lt 26) { throw "Android replay requires API 26 or newer; found $api" }
+        if ($WslAndroidJar) {
+            $userState = (Invoke-ReplayCommand $AdbPath @('-s', $AndroidSerial, 'shell',
+                'am', 'get-started-user-state', '0')).Trim()
+            if ($userState -ne 'RUNNING_UNLOCKED') {
+                throw "Installed APK replay requires Android user 0 to be unlocked; found $userState"
+            }
+        }
         $fingerprint = (Invoke-ReplayCommand $AdbPath @('-s', $AndroidSerial, 'shell',
             'getprop', 'ro.build.fingerprint')).Trim()
         $art = (Invoke-ReplayCommand $AdbPath @('-s', $AndroidSerial, 'shell',
@@ -112,33 +179,51 @@ try {
                 throw "Android fixture packaging changed existing ELF payload at offset $i"
             }
         }
-        Invoke-ReplayCommand wsl.exe @('--', $WslD8, '--min-api', '26',
-            '--output', $wslWork, "$wslWork/classes/Example.class")
-        $remote = "/data/local/tmp/tigr-jni-replay-$runId"
+        $classDir = "$wslWork/classes/org/tigrrev/jnifixture"
+        $dexArgs = @('--', $WslD8, '--min-api', '26', '--output', $wslWork, "$classDir/Example.class")
+        if ($WslAndroidJar) {
+            Invoke-ReplayCommand wsl.exe @('--', $javacPath, '--release', '8', '-Xlint:-options',
+                '-classpath', "$WslAndroidJar`:$wslWork/classes", '-d', "$wslWork/classes",
+                "$fixtures/ReplayInstrumentation.java")
+            $dexArgs += @('--lib', $WslAndroidJar, "$classDir/ReplayInstrumentation.class")
+        }
+        Invoke-ReplayCommand wsl.exe $dexArgs
         $adb = @('-s', $AndroidSerial)
-        Invoke-ReplayCommand $AdbPath ($adb + @('shell', 'mkdir', $remote))
-        $remoteFiles = @("$remote/classes.dex")
-        $remoteDirs = @()
-        try {
-            Invoke-ReplayCommand $AdbPath ($adb + @('push', "$work/classes.dex", "$remote/classes.dex")) | Write-Host
+        if ($WslAndroidJar) {
+            Add-Type -AssemblyName System.IO.Compression
+            Add-Type -AssemblyName System.IO.Compression.FileSystem
+            $tools = $WslD8 -creplace '/d8$', ''
+            Invoke-ReplayCommand wsl.exe @('--', "$jdk/bin/keytool", '-genkeypair', '-alias', 'fixture',
+                '-keystore', "$wslWork/fixture.p12", '-storepass', 'fixture-only', '-keyalg', 'RSA',
+                '-keysize', '2048', '-validity', '30', '-dname', 'CN=TigrRev fixture') | Write-Host
             foreach ($variant in @('original', 'rebuilt')) {
-                $directory = "$remote/$variant"
-                Invoke-ReplayCommand $AdbPath ($adb + @('shell', 'mkdir', $directory))
-                $remoteDirs += $directory
-                foreach ($library in @('libjni-logic.so', 'libjni-bridge.so')) {
-                    $remoteFiles += "$directory/$library"
-                    Invoke-ReplayCommand $AdbPath ($adb + @('push', "$work/$variant/$library", "$directory/$library")) | Write-Host
-                }
-                $loaderPaths[$variant] = "$directory/libjni-logic.so"
-                $traces[$variant] = @(Invoke-ReplayCommand $AdbPath ($adb + @('shell',
-                    "LD_LIBRARY_PATH=$directory $art -cp $remote/classes.dex Example $directory/libjni-bridge.so")))
-                if ($traces[$variant] -cnotcontains 'fixture=TIGRSTUDIO_JNI_REPLAY/1 vm=Dalvik') {
-                    throw "$variant did not run on the Android VM"
-                }
+                $installedReplay = Invoke-InstalledReplay $variant "org.tigrrev.jnifixture.r$runId.$variant"
+                $traces[$variant] = $installedReplay.trace
+                $loaderPaths[$variant] = $installedReplay.helper
             }
-        } finally {
-            Invoke-ReplayCommand $AdbPath ($adb + @('shell', 'rm', '-f') + $remoteFiles)
-            Invoke-ReplayCommand $AdbPath ($adb + @('shell', 'rmdir') + $remoteDirs + @($remote))
+        } else {
+            $remote = "/data/local/tmp/tigr-jni-replay-$runId"
+            Invoke-ReplayCommand $AdbPath ($adb + @('shell', 'mkdir', $remote))
+            $remoteFiles = @("$remote/classes.dex")
+            $remoteDirs = @()
+            try {
+                Invoke-ReplayCommand $AdbPath ($adb + @('push', "$work/classes.dex", "$remote/classes.dex")) | Write-Host
+                foreach ($variant in @('original', 'rebuilt')) {
+                    $directory = "$remote/$variant"
+                    Invoke-ReplayCommand $AdbPath ($adb + @('shell', 'mkdir', $directory))
+                    $remoteDirs += $directory
+                    foreach ($library in @('libjni-logic.so', 'libjni-bridge.so')) {
+                        $remoteFiles += "$directory/$library"
+                        Invoke-ReplayCommand $AdbPath ($adb + @('push', "$work/$variant/$library", "$directory/$library")) | Write-Host
+                    }
+                    $loaderPaths[$variant] = "$directory/libjni-logic.so"
+                    $traces[$variant] = @(Invoke-ReplayCommand $AdbPath ($adb + @('shell',
+                        "LD_LIBRARY_PATH=$directory $art -cp $remote/classes.dex $fixtureClass $directory/libjni-bridge.so")))
+                }
+            } finally {
+                Invoke-ReplayCommand $AdbPath ($adb + @('shell', 'rm', '-f') + $remoteFiles)
+                Invoke-ReplayCommand $AdbPath ($adb + @('shell', 'rmdir') + $remoteDirs + @($remote))
+            }
         }
         [IO.File]::WriteAllLines((Join-Path $repoRoot "$work/android-runtime.txt"),
             [string[]]@("abi=$abi", "api=$api", "fingerprint=$fingerprint", "vm=$artVersion"))
@@ -148,7 +233,7 @@ try {
             $loaderPaths[$variant] = "$directory/libjni-logic.so"
             $traces[$variant] = @(Invoke-ReplayCommand wsl.exe @('--', 'env',
                 '-u', 'LD_PRELOAD', '-u', 'LD_AUDIT', "LD_LIBRARY_PATH=$directory",
-                "$jdk/bin/java", '-cp', "$wslWork/classes", 'Example',
+                "$jdk/bin/java", '-cp', "$wslWork/classes", $fixtureClass,
                 "$directory/libjni-bridge.so"))
         }
     }
@@ -157,6 +242,9 @@ try {
         $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath "$work/$variant/libjni-logic.so").Hash
         $hashes[$variant] = $hash
         $lines = $traces[$variant]
+        if ($AndroidSerial -and $lines -cnotcontains 'fixture=TIGRSTUDIO_JNI_REPLAY/1 vm=Dalvik') {
+            throw "$variant did not run on the Android VM"
+        }
         if ($lines -notcontains "implementation_sha256=$hash" -or
                 $lines -cnotcontains "implementation_path=$($loaderPaths[$variant])") {
             throw "$variant did not report the expected helper digest and loader path"
@@ -167,8 +255,8 @@ try {
         throw "expected distinct original and rebuilt helper binaries"
     }
     $expected = @(
-        "registration owner=LExample; name=subtract signature=(II)I status=0"
-        "registration owner=LExample; name=subtract signature=(JJ)J status=0"
+        "registration owner=Lorg/tigrrev/jnifixture/Example; name=subtract signature=(II)I status=0"
+        "registration owner=Lorg/tigrrev/jnifixture/Example; name=subtract signature=(JJ)J status=0"
         "call signature=(II)I left=27 right=-2 result=29"
         "call signature=(II)I left=-7 right=19 result=-26"
         "call signature=(JJ)J left=4294967296 right=1 result=4294967295"
@@ -185,6 +273,7 @@ try {
     }
     $expected | Write-Host
     $runtime = if ($AndroidSerial) { "android-art-x86_64 api=$api" } else { 'openjdk-linux-x64' }
+    if ($WslAndroidJar) { $runtime += ' mode=installed-apk' }
     Write-Host "JNI runtime replay: ok runtime=$runtime registrations=2 explicit_calls=6 corpus_pairs=1073 artifacts=$work"
 } finally {
     Pop-Location

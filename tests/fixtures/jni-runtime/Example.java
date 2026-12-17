@@ -1,3 +1,6 @@
+package org.tigrrev.jnifixture;
+
+import java.io.PrintStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
@@ -6,15 +9,25 @@ import java.util.Locale;
 import java.util.Random;
 
 public final class Example {
+    private static PrintStream trace = System.out;
     private static native int subtract(int left, int right);
     private native long subtract(long left, long right);
+
+    private static void recordImplementation(String path) {
+        trace.println("implementation_path=" + path);
+    }
+
+    private static void recordRegistration(String name, String signature, int status) {
+        trace.printf(Locale.ROOT, "registration owner=Lorg/tigrrev/jnifixture/Example; name=%s signature=%s status=%d%n",
+                     name, signature, status);
+    }
 
     private static void check(String signature, long left, long right,
                               long actual, long expected) {
         if (actual != expected) {
             throw new AssertionError(signature + " expected " + expected + " but got " + actual);
         }
-        System.out.printf(Locale.ROOT, "call signature=%s left=%d right=%d result=%d%n",
+        trace.printf(Locale.ROOT, "call signature=%s left=%d right=%d result=%d%n",
                           signature, left, right, actual);
     }
 
@@ -39,19 +52,31 @@ public final class Example {
         Random random = new Random(seed);
         for (int i = 0; i < randomPairs; i++)
             verifyLongPair(random.nextLong(), random.nextLong());
-        System.out.printf(Locale.ROOT, "corpus signature=(JJ)J seed=%d edge_pairs=%d random_pairs=%d%n",
+        trace.printf(Locale.ROOT, "corpus signature=(JJ)J seed=%d edge_pairs=%d random_pairs=%d%n",
                           seed, edges.length * edges.length, randomPairs);
     }
 
     public static void main(String[] args) throws Exception {
-        Path bridge = Paths.get(args[0]).toRealPath();
+        run(Paths.get(args[0]), System.out);
+    }
+
+    static void run(Path bridgeFile, PrintStream output) throws Exception {
+        trace = output;
+        try {
+            verify(bridgeFile.toRealPath());
+        } finally {
+            trace = System.out;
+        }
+    }
+
+    private static void verify(Path bridge) throws Exception {
         Path implementation = bridge.resolveSibling("libjni-logic.so");
         byte[] hash = MessageDigest.getInstance("SHA-256").digest(Files.readAllBytes(implementation));
         StringBuilder digest = new StringBuilder();
         for (byte value : hash)
             digest.append(String.format(Locale.ROOT, "%02x", value & 255));
-        System.out.println("fixture=TIGRSTUDIO_JNI_REPLAY/1 vm=" + System.getProperty("java.vm.name"));
-        System.out.println("implementation_sha256=" + digest);
+        trace.println("fixture=TIGRSTUDIO_JNI_REPLAY/1 vm=" + System.getProperty("java.vm.name"));
+        trace.println("implementation_sha256=" + digest);
         System.load(bridge.toString());
         Example instance = new Example();
         check("(II)I", 27, -2, subtract(27, -2), 29);

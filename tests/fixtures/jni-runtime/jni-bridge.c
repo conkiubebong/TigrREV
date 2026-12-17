@@ -1,7 +1,6 @@
 #define _GNU_SOURCE
 #include <dlfcn.h>
 #include <jni.h>
-#include <stdio.h>
 
 /* This shared adapter is used with both implementations of the scalar helper. */
 extern jlong jni_subtract(jlong left, jlong right);
@@ -29,9 +28,22 @@ JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *vm, void *reserved)
     Dl_info location;
     if (dladdr((void *)jni_subtract, &location) == 0 || location.dli_fname == NULL)
         return JNI_ERR;
-    printf("implementation_path=%s\n", location.dli_fname);
-    jclass owner = (*env)->FindClass(env, "Example");
+    jclass owner = (*env)->FindClass(env, "org/tigrrev/jnifixture/Example");
     if (owner == NULL)
+        return JNI_ERR;
+    jmethodID record_path = (*env)->GetStaticMethodID(env, owner, "recordImplementation",
+                                                    "(Ljava/lang/String;)V");
+    if (record_path == NULL)
+        return JNI_ERR;
+    jmethodID record_method = (*env)->GetStaticMethodID(env, owner, "recordRegistration",
+                                                      "(Ljava/lang/String;Ljava/lang/String;I)V");
+    if (record_method == NULL)
+        return JNI_ERR;
+    jstring path = (*env)->NewStringUTF(env, location.dli_fname);
+    if (path == NULL)
+        return JNI_ERR;
+    (*env)->CallStaticVoidMethod(env, owner, record_path, path);
+    if ((*env)->ExceptionCheck(env))
         return JNI_ERR;
 
     const JNINativeMethod methods[] = {
@@ -40,10 +52,18 @@ JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *vm, void *reserved)
     };
     const int count = sizeof methods / sizeof methods[0];
     const jint status = (*env)->RegisterNatives(env, owner, methods, count);
-    for (int i = 0; i < count; ++i)
-        printf("registration owner=LExample; name=%s signature=%s status=%d\n",
-               methods[i].name, methods[i].signature, status);
-    fflush(stdout);
-    (*env)->DeleteLocalRef(env, owner);
-    return status == JNI_OK ? JNI_VERSION_1_6 : JNI_ERR;
+    if (status != JNI_OK)
+        return JNI_ERR;
+    for (int i = 0; i < count; ++i) {
+        jstring name = (*env)->NewStringUTF(env, methods[i].name);
+        if (name == NULL)
+            return JNI_ERR;
+        jstring descriptor = (*env)->NewStringUTF(env, methods[i].signature);
+        if (descriptor == NULL)
+            return JNI_ERR;
+        (*env)->CallStaticVoidMethod(env, owner, record_method, name, descriptor, status);
+        if ((*env)->ExceptionCheck(env))
+            return JNI_ERR;
+    }
+    return JNI_VERSION_1_6;
 }

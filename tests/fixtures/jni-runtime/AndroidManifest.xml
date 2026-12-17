@@ -1,0 +1,7 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+          package="org.tigrrev.jnifixture">
+    <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="35" />
+    <application android:extractNativeLibs="true" android:label="TigrRev JNI fixture" />
+    <instrumentation android:name="org.tigrrev.jnifixture.ReplayInstrumentation"
+                     android:targetPackage="org.tigrrev.jnifixture" />
+</manifest>

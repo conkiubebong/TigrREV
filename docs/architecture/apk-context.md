@@ -150,6 +150,25 @@ NDK 30.0.16138531 and Build Tools 36.0.0. It runs the DEX with `dalvikvm64`
 as the ADB shell user and checks that each library loaded from its expected
 path and reported its expected SHA-256. The two registrations, six explicit
 calls and 1,073 corpus pairs passed on both variants. The run records the
-ABI, API, build fingerprint and ART version alongside the traces. Android
-app installation and lifecycle, ARM64, and general Android `.so` emission
-remain separate verification targets.
+ABI, API, build fingerprint and ART version alongside the traces.
+
+### Installed APK replay
+
+Add `-WslAndroidJar /path/to/platforms/android-35/android.jar` to the Android
+command to build two signed APKs from the same manifest template, DEX, and JNI bridge.
+The build uses `aapt2`, `zipalign` and `apksigner` from the Build Tools directory
+that contains the supplied D8. It assigns each variant a unique package name,
+signs with a per-run fixture key, installs it, runs instrumentation and
+uninstalls it. The device must have Android user 0 unlocked. All generated
+packages, keys and traces stay in `work/`.
+
+The gate checks the instrumentation result and app UID, resolves the helper
+path against the installed package directory, and compares its SHA-256 and
+ordered JNI trace with the expected values. This runs the native dependency
+through the installed application's Android linker and class loader. Both
+variants passed on the API 35 x86-64 emulator with the same two registrations,
+six explicit calls and 1,073 corpus pairs. Running `tigrrev-apk analyze` on
+each signed APK identified the two DEX native declarations, `JNI_OnLoad`, and
+the `DT_NEEDED` edge from the bridge to its packaged helper. Instrumentation
+confirmed both dynamic registrations. Activity lifecycle, ARM64, and general
+Android `.so` emission remain separate verification targets.
