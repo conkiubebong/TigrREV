@@ -27,6 +27,15 @@ def test_straight_line_source() -> None:
     assert output.source.find("return x0_v1") >= 0
 
 
+def test_condition_literals_are_valid_tigr() -> None:
+    assert tigr_line("value = condition(ne);") \
+        == "value = condition(\"ne\")"
+    assert tigr_line("value = condition_mask(mi);") \
+        == "value = condition_mask(\"mi\")"
+    assert tigr_line("value = select(eq, left, right);") \
+        == "value = select(\"eq\", left, right)"
+
+
 def test_control_warning() -> None:
     function: SsaFunction = SsaFunction(0x2000)
     block = SsaBlock(0x2000)
@@ -173,6 +182,7 @@ def test_structured_branch_is_tigr_control_flow() -> None:
 
 
 test_straight_line_source()
+test_condition_literals_are_valid_tigr()
 test_control_warning()
 test_immediate_normalization()
 test_abi_arguments_in_signature()

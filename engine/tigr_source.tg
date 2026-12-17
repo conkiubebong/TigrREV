@@ -56,6 +56,18 @@ def last_closing_bracket(text: str, start: int) -> int:
 def tigr_line(text: str) -> str:
     normalized: str = normalize_value(text)
     normalized = normalized.replace(";", "")
+    condition_names: list[str] = ["eq", "ne", "lt", "le", "gt", "ge",
+                                  "cs", "cc", "mi", "pl", "vs", "vc",
+                                  "hi", "ls", "al"]
+    for condition_name in condition_names:
+        normalized = normalized.replace("condition(" + condition_name + ")",
+                                        "condition(\"" + condition_name
+                                        + "\")")
+        normalized = normalized.replace("condition_mask(" + condition_name
+                                        + ")", "condition_mask(\""
+                                        + condition_name + "\")")
+        normalized = normalized.replace("select(" + condition_name + ",",
+                                        "select(\"" + condition_name + "\",")
     comment_start: int = normalized.find("/*")
     if comment_start >= 0:
         normalized = normalized[:comment_start].strip()
@@ -337,8 +349,14 @@ def render_tigr_source_named_symbols(function: SsaFunction, name: str,
         "def vector_zero() -> int:",
         "    return 0",
         "",
-        "def select(condition: int, left: int, right: int) -> int:",
+        "def select(condition: str, left: int, right: int) -> int:",
         "    return left",
+        "",
+        "def condition(name: str) -> int:",
+        "    return 0",
+        "",
+        "def condition_mask(name: str) -> int:",
+        "    return 0",
         "",
         "unknown: int = 0",
         "mi: int = 0",
@@ -398,7 +416,7 @@ def render_tigr_source_named_symbols(function: SsaFunction, name: str,
         "compare", "compare_equal", "compare_not_equal", "compare_ge",
         "compare_lt", "compare_gt", "compare_le", "stack_save",
         "stack_restore", "__stack_chk_fail", "nop", "wide_imm",
-        "vector_zero", "select"
+        "vector_zero", "select", "condition", "condition_mask"
     ]
     call_stubs: list[str] = discovered_call_stubs(function, symbols)
     for call_stub in call_stubs:

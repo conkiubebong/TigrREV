@@ -64,3 +64,12 @@ The strict workflow run on 2026-12-18 also recorded `objdump_exit=0` for the
 49-instruction ARM64 window. The generated candidate remains explicitly
 incomplete: memory operations and post-call memory effects require a target
 runtime adapter, and unstructured control flow remains an evidence comment.
+
+The same workflow was run against the authorized `libmediapage.so` fixture at
+`JNI_OnLoad` address/file offset `5932748`, size `3748` bytes (`937` ARM64
+instructions). After the Tigr source emitter normalized condition names as
+string literals, the generated candidate compiled successfully with
+`build_exit=0`; strict comparison again reported matching boundaries,
+mnemonics and system-register operands. This is a successful decoder and
+candidate-build gate, not semantic equivalence: the manifest still records
+external-call, memory, undefined-SSA and unstructured-control-flow warnings.
