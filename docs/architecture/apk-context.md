@@ -11,16 +11,33 @@ file-backed `tigr_zip` module and emits `TIGRSTUDIO_APK_INVENTORY/1`.
 It requires one regular `AndroidManifest.xml` member, lists canonical
 multidex and `lib/<abi>/<library>.so` members, and counts asset and
 resource entries. The ABI in the output is a directory declaration.
-Member bodies, ELF headers, binary XML and APK signatures remain
-unverified at this stage. The reader performs inventory without extracting
-members or modifying the APK.
+Inventory reads names and central directory metadata without reading
+member bodies.
+
+`tigrrev-apk analyze FILE.apk` emits `TIGRSTUDIO_APK_GRAPH/1`. It reads
+bounded DEX and ELF member bodies in memory. DEX output reports header
+status. ELF output reports the header class and machine, the ABI directory
+match and `DT_NEEDED` dependency edges. A unique, same-ABI member path
+matching a dependency basename is labeled `package_candidate`. Missing
+or duplicated paths remain explicit. These edges describe package evidence,
+while runtime resolution depends on the loader and its environment.
+[ELF dynamic linking specification](https://gabi.xinuos.com/elf/08-dynamic.html)
+
+Analysis attempts at most 64 bodies, with an 8 MiB limit for either
+compressed or uncompressed size and a 32 MiB combined budget. It reports
+budget skips and unreadable bodies. Both commands leave the APK unchanged.
 
 On Windows, build and run the source-backed inventory smoke test:
 
 ```powershell
 .\scripts\test-apk-inventory.ps1
 .\out\tigrrev-apk.exe inspect work\app.apk
+.\out\tigrrev-apk.exe analyze work\app.apk
 ```
+
+Add `-IncludeElfFixture` to the smoke test to assemble and link source-backed
+AArch64 libraries in WSL. It checks the DEX header path, a same-ABI
+candidate edge, an unresolved dependency and an ABI mismatch.
 
 The optional CLI uses the existing sibling checkouts `tigr_zip`,
 `tigr_deflate`, `tigr_checksums` and `tigr_bytesutil`. Pass `-ModuleRoot`
@@ -31,11 +48,11 @@ reports ownership diagnostics under DaoMai's strict mode.
 
 ## Dependency and runtime evidence
 
-The next graph layer should give each node an APK identity, member path and
-ABI where known. Add separate evidence for package membership, native ELF
-dependencies, declared JNI methods, and observed JNI registration. Keep
-unresolved graph edges visible when the corresponding file or runtime evidence
-is absent. DEX declarations can refer to definitions in other files or in
+Binary XML, APK signature verification, DEX native declaration modeling
+and JNI registration edges remain open. Keep declared JNI interfaces
+separate from observed registration and unresolved graph edges visible
+when the corresponding file or runtime evidence is absent.
+DEX declarations can refer to definitions in other files or in
 the Android framework. [Android Developers](https://developer.android.com/studio/debug/apk-analyzer)
 
 For an owned test app, capture the reference behavior on a compatible Android

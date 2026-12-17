@@ -2,6 +2,8 @@
 
 import sys
 from zip_file import ZipFile
+from engine.binary import BinaryInfo, inspect_dex
+from engine.elf_dependencies import ElfDependencies, read_elf_dependencies
 
 
 def component_is_printable(name: str) -> bool:
@@ -39,7 +41,77 @@ def native_abi(name: str) -> str:
     return parts[1]
 
 
-def inspect_apk(path: str) -> int:
+def abi_status(abi: str, bits: int, machine: int) -> str:
+    if abi == "arm64-v8a":
+        return "match" if bits == 64 and machine == 183 else "mismatch"
+    if abi == "armeabi-v7a" or abi == "armeabi":
+        return "match" if bits == 32 and machine == 40 else "mismatch"
+    if abi == "x86":
+        return "match" if bits == 32 and machine == 3 else "mismatch"
+    if abi == "x86_64":
+        return "match" if bits == 64 and machine == 62 else "mismatch"
+    if abi == "riscv64":
+        return "match" if bits == 64 and machine == 243 else "mismatch"
+    return "unknown"
+
+
+def analyze_member(archive: ZipFile, index: int, path: str, abi: str,
+                   membership: dict[str, int], member_limit: int) -> None:
+    try:
+        data: list[int] = archive.read(index, member_limit)
+        if abi == "":
+            dex: BinaryInfo = inspect_dex(data)
+            print("content=dex path=" + path + " status="
+                  + ("header_ok" if dex.format == "DEX" else "invalid_dex"))
+            return
+        elf: ElfDependencies = read_elf_dependencies(data)
+        print("content=elf path=" + path + " bits=" + str(elf.bits)
+              + " machine_id=" + str(elf.machine) + " abi="
+              + (abi_status(abi, elf.bits, elf.machine) if elf.bits > 0 else "unknown")
+              + " dynamic=" + elf.status)
+        for needed in elf.names:
+            if not component_is_printable(needed):
+                print("edge=DT_NEEDED from=" + path + " status=unsupported_name")
+                continue
+            candidate: str = "lib/" + abi + "/" + needed
+            prefix: str = "edge=DT_NEEDED from=" + path + " name=" + needed
+            if candidate not in membership:
+                print(prefix + " status=not_packaged")
+            elif membership[candidate] != 1:
+                print(prefix + " status=ambiguous")
+            else:
+                print(prefix + " status=package_candidate to=" + candidate)
+    except Exception as error:
+        print("member=" + path + " status=unreadable_body")
+
+
+def analyze_contents(archive: ZipFile, membership: dict[str, int]) -> None:
+    member_limit: int = 8 * 1024 * 1024
+    remaining: int = 32 * 1024 * 1024
+    attempts: int = 0
+    skipped: int = 0
+    for index in range(len(archive.entries)):
+        entry = archive.entries[index]
+        path: str = entry.name
+        if path not in membership or not entry.is_regular():
+            continue
+        if membership[path] != 1:
+            print("member=" + path + " status=ambiguous")
+            skipped = skipped + 1
+            continue
+        cost: int = entry.size + entry.comp_size if entry.size <= member_limit \
+            and entry.comp_size <= member_limit else remaining + 1
+        if attempts >= 64 or cost > remaining:
+            print("member=" + path + " status=budget_skipped")
+            skipped = skipped + 1
+            continue
+        attempts = attempts + 1
+        remaining = remaining - cost
+        analyze_member(archive, index, path, native_abi(path), membership, member_limit)
+    print("content_attempts=" + str(attempts) + " content_skipped=" + str(skipped))
+
+
+def inspect_apk(path: str, analyze: bool = False) -> int:
     try:
         archive: ZipFile = ZipFile(path)
         manifest_count: int = 0
@@ -50,12 +122,13 @@ def inspect_apk(path: str) -> int:
             archive.close()
             print("apk inventory error: expected one AndroidManifest.xml member")
             return 1
-        print("TIGRSTUDIO_APK_INVENTORY/1")
+        print("TIGRSTUDIO_APK_GRAPH/1" if analyze else "TIGRSTUDIO_APK_INVENTORY/1")
         print("members=" + str(len(archive.entries)) + " manifest_members=1")
         dex_count: int = 0
         native_count: int = 0
         asset_count: int = 0
         resource_count: int = 0
+        membership: dict[str, int] = {}
         for member in archive.entries:
             if not member.is_regular():
                 continue
@@ -66,17 +139,23 @@ def inspect_apk(path: str) -> int:
                 resource_count = resource_count + 1
             elif is_dex_member(name):
                 dex_count = dex_count + 1
+                if analyze:
+                    membership[name] = membership[name] + 1 if name in membership else 1
                 print("member=dex path=" + name + " size=" + str(member.size))
             else:
                 abi: str = native_abi(name)
                 if abi != "":
                     native_count = native_count + 1
+                    if analyze:
+                        membership[name] = membership[name] + 1 if name in membership else 1
                     print("member=native declared_abi=" + abi + " path=" + name
                           + " size=" + str(member.size))
-        archive.close()
         print("dex_members=" + str(dex_count) + " native_members=" + str(native_count)
               + " asset_members=" + str(asset_count)
               + " resource_members=" + str(resource_count))
+        if analyze:
+            analyze_contents(archive, membership)
+        archive.close()
         return 0
     except Exception as error:
         print("apk inventory error: malformed or unreadable archive")
@@ -86,9 +165,11 @@ def inspect_apk(path: str) -> int:
 def main() -> None:
     arguments: list[str] = sys.argv
     count: int = len(arguments)
-    if (count == 2 or count == 3) and arguments[count - 2] == "inspect":
-        sys.exit(inspect_apk(arguments[count - 1]))
-    print("usage: tigrrev-apk inspect APK")
+    if count == 2 or count == 3:
+        command: str = arguments[count - 2]
+        if command == "inspect" or command == "analyze":
+            sys.exit(inspect_apk(arguments[count - 1], command == "analyze"))
+    print("usage: tigrrev-apk inspect|analyze APK")
     sys.exit(2)
 
 

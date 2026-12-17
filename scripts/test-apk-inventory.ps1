@@ -1,4 +1,4 @@
-param([string]$ModuleRoot)
+param([string]$ModuleRoot, [switch]$IncludeElfFixture)
 
 $ErrorActionPreference = "Stop"
 $repoRoot = Split-Path -Parent $PSScriptRoot
@@ -68,6 +68,102 @@ try {
     $rejected = & $cli inspect README.md
     if ($LASTEXITCODE -ne 1 -or $rejected -notmatch "malformed or unreadable") {
         throw "non-archive input was not rejected"
+    }
+    $graph = @(& $cli analyze $apk)
+    if ($LASTEXITCODE -ne 0 -or $graph -cnotcontains "TIGRSTUDIO_APK_GRAPH/1" -or
+            $graph -cnotcontains "content=dex path=classes.dex status=invalid_dex" -or
+            $graph -cnotcontains "content_attempts=6 content_skipped=0") {
+        throw "APK analysis failed to classify invalid member headers"
+    }
+    $largeApk = Join-Path $work "large-member.apk"
+    $largeZip = [System.IO.Compression.ZipFile]::Open(
+        $largeApk, [System.IO.Compression.ZipArchiveMode]::Create)
+    try {
+        $null = $largeZip.CreateEntry("AndroidManifest.xml")
+        $large = $largeZip.CreateEntry("classes.dex").Open()
+        try {
+            [byte[]]$page = New-Object byte[] 65536
+            for ($pageIndex = 0; $pageIndex -lt 128; $pageIndex++) {
+                $large.Write($page, 0, $page.Length)
+            }
+            $large.WriteByte(0)
+        } finally {
+            $large.Dispose()
+        }
+    } finally {
+        $largeZip.Dispose()
+    }
+    $largeGraph = @(& $cli analyze $largeApk)
+    if ($LASTEXITCODE -ne 0 -or
+            $largeGraph -cnotcontains "member=classes.dex status=budget_skipped" -or
+            $largeGraph -cnotcontains "content_attempts=0 content_skipped=1") {
+        throw "oversized member was not skipped before body analysis"
+    }
+
+    if ($IncludeElfFixture) {
+        $wslWork = (& wsl.exe -- wslpath -a $work.Replace("\", "/")).Trim()
+        $wslRepo = (& wsl.exe -- wslpath -a $repoRoot.Replace("\", "/")).Trim()
+        if ($LASTEXITCODE -ne 0 -or -not $wslWork -or -not $wslRepo) {
+            throw "could not map the test paths to WSL"
+        }
+        foreach ($kind in @("main", "support")) {
+            & wsl.exe -- aarch64-linux-gnu-as -o "$wslWork/$kind.o" `
+                "$wslRepo/tests/fixtures/apk-native-$kind.s"
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        }
+        foreach ($library in @("libsupport.so", "liboutside.so")) {
+            & wsl.exe -- aarch64-linux-gnu-ld -shared -soname $library `
+                -o "$wslWork/$library" "$wslWork/support.o"
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        }
+        & wsl.exe -- aarch64-linux-gnu-ld -shared -o "$wslWork/libmain.so" `
+            "$wslWork/main.o" --no-as-needed "$wslWork/libsupport.so" "$wslWork/liboutside.so"
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        $nativeApk = Join-Path $work "native-deps.apk"
+        $zip = [System.IO.Compression.ZipFile]::Open(
+            $nativeApk, [System.IO.Compression.ZipArchiveMode]::Create)
+        try {
+            $null = $zip.CreateEntry("AndroidManifest.xml")
+            # Header-only DEX fixture. The analyzer does not assert VM validity.
+            [byte[]]$header = New-Object byte[] 112
+            [byte[]]$magic = @(0x64, 0x65, 0x78, 0x0A, 0x30, 0x33, 0x35, 0)
+            [Array]::Copy($magic, $header, $magic.Length)
+            $header[32] = 112
+            $header[36] = 112
+            $header[40] = 0x78
+            $header[41] = 0x56
+            $header[42] = 0x34
+            $header[43] = 0x12
+            $dexStream = $zip.CreateEntry("classes.dex").Open()
+            try {
+                $dexStream.Write($header, 0, $header.Length)
+            } finally {
+                $dexStream.Dispose()
+            }
+            $null = [System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile(
+                $zip, (Join-Path $work "libmain.so"), "lib/arm64-v8a/libmain.so")
+            $null = [System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile(
+                $zip, (Join-Path $work "libsupport.so"), "lib/arm64-v8a/libsupport.so")
+            $null = [System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile(
+                $zip, (Join-Path $work "libsupport.so"), "lib/x86_64/libsupport.so")
+        } finally {
+            $zip.Dispose()
+        }
+        $nativeBefore = (Get-FileHash -LiteralPath $nativeApk).Hash
+        $graph = @(& $cli analyze $nativeApk)
+        if ($LASTEXITCODE -ne 0) { throw "native APK graph failed" }
+        foreach ($expected in @(
+                "content=dex path=classes.dex status=header_ok",
+                "content=elf path=lib/arm64-v8a/libmain.so bits=64 machine_id=183 abi=match dynamic=ok",
+                "content=elf path=lib/x86_64/libsupport.so bits=64 machine_id=183 abi=mismatch dynamic=ok",
+                "edge=DT_NEEDED from=lib/arm64-v8a/libmain.so name=libsupport.so status=package_candidate to=lib/arm64-v8a/libsupport.so",
+                "edge=DT_NEEDED from=lib/arm64-v8a/libmain.so name=liboutside.so status=not_packaged")) {
+            if ($graph -cnotcontains $expected) { throw "missing graph line: $expected" }
+        }
+        if ((Get-FileHash -LiteralPath $nativeApk).Hash -ne $nativeBefore) {
+            throw "analysis modified the native APK"
+        }
+        Write-Host "APK dependency graph: ok (AArch64 ELF, ABI mismatch, package and missing edges)"
     }
     Write-Host "APK inventory: ok (multi-DEX, ABI metadata, ambiguous and malformed input)"
 } finally {

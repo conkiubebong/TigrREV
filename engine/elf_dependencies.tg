@@ -1,0 +1,143 @@
+"""Bounded ELF DT_NEEDED evidence from file-backed program headers."""
+
+from engine.binary import read_u16, read_u32
+
+
+class ElfDependencies:
+    bits: int
+    machine: int
+    status: str
+    names: list[str]
+
+    def __init__(self) -> None:
+        self.bits = 0
+        self.machine = 0
+        self.status = "invalid_elf"
+        self.names = []
+
+
+def elf_value(data: list[int], offset: int, wide: bool) -> int:
+    low: int = read_u32(data, offset)
+    if not wide:
+        return low
+    high: int = read_u32(data, offset + 4)
+    if low < 0 or high < 0 or high >= 2147483648:
+        return -1
+    return low + high * 4294967296
+
+
+def string_table_file_offset(data: list[int], phoff: int, stride: int,
+                             count: int, wide: bool, address: int,
+                             size: int) -> int:
+    match: int = -1
+    for index in range(count):
+        header: int = phoff + index * stride
+        if read_u32(data, header) != 1:
+            continue
+        offset: int = elf_value(data, header + (8 if wide else 4), wide)
+        base: int = elf_value(data, header + (16 if wide else 8), wide)
+        length: int = elf_value(data, header + (32 if wide else 16), wide)
+        if offset < 0 or base < 0 or length < 0 or offset > len(data) \
+                or length > len(data) - offset or address < base:
+            continue
+        delta: int = address - base
+        if delta <= length and size <= length - delta:
+            mapped: int = offset + delta
+            if match >= 0 and match != mapped:
+                return -1
+            match = mapped
+    return match
+
+
+def dependency_name(data: list[int], start: int, remaining: int) -> str:
+    name: str = ""
+    for index in range(min(remaining, 4096)):
+        value: int = data[start + index]
+        if value == 0:
+            return name
+        if value < 32 or value > 126:
+            return ""
+        name = name + chr(value)
+    return ""
+
+
+def read_elf_dependencies(data: list[int]) -> ElfDependencies:
+    result: ElfDependencies = ElfDependencies()
+    if read_u32(data, 0) != 0x464C457F or len(data) < 52 or data[5] != 1 \
+            or (data[4] != 1 and data[4] != 2):
+        return result
+    wide: bool = data[4] == 2
+    if wide and len(data) < 64:
+        return result
+    result.bits = 64 if wide else 32
+    result.machine = read_u16(data, 18)
+    result.status = "invalid_program_headers"
+    phoff: int = elf_value(data, 32 if wide else 28, wide)
+    stride: int = read_u16(data, 54 if wide else 42)
+    count: int = read_u16(data, 56 if wide else 44)
+    if count == 0:
+        result.status = "no_dynamic_segment"
+        return result
+    if phoff < 0 or stride < (56 if wide else 32) or count > 512 \
+            or phoff > len(data) or stride * count > len(data) - phoff:
+        return result
+    dynamic_offset: int = -1
+    dynamic_size: int = 0
+    result.status = "invalid_dynamic_segment"
+    for index in range(count):
+        header: int = phoff + index * stride
+        if read_u32(data, header) == 2:
+            if dynamic_offset >= 0:
+                return result
+            dynamic_offset = elf_value(data, header + (8 if wide else 4), wide)
+            dynamic_size = elf_value(data, header + (32 if wide else 16), wide)
+            if dynamic_offset < 0:
+                return result
+    if dynamic_offset < 0:
+        result.status = "no_dynamic_segment"
+        return result
+    entry_size: int = 16 if wide else 8
+    if dynamic_offset > len(data) or dynamic_size < entry_size \
+            or dynamic_size > len(data) - dynamic_offset:
+        return result
+    string_address: int = -1
+    string_size: int = -1
+    needed_offsets: list[int] = []
+    terminated: bool = False
+    for slot in range(min(dynamic_size // entry_size, 4096)):
+        cursor: int = dynamic_offset + slot * entry_size
+        tag: int = elf_value(data, cursor, wide)
+        if tag == 0:
+            terminated = True
+            break
+        if tag == 1 or tag == 5 or tag == 10:
+            value: int = elf_value(data, cursor + entry_size // 2, wide)
+            if value < 0:
+                return result
+            if tag == 1:
+                needed_offsets.append(value)
+            elif tag == 5:
+                string_address = value
+            else:
+                string_size = value
+    if not terminated:
+        return result
+    if len(needed_offsets) > 0:
+        result.status = "invalid_dynamic_strings"
+        if string_address < 0 or string_size <= 0:
+            return result
+        string_file: int = string_table_file_offset(data, phoff, stride, count,
+                                                    wide, string_address, string_size)
+        if string_file < 0:
+            return result
+        names: list[str] = []
+        for offset in needed_offsets:
+            if offset >= string_size:
+                return result
+            name: str = dependency_name(data, string_file + offset, string_size - offset)
+            if name == "":
+                return result
+            names.append(name)
+        result.names = names
+    result.status = "ok"
+    return result

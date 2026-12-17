@@ -1,0 +1,62 @@
+from engine.elf_dependencies import read_elf_dependencies
+
+
+def set_u32(data: list[int], offset: int, value: int) -> None:
+    for byte in range(4):
+        data[offset + byte] = (value >> (byte * 8)) & 255
+
+
+def fixture(wide: bool) -> list[int]:
+    data: list[int] = []
+    for _i in range(384):
+        data.append(0)
+    set_u32(data, 0, 0x464C457F)
+    data[4] = 2 if wide else 1
+    data[5] = 1
+    data[18] = 183 if wide else 40
+    stride: int = 56 if wide else 32
+    data[54 if wide else 42] = stride
+    data[56 if wide else 44] = 2
+    set_u32(data, 32 if wide else 28, 64)
+    set_u32(data, 64, 1)  # PT_LOAD maps the entire file.
+    set_u32(data, 64 + (16 if wide else 8), 4096)
+    set_u32(data, 64 + (32 if wide else 16), len(data))
+    dynamic_header: int = 64 + stride
+    set_u32(data, dynamic_header, 2)
+    set_u32(data, dynamic_header + (8 if wide else 4), 192)
+    slot: int = 16 if wide else 8
+    set_u32(data, dynamic_header + (32 if wide else 16), 4 * slot)
+    set_u32(data, 192, 1)
+    set_u32(data, 192 + slot // 2, 1)
+    set_u32(data, 192 + slot, 5)
+    set_u32(data, 192 + slot + slot // 2, 4096 + 320)
+    set_u32(data, 192 + 2 * slot, 10)
+    set_u32(data, 192 + 2 * slot + slot // 2, 11)
+    name: str = "libdep.so"
+    for index in range(len(name)):
+        data[321 + index] = ord(name[index])
+    return data
+
+
+def test_needed_names_are_bounded_without_sections() -> None:
+    data64 = fixture(True)
+    elf64 = read_elf_dependencies(data64)
+    assert elf64.status == "ok" and elf64.machine == 183
+    assert len(elf64.names) == 1 and elf64.names[0] == "libdep.so"
+    data32 = fixture(False)
+    elf32 = read_elf_dependencies(data32)
+    assert elf32.status == "ok" and elf32.machine == 40
+    assert len(elf32.names) == 1 and elf32.names[0] == "libdep.so"
+
+    data64[330] = 65  # The name now lacks a NUL inside DT_STRSZ.
+    unterminated = read_elf_dependencies(data64)
+    assert unterminated.status == "invalid_dynamic_strings"
+    assert len(unterminated.names) == 0
+    data64[39] = 255  # A program-header offset outside the signed range.
+    invalid = read_elf_dependencies(data64)
+    assert invalid.status == "invalid_program_headers"
+    assert len(invalid.names) == 0
+
+
+test_needed_names_are_bounded_without_sections()
+print("ELF dependency tests: ok")
