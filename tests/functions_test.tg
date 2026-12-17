@@ -66,6 +66,18 @@ def test_symbol_overrides_inferred_seed() -> None:
     assert functions[0].size == 48
 
 
+def test_zero_sized_symbols_use_next_function_boundary() -> None:
+    sections: list[SectionInfo] = [SectionInfo(".text", 0x6000, 0x100,
+                                               0, 0x100, 0x6)]
+    functions: list[FunctionInfo] = []
+    symbols: list[SymbolInfo] = [
+        SymbolInfo("first", 0x6010, 0, "func", "global", True),
+        SymbolInfo("second", 0x6028, 0, "func", "global", True)]
+    add_symbol_functions(functions, symbols, sections)
+    assert functions[0].size == 0x18
+    assert functions[1].size == 0
+
+
 def test_prologue_seed() -> None:
     hint: IrInstruction = IrInstruction(0x4000, 4, "hint")
     functions: list[FunctionInfo] = discover_functions(
@@ -115,6 +127,7 @@ test_function_seeds()
 test_outside_executable_section()
 test_named_symbol_seed()
 test_symbol_overrides_inferred_seed()
+test_zero_sized_symbols_use_next_function_boundary()
 test_prologue_seed()
 test_adjacent_prologue_stores_do_not_split_function()
 test_unwind_seed_is_limited_to_decoded_window()

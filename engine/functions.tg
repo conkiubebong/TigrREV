@@ -160,9 +160,26 @@ def add_unwind_functions(functions: list[FunctionInfo],
 def add_symbol_functions(functions: list[FunctionInfo],
                          symbols: list[SymbolInfo],
                          sections: list[SectionInfo]) -> None:
+    def inferred_size(symbol: SymbolInfo) -> int:
+        if symbol.size > 0:
+            return symbol.size
+        next_address: int = 0
+        for other in symbols:
+            if other.kind != "func" or not other.defined \
+                    or other.address <= symbol.address:
+                continue
+            if not executable_address(sections, other.address):
+                continue
+            if next_address == 0 or other.address < next_address:
+                next_address = other.address
+        if next_address > symbol.address:
+            return next_address - symbol.address
+        return 0
+
     for symbol in symbols:
         if symbol.kind == "func" and symbol.defined \
                 and executable_address(sections, symbol.address):
+            resolved_size: int = inferred_size(symbol)
             found: bool = False
             for item in functions:
                 if item.address == symbol.address:
@@ -173,11 +190,11 @@ def add_symbol_functions(functions: list[FunctionInfo],
                         item.name = symbol.name
                         item.source = "symbol"
                         item.confidence = "high"
-                    if symbol.size > 0:
-                        item.size = symbol.size
+                    if resolved_size > 0:
+                        item.size = resolved_size
                     break
             if not found and symbol.name != "":
                 function = FunctionInfo(symbol.address, symbol.name,
                                         "symbol", "high")
-                function.size = symbol.size
+                function.size = resolved_size
                 functions.append(function)
