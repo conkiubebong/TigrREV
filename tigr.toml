@@ -5,4 +5,4 @@ tigr = "0.3"
 
 [[bin]]
 name = "tigrrev"
-path = "main.tg"
+path = "apps/cli/main.tg"

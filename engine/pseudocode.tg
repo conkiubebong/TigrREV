@@ -191,8 +191,11 @@ def render_instruction_with_symbols(instruction: SsaInstruction,
             return "return " + instruction.reads[0] + ";"
         return "return;"
     if instruction.opcode == "flags.compare":
-        return "compare(" + source + ", " \
-            + second(instruction.reads, "unknown") + ");"
+        right_compare: str = second(instruction.reads, "unknown")
+        for effect_compare in instruction.effects:
+            if effect_compare.startswith("immediate="):
+                right_compare = "#" + effect_compare[10:]
+        return "compare(" + source + ", " + right_compare + ");"
     if instruction.opcode == "system.read":
         return destination + " = system_register();"
     if instruction.opcode == "data.byte":

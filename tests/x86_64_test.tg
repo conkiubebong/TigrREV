@@ -87,10 +87,25 @@ def test_all_common_jcc_forms() -> None:
     assert lifted[0].condition == "l"
 
 
+def test_compare_and_test_operands() -> None:
+    cmp_imm = decode_one([0x3D, 0x2A, 0, 0, 0], 0, 0x6000)
+    cmp_reg = decode_one([0x48, 0x39, 0xC8], 0, 0x6005)
+    test_reg = decode_one([0x48, 0x85, 0xC0], 0, 0x6008)
+    assert cmp_imm.operands == "eax, 42"
+    assert cmp_reg.operands == "rax, rcx"
+    assert test_reg.mnemonic == "test"
+    lifted = lift_block([cmp_imm, cmp_reg, test_reg])
+    assert lifted[0].opcode == "flags.compare"
+    assert "immediate=42" in lifted[0].effects
+    assert len(lifted[1].reads) == 2
+
+
 test_prologue()
 test_unknown_and_truncated()
 test_memory_operands()
 test_truncated_memory()
 test_indirect_iat_call()
 test_common_modrm_and_register_stack_ops()
+test_all_common_jcc_forms()
+test_compare_and_test_operands()
 print("x86-64 tests: ok")

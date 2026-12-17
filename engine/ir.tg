@@ -210,6 +210,13 @@ def lift_instruction(instruction: Instruction) -> IrInstruction:
         ir.effects.append("branch")
         if len(parts) == 1:
             ir.target = int(parts[0])
+    elif instruction.mnemonic == "cmp" or instruction.mnemonic == "test":
+        ir.opcode = "flags.compare"
+        for part in parts:
+            if is_register(part):
+                ir.reads.append(part)
+            elif part != "":
+                ir.effects.append("immediate=" + part)
     elif instruction.mnemonic == "ret":
         ir.opcode = "control.return"
         ir.effects.append("return")

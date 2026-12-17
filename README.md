@@ -131,10 +131,13 @@ for `wasm32`; it requires the host APIs of `tigr_web`.
 ## Repository layout
 
 ```text
-apps/          CLI and desktop applications
+apps/          CLI entrypoints, memory tools, and desktop UI
 engine/        Binary, decoder, IR, analysis, and decompiler libraries
 architectures/ Architecture-specific decoders
 formats/       PE, ELF, Mach-O, DEX, and WASM readers
+platform/      OS-specific memory and register backends
+sdk/           Plugin and integration contracts
+plugins/       Built-in read-only analysis plugins
 tests/         Fixtures and end-to-end tests
 docs/          Design notes and development roadmap
 ```

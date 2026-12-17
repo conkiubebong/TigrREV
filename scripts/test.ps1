@@ -41,7 +41,7 @@ try {
     if ($LASTEXITCODE -ne 0) { $failed = $true }
     & daomai run --strict --path . apps\desktop\ui_smoke.tg
     if ($LASTEXITCODE -ne 0) { $failed = $true }
-    & daomai build --release main.tg --path . -o out\tigrrev.exe
+    & daomai build --release apps\cli\main.tg --path . -o out\tigrrev.exe
     if ($LASTEXITCODE -ne 0) { $failed = $true }
     if ($IncludeTargetSpecific -and $RunLinuxTarget) {
         $drive = $repoRoot.Substring(0, 1).ToLower()
@@ -52,15 +52,15 @@ try {
         if ($LASTEXITCODE -ne 0) { $failed = $true }
     }
     if ($IncludeTargetSpecific) {
-        & daomai build --release main.tg --path . --target=linux -o out\tigrrev-linux
+        & daomai build --release apps\cli\main.tg --path . --target=linux -o out\tigrrev-linux
         if ($LASTEXITCODE -ne 0) { $failed = $true }
-        & daomai build --release main.tg --path . --target=android-arm64 -o out\tigrrev-android-arm64
+        & daomai build --release apps\cli\main.tg --path . --target=android-arm64 -o out\tigrrev-android-arm64
         if ($LASTEXITCODE -ne 0) { $failed = $true }
-        & daomai build --release main.tg --path . --target=android-armv7 -o out\tigrrev-android-armv7
+        & daomai build --release apps\cli\main.tg --path . --target=android-armv7 -o out\tigrrev-android-armv7
         if ($LASTEXITCODE -ne 0) { $failed = $true }
-        & daomai build --release main.tg --path . --target=macos-x64 -o out\tigrrev-macos-x64
+        & daomai build --release apps\cli\main.tg --path . --target=macos-x64 -o out\tigrrev-macos-x64
         if ($LASTEXITCODE -ne 0) { $failed = $true }
-        & daomai build --release main.tg --path . --target=macos-arm64 -o out\tigrrev-macos-arm64
+        & daomai build --release apps\cli\main.tg --path . --target=macos-arm64 -o out\tigrrev-macos-arm64
         if ($LASTEXITCODE -ne 0) { $failed = $true }
         & daomai build --strict --target=wasm32 tests\wasm_test.tg --path . -o out\wasm_test
         if ($LASTEXITCODE -ne 0) { $failed = $true }

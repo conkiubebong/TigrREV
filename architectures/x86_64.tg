@@ -92,6 +92,18 @@ def decode_one(data: list[int], offset: int, address: int) -> Instruction:
         return Instruction(address, 1, "pop", register64(op - 0x58))
     if op == 0x31 and byte_at(data, offset + 1) == 0xC0:
         return Instruction(address, 2, "xor", "eax, eax")
+    if op == 0x3D:
+        compare_value: int = u32(data, offset + 1)
+        if compare_value < 0:
+            return invalid(address)
+        return Instruction(address, 5, "cmp", "eax, "
+                           + str(compare_value))
+    if op == 0x83 and byte_at(data, offset + 1) == 0xF8:
+        compare_byte: int = byte_at(data, offset + 2)
+        if compare_byte < 0:
+            return invalid(address)
+        return Instruction(address, 3, "cmp", "eax, "
+                           + str(signed8(compare_byte)))
     if op == 0xB8:
         value: int = u32(data, offset + 1)
         if value < 0:
@@ -164,6 +176,23 @@ def decode_one(data: list[int], offset: int, address: int) -> Instruction:
                 return invalid(address)
             mnemonic3: str = "sub" if op3 == 0xEC else "add"
             return Instruction(address, 4, mnemonic3, "rsp, " + str(value8))
+        if op2 == 0x85:
+            modrm_test: int = op3
+            if (modrm_test >> 6) == 3:
+                left_test: str = register64(modrm_test & 0x7)
+                right_test: str = register64((modrm_test >> 3) & 0x7)
+                return Instruction(address, 3, "test",
+                                   left_test + ", " + right_test)
+        if op2 == 0x39 or op2 == 0x3B:
+            modrm_compare: int = op3
+            if (modrm_compare >> 6) == 3:
+                rm_compare: str = register64(modrm_compare & 0x7)
+                reg_compare: str = register64((modrm_compare >> 3) & 0x7)
+                if op2 == 0x39:
+                    return Instruction(address, 3, "cmp",
+                                       rm_compare + ", " + reg_compare)
+                return Instruction(address, 3, "cmp",
+                                   reg_compare + ", " + rm_compare)
         if op2 == 0xB8:
             value64: int = u64(data, offset + 2)
             if value64 < 0:
