@@ -109,6 +109,32 @@ def highest_bit(value: int) -> int:
 
 
 def rotate_right(value: int, rotation: int, width: int) -> int:
+    # Tigr integers are signed 64-bit. Do not materialize 1 << 63 while
+    # rotating a logical-immediate mask: that overflows even when the final
+    # mask is representable (for example AArch64 EOR Xn, Xm, #2).
+    if width == 64:
+        lower_result: int = 0
+        has_top_bit: bool = False
+        for source_bit in range(63):
+            if (value & (1 << source_bit)) != 0:
+                target_bit: int = source_bit - rotation
+                while target_bit < 0:
+                    target_bit = target_bit + width
+                if target_bit == 63:
+                    has_top_bit = True
+                else:
+                    lower_result = lower_result | (1 << target_bit)
+        if value < 0:
+            target_top: int = 63 - rotation
+            while target_top < 0:
+                target_top = target_top + width
+            if target_top == 63:
+                has_top_bit = True
+            else:
+                lower_result = lower_result | (1 << target_top)
+        if has_top_bit:
+            return (-9223372036854775807 - 1) + lower_result
+        return lower_result
     result: int = value
     for _i in range(rotation):
         low_bit: int = result & 1
@@ -130,9 +156,35 @@ def logical_immediate(word: int, is64: bool) -> int:
     element_width: int = 1 << length
     levels: int = element_width - 1
     ones_count: int = immediate_s & levels
-    ones: int = (1 << (ones_count + 1)) - 1
+    if ones_count >= 63:
+        ones: int = -1
+    elif ones_count == 62:
+        ones = 9223372036854775807
+    else:
+        ones = (1 << (ones_count + 1)) - 1
     rotated: int = rotate_right(ones, immediate_r & levels,
                                 element_width)
+    if width == 64:
+        lower_result: int = 0
+        has_top_bit: bool = False
+        element_offset: int = 0
+        while element_offset < width:
+            for source_bit in range(element_width):
+                source_set: bool = False
+                if source_bit == 63:
+                    source_set = rotated < 0
+                elif (rotated & (1 << source_bit)) != 0:
+                    source_set = True
+                if source_set:
+                    target_bit: int = element_offset + source_bit
+                    if target_bit == 63:
+                        has_top_bit = True
+                    else:
+                        lower_result = lower_result | (1 << target_bit)
+            element_offset = element_offset + element_width
+        if has_top_bit:
+            return (-9223372036854775807 - 1) + lower_result
+        return lower_result
     result: int = 0
     offset: int = 0
     while offset < width:
@@ -545,6 +597,56 @@ def decode_one(data: list[int], offset: int, address: int) -> Instruction:
         destination_mrs: int = word & 0x1F
         return Instruction(address, 4, "mrs",
                            reg_name(destination_mrs) + ", system")
+
+    # SIMD Q-register register-offset loads/stores. The index is an X
+    # register and bit 12 selects the architectural LSL #4 form.
+    vector_register_offset_class: int = word & 0x3F200C00
+    if vector_register_offset_class == 0x3C200800:
+        vector_register_load: bool = (word & 0x00400000) != 0
+        vector_register_memory: str = "[" + reg_name((word >> 5) & 0x1F,
+                                                     True) + ", " \
+            + reg_name((word >> 16) & 0x1F, True)
+        if (word & 0x00001000) != 0:
+            vector_register_memory = vector_register_memory + ", lsl #4"
+        vector_register_memory = vector_register_memory + "]"
+        return Instruction(address, 4,
+                           "ldr" if vector_register_load else "str",
+                           vector_reg_name(word & 0x1F) + ", "
+                           + vector_register_memory)
+
+    # DUP Vd.2D, Xn is represented as a Q-register broadcast so the vector
+    # register class survives lifting without pretending to know SIMD lanes.
+    if (word & 0xFF20FC00) == 0x4E000C00:
+        return Instruction(address, 4, "dup",
+                           "q" + str(word & 0x1F) + ", x"
+                           + str((word >> 5) & 0x1F))
+
+    # Common AdvSIMD lane move and byte-wise logical operations. Normalize
+    # V-register spellings to Q registers while retaining the vector domain.
+    if (word & 0xFFB0FC00) == 0x4E101C00:
+        return Instruction(address, 4, "mov",
+                           "q" + str(word & 0x1F) + ", x"
+                           + str((word >> 5) & 0x1F) + ", lane #1")
+    vector_logic_class: int = word & 0xFFB0FC00
+    if vector_logic_class == 0x4E201C00 \
+            or vector_logic_class == 0x4EA01C00 \
+            or vector_logic_class == 0x4EB01C00 \
+            or vector_logic_class == 0x6E201C00:
+        vector_logic_mnemonic: str = "and"
+        if vector_logic_class == 0x4EA01C00 \
+                or vector_logic_class == 0x4EB01C00:
+            vector_logic_mnemonic = "orr"
+        elif vector_logic_class == 0x6E201C00:
+            vector_logic_mnemonic = "eor"
+        return Instruction(address, 4, vector_logic_mnemonic,
+                           "q" + str(word & 0x1F) + ", q"
+                           + str((word >> 5) & 0x1F) + ", q"
+                           + str((word >> 16) & 0x1F))
+    if (word & 0xFF60FC00) == 0x6E601C00:
+        return Instruction(address, 4, "bsl",
+                           "q" + str(word & 0x1F) + ", q"
+                           + str((word >> 5) & 0x1F) + ", q"
+                           + str((word >> 16) & 0x1F))
 
     # Register-offset byte/word/doubleword LDR/STR forms.
     vector_load_store: int = word & 0x3F000000

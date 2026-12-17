@@ -115,6 +115,21 @@ def render_instruction_with_symbols(instruction: SsaInstruction,
         return destination + " = " + source + ";"
     if instruction.opcode == "reg.fmove":
         return destination + " = float_bits_move(" + source + ");"
+    if instruction.opcode == "reg.dup":
+        return destination + " = vector_broadcast_64(" + source + ");"
+    if instruction.opcode == "reg.vector_lane_move":
+        lane: str = "?"
+        for lane_effect in instruction.effects:
+            if lane_effect.startswith("lane="):
+                lane = lane_effect[5:]
+        return destination + " = vector_lane_insert(" + source + ", " \
+            + lane + ");"
+    if instruction.opcode == "vector.and" or instruction.opcode == "vector.orr" \
+            or instruction.opcode == "vector.eor" or instruction.opcode == "vector.bsl":
+        vector_right: str = second(instruction.reads, "unknown")
+        vector_operation: str = instruction.opcode[7:]
+        return destination + " = vector_" + vector_operation + "(" \
+            + source + ", " + vector_right + ");"
     if instruction.opcode == "system.call":
         return "system_call();"
     if instruction.opcode == "reg.move_wide":

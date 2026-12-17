@@ -320,6 +320,73 @@ def test_fixture_scalar_fmov() -> None:
     assert "float_bits_move" in rendered
 
 
+def test_fixture_logical_immediate_64() -> None:
+    data: list[int] = []
+    # eor x19, x6, #2 from the external Android ARM64 fixture.
+    put_u32(data, 0xD27F00D3)
+    decoded = decode_one(data, 0, 0x147A90)
+    assert decoded.mnemonic == "eor"
+    assert decoded.operands == "x19, x6, #2"
+    lifted = lift_arm64_block([decoded])
+    assert lifted[0].opcode == "reg.eor"
+    rendered: str = render_function(build_ssa(
+        build_cfg(lifted), lifted))
+    assert "^ #2" in rendered
+
+
+def test_fixture_vector_register_forms() -> None:
+    data: list[int] = []
+    # ldr q0, [x10, x8] and dup v2.2d, x22 from the external fixture.
+    put_u32(data, 0x3CE86940)
+    put_u32(data, 0x4E080EC2)
+    vector_load = decode_one(data, 0, 0x14796C)
+    duplicate = decode_one(data, 4, 0x148338)
+    assert vector_load.mnemonic == "ldr"
+    assert vector_load.operands == "q0, [x10, x8]"
+    assert duplicate.mnemonic == "dup"
+    assert duplicate.operands == "q2, x22"
+    lifted = lift_arm64_block([vector_load, duplicate])
+    assert lifted[0].opcode == "memory.load"
+    assert lifted[0].writes[0] == "q0"
+    assert lifted[1].opcode == "reg.dup"
+    assert lifted[1].writes[0] == "q2"
+    rendered: str = render_function(build_ssa(
+        build_cfg(lifted), lifted))
+    assert "memory_v128" in rendered
+    assert "vector_broadcast_64" in rendered
+
+
+def test_fixture_wide_logical_mask() -> None:
+    data: list[int] = []
+    # and x10, x10, #0xfffffc0ffffffc0f from the external fixture.
+    put_u32(data, 0x9216654A)
+    decoded = decode_one(data, 0, 0x14BE00)
+    assert decoded.mnemonic == "and"
+    assert decoded.operands != ""
+    lifted = lift_arm64_block([decoded])
+    assert lifted[0].opcode == "reg.and"
+
+
+def test_fixture_vector_lane_and_logic() -> None:
+    data: list[int] = []
+    # mov v0.d[1], x16; and v0.16b, v0.16b, v2.16b.
+    put_u32(data, 0x4E181E00)
+    put_u32(data, 0x4E221C00)
+    lane_move = decode_one(data, 0, 0x148384)
+    vector_and = decode_one(data, 4, 0x1483B8)
+    assert lane_move.mnemonic == "mov"
+    assert lane_move.operands == "q0, x16, lane #1"
+    assert vector_and.mnemonic == "and"
+    assert vector_and.operands == "q0, q0, q2"
+    lifted = lift_arm64_block([lane_move, vector_and])
+    assert lifted[0].opcode == "reg.vector_lane_move"
+    assert lifted[1].opcode == "vector.and"
+    rendered: str = render_function(build_ssa(
+        build_cfg(lifted), lifted))
+    assert "vector_lane_insert" in rendered
+    assert "vector_and" in rendered
+
+
 test_fixture_words()
 test_fixture_pair_words()
 test_fixture_scalar_memory_and_mask()
@@ -333,4 +400,8 @@ test_fixture_load_store_forms()
 test_fixture_carry_and_cmn()
 test_fixture_signed_bitfield_aliases()
 test_fixture_scalar_fmov()
+test_fixture_logical_immediate_64()
+test_fixture_vector_register_forms()
+test_fixture_wide_logical_mask()
+test_fixture_vector_lane_and_logic()
 print("ARM64 fixture instruction tests: ok")

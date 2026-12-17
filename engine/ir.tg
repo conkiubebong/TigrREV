@@ -275,6 +275,34 @@ def lift_arm64_instruction(instruction: Arm64Instruction) -> IrInstruction:
                 ir.writes.append(parts[0])
             if is_register(parts[1]):
                 ir.reads.append(parts[1])
+    elif instruction.mnemonic == "dup":
+        ir.opcode = "reg.dup"
+        ir.effects.append("broadcast_64")
+        if len(parts) == 2:
+            if is_register(parts[0]):
+                ir.writes.append(parts[0])
+            if is_register(parts[1]):
+                ir.reads.append(parts[1])
+    elif instruction.mnemonic == "mov" and len(parts) == 3 \
+            and parts[2].startswith("lane #"):
+        ir.opcode = "reg.vector_lane_move"
+        ir.effects.append("lane=" + parts[2][6:])
+        if is_register(parts[0]):
+            ir.writes.append(parts[0])
+        if is_register(parts[0]):
+            ir.reads.append(parts[0])
+        if is_register(parts[1]):
+            ir.reads.append(parts[1])
+    elif (instruction.mnemonic == "and" or instruction.mnemonic == "orr" \
+            or instruction.mnemonic == "eor" or instruction.mnemonic == "bsl") \
+            and len(parts) > 0 and parts[0].startswith("q"):
+        ir.opcode = "vector." + instruction.mnemonic
+        for index in range(len(parts)):
+            if is_register(parts[index]):
+                if index == 0:
+                    ir.writes.append(parts[index])
+                else:
+                    ir.reads.append(parts[index])
     elif instruction.mnemonic == "ldp":
         ir.opcode = "stack.restore"
         ir.effects.append("read_memory")

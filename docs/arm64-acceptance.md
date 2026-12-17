@@ -54,3 +54,11 @@ from logical `lsr`/`ubfm` operations.
 Scalar `fmov` transfers between `xN` and `dN` retain their register classes
 as opaque `float_bits_move` operations; floating-point/SIMD arithmetic remains
 explicit future scope.
+Logical-immediate masks use a signed-safe 64-bit path, so valid masks that
+temporarily involve bit 63 do not crash the bounded decoder.
+Q-register register-offset loads/stores and scalar-to-vector `dup` forms are
+also retained as vector operations; lane arithmetic remains explicit future
+scope.
+Common Q-register lane moves and byte-wise vector `and`/`orr`/`eor`/`bsl`
+operations are preserved as vector IR rather than being reduced to scalar
+integer expressions.
