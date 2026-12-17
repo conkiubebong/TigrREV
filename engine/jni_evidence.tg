@@ -178,16 +178,22 @@ def method_string(data: list[int], info: BinaryInfo, address: int) -> str:
 
 def resolved_method_pointer(data: list[int], info: BinaryInfo,
                            slot_address: int,
-                           relocations: list[RelocationInfo]) -> int:
+                           relocations: list[RelocationInfo],
+                           symbols: list[SymbolInfo]) -> int:
     slot_offset: int = elf_virtual_to_file(data, info, slot_address, 8)
     raw: int = safe_pointer(data, slot_offset)
     if raw > 0:
         return raw
     for relocation in relocations:
         if relocation.slot_address == slot_address \
-                and relocation.kind == "relative" \
-                and relocation.addend > 0:
-            return relocation.addend
+                and relocation.addend >= 0:
+            if relocation.kind == "relative":
+                return relocation.addend
+            if relocation.kind == "symbol":
+                for symbol in symbols:
+                    if symbol.name == relocation.symbol_name \
+                            and symbol.defined and symbol.address > 0:
+                        return symbol.address + relocation.addend
     return -1
 
 
@@ -217,11 +223,11 @@ def scan_native_method_tables(data: list[int], info: BinaryInfo,
             entry: int = section.file_offset + cursor
             table_address: int = section.address + cursor
             name_address: int = resolved_method_pointer(
-                data, info, table_address, relocations)
+                data, info, table_address, relocations, symbols)
             signature_address: int = resolved_method_pointer(
-                data, info, table_address + 8, relocations)
+                data, info, table_address + 8, relocations, symbols)
             target: int = resolved_method_pointer(
-                data, info, table_address + 16, relocations)
+                data, info, table_address + 16, relocations, symbols)
             name: str = method_string(data, info, name_address)
             signature: str = method_string(data, info, signature_address)
             if printable_method_name(name) and jni_signature(signature) \
@@ -239,6 +245,21 @@ def scan_native_method_tables(data: list[int], info: BinaryInfo,
             scanned = scanned + 1
 
 
+def relocation_target(relocation: RelocationInfo,
+                      symbols: list[SymbolInfo]) -> int:
+    if relocation.addend < 0:
+        return -1
+    if relocation.kind == "relative":
+        return relocation.addend
+    if relocation.kind != "symbol":
+        return -1
+    for symbol in symbols:
+        if symbol.name == relocation.symbol_name and symbol.defined \
+                and symbol.address > 0:
+            return symbol.address + relocation.addend
+    return -1
+
+
 def scan_relocated_native_method_tables(
         data: list[int], info: BinaryInfo,
         relocations: list[RelocationInfo],
@@ -249,21 +270,21 @@ def scan_relocated_native_method_tables(
         first: RelocationInfo = relocations[index]
         second: RelocationInfo = relocations[index + 1]
         third: RelocationInfo = relocations[index + 2]
-        if first.kind != "relative" or second.kind != "relative" \
-                or third.kind != "relative":
-            continue
         if second.slot_address != first.slot_address + 8 \
                 or third.slot_address != first.slot_address + 16:
             continue
-        if first.addend <= 0 or second.addend <= 0 or third.addend <= 0:
+        name_address: int = relocation_target(first, symbols)
+        signature_address: int = relocation_target(second, symbols)
+        target: int = relocation_target(third, symbols)
+        if name_address <= 0 or signature_address <= 0 or target <= 0:
             continue
-        name: str = method_string(data, info, first.addend)
-        signature: str = method_string(data, info, second.addend)
+        name: str = method_string(data, info, name_address)
+        signature: str = method_string(data, info, signature_address)
         if not printable_method_name(name) or not jni_signature(signature):
             continue
         candidate: JniNativeMethodEvidence = JniNativeMethodEvidence(
-            first.slot_address, name, signature, third.addend,
-            symbol_name_at(symbols, third.addend), "medium")
+            first.slot_address, name, signature, target,
+            symbol_name_at(symbols, target), "medium")
         if unique_method(result, candidate):
             result.append(JniNativeMethodEvidence(
                 candidate.table_address, candidate.name,

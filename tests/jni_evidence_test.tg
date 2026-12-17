@@ -89,7 +89,7 @@ def test_relocated_native_method_table_is_recovered() -> None:
     relocations: list[RelocationInfo] = [
         RelocationInfo(0x2020, 1027, "", 0x2040, "relative"),
         RelocationInfo(0x2028, 1027, "", 0x2050, "relative"),
-        RelocationInfo(0x2030, 1027, "", 0x1100, "relative")]
+        RelocationInfo(0x2030, 257, "relocatedEntryImpl", 0, "symbol")]
     result = analyze_jni_evidence(image, info, symbols, relocations)
     assert len(result.native_methods) == 1
     assert result.native_methods[0].name == "relocatedEntry"
