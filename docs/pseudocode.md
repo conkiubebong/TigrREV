@@ -16,6 +16,10 @@ original source. Future passes can replace SSA names with inferred locals,
 recover structured loops/conditions, attach types, and lower stack/memory
 effects while retaining the original address provenance.
 
+RIP-relative indirect calls are rendered with the resolved import name when
+the symbol table identifies the IAT slot; otherwise they remain explicit
+`call_indirect(memory[...])` operations.
+
 DEX methods currently use a separate bounded code-item renderer. It validates
 the `code_item` header and instruction extent before emitting supported
 Dalvik operations such as moves, constants, arithmetic, branches, calls, and

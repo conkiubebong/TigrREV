@@ -5,6 +5,7 @@ from engine.cfg import build_cfg
 from engine.ir import IrInstruction, lift_block
 from engine.pseudocode import (render_function, render_function_named,
                                render_instruction,
+                               render_instruction_with_symbols,
                                render_function_typed_named_symbols)
 from engine.symbols import SymbolInfo
 from engine.ssa import SsaInstruction, build_ssa
@@ -27,6 +28,14 @@ def test_render() -> None:
     return_value: SsaInstruction = SsaInstruction(0x2000, "control.return")
     return_value.reads.append("x0#3")
     assert render_instruction(return_value) == "return x0#3;"
+    indirect_value: SsaInstruction = SsaInstruction(0x2010,
+                                                    "control.indirect_call")
+    indirect_value.memory_reads.append("memory[rip+545776]")
+    imported: list[SymbolInfo] = [SymbolInfo("RtlCaptureStackBackTrace",
+                                             545776, 8, "import", "global",
+                                             False)]
+    assert render_instruction_with_symbols(indirect_value, imported) \
+        == "call RtlCaptureStackBackTrace(); /* indirect via IAT */"
 
 
 def test_named_callee() -> None:
