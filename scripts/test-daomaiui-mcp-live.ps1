@@ -4,6 +4,30 @@ param(
 
 $ErrorActionPreference = "Stop"
 $repoRoot = Split-Path -Parent $PSScriptRoot
+
+function Assert-HttpStatus {
+    param(
+        [string]$Uri,
+        [string]$Method,
+        [hashtable]$Headers,
+        [int]$Expected
+    )
+    $actual = 0
+    try {
+        $response = Invoke-WebRequest -Uri $Uri -Method $Method -Headers $Headers -UseBasicParsing -TimeoutSec 2
+        $actual = [int]$response.StatusCode
+    } catch {
+        if ($null -ne $_.Exception.Response) {
+            $actual = [int]$_.Exception.Response.StatusCode.value__
+        } else {
+            throw
+        }
+    }
+    if ($actual -ne $Expected) {
+        throw "HTTP $Method $Uri expected $Expected, got $actual"
+    }
+}
+
 Push-Location $repoRoot
 try {
     & (Join-Path $repoRoot "scripts\prepare-daomaiui-compat.ps1")
@@ -30,6 +54,11 @@ try {
             if ($debug.HasExited) { break }
         }
         if (-not $ready) { throw "live DaoMaiUI debug app did not become ready" }
+
+        Assert-HttpStatus "http://127.0.0.1:18765/snapshot" "GET" @{ Authorization = "Bearer wrong-token" } 401
+        Assert-HttpStatus "http://127.0.0.1:18765/snapshot" "GET" @{ Authorization = "Bearer tigrrev-test"; Host = "evil.example" } 403
+        Assert-HttpStatus "http://127.0.0.1:18765/snapshot" "POST" @{ Authorization = "Bearer tigrrev-test" } 405
+        Write-Host "DaoMaiUI HTTP auth/method guards: ok"
 
         foreach ($tool in @("ui.inspect_tree", "ui.accessibility_tree")) {
             $payload = "{""jsonrpc"":""2.0"",""id"":1,""method"":""initialize"",""params"":{""protocolVersion"":""2025-06-18""}}`n"
