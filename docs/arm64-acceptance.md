@@ -47,4 +47,5 @@ operands remain explicit in TigrIL and pseudocode. Bit-manipulation aliases
 `extr`, `sxtw`, `ubfx`, `clz`, `rev`, and `cinc` are also covered by the
 regression fixture. `tbz`/`tbnz` bit-test branches retain their tested
 register, bit index, and target through CFG and pseudocode instead of falling
-back to an unknown instruction.
+back to an unknown instruction. Carry arithmetic (`adc`/`adcs`/`sbc`/`sbcs`)
+retains carry and flag effects, while `cmn` remains an additive comparison.

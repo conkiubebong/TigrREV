@@ -254,6 +254,34 @@ def test_fixture_load_store_forms() -> None:
     assert "sign_extend" in lifted[3].effects
 
 
+def test_fixture_carry_and_cmn() -> None:
+    data: list[int] = []
+    # adc x0,x0,x2; adcs x21,x15,x10; sbcs x8,x8,x13; cmn x8,#1.
+    put_u32(data, 0x9A020000)
+    put_u32(data, 0xBA0A01F5)
+    put_u32(data, 0xFA0D0108)
+    put_u32(data, 0xB100051F)
+    adc = decode_one(data, 0, 0x155400)
+    adcs = decode_one(data, 4, 0x155404)
+    sbcs = decode_one(data, 8, 0x155408)
+    cmn = decode_one(data, 12, 0x15540C)
+    assert adc.mnemonic == "adc"
+    assert adc.operands == "x0, x0, x2"
+    assert adcs.mnemonic == "adcs"
+    assert sbcs.mnemonic == "sbcs"
+    assert cmn.mnemonic == "cmn"
+    assert cmn.operands == "x8, #1"
+    lifted = lift_arm64_block([adc, adcs, sbcs, cmn])
+    assert lifted[0].opcode == "reg.adc"
+    assert "reads_carry" in lifted[0].effects
+    assert "sets_flags" in lifted[1].effects
+    assert lifted[2].opcode == "reg.sbcs"
+    assert lifted[3].opcode == "flags.compare"
+    rendered: str = render_function(build_ssa(
+        build_cfg(lifted), lifted))
+    assert "compare_add" in rendered
+
+
 test_fixture_words()
 test_fixture_pair_words()
 test_fixture_scalar_memory_and_mask()
@@ -264,4 +292,5 @@ test_fixture_condition_and_multiply()
 test_fixture_select_high_multiply_and_bic()
 test_fixture_bit_manipulation_aliases()
 test_fixture_load_store_forms()
+test_fixture_carry_and_cmn()
 print("ARM64 fixture instruction tests: ok")

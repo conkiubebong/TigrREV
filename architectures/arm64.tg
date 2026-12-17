@@ -217,7 +217,7 @@ def decode_one(data: list[int], offset: int, address: int) -> Instruction:
         if sets_flags_immediate and destination_add != 31:
             mnemonic_add = "subs" if is_sub_immediate else "adds"
         if sets_flags_immediate and destination_add == 31:
-            mnemonic_add = "cmp"
+            mnemonic_add = "cmp" if is_sub_immediate else "cmn"
             return Instruction(address, 4, mnemonic_add,
                 reg_name_width(source_add, is64_add, True) + ", #"
                 + str(immediate12))
@@ -271,7 +271,22 @@ def decode_one(data: list[int], offset: int, address: int) -> Instruction:
             move_text = move_text + ", lsl #" + str(move_shift)
         return Instruction(address, 4, move_kind, move_text)
 
-    # ADD/SUB (shifted register), including CMP when the destination is XZR.
+    # ADD/SUB with carry, including the flag-setting variants.
+    carry_class: int = word & 0x1FE0FC00
+    if carry_class == 0x1A000000 or carry_class == 0x3A000000 \
+            or carry_class == 0x5A000000 or carry_class == 0x7A000000:
+        carry_is64: bool = (word & 0x80000000) != 0
+        carry_sets_flags: bool = (word & 0x20000000) != 0
+        carry_subtract: bool = (word & 0x40000000) != 0
+        carry_mnemonic: str = "sbc" if carry_subtract else "adc"
+        if carry_sets_flags:
+            carry_mnemonic = "sbcs" if carry_subtract else "adcs"
+        return Instruction(address, 4, carry_mnemonic,
+            reg_name_width(word & 0x1F, carry_is64) + ", "
+            + reg_name_width((word >> 5) & 0x1F, carry_is64) + ", "
+            + reg_name_width((word >> 16) & 0x1F, carry_is64))
+
+    # ADD/SUB (shifted register), including CMP/CMN when the destination is XZR.
     add_sub_register_class: int = word & 0x1F200000
     if add_sub_register_class == 0x0B000000 \
             or add_sub_register_class == 0x0B200000:
@@ -283,7 +298,7 @@ def decode_one(data: list[int], offset: int, address: int) -> Instruction:
         register_shift: int = (word >> 10) & 0x3F
         register_is64: bool = (word & 0x80000000) != 0
         if register_sets_flags and register_destination == 31:
-            register_mnemonic: str = "cmp"
+            register_mnemonic: str = "cmp" if register_sub else "cmn"
         else:
             register_mnemonic = "sub" if register_sub else "add"
         register_text: str = reg_name_width(register_destination,
