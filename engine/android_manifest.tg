@@ -1,0 +1,271 @@
+"""Bounded metadata reader for compiled Android binary XML manifests."""
+
+from engine.binary import read_u16, read_u32
+
+
+class AxmlStringPool:
+    indexes: int
+    count: int
+    start: int
+    end: int
+    utf8: bool
+
+    def __init__(self) -> None:
+        self.indexes = 0
+        self.count = 0
+        self.start = 0
+        self.end = 0
+        self.utf8 = False
+
+
+class ManifestMetadata:
+    status: str
+    package_name: str
+    version_name: str
+    version_code: str
+    version_code_major: str
+    compile_sdk: str
+    min_sdk: str
+    target_sdk: str
+    max_sdk: str
+    seen: dict[str, int]
+
+    def __init__(self) -> None:
+        self.status = "invalid_binary_xml"
+        self.package_name = ""
+        self.version_name = "absent"
+        self.version_code = "absent"
+        self.version_code_major = "absent"
+        self.compile_sdk = "absent"
+        self.min_sdk = "absent"
+        self.target_sdk = "absent"
+        self.max_sdk = "absent"
+        self.seen = {}
+
+
+def read_pool(data: list[int], offset: int, header: int, size: int,
+              pool: AxmlStringPool) -> bool:
+    if header < 28:
+        return False
+    count: int = read_u32(data, offset + 8)
+    styles: int = read_u32(data, offset + 12)
+    flags: int = read_u32(data, offset + 16)
+    strings_start: int = read_u32(data, offset + 20)
+    styles_start: int = read_u32(data, offset + 24)
+    if count <= 0 or count > 65536 or header + 4 * (count + styles) > strings_start \
+            or strings_start >= size:
+        return False
+    if (styles > 0 and styles_start == 0) \
+            or (styles_start != 0 and (styles_start <= strings_start or styles_start > size)):
+        return False
+    pool.indexes = offset + header
+    pool.count = count
+    pool.start = offset + strings_start
+    pool.end = offset + (styles_start if styles_start != 0 else size)
+    pool.utf8 = (flags & 256) != 0
+    return True
+
+
+def pool_ascii(data: list[int], pool: AxmlStringPool, index: int) -> str:
+    if index < 0 or index >= pool.count:
+        return ""
+    delta: int = read_u32(data, pool.indexes + index * 4)
+    if delta >= pool.end - pool.start:
+        return ""
+    cursor: int = pool.start + delta
+    length: int = 0
+    stride: int = 1
+    if pool.utf8:
+        # UTF-8 pools encode UTF-16 length and byte length separately.
+        code_units: int = 0
+        for length_field in range(2):
+            if cursor >= pool.end:
+                return ""
+            length = data[cursor]
+            cursor = cursor + 1
+            if (length & 128) != 0:
+                if cursor >= pool.end:
+                    return ""
+                length = (length & 127) * 256 + data[cursor]
+                cursor = cursor + 1
+            if length_field == 0:
+                code_units = length
+        if code_units != length:
+            return ""  # This metadata reader reports printable ASCII only.
+    else:
+        if cursor > pool.end - 2:
+            return ""
+        length = read_u16(data, cursor)
+        if (length & 32768) != 0:
+            return ""  # Long UTF-16 strings exceed the metadata token budget.
+        cursor = cursor + 2
+        stride = 2
+    if length <= 0 or length > 512 or (length + 1) * stride > pool.end - cursor:
+        return ""
+    output: str = ""
+    for index_char in range(length):
+        position: int = cursor + index_char * stride
+        code: int = data[position] if stride == 1 else read_u16(data, position)
+        if code < 32 or code > 126:
+            return ""
+        output = output + chr(code)
+    terminator: int = cursor + length * stride
+    if data[terminator] != 0 or (stride == 2 and data[terminator + 1] != 0):
+        return ""
+    return output
+
+
+def manifest_value(data: list[int], pool: AxmlStringPool, attr: int) -> str:
+    if read_u16(data, attr + 12) != 8 or data[attr + 14] != 0:
+        return ""
+    kind: int = data[attr + 15]
+    value: int = read_u32(data, attr + 16)
+    if kind == 3:
+        return pool_ascii(data, pool, value)
+    if kind == 0x10 or kind == 0x11:
+        return str(value)
+    return ""  # References and other types need resource resolution.
+
+
+def manifest_token(value: str) -> bool:
+    for character in value:
+        if character not in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._+-":
+            return False
+    return value != ""
+
+
+def manifest_attributes(data: list[int], pool: AxmlStringPool, ext: int,
+                        end: int, element: str, result: ManifestMetadata) -> bool:
+    offset: int = read_u16(data, ext + 8)
+    stride: int = read_u16(data, ext + 10)
+    count: int = read_u16(data, ext + 12)
+    if offset < 20 or stride < 20 or count > 512 \
+            or offset + stride * count > end - ext:
+        return False
+    for index in range(count):
+        attr: int = ext + offset + stride * index
+        ns: int = read_u32(data, attr)
+        name_index: int = read_u32(data, attr + 4)
+        if name_index >= pool.count or (ns >= pool.count and ns != 0xFFFFFFFF):
+            return False
+        if element == "":
+            continue
+        name: str = pool_ascii(data, pool, name_index)
+        if element == "manifest" and name == "package" and ns == 0xFFFFFFFF:
+            if name in result.seen:
+                return False
+            result.seen[name] = 1
+            if data[attr + 15] != 3:
+                return False
+            package_name: str = manifest_value(data, pool, attr)
+            if package_name == "":
+                return False
+            for ch in package_name:
+                if ch not in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._":
+                    return False
+            result.package_name = package_name
+            continue
+        if pool_ascii(data, pool, ns) != "http://schemas.android.com/apk/res/android":
+            continue
+        selected: bool = (element == "manifest" and (name == "versionCode"
+            or name == "versionCodeMajor" or name == "versionName"
+            or name == "compileSdkVersion")) \
+            or (element == "uses-sdk" and (name == "minSdkVersion"
+            or name == "targetSdkVersion" or name == "maxSdkVersion"))
+        if not selected:
+            continue
+        if name in result.seen:
+            return False
+        result.seen[name] = 1
+        value: str = manifest_value(data, pool, attr)
+        kind: int = data[attr + 15]
+        if value == "" or ((name == "versionCode" or name == "versionCodeMajor")
+                and kind != 0x10 and kind != 0x11) \
+                or (name != "versionName" and not manifest_token(value)):
+            value = "unresolved"
+        if name == "versionCode":
+            result.version_code = value
+        elif name == "versionCodeMajor":
+            result.version_code_major = value
+        elif name == "versionName":
+            result.version_name = value
+        elif name == "compileSdkVersion":
+            result.compile_sdk = value
+        elif name == "minSdkVersion":
+            result.min_sdk = value
+        elif name == "targetSdkVersion":
+            result.target_sdk = value
+        else:
+            result.max_sdk = value
+    return True
+
+
+def read_android_manifest(data: list[int]) -> ManifestMetadata:
+    result: ManifestMetadata = ManifestMetadata()
+    header: int = read_u16(data, 2)
+    limit: int = read_u32(data, 4)
+    if read_u16(data, 0) != 3 or header < 8 or limit != len(data) \
+            or header > limit or header % 4 != 0:
+        return result
+    pool: AxmlStringPool = AxmlStringPool()
+    stack_names: list[int] = []
+    stack_ns: list[int] = []
+    root_seen: bool = False
+    sdk_seen: bool = False
+    cursor: int = header
+    for chunk in range(16384):
+        if cursor == limit:
+            if root_seen and len(stack_names) == 0 and result.package_name != "":
+                result.status = "ok"
+            return result
+        if cursor > limit - 8:
+            return result
+        kind: int = read_u16(data, cursor)
+        chunk_header: int = read_u16(data, cursor + 2)
+        size: int = read_u32(data, cursor + 4)
+        if chunk_header < 8 or size < chunk_header or size > limit - cursor \
+                or chunk_header % 4 != 0 or size % 4 != 0:
+            return result
+        end: int = cursor + size
+        if kind == 1:
+            if pool.count > 0 or root_seen or not read_pool(data, cursor,
+                                                             chunk_header, size, pool):
+                return result
+        elif kind == 0x0102 or kind == 0x0103:
+            ext: int = cursor + chunk_header
+            if pool.count == 0 or chunk_header < 16 or ext > end - 8:
+                return result
+            ns: int = read_u32(data, ext)
+            name: int = read_u32(data, ext + 4)
+            if name >= pool.count or (ns >= pool.count and ns != 0xFFFFFFFF):
+                return result
+            if kind == 0x0102:
+                if ext > end - 20 or len(stack_names) >= 256:
+                    return result
+                selected: str = ""
+                if len(stack_names) == 0:
+                    if root_seen or ns != 0xFFFFFFFF \
+                            or pool_ascii(data, pool, name) != "manifest":
+                        return result
+                    root_seen = True
+                    selected = "manifest"
+                elif len(stack_names) == 1 and ns == 0xFFFFFFFF \
+                        and pool_ascii(data, pool, name) == "uses-sdk":
+                    if sdk_seen:
+                        return result
+                    sdk_seen = True
+                    selected = "uses-sdk"
+                if not manifest_attributes(data, pool, ext, end, selected, result):
+                    return result
+                stack_names.append(name)
+                stack_ns.append(ns)
+            else:
+                if len(stack_names) == 0:
+                    return result
+                previous_name: int = stack_names.pop()
+                previous_ns: int = stack_ns.pop()
+                if name != previous_name or ns != previous_ns:
+                    return result
+        cursor = end
+    result.status = "chunk_budget"
+    return result

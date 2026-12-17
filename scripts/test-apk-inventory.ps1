@@ -1,4 +1,9 @@
-param([string]$ModuleRoot, [switch]$IncludeElfFixture)
+param(
+    [string]$ModuleRoot,
+    [switch]$IncludeElfFixture,
+    [string]$WslAapt,
+    [string]$WslFramework
+)
 
 $ErrorActionPreference = "Stop"
 $repoRoot = Split-Path -Parent $PSScriptRoot
@@ -8,12 +13,15 @@ Add-Type -AssemblyName System.IO.Compression
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 
 function Write-ApkEntries {
-    param([string]$Path, [string[]]$Names, [string]$DexPath)
+    param([string]$Path, [string[]]$Names, [string]$DexPath, [string]$ManifestPath)
     $archive = [System.IO.Compression.ZipFile]::Open(
         $Path, [System.IO.Compression.ZipArchiveMode]::Create)
     try {
         foreach ($name in $Names) {
-            if ($name -ceq "classes.dex" -and $DexPath) {
+            if ($name -ceq "AndroidManifest.xml" -and $ManifestPath) {
+                $null = [System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile(
+                    $archive, $ManifestPath, $name)
+            } elseif ($name -ceq "classes.dex" -and $DexPath) {
                 $null = [System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile(
                     $archive, $DexPath, $name)
             } else {
@@ -46,6 +54,12 @@ try {
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     & $dexWriter $dexPath
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    $manifestWriter = Join-Path $work "write-manifest.exe"
+    $manifestPath = Join-Path $work "fixture-manifest.xml"
+    & daomai build --strict --path . tests/fixtures/write_android_manifest_fixture.tg -o $manifestWriter
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    & $manifestWriter $manifestPath
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
     $apk = Join-Path $work "inventory.apk"
     Write-ApkEntries $apk @(
@@ -55,7 +69,7 @@ try {
         "lib/armeabi-v7a/libmain.so", "lib/../libbad.so",
         "lib/arm64-v8a/nested/libbad.so", "assets/table.bin",
         "res/raw/data.bin", "resources.arsc"
-    ) $dexPath
+    ) $dexPath $manifestPath
     $before = (Get-FileHash -LiteralPath $apk).Hash
     $output = @(& $cli inspect $apk)
     if ($LASTEXITCODE -ne 0) { throw "APK inventory failed" }
@@ -86,9 +100,11 @@ try {
     if ($LASTEXITCODE -ne 0 -or $graph -cnotcontains "TIGRSTUDIO_APK_GRAPH/1" -or
             $graph -cnotcontains "content=dex path=classes2.dex status=invalid_dex" -or
             $graph -cnotcontains "dex_native path=classes.dex status=ok declarations=2" -or
+            $graph -cnotcontains "content=manifest path=AndroidManifest.xml status=ok" -or
+            $graph -cnotcontains 'manifest package=org.example.fixture version_name="1.2 qa" version_code=42 version_code_major=1 compile_sdk=absent min_sdk=23 target_sdk=35 max_sdk=absent' -or
             $graph -cnotcontains "declaration=native path=classes.dex owner=LExample; name=call signature=(I)I dispatch=static" -or
             $graph -cnotcontains "declaration=native path=classes.dex owner=LExample; name=call signature=(J)I dispatch=instance" -or
-            $graph -cnotcontains "content_attempts=6 content_skipped=0") {
+            $graph -cnotcontains "content_attempts=7 content_skipped=0") {
         throw "APK analysis failed to classify headers and native declarations"
     }
     $largeApk = Join-Path $work "large-member.apk"
@@ -112,16 +128,49 @@ try {
     $largeGraph = @(& $cli analyze $largeApk)
     if ($LASTEXITCODE -ne 0 -or
             $largeGraph -cnotcontains "member=classes.dex status=budget_skipped" -or
-            $largeGraph -cnotcontains "content_attempts=0 content_skipped=1") {
+            $largeGraph -cnotcontains "content_attempts=1 content_skipped=1") {
         throw "oversized member was not skipped before body analysis"
     }
 
-    if ($IncludeElfFixture) {
+    if ($IncludeElfFixture -or $WslAapt -or $WslFramework) {
         $wslWork = (& wsl.exe -- wslpath -a $work.Replace("\", "/")).Trim()
         $wslRepo = (& wsl.exe -- wslpath -a $repoRoot.Replace("\", "/")).Trim()
         if ($LASTEXITCODE -ne 0 -or -not $wslWork -or -not $wslRepo) {
             throw "could not map the test paths to WSL"
         }
+    }
+    if ($WslAapt -or $WslFramework) {
+        if (-not $WslAapt -or -not $WslFramework) {
+            throw "pass both -WslAapt and -WslFramework for the aapt fixture"
+        }
+        $apkFile = "$wslWork/aapt-manifest.apk"
+        & wsl.exe -- $WslAapt package -M "$wslRepo/tests/fixtures/AndroidManifest.xml" `
+            -I $WslFramework -F $apkFile
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        $reference = & wsl.exe -- $WslAapt dump xmltree $apkFile AndroidManifest.xml
+        if ($LASTEXITCODE -ne 0 -or -not ($reference -match 'versionCodeMajor.*0x1$') -or
+                -not ($reference -match 'package="org\.example\.fixture"') -or
+                -not ($reference -match 'versionName.*="1\.2 qa"') -or
+                -not ($reference -match 'versionCode\(.*0x2a$') -or
+                -not ($reference -match 'minSdkVersion.*0x17$') -or
+                -not ($reference -match 'targetSdkVersion.*0x23$')) {
+            throw "aapt reference metadata did not match the manifest fixture"
+        }
+        $compileSdk = "absent"
+        foreach ($line in $reference) {
+            if ($line -match 'android:compileSdkVersion\([^)]*\)=\(type 0x10\)0x([0-9a-f]+)$') {
+                $compileSdk = [Convert]::ToInt64($Matches[1], 16)
+            }
+        }
+        $aaptGraph = @(& $cli analyze (Join-Path $work "aapt-manifest.apk"))
+        $expected = 'manifest package=org.example.fixture version_name="1.2 qa" ' +
+            "version_code=42 version_code_major=1 compile_sdk=$compileSdk min_sdk=23 target_sdk=35 max_sdk=absent"
+        if ($LASTEXITCODE -ne 0 -or $aaptGraph -cnotcontains $expected) {
+            throw "aapt-generated APK metadata did not match: $expected"
+        }
+        Write-Host "APK binary manifest: ok (independently packaged with aapt)"
+    }
+    if ($IncludeElfFixture) {
         foreach ($kind in @("main", "support")) {
             & wsl.exe -- aarch64-linux-gnu-as -o "$wslWork/$kind.o" `
                 "$wslRepo/tests/fixtures/apk-native-$kind.s"

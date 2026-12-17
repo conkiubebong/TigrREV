@@ -1,0 +1,18 @@
+import fs
+import sys
+from engine.export_policy import is_export_path_allowed
+from tests.fixtures.android_manifest_fixture import binary_manifest_fixture
+
+
+def main() -> None:
+    args: list[str] = sys.argv
+    if len(args) == 0:
+        sys.exit(2)
+    target: str = args[len(args) - 1]
+    if not is_export_path_allowed(target):
+        sys.exit(2)
+    data: list[int] = binary_manifest_fixture(True)
+    fs.write_bytes(target, data)
+
+
+main()

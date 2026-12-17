@@ -1,0 +1,33 @@
+from engine.android_manifest import read_android_manifest
+from engine.binary import read_u32
+from tests.fixtures.android_manifest_fixture import binary_manifest_fixture, write32
+
+
+def test_binary_manifest() -> None:
+    encodings: list[bool] = [True, False]
+    for utf8 in encodings:
+        data = binary_manifest_fixture(utf8)
+        result = read_android_manifest(data)
+        assert result.status == "ok"
+        assert result.package_name == "org.example.fixture"
+        assert result.version_name == "1.2 qa"
+        assert result.version_code == "42" and result.version_code_major == "1"
+        assert result.min_sdk == "23" and result.target_sdk == "35"
+        assert result.max_sdk == "absent"
+
+    malformed = binary_manifest_fixture(True)
+    root: int = 8 + read_u32(malformed, 12) + 24
+    write32(malformed, root + 36 + 4, 99999)
+    assert read_android_manifest(malformed).status == "invalid_binary_xml"
+
+    unresolved = binary_manifest_fixture(True)
+    unresolved[root + 56 + 15] = 1  # TYPE_REFERENCE instead of TYPE_STRING.
+    assert read_android_manifest(unresolved).version_name == "unresolved"
+
+    truncated = binary_manifest_fixture(True)
+    sliced: list[int] = truncated[:len(truncated) - 1]
+    assert read_android_manifest(sliced).status == "invalid_binary_xml"
+
+
+test_binary_manifest()
+print("Android binary manifest tests: ok")

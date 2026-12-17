@@ -15,7 +15,14 @@ Inventory reads names and central directory metadata without reading
 member bodies.
 
 `tigrrev-apk analyze FILE.apk` emits `TIGRSTUDIO_APK_GRAPH/1`. It reads
-bounded DEX and ELF member bodies in memory. DEX output reports header
+bounded manifest, DEX and ELF member bodies in memory. For a compiled
+manifest with UTF-8 or UTF-16 string pools, it reports the package,
+version name and code, major version code, compile SDK, and declared
+min/target/max SDK when available. It reads printable ASCII metadata,
+leaves references unresolved, and supplies no SDK defaults.
+[AOSP binary resource structures](https://android.googlesource.com/platform/frameworks/base/+/master/libs/androidfw/include/androidfw/ResourceTypes.h)
+
+DEX output reports header
 status and native declarations from the class-data method lists, including
 class descriptor, name, prototype, and static or instance dispatch. The
 analysis recognizes `ACC_NATIVE` with no DEX code body and keeps malformed
@@ -28,7 +35,8 @@ while runtime resolution depends on the loader and its environment.
 [ELF dynamic linking specification](https://gabi.xinuos.com/elf/08-dynamic.html)
 
 Analysis attempts at most 64 bodies, with an 8 MiB limit for either
-compressed or uncompressed size and a 32 MiB combined budget. It reports
+compressed or uncompressed size, a 1 MiB manifest limit, and a 32 MiB
+combined budget. It reports
 budget skips and unreadable bodies. Both commands leave the APK unchanged.
 
 On Windows, build and run the source-backed inventory smoke test:
@@ -45,6 +53,11 @@ AArch64 libraries in WSL. It checks the DEX header path, a same-ABI
 candidate edge, an unresolved dependency and an ABI mismatch. The ordinary
 smoke test also checks two overloaded DEX native declarations with distinct
 prototypes.
+
+Pass `-WslAapt /path/to/aapt -WslFramework /path/to/framework-res.apk`
+to compare a separately packed APK against `aapt dump xmltree`. The
+synthetic manifest fixture also checks both string-pool encodings,
+truncated input, invalid indices and unresolved version resources.
 
 ## Static JNI candidates
 
@@ -80,8 +93,8 @@ reports ownership diagnostics under DaoMai's strict mode.
 
 ## Dependency and runtime evidence
 
-Binary XML, APK signature verification and JNI registration edges remain
-open. DEX declarations describe interfaces. Keep declared JNI interfaces
+Full binary XML and resource resolution, APK signature verification and JNI
+registration edges remain open. DEX declarations describe interfaces. Keep declared JNI interfaces
 separate from observed registration and unresolved graph edges visible
 when the corresponding file or runtime evidence is absent.
 DEX declarations can refer to definitions in other files or in

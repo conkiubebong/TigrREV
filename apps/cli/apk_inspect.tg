@@ -7,6 +7,7 @@ from engine.dex_native import (DexNativeInventory, read_dex_native_declarations,
 from engine.elf_dependencies import ElfDependencies, read_elf_dependencies
 from engine.elf_jni_exports import ElfJniExports, read_elf_jni_exports
 from engine.jni_names import jni_short_name, jni_long_name
+from engine.android_manifest import ManifestMetadata, read_android_manifest
 
 
 def component_is_printable(name: str) -> bool:
@@ -135,6 +136,20 @@ def analyze_member(archive: ZipFile, index: int, path: str, abi: str,
                    jni: ApkJniIndex) -> None:
     try:
         data: list[int] = archive.read(index, member_limit)
+        if path == "AndroidManifest.xml":
+            manifest: ManifestMetadata = read_android_manifest(data)
+            print("content=manifest path=" + path + " status=" + manifest.status)
+            if manifest.status == "ok":
+                version_name: str = manifest.version_name.replace("\\", "\\\\") \
+                    .replace("\"", "\\\"")
+                print("manifest package=" + manifest.package_name
+                      + " version_name=\"" + version_name + "\""
+                      + " version_code=" + manifest.version_code
+                      + " version_code_major=" + manifest.version_code_major
+                      + " compile_sdk=" + manifest.compile_sdk
+                      + " min_sdk=" + manifest.min_sdk + " target_sdk=" + manifest.target_sdk
+                      + " max_sdk=" + manifest.max_sdk)
+            return
         if abi == "":
             dex: DexNativeInventory = read_dex_native_declarations(data)
             print("content=dex path=" + path + " status="
@@ -195,15 +210,16 @@ def analyze_contents(archive: ZipFile, membership: dict[str, int]) -> None:
             print("member=" + path + " status=ambiguous")
             skipped = skipped + 1
             continue
-        cost: int = entry.size + entry.comp_size if entry.size <= member_limit \
-            and entry.comp_size <= member_limit else remaining + 1
+        limit: int = 1024 * 1024 if path == "AndroidManifest.xml" else member_limit
+        cost: int = entry.size + entry.comp_size if entry.size <= limit \
+            and entry.comp_size <= limit else remaining + 1
         if attempts >= 64 or cost > remaining:
             print("member=" + path + " status=budget_skipped")
             skipped = skipped + 1
             continue
         attempts = attempts + 1
         remaining = remaining - cost
-        analyze_member(archive, index, path, native_abi(path), membership, member_limit, jni)
+        analyze_member(archive, index, path, native_abi(path), membership, limit, jni)
     jni.report()
     print("content_attempts=" + str(attempts) + " content_skipped=" + str(skipped))
 
@@ -226,6 +242,8 @@ def inspect_apk(path: str, analyze: bool = False) -> int:
         asset_count: int = 0
         resource_count: int = 0
         membership: dict[str, int] = {}
+        if analyze:
+            membership["AndroidManifest.xml"] = 1
         for member in archive.entries:
             if not member.is_regular():
                 continue
