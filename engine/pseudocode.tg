@@ -96,6 +96,23 @@ def callee_name(symbols: list[SymbolInfo], target: int) -> str:
     return "sub_" + str(target)
 
 
+def call_argument_text(instruction: SsaInstruction,
+                       symbols: list[SymbolInfo], name: str) -> str:
+    prototype = prototype_for(name)
+    if prototype.name == "":
+        return ""
+    count: int = len(prototype.arguments)
+    if count == 0:
+        return ""
+    values: list[str] = []
+    for index in range(count):
+        if index < len(instruction.call_arguments):
+            values.append(instruction.call_arguments[index])
+        else:
+            values.append("unknown")
+    return ", ".join(values)
+
+
 def indirect_memory_target(slot: str) -> int:
     marker: str = "memory[rip+"
     if not slot.startswith(marker):
@@ -617,7 +634,9 @@ def render_instruction_with_symbols(instruction: SsaInstruction,
     if instruction.opcode == "nop":
         return "nop;"
     if instruction.opcode == "control.call":
-        return "call " + callee_name(symbols, instruction.target) + "();"
+        direct_name: str = callee_name(symbols, instruction.target)
+        arguments: str = call_argument_text(instruction, symbols, direct_name)
+        return "call " + direct_name + "(" + arguments + ");"
     if instruction.opcode == "control.indirect_call":
         if instruction.indirect_target >= 0:
             for symbol in symbols:
@@ -628,8 +647,11 @@ def render_instruction_with_symbols(instruction: SsaInstruction,
                     suffix: str = ""
                     if prototype.name != "":
                         suffix = "; prototype=" + prototype_text(prototype)
-                    return "call " + safe_function_name(symbol.name) \
-                        + "(); /* indirect via resolved slot" + suffix \
+                    imported_name: str = safe_function_name(symbol.name)
+                    arguments_resolved: str = call_argument_text(
+                        instruction, symbols, imported_name)
+                    return "call " + imported_name + "(" + arguments_resolved \
+                        + "); /* indirect via resolved slot" + suffix \
                         + " */"
         if len(instruction.memory_reads) > 0:
             indirect_target: int = indirect_memory_target(
@@ -644,8 +666,11 @@ def render_instruction_with_symbols(instruction: SsaInstruction,
                         if prototype.name != "":
                             suffix_iat = "; prototype=" \
                                 + prototype_text(prototype)
-                        return "call " + safe_function_name(symbol.name) \
-                            + "(); /* indirect via IAT" + suffix_iat \
+                        imported_iat: str = safe_function_name(symbol.name)
+                        arguments_iat: str = call_argument_text(
+                            instruction, symbols, imported_iat)
+                        return "call " + imported_iat + "(" + arguments_iat \
+                            + "); /* indirect via IAT" + suffix_iat \
                             + " */"
             return "call_indirect(memory[" + instruction.memory_reads[0] \
                 + "]);"

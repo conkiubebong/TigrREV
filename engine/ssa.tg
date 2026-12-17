@@ -1,7 +1,7 @@
 """Register SSA construction over the TigrRev control-flow graph."""
 
 from engine.cfg import BasicBlock, ControlFlowGraph, block_index
-from engine.abi import argument_registers, argument_value
+from engine.abi import argument_registers, argument_value, infer_architecture
 from engine.ir import IrInstruction
 from engine.callgraph import indirect_slot_target
 
@@ -30,6 +30,7 @@ class SsaInstruction:
     immediate: int
     target: int
     indirect_target: int
+    call_arguments: list[str]
 
     def __init__(self, address: int, opcode: str) -> None:
         self.address = address
@@ -44,6 +45,7 @@ class SsaInstruction:
         self.immediate = 0
         self.target = 0
         self.indirect_target = -1
+        self.call_arguments = []
 
 
 class SsaBlock:
@@ -60,10 +62,12 @@ class SsaBlock:
 class SsaFunction:
     entry: int
     blocks: list[SsaBlock]
+    architecture: str
 
     def __init__(self, entry: int) -> None:
         self.entry = entry
         self.blocks = []
+        self.architecture = "x86-64"
 
 
 class RegisterState:
@@ -337,6 +341,7 @@ def build_ssa(graph: ControlFlowGraph, instructions: list[IrInstruction]) -> Ssa
         outputs.append(RegisterState())
         memory_outputs.append(MemoryState())
     function: SsaFunction = SsaFunction(graph.entry)
+    function.architecture = infer_architecture(instructions)
     for block_index_value in range(len(graph.blocks)):
         block: BasicBlock = graph.blocks[block_index_value]
         ssa_block: SsaBlock = SsaBlock(block.start)
@@ -368,6 +373,24 @@ def build_ssa(graph: ControlFlowGraph, instructions: list[IrInstruction]) -> Ssa
             ssa_instruction.condition = instruction.condition
             ssa_instruction.immediate = instruction.immediate
             ssa_instruction.target = instruction.target
+            if instruction.opcode == "control.call" \
+                    or instruction.opcode == "control.indirect_call":
+                argument_register_list: list[str] = []
+                if function.architecture == "arm64":
+                    argument_register_list = ["x0", "x1", "x2", "x3",
+                                              "x4", "x5", "x6", "x7"]
+                elif function.architecture == "arm32" \
+                        or function.architecture == "thumb":
+                    argument_register_list = ["r0", "r1", "r2", "r3"]
+                elif function.architecture == "riscv":
+                    argument_register_list = ["x10", "x11", "x12", "x13",
+                                              "x14", "x15", "x16", "x17"]
+                else:
+                    argument_register_list = ["rdi", "rsi", "rdx", "rcx",
+                                              "r8", "r9"]
+                for register in argument_register_list:
+                    argument_value_now: str = value_of(state, register)
+                    ssa_instruction.call_arguments.append(argument_value_now)
             if instruction.opcode == "control.indirect_call":
                 source_index: int = source_index_at(instructions, address)
                 if source_index >= 0:

@@ -50,6 +50,17 @@ def test_named_callee() -> None:
     assert named.find("call known_api();") >= 0
 
 
+def test_known_direct_callee_arguments() -> None:
+    code: list[int] = [0xE8, 0, 0, 0, 0, 0xC3]
+    decoded = decode_block(code, 0, 0x1000, 2)
+    lifted: list[IrInstruction] = lift_block(decoded)
+    symbols: list[SymbolInfo] = [SymbolInfo("strlen", 0x1005, 0, "import",
+                                            "global", False)]
+    named: str = render_function_typed_named_symbols(
+        build_ssa(build_cfg(lifted), lifted), "caller", symbols)
+    assert named.find("call strlen(arg_rdi);") >= 0
+
+
 def test_named_arm64_got_callee() -> None:
     page: IrInstruction = IrInstruction(0x4000, 4, "address.make")
     page.writes.append("x8")
@@ -70,7 +81,7 @@ def test_named_arm64_got_callee() -> None:
                                             "global", False)]
     text: str = render_function_typed_named_symbols(function, "caller",
                                                      symbols)
-    assert text.find("call atoi(); /* indirect via resolved slot; ") >= 0
+    assert text.find("call atoi(arg_x0); /* indirect via resolved slot; ") >= 0
     assert text.find("prototype=i32 atoi(const char*)") >= 0
 
 
@@ -135,6 +146,7 @@ test_structured_diamond_and_loop()
 
 
 test_named_callee()
+test_known_direct_callee_arguments()
 test_named_arm64_got_callee()
 test_comparison_condition_rendering()
 
