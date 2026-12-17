@@ -25,6 +25,8 @@ from engine.tigr_source import render_tigr_source_named_symbols
 from engine.dex_decompiler import render_dex_method
 from engine.wasm_decompiler import render_wasm_method
 from engine.re_knowledge import render_re_skills, selected_re_skills
+from engine.runtime_trace import parse_runtime_trace, render_runtime_trace
+from engine.trace_compare import compare_runtime_calls, render_trace_comparison
 from engine.ssa import SsaFunction, build_ssa
 from engine.symbols import (SymbolInfo, parse_dex_method_names, parse_symbols)
 from engine.strings import extract_strings
@@ -58,6 +60,8 @@ def usage() -> None:
     print("       tigrrev cache-build FILE CACHE [SHA256]")
     print("       tigrrev cache-show CACHE")
     print("       tigrrev re-skills [RUNTIME_TRACE] [UNKNOWN_CODE]")
+    print("       tigrrev runtime-show TRACE")
+    print("       tigrrev trace-compare ORIGINAL_TRACE REBUILT_TRACE")
     print("       tigrrev version")
 
 
@@ -150,6 +154,21 @@ def list_re_skills(runtime_text: str = "false",
     skills = selected_re_skills(has_runtime, has_unknown)
     print(render_re_skills(skills))
     return 0
+
+
+def runtime_show(trace_path: str) -> int:
+    trace = parse_runtime_trace(fs.read_text(trace_path))
+    print(render_runtime_trace(trace))
+    return 0
+
+
+def trace_compare(original_path: str, rebuilt_path: str) -> int:
+    original = parse_runtime_trace(fs.read_text(original_path))
+    rebuilt = parse_runtime_trace(fs.read_text(rebuilt_path))
+    comparison = compare_runtime_calls(original, rebuilt)
+    print(render_trace_comparison(comparison))
+    return 0 if comparison.exact_sequence \
+        and comparison.same_edge_set else 1
 
 
 def run_plugin_file(path: str, name: str) -> int:
@@ -692,7 +711,8 @@ def main() -> None:
             or args[0] == "analyze-thumb"
             or args[0] == "analyze-section" or args[0] == "decompile"
             or args[0] == "decompile-thumb"
-            or args[0] == "decompile-name" or args[0] == "re-skills"):
+            or args[0] == "decompile-name" or args[0] == "re-skills"
+            or args[0] == "runtime-show" or args[0] == "trace-compare"):
         base = 0
     count: int = len(args) - base
     if count == 2 and args[base] == "inspect":
@@ -773,6 +793,10 @@ def main() -> None:
         sys.exit(list_re_skills(args[base + 1]))
     if count == 3 and args[base] == "re-skills":
         sys.exit(list_re_skills(args[base + 1], args[base + 2]))
+    if count == 2 and args[base] == "runtime-show":
+        sys.exit(runtime_show(args[base + 1]))
+    if count == 3 and args[base] == "trace-compare":
+        sys.exit(trace_compare(args[base + 1], args[base + 2]))
     if count == 1 and args[base] == "version":
         sys.exit(print_version())
     usage()

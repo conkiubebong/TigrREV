@@ -1,6 +1,7 @@
 """Conservative comparison of metadata-only call traces."""
 
-from engine.runtime_trace import RuntimeTrace, runtime_edge_keys
+from engine.runtime_trace import (RuntimeTrace, runtime_call_sequence,
+                                  runtime_edge_keys)
 
 
 class TraceComparison:
@@ -26,20 +27,22 @@ def contains(values: list[str], value: str) -> bool:
 def compare_runtime_calls(original: RuntimeTrace,
                           rebuilt: RuntimeTrace) -> TraceComparison:
     result: TraceComparison = TraceComparison()
-    expected: list[str] = runtime_edge_keys(original)
-    actual: list[str] = runtime_edge_keys(rebuilt)
+    expected: list[str] = runtime_call_sequence(original)
+    actual: list[str] = runtime_call_sequence(rebuilt)
     if len(expected) != len(actual):
         result.exact_sequence = False
     else:
         for index in range(len(expected)):
             if expected[index] != actual[index]:
                 result.exact_sequence = False
-    for edge in expected:
-        if not contains(actual, edge):
+    expected_edges: list[str] = runtime_edge_keys(original)
+    actual_edges: list[str] = runtime_edge_keys(rebuilt)
+    for edge in expected_edges:
+        if not contains(actual_edges, edge):
             result.missing.append(edge)
             result.same_edge_set = False
-    for edge in actual:
-        if not contains(expected, edge):
+    for edge in actual_edges:
+        if not contains(expected_edges, edge):
             result.unexpected.append(edge)
             result.same_edge_set = False
     return result

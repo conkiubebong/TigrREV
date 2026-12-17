@@ -29,3 +29,13 @@ against observed behavior before being accepted.
 exact sequence and edge set are useful acceptance signals, but they are not a
 mathematical proof of equivalence: the harness must also compare return values,
 memory effects, errors and representative inputs.
+
+The CLI exposes this contract without reading raw binary data:
+
+```text
+tigrrev runtime-show work\trace-original.txt
+tigrrev trace-compare work\trace-original.txt work\trace-rebuilt.txt
+```
+
+The trace files may be produced by an external authorized runtime adapter. They
+are local work products and must remain under ignored paths.

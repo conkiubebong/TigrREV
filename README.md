@@ -152,6 +152,11 @@ The RE playbook set can be inspected with
 init-array, control-flow, runtime-string, syscall, validation and repackaging
 guidance without treating any heuristic as proof.
 
+Runtime adapters can export metadata traces under ignored local-work paths.
+Inspect one with `tigrrev runtime-show TRACE` and compare original/rebuilt
+traces with `tigrrev trace-compare ORIGINAL_TRACE REBUILT_TRACE`. The command
+returns non-zero on missing, unexpected or reordered call/execute events.
+
 Engine, TigrIL, plugin, project, and cache contract versions are reported by
 `tigrrev version` and documented in `docs\compatibility.md`.
 

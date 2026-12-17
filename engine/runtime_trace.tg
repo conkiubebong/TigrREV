@@ -65,6 +65,58 @@ def runtime_edge_keys(trace: RuntimeTrace) -> list[str]:
     return result
 
 
+def runtime_call_sequence(trace: RuntimeTrace) -> list[str]:
+    """Return ordered call/execute events, including repeated calls."""
+    result: list[str] = []
+    for observation in trace.observations:
+        if observation.kind != "call" and observation.kind != "execute":
+            continue
+        if observation.address <= 0 or observation.target <= 0:
+            continue
+        result.append(str(observation.address) + "->"
+                     + str(observation.target) + ":" + observation.kind)
+    return result
+
+
+def trace_field(line: str, key: str) -> str:
+    marker: str = key + "="
+    start: int = line.find(marker)
+    if start < 0:
+        return ""
+    value_start: int = start + len(marker)
+    end: int = line.find(" ", value_start)
+    if end < 0:
+        return line[value_start:]
+    return line[value_start:end]
+
+
+def parse_runtime_trace(text: str) -> RuntimeTrace:
+    """Parse the stable render format; malformed events are ignored safely."""
+    trace: RuntimeTrace = RuntimeTrace()
+    lines: list[str] = text.split("\n")
+    for line in lines:
+        if not line.startswith("event="):
+            continue
+        kind: str = trace_field(line, "kind")
+        address_text: str = trace_field(line, "address")
+        target_text: str = trace_field(line, "target")
+        size_text: str = trace_field(line, "size")
+        thread_text: str = trace_field(line, "thread")
+        confidence: str = trace_field(line, "confidence")
+        if kind == "" or address_text == "" or target_text == "":
+            continue
+        try:
+            address: int = int(address_text)
+            target: int = int(target_text)
+            size: int = int(size_text) if size_text != "" else 0
+            thread: int = int(thread_text) if thread_text != "" else 0
+        except:
+            continue
+        add_observation(trace, kind, address, target, size, thread,
+                        confidence if confidence != "" else "observed")
+    return trace
+
+
 def runtime_code_regions(trace: RuntimeTrace) -> list[RuntimeObservation]:
     result: list[RuntimeObservation] = []
     for observation in trace.observations:
