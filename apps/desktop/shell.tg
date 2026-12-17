@@ -13,6 +13,7 @@ class ShellState:
     strings_lines: list[str]
     import_lines: list[str]
     export_lines: list[str]
+    xref_lines: list[str]
     function_lines: list[str]
     function_addresses: list[int]
     assembly_lines: list[str]
@@ -32,6 +33,7 @@ class ShellState:
         self.strings_lines = []
         self.import_lines = []
         self.export_lines = []
+        self.xref_lines = []
         self.function_lines = []
         self.function_addresses = []
         self.assembly_lines = []
@@ -242,6 +244,12 @@ def shell_frame(ui: Ui, state: ShellState) -> int:
     if len(export_lines) == 0:
         export_lines.append("No exports")
     shell_panel(ui, "Exports", export_lines)
+    xref_lines: list[str] = []
+    for line in state.xref_lines:
+        xref_lines.append(line)
+    if len(xref_lines) == 0:
+        xref_lines.append("No direct cross-references")
+    shell_panel(ui, "Cross-references", xref_lines)
     strings_lines: list[str] = []
     for line in state.strings_lines:
         strings_lines.append(line)

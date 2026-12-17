@@ -77,6 +77,7 @@ else:
         state.strings_lines = value.strings_lines
         state.import_lines = value.import_lines
         state.export_lines = value.export_lines
+        state.xref_lines = value.xref_lines
         state.function_lines = value.function_lines
         state.function_addresses = value.function_addresses
         state.assembly_lines = value.assembly_lines

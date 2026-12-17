@@ -1,0 +1,24 @@
+"""Direct cross-reference tests."""
+
+from engine.ir import IrInstruction
+from engine.xrefs import XrefInfo, build_xrefs
+
+
+def test_direct_xrefs() -> None:
+    call: IrInstruction = IrInstruction(0x1000, 4, "control.call")
+    call.target = 0x2000
+    branch: IrInstruction = IrInstruction(0x1004, 4,
+                                          "control.branch_condition")
+    branch.target = 0x1010
+    indirect: IrInstruction = IrInstruction(0x1008, 4,
+                                            "control.indirect_call")
+    indirect.target = 0
+    xrefs: list[XrefInfo] = build_xrefs([call, branch, indirect])
+    assert len(xrefs) == 2
+    assert xrefs[0].kind == "call"
+    assert xrefs[0].target == 0x2000
+    assert xrefs[1].kind == "branch"
+
+
+test_direct_xrefs()
+print("xref tests: ok")

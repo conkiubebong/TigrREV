@@ -1,0 +1,45 @@
+"""Direct cross-reference evidence from lifted control-flow instructions."""
+
+from engine.ir import IrInstruction
+
+
+class XrefInfo:
+    source: int
+    target: int
+    kind: str
+
+    def __init__(self, source: int, target: int, kind: str) -> None:
+        self.source = source
+        self.target = target
+        self.kind = kind
+
+
+def xref_kind(opcode: str) -> str:
+    if opcode == "control.call":
+        return "call"
+    if opcode == "control.jump":
+        return "jump"
+    if opcode == "control.branch_zero" \
+            or opcode == "control.branch_nonzero" \
+            or opcode == "control.branch_condition":
+        return "branch"
+    return ""
+
+
+def build_xrefs(instructions: list[IrInstruction]) -> list[XrefInfo]:
+    result: list[XrefInfo] = []
+    for instruction in instructions:
+        kind: str = xref_kind(instruction.opcode)
+        if kind == "" or instruction.target <= 0:
+            continue
+        duplicate: bool = False
+        for item in result:
+            if item.source == instruction.address \
+                    and item.target == instruction.target \
+                    and item.kind == kind:
+                duplicate = True
+                break
+        if not duplicate:
+            result.append(XrefInfo(instruction.address, instruction.target,
+                                   kind))
+    return result

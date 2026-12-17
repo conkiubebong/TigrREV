@@ -22,6 +22,7 @@ assert len(snapshot.section_lines) > 0
 assert len(snapshot.strings_lines) > 0
 assert len(snapshot.import_lines) > 0
 assert len(snapshot.export_lines) > 0
+assert len(snapshot.xref_lines) > 0
 assert len(snapshot.function_lines) > 0
 assert len(snapshot.function_addresses) == len(snapshot.function_lines)
 assert len(snapshot.assembly_lines) > 0
