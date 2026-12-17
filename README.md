@@ -246,10 +246,11 @@ same native save dialog and keeps semantic warnings explicit. `Analyze`
 refreshes the current read-only snapshot after changing the selected input.
 `Refresh memory` repeats the bounded process-memory/register read when
 `--pid`, `--tid`, `--address`, and `--length` were supplied at launch.
-The same shell accepts `--trace TRACE` and renders the metadata-only runtime
-observations, normalized call edges, image range, and behavioral effects in
-the `Runtime Evidence` panel. The trace remains an external/ignored input;
-the UI does not copy or expose captured memory bytes.
+The same shell accepts `--trace TRACE` and optionally `--maps MAPS`; it renders
+metadata-only runtime observations, normalized call edges, image range,
+behavioral effects, and static caller/target/confidence joins in the `Runtime
+Evidence` panel. The trace and maps remain external/ignored inputs; the UI
+does not copy or expose captured memory bytes.
 
 Target-specific process inspection CLIs are in `apps/cli/`. Build the matching
 entry point for `windows-x64`, `linux-x64`, or `android-arm64`; commands are

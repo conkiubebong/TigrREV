@@ -1,7 +1,7 @@
 """Small UI-facing analysis snapshot built from the TigrRev engine."""
 
 import fs
-from engine.binary import BinaryInfo, inspect_bytes
+from engine.binary import BinaryInfo, SectionInfo, inspect_bytes
 from engine.callgraph import callee_label
 from engine.cfg import build_cfg
 from engine.ir import (IrInstruction, lift_arm32_block, lift_arm64_block,
@@ -19,6 +19,10 @@ from engine.xrefs import XrefInfo, build_xrefs
 from engine.runtime_trace import (parse_runtime_trace, render_runtime_trace,
                                    runtime_call_sequence,
                                    runtime_effect_sequence)
+from engine.runtime_graph import (join_runtime_calls,
+                                  render_runtime_call_matches)
+from engine.memory import parse_maps
+from engine.functions import FunctionInfo, add_symbol_functions
 from engine.dex_decompiler import render_dex_method
 from architectures.x86_64 import Instruction, decode_block
 from architectures.arm64 import decode_block as decode_arm64_block
@@ -108,10 +112,32 @@ def load_runtime_evidence(result: AnalysisSnapshot,
         result.runtime_lines.append("No valid runtime observations")
 
 
+def load_runtime_graph_evidence(result: AnalysisSnapshot,
+                                runtime_trace_path: str,
+                                maps_path: str,
+                                sections: list[SectionInfo],
+                                symbols: list[SymbolInfo]) -> None:
+    if runtime_trace_path == "" or maps_path == "" \
+            or not fs.exists(runtime_trace_path) or not fs.exists(maps_path):
+        return
+    trace = parse_runtime_trace(fs.read_text(runtime_trace_path))
+    ranges = parse_maps(fs.read_text(maps_path))
+    functions: list[FunctionInfo] = []
+    add_symbol_functions(functions, symbols, sections)
+    matches = join_runtime_calls(trace, sections, ranges, functions, symbols)
+    result.runtime_lines.append("Static runtime join: " + maps_path)
+    rendered_matches: list[str] = render_runtime_call_matches(matches).split("\n")
+    for line in rendered_matches:
+        result.runtime_lines.append(line)
+        if len(result.runtime_lines) >= 80:
+            break
+
+
 def snapshot_from_file(path: str, requested_address: int = 0,
                        requested_section: str = "",
                        analysis_limit: int = 0,
-                       runtime_trace_path: str = "") -> AnalysisSnapshot:
+                       runtime_trace_path: str = "",
+                       runtime_maps_path: str = "") -> AnalysisSnapshot:
     result: AnalysisSnapshot = AnalysisSnapshot()
     result.file_name = path
     load_runtime_evidence(result, runtime_trace_path)
@@ -141,6 +167,8 @@ def snapshot_from_file(path: str, requested_address: int = 0,
         if len(result.strings_lines) >= 64:
             break
     symbols: list[SymbolInfo] = parse_symbols(data)
+    load_runtime_graph_evidence(result, runtime_trace_path,
+                                runtime_maps_path, info.sections, symbols)
     relocations = parse_elf_relocations(data)
     for symbol in symbols:
         if symbol.name != "" and (not symbol.defined or symbol.kind == "import"):

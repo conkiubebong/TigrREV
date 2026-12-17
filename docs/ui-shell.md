@@ -26,8 +26,9 @@ Function Explorer rebuilds the same model for that symbol. The Hex pane shows
 the first 64 bytes of the selected function range with virtual addresses.
 Launching the shell with `--trace TRACE` adds the trace's image range,
 call/execute events, normalized edges, and behavioral effects to the Runtime
-Evidence panel. It only consumes the stable trace metadata format and never
-stores captured RAM bytes.
+Evidence panel. Adding `--maps MAPS` also joins observed calls to static
+symbols and reports confidence. It only consumes stable metadata formats and
+never stores captured RAM bytes.
 
 Asset triage for this shell is intentionally conservative: no proprietary
 brand images or fonts are vendored. DaoMaiUI's system/fallback font path is

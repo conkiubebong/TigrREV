@@ -83,7 +83,7 @@ else:
         requested_address: int = 0
         snapshot: AnalysisSnapshot = snapshot_from_file(
             path, requested_address, project_section,
-            project_analysis_limit, runtime_trace_path)
+            project_analysis_limit, runtime_trace_path, runtime_maps_path)
         return snapshot
 
     def tab_index_for(path: str) -> int:
@@ -106,11 +106,13 @@ else:
     live_address: int = -1
     live_length: int = 0
     runtime_trace_path: str = ""
+    runtime_maps_path: str = ""
     pid_text: str = option_value(args, "--pid")
     tid_text: str = option_value(args, "--tid")
     address_text: str = option_value(args, "--address")
     length_text: str = option_value(args, "--length")
     runtime_trace_path = option_value(args, "--trace")
+    runtime_maps_path = option_value(args, "--maps")
     if pid_text != "":
         live_pid = number_value(pid_text)
     if tid_text != "":
@@ -131,7 +133,7 @@ else:
                 project_analysis_limit = project.analysis_limit
         snapshot: AnalysisSnapshot = snapshot_from_file(
             binary_path, requested_address, project_section,
-            project_analysis_limit, runtime_trace_path)
+            project_analysis_limit, runtime_trace_path, runtime_maps_path)
         state.tab_paths.append(binary_path)
         state.active_tab = 0
         apply_snapshot(snapshot)
@@ -186,7 +188,8 @@ else:
         if requested_address != 0 and binary_path != "":
             selected: AnalysisSnapshot = snapshot_from_file(binary_path,
                                                             requested_address, "",
-                                                            0, runtime_trace_path)
+                                                            0, runtime_trace_path,
+                                                            runtime_maps_path)
             apply_snapshot(selected)
             append_live_memory(live_pid, live_tid, live_address, live_length)
     win.close()
