@@ -28,3 +28,9 @@ name = "tigr_json"
 version = "v0.4.4"
 url = "https://raw.githubusercontent.com/conkiubebong/tigr_json/main/releases/tigr_json-v0.4.4.zip"
 sha256 = "187e7f7a7e399f4367304895ee427ae8092dd6283e8b91d9d78f2d4eb98abbcc"
+
+[[package]]
+name = "tigr_winsock"
+version = "v0.3.0"
+url = "https://github.com/conkiubebong/tigr_winsock/releases/download/v0.3.0/tigr_winsock-v0.3.0.zip"
+sha256 = "b81de513dec496f446a95c99a5479cf3718434a2b1350b2b1f622d1a0caa2b68"

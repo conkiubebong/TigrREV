@@ -5,7 +5,7 @@ try {
     & (Join-Path $repoRoot "scripts\prepare-daomaiui-compat.ps1")
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     $mcpOut = "out\daomaiui-mcp.exe"
-    & daomai build --strict --features mcp modules\tigr_daomaiui\daomaiui\debug\mcp\main.tg --path . -o $mcpOut
+    & daomai build --strict --features mcp apps\desktop\mcp_main.tg --path . --path modules\tigr_winsock --path modules\tigr_daomaiui --path modules\tigr_json -o $mcpOut
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
     $inputPath = Join-Path $repoRoot "out\daomaiui-mcp-contract.in"

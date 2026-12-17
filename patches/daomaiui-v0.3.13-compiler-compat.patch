@@ -1,6 +1,24 @@
 diff --git a/daomaiui/debug/server.tg b/daomaiui/debug/server.tg
 --- a/daomaiui/debug/server.tg
 +++ b/daomaiui/debug/server.tg
+@@ -10,7 +10,7 @@
+ web page cannot reach it through DNS rebinding); pass `token` to also require
+ `Authorization: Bearer <token>`."""
+ 
+-from tigr_net import listen, now_ms, Listener, Conn
++from tigr_net import listen_numeric, now_ms, Listener, Conn
+ from daomaiui.core.context import Ui
+ from daomaiui.debug.snapshot import dui_debug_snapshot, dui_debug_accessibility_tree
+ 
+@@ -56,7 +56,7 @@ class UiDebugServer:
+     clients: list[_Client]
+ 
+     def __init__(self, port: int = 8765, token: str = "") -> None:
+-        self.listener = listen("127.0.0.1:" + str(port), 8)
++        self.listener = listen_numeric("127.0.0.1:" + str(port), 8)
+         self.ok = self.listener.err == 0
+         self.port = 0
+         if self.ok:
 @@ -150,7 +150,8 @@ class UiDebugServer:
                  break
              self.clients.append(_Client(conn))

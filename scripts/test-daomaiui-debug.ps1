@@ -18,10 +18,7 @@ try {
     }
 
     $debugOut = "out\tigrrev-ui-debug-smoke.exe"
-    $mcpOut = "out\daomaiui-mcp.exe"
-    & daomai build --strict --features mcp apps\desktop\ui_debug_smoke.tg --path . -o $debugOut
-    if ($LASTEXITCODE -ne 0) { exit 1 }
-    & daomai build --strict --features mcp modules\tigr_daomaiui\daomaiui\debug\mcp\main.tg --path . -o $mcpOut
+    & daomai build --strict --features mcp apps\desktop\ui_debug_smoke.tg --path . --path modules\tigr_winsock --path modules\tigr_daomaiui --path modules\tigr_json -o $debugOut
     if ($LASTEXITCODE -ne 0) { exit 1 }
 
     $debugStdout = Join-Path $repoRoot "out\ui-debug-smoke.stdout"
@@ -53,25 +50,9 @@ try {
             throw "accessibility tree contract was incomplete"
         }
 
-        $inputPath = Join-Path $repoRoot "out\ui-debug-mcp.in"
-        $outputPath = Join-Path $repoRoot "out\ui-debug-mcp.out"
-        $mcpInput = @'
-{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}
-{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}
-{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"ui.inspect_tree","arguments":{}}}
-{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"ui.accessibility_tree","arguments":{}}}
-'@
-        [System.IO.File]::WriteAllText($inputPath, $mcpInput)
-        $mcp = Start-Process -FilePath (Join-Path $repoRoot $mcpOut) -ArgumentList "18765 tigrrev-test" -PassThru -WindowStyle Hidden -RedirectStandardInput $inputPath -RedirectStandardOutput $outputPath
-        try {
-            Start-Sleep -Milliseconds 300
-            $mcpText = if (Test-Path $outputPath) { Get-Content $outputPath -Raw } else { "" }
-            if ($mcpText -notmatch '"serverInfo"' -or $mcpText -notmatch 'ui.inspect_tree' -or $mcpText -notmatch 'ui.accessibility_tree' -or $mcpText -notmatch 'tigr-ui-accessibility/1') {
-                throw "DaoMaiUI MCP handshake/tools response was incomplete"
-            }
-        } finally {
-            if (-not $mcp.HasExited) { Stop-Process -Id $mcp.Id -Force }
-        }
+        if (-not $process.HasExited) { Stop-Process -Id $process.Id -Force }
+        & (Join-Path $repoRoot "scripts\test-daomaiui-mcp-contract.ps1")
+        if ($LASTEXITCODE -ne 0) { throw "DaoMaiUI MCP contract gate failed" }
         Write-Host "DaoMaiUI debug inspector/MCP: ok"
     } finally {
         if (-not $process.HasExited) { Stop-Process -Id $process.Id -Force }

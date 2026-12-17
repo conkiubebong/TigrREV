@@ -1,0 +1,160 @@
+"""TigrREV read-only DaoMaiUI inspector transport.
+
+The DaoMaiUI snapshot contract is reused, but the Windows transport uses the
+tested tigr_winsock bytearray ABI. This keeps the inspector opt-in and avoids
+putting the unstable tigr_net transport in the desktop application.
+"""
+
+from daomaiui.core.context import Ui
+from daomaiui.debug.snapshot import dui_debug_json_str, dui_debug_snapshot, dui_debug_accessibility_tree
+from ws_sock import WSAETIMEDOUT, ws_accept, ws_close, ws_listen, ws_local_port, ws_now_ms, ws_send_some, ws_recv_some
+
+
+_MAX_REQUEST = 8192
+_MAX_CLIENTS = 8
+_CLIENT_MS = 2000
+
+
+def _response(status: str, body: str) -> list[u8]:
+    raw: list[u8] = body.encode_utf8z()
+    size = len(raw) - 1
+    head = "HTTP/1.1 " + status + "\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: " + str(size) + "\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n"
+    out: list[u8] = head.encode_utf8z()
+    out.pop()
+    i = 0
+    while i < size:
+        out.append(raw[i])
+        i += 1
+    return out
+
+
+class DebugClient:
+    fd: int
+    data: list[u8]
+    reply: list[u8]
+    sent: int
+    deadline: int
+
+    def __init__(self, fd: int) -> None:
+        self.fd = fd
+        self.data = []
+        self.reply = []
+        self.sent = 0
+        self.deadline = ws_now_ms() + _CLIENT_MS
+
+
+class TigrRevUiDebugServer:
+    listener: int
+    port: int
+    ok: bool
+    token: str
+    clients: list[DebugClient]
+
+    def __init__(self, port: int = 8765, token: str = "") -> None:
+        self.listener = ws_listen(port)
+        self.ok = self.listener >= 0
+        self.port = 0
+        if self.ok:
+            self.port = ws_local_port(self.listener)
+        self.token = token
+        self.clients = []
+
+    def _answer(self, ui: Ui, request: str) -> list[u8]:
+        lines = request.split("\r\n")
+        first = lines[0].split(" ")
+        if len(first) != 3:
+            return _response("400 Bad Request", '{"error":"bad request"}')
+        host = ""
+        auth = ""
+        i = 1
+        while i < len(lines):
+            colon = lines[i].find(":", 0)
+            if colon > 0:
+                name = lines[i][0:colon].lower()
+                value = lines[i][colon + 1:len(lines[i])].strip()
+                if name == "host":
+                    host = value
+                elif name == "authorization":
+                    auth = value
+            i += 1
+        if host != "127.0.0.1:" + str(self.port) and host != "localhost:" + str(self.port):
+            return _response("403 Forbidden", '{"error":"bad host"}')
+        if self.token != "" and auth != "Bearer " + self.token:
+            return _response("401 Unauthorized", '{"error":"bad token"}')
+        if first[0] != "GET":
+            return _response("405 Method Not Allowed", '{"error":"read only"}')
+        if first[1] == "/health":
+            return _response("200 OK", '{"ok":true}')
+        if first[1] == "/snapshot":
+            return _response("200 OK", dui_debug_snapshot(ui))
+        if first[1] == "/accessibility-tree":
+            return _response("200 OK", dui_debug_accessibility_tree(ui))
+        return _response("404 Not Found", '{"error":"not found"}')
+
+    def _step(self, ui: Ui, client: DebugClient) -> bool:
+        if ws_now_ms() > client.deadline:
+            return False
+        if len(client.reply) == 0:
+            buf: list[u8] = []
+            i = 0
+            while i < 4096:
+                buf.append(u8(0))
+                i += 1
+            got = ws_recv_some(client.fd, buf, 0, 4096, 0)
+            if got == -WSAETIMEDOUT:
+                return True
+            if got <= 0:
+                return False
+            i = 0
+            while i < got:
+                client.data.append(buf[i])
+                i += 1
+            if len(client.data) > _MAX_REQUEST:
+                return False
+            n = len(client.data)
+            if n < 4 or int(client.data[n - 4]) != 13 or int(client.data[n - 3]) != 10 or int(client.data[n - 2]) != 13 or int(client.data[n - 1]) != 10:
+                return True
+            text: list[u8] = []
+            i = 0
+            while i < n:
+                b = int(client.data[i])
+                if b == 0 or b > 127:
+                    return False
+                text.append(client.data[i])
+                i += 1
+            text.append(u8(0))
+            client.reply = self._answer(ui, text.decode_utf8())
+        sent = ws_send_some(client.fd, client.reply, client.sent, len(client.reply) - client.sent)
+        if sent < 0:
+            return False
+        if sent > 0:
+            client.sent += sent
+        return client.sent < len(client.reply)
+
+    def poll(self, ui: Ui) -> None:
+        if not self.ok:
+            return
+        if not ui.inspect:
+            ui.inspect = True
+            ui.out.request_repaint(0)
+        while len(self.clients) < _MAX_CLIENTS:
+            fd = ws_accept(self.listener, 0)
+            if fd < 0:
+                break
+            self.clients.append(DebugClient(fd))
+        keep: list[DebugClient] = []
+        while len(self.clients) > 0:
+            client: DebugClient = self.clients.pop()
+            if self._step(ui, client):
+                keep.append(client)
+            else:
+                ws_close(client.fd)
+        self.clients = keep
+
+    def close(self) -> None:
+        while len(self.clients) > 0:
+            client: DebugClient = self.clients.pop()
+            ws_close(client.fd)
+        if self.ok:
+            ws_close(self.listener)
+            self.ok = False

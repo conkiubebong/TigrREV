@@ -1,0 +1,128 @@
+"""TigrREV native MCP adapter using the tested tigr_winsock transport."""
+
+import sys
+from tigr_json import parse_object
+from daomaiui.debug.mcp.mcp_stdin import prepare_input, read_byte
+from daomaiui.debug.snapshot import dui_debug_json_str
+from ws_sock import ws_close, ws_connect, ws_recv_some, ws_send_text
+
+
+_FRAME_LIMIT = 65536
+_REPLY_LIMIT = 4194304
+
+_TOOLS = '{"tools":[{"name":"ui.inspect_tree","description":"Inspect the bounded native UI tree.","inputSchema":{"type":"object"},"annotations":{"readOnlyHint":true}},{"name":"ui_snapshot","description":"Legacy alias for ui.inspect_tree.","inputSchema":{"type":"object"},"annotations":{"readOnlyHint":true}},{"name":"ui.accessibility_tree","description":"Read bounded native roles, names and states.","inputSchema":{"type":"object"},"annotations":{"readOnlyHint":true}}]}'
+
+
+def _fetch(port: str, token: str, endpoint: str = "/snapshot") -> str:
+    conn = ws_connect("127.0.0.1", int(port), 2000)
+    if conn < 0:
+        raise OSError("no app is listening on 127.0.0.1:" + port)
+    head = "GET " + endpoint + " HTTP/1.1\r\nHost: 127.0.0.1:" + port + "\r\n"
+    if token != "":
+        head += "Authorization: Bearer " + token + "\r\n"
+    ws_send_text(conn, head + "\r\n", -1)
+    data: list[u8] = []
+    buf: list[u8] = []
+    i = 0
+    while i < 4096:
+        buf.append(u8(0))
+        i += 1
+    while len(data) < _REPLY_LIMIT:
+        got = ws_recv_some(conn, buf, 0, 4096, 5000)
+        if got <= 0:
+            break
+        i = 0
+        while i < got:
+            data.append(buf[i])
+            i += 1
+    ws_close(conn)
+    data.append(u8(0))
+    reply = data.decode_utf8()
+    split = reply.find("\r\n\r\n", 0)
+    if split < 0:
+        raise OSError("incomplete reply from the app")
+    body = reply[split + 4:len(reply)]
+    if not reply.startswith("HTTP/1.1 200"):
+        raise OSError("the app refused the request: " + body)
+    return body
+
+
+def _result(ident: str, body: str) -> str:
+    return '{"jsonrpc":"2.0","id":' + ident + ',"result":' + body + "}"
+
+
+def _error(ident: str, code: int, message: str) -> str:
+    return '{"jsonrpc":"2.0","id":' + ident + ',"error":{"code":' + str(code) + ',"message":' + dui_debug_json_str(message) + "}}"
+
+
+def _tool_call(ident: str, port: str, token: str, raw_params: str) -> str:
+    params = parse_object(raw_params)
+    name = params.text("name", "")
+    if name != "ui.inspect_tree" and name != "ui_snapshot" and name != "ui.accessibility_tree":
+        return _error(ident, -32602, "unknown tool")
+    try:
+        text = _fetch(port, token, "/accessibility-tree" if name == "ui.accessibility_tree" else "/snapshot")
+        body = '{"content":[{"type":"text","text":' + dui_debug_json_str(text) + "}]}"
+        return _result(ident, body)
+    except OSError as error:
+        body = '{"content":[{"type":"text","text":' + dui_debug_json_str(str(error)) + '}],"isError":true}'
+        return _result(ident, body)
+
+
+def _handle(line: str, port: str, token: str) -> str:
+    request = parse_object(line)
+    if request.error_code != 0:
+        return _error("null", -32700, "parse error")
+    if not request.has("id"):
+        return ""
+    ident = request.raw("id", "null")
+    method = request.text("method", "")
+    if method == "initialize":
+        params = parse_object(request.raw("params", "{}"))
+        version = params.text("protocolVersion", "2025-06-18")
+        return _result(ident, '{"protocolVersion":' + dui_debug_json_str(version) + ',"capabilities":{"tools":{}},"serverInfo":{"name":"tigrrev-daomaiui-debug","version":"1"}}')
+    if method == "ping":
+        return _result(ident, "{}")
+    if method == "tools/list":
+        return _result(ident, _TOOLS)
+    if method == "tools/call":
+        return _tool_call(ident, port, token, request.raw("params", "{}"))
+    return _error(ident, -32601, "method not found")
+
+
+def _safe_handle(line: str, port: str, token: str) -> str:
+    try:
+        return _handle(line, port, token)
+    except ValueError:
+        return _error("null", -32700, "invalid UTF-8")
+
+
+def _serve() -> None:
+    args: list[str] = sys.argv
+    port = args[1] if len(args) > 1 else "8765"
+    token = args[2] if len(args) > 2 else ""
+    prepare_input()
+    frame: list[u8] = []
+    overflow = False
+    while True:
+        byte = read_byte()
+        if byte < 0:
+            return
+        if byte == 10:
+            reply = ""
+            if overflow:
+                reply = _error("null", -32700, "frame too long")
+            else:
+                frame.append(u8(0))
+                reply = _safe_handle(frame.decode_utf8().strip(), port, token)
+            if reply != "":
+                print(reply)
+            frame = []
+            overflow = False
+        elif len(frame) < _FRAME_LIMIT:
+            frame.append(u8(byte))
+        else:
+            overflow = True
+
+
+_serve()

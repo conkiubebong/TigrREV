@@ -7,13 +7,13 @@ a bounded number of frames.
 
 from daomaiui.core.context import Ui
 from daomaiui.core.types import UiInput
-from daomaiui.debug.server import UiDebugServer
+from apps.desktop.debug_server import TigrRevUiDebugServer
 from apps.desktop.shell import ShellState, shell_frame
-from tigr_net import sleep_ms
+from ws_sock import ws_now_ms
 
 
 _PORT = 18765
-_FRAMES = 2000
+_RUN_MS = 120000
 
 ui = Ui()
 inp = UiInput()
@@ -36,19 +36,17 @@ state.memory_lines = [
     "image .text @4096 size=256 file=512",
 ]
 
-debug = UiDebugServer(_PORT, "tigrrev-test")
+debug = TigrRevUiDebugServer(_PORT, "tigrrev-test")
 assert debug.ok
 print("TigrRev DaoMaiUI debug port=" + str(debug.port))
 
-i = 0
-while i < _FRAMES:
+deadline = ws_now_ms() + _RUN_MS
+while ws_now_ms() < deadline:
     ui.begin_frame(inp)
     shell_frame(ui, state)
     ui.end_frame()
     debug.poll(ui)
     inp.frame_done()
-    sleep_ms(5)
-    i += 1
 
 debug.close()
 print("TigrRev DaoMaiUI debug smoke: ok")

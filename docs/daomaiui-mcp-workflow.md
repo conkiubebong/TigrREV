@@ -1,5 +1,9 @@
 # DaoMaiUI debug workflow
 
+Wave ownership: branch `codex/tigrrev-daomaiui-mcp` owns the TigrREV
+DaoMaiUI/MCP transport update. It is intentionally separate from compiler or
+upstream module branches; merge it only after the gates below pass.
+
 TigrREV uses DaoMaiUI `v0.3.13`'s opt-in, read-only inspector. The production
 desktop entry point does not import `daomaiui.debug`; debug builds use the
 separate `apps/desktop/ui_debug_smoke.tg` harness.
@@ -29,11 +33,12 @@ and accessibility tree. Validate the MCP tool advertisement separately with:
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts/test-daomaiui-mcp-contract.ps1
 ```
 
-The live HTTP/MCP adapter can be exercised with `-IncludeMcpServer`. Its strict
-build now succeeds with the pinned sources, but the current Windows native
-runtime still crashes inside the non-blocking `tigr_net` socket path before a
-request is served. This remains an explicit compatibility gate; the failure is
-not treated as a passing live test.
+The live HTTP/MCP adapter can be exercised with `-IncludeMcpServer`. The
+debug-only adapter uses the verified `tigr_winsock v0.3.0` bytearray ABI; this
+keeps the unstable native `tigr_net` socket path out of the inspector while
+the rest of TigrREV continues to use `tigr_net` where appropriate. The
+upstream `tigr_winsock` native test passed with `70/70` assertions before it
+was pinned here.
 
 The native adapter exposes `ui.inspect_tree` (with the legacy `ui_snapshot`
 alias) and `ui.accessibility_tree`. The headless check renders a real TigrRev
