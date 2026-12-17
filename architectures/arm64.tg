@@ -509,7 +509,8 @@ def decode_one(data: list[int], offset: int, address: int) -> Instruction:
         return Instruction(address, 4, "clz",
             reg_name_width(word & 0x1F, clz_is64) + ", "
             + reg_name_width((word >> 5) & 0x1F, clz_is64))
-    if (word & 0x7FE0FC00) == 0x5AC00C00:
+    if (word & 0x7FE0FC00) == 0x5AC00800 \
+            or (word & 0x7FE0FC00) == 0x5AC00C00:
         rev_is64: bool = (word & 0x80000000) != 0
         return Instruction(address, 4, "rev",
             reg_name_width(word & 0x1F, rev_is64) + ", "

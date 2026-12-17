@@ -562,6 +562,19 @@ def test_fixture_vector_extract_and_umov() -> None:
     assert "vector_lane_extract" in rendered
 
 
+def test_fixture_rev_w_register() -> None:
+    data: list[int] = []
+    # rev w15, w9 from the external fixture.
+    put_u32(data, 0x5AC0092F)
+    decoded = decode_one(data, 0, 0x14C534)
+    assert decoded.mnemonic == "rev"
+    assert decoded.operands == "w15, w9"
+    lifted = lift_arm64_block([decoded])
+    assert lifted[0].opcode == "reg.rev"
+    assert lifted[0].writes[0] == "w15"
+    assert lifted[0].reads[0] == "w9"
+
+
 test_fixture_words()
 test_fixture_pair_words()
 test_fixture_scalar_memory_and_mask()
@@ -588,4 +601,5 @@ test_fixture_vector_widen_compare_and_lane_dup()
 test_fixture_vector_variable_shift()
 test_fixture_conditional_compare_register()
 test_fixture_vector_extract_and_umov()
+test_fixture_rev_w_register()
 print("ARM64 fixture instruction tests: ok")
