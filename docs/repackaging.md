@@ -36,3 +36,17 @@ errors and representative inputs. A successful `DYN` ELF or one passing call
 does not prove equivalence to the original `.so`; compare the original and
 candidate call/memory traces as described in
 [`llm-runtime-analysis.md`](llm-runtime-analysis.md).
+
+The combined helper performs packaging and, when both traces are provided,
+fails unless `trace-compare` reports matching calls, effects and ABI register
+checkpoints:
+
+```powershell
+.\scripts\validate-tigr-candidate.ps1 `
+  -CandidatePath work\candidate.tg `
+  -FunctionName identity -Arity 0 `
+  -ProjectDir work\pack-identity `
+  -OutputPath work\identity.so `
+  -OriginalTrace work\trace-original.txt `
+  -RebuiltTrace work\trace-rebuilt.txt
+```

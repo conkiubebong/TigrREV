@@ -230,6 +230,10 @@ FUNCTION ARITY PROJECT_DIR` creates a scratch `--lib` project. The helper
 `scripts\package-tigr-candidate.ps1` then builds the selected native target.
 This is an ABI packaging experiment, not proof that an arbitrary recovered
 function has the original shared-library ABI.
+For a single packaging-plus-validation workflow, use
+`scripts\validate-tigr-candidate.ps1`; pass `-OriginalTrace` and
+`-RebuiltTrace` together to require an exact metadata comparison after the
+candidate builds.
 
 Engine, TigrIL, plugin, project, and cache contract versions are reported by
 `tigrrev version` and documented in `docs\compatibility.md`.
