@@ -82,6 +82,20 @@ This avoids pretending that DaoMai's current `--lib` backend can produce one.
 The shim must declare the exact recovered ABI, JNI exports, and dependencies;
 unknown pointer/structure semantics must remain an explicit blocker.
 
+For a verified C ABI shim, TigrRev provides a bounded NDK wrapper:
+
+```powershell
+.\scripts\package-android-shim.ps1 `
+  -SourcePath work\candidate-shim.c `
+  -OutputPath work\android\arm64-v8a\libcandidate.so `
+  -NdkRoot $env:ANDROID_NDK_HOME `
+  -Abi arm64-v8a -Api 21
+```
+
+Use `-DryRun` to inspect the exact target triple and Clang command. This
+wrapper packages C ABI source only; it does not translate Tigr source and it
+does not establish behavioral equivalence to the original library.
+
 For arm64, the NDK's direct-Clang pattern is equivalent to:
 
 ```text
