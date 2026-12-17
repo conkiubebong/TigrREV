@@ -14,6 +14,10 @@ uncertainty:
 - when no discovered function contains the call site, `caller=0` represents an
   unknown caller rather than a fabricated function;
 - duplicate edges are removed deterministically.
+- x86-64 RIP-relative indirect calls resolve to `indirect-resolved` high-
+  confidence edges when the slot address matches a named defined/import symbol;
+  this covers evidence-backed IAT/GOT/PLT targets without guessing arbitrary
+  pointers.
 
-Vtable discovery, GOT data-flow resolution, and pointer/data-flow based
-indirect-call recovery remain later evidence passes.
+Vtable discovery and general pointer/data-flow based indirect-call recovery
+remain later evidence passes.

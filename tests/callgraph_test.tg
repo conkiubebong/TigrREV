@@ -5,6 +5,7 @@ from engine.binary import SectionInfo
 from engine.callgraph import CallGraph, build_call_graph
 from engine.functions import FunctionInfo, discover_functions
 from engine.ir import IrInstruction, lift_arm64_block
+from engine.symbols import SymbolInfo
 
 
 def test_call_graph() -> None:
@@ -18,7 +19,7 @@ def test_call_graph() -> None:
     sections: list[SectionInfo] = [SectionInfo(".text", 0x1000, 0x100,
                                                0, 0x100, 0x6)]
     functions = discover_functions(instructions, sections, 0x1000)
-    graph: CallGraph = build_call_graph(instructions, functions)
+    graph: CallGraph = build_call_graph(instructions, functions, [])
     assert len(graph.edges) == 2
     assert graph.edges[0].caller == 0x1000
     assert graph.edges[0].callee == 0x1008
@@ -27,5 +28,19 @@ def test_call_graph() -> None:
     assert graph.edges[1].confidence == "unknown"
 
 
+def test_resolved_indirect_import() -> None:
+    indirect: IrInstruction = IrInstruction(0x2000, 6,
+                                             "control.indirect_call")
+    indirect.memory_reads.append("memory[rip+500]")
+    function: FunctionInfo = FunctionInfo(0x2000, "caller", "symbol", "high")
+    symbol: SymbolInfo = SymbolInfo("puts", 500, 16, "func", "global", True)
+    graph: CallGraph = build_call_graph([indirect], [function], [symbol])
+    assert len(graph.edges) == 1
+    assert graph.edges[0].callee == 500
+    assert graph.edges[0].kind == "indirect-resolved"
+    assert graph.edges[0].confidence == "high"
+
+
 test_call_graph()
+test_resolved_indirect_import()
 print("call graph tests: ok")
