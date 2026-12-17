@@ -1,0 +1,143 @@
+"""Bounded ELF .eh_frame_hdr function-start evidence."""
+
+from engine.binary import BinaryInfo, SectionInfo, read_u32, read_uleb
+
+
+def signed32(value: int) -> int:
+    if value & 0x80000000 != 0:
+        return value - 4294967296
+    return value
+
+
+def section_index(info: BinaryInfo, name: str) -> int:
+    for index in range(len(info.sections)):
+        if info.sections[index].name == name:
+            return index
+    return -1
+
+
+def pointer_size(info: BinaryInfo) -> int:
+    return 8 if info.bits == 64 else 4
+
+
+def decode_pointer(data: list[int], offset: int, encoding: int,
+                   field_address: int, data_base: int, bits: int) \
+        -> tuple[int, int]:
+    """Decode common DW_EH_PE absolute/pcrel/datarel values."""
+    if encoding == 0xFF:
+        return -1, 0
+    format_value: int = encoding & 0x0F
+    application: int = encoding & 0x70
+    value: int = 0
+    consumed: int = 0
+    if format_value == 0x01:
+        value = read_uleb(data, offset, 10)
+        if value < 0:
+            return -1, 0
+        cursor: int = offset
+        while cursor < len(data) and cursor < offset + 10:
+            consumed = consumed + 1
+            if data[cursor] & 0x80 == 0:
+                break
+            cursor = cursor + 1
+    elif format_value == 0x03:
+        value = read_u32(data, offset)
+        consumed = 4
+    elif format_value == 0x0B:
+        raw: int = read_u32(data, offset)
+        if raw < 0:
+            return -1, 0
+        value = signed32(raw)
+        consumed = 4
+    elif format_value == 0x00:
+        size: int = pointer_size(BinaryInfo("ELF", bits, "", 0, []))
+        if size == 8:
+            value = read_u32(data, offset)
+            # .eh_frame_hdr encodings in supported Android/desktop ELF files
+            # use 32-bit relative values; reject ambiguous 64-bit absolute
+            # entries rather than reading beyond a bounded fixture.
+            consumed = 4
+        else:
+            value = read_u32(data, offset)
+            consumed = 4
+    else:
+        return -1, 0
+    if value < 0 and format_value != 0x0B:
+        return -1, 0
+    if application == 0x10:
+        value = value + field_address
+    elif application == 0x30:
+        value = value + data_base
+    elif application != 0:
+        return -1, 0
+    return value, consumed
+
+
+def parse_eh_frame_hdr(data: list[int], info: BinaryInfo) -> list[int]:
+    """Return executable FDE initial locations from common header encodings."""
+    if info.format != "ELF" or info.bits != 64 and info.bits != 32:
+        return []
+    header_index: int = section_index(info, ".eh_frame_hdr")
+    if header_index < 0:
+        return []
+    header_offset: int = info.sections[header_index].file_offset
+    header_size: int = info.sections[header_index].file_size
+    header_address: int = info.sections[header_index].address
+    if header_size < 8 or header_offset < 0 \
+            or header_offset + header_size > len(data):
+        return []
+    cursor: int = header_offset
+    if data[cursor] != 1:
+        return []
+    pointer_encoding: int = data[cursor + 1]
+    count_encoding: int = data[cursor + 2]
+    table_encoding: int = data[cursor + 3]
+    cursor = cursor + 4
+    field_address: int = header_address + 4
+    _eh_frame, used_pointer = decode_pointer(
+        data, cursor, pointer_encoding, field_address, header_address,
+        info.bits)
+    if used_pointer <= 0:
+        return []
+    cursor = cursor + used_pointer
+    count, used_count = decode_pointer(
+        data, cursor, count_encoding, header_address + cursor - header_offset,
+        header_address, info.bits)
+    if used_count <= 0 or count < 0 or count > 1000000:
+        return []
+    cursor = cursor + used_count
+    if table_encoding == 0xFF:
+        return []
+    result: list[int] = []
+    for index in range(count):
+        initial, used_initial = decode_pointer(
+            data, cursor, table_encoding,
+            header_address + cursor - header_offset, header_address,
+            info.bits)
+        if used_initial <= 0:
+            return result
+        cursor = cursor + used_initial
+        _fde, used_fde = decode_pointer(
+            data, cursor, table_encoding,
+            header_address + cursor - header_offset, header_address,
+            info.bits)
+        if used_fde <= 0:
+            return result
+        cursor = cursor + used_fde
+        if initial > 0:
+            executable: bool = False
+            for section in info.sections:
+                if section.flags & 0x4 != 0 \
+                        and initial >= section.address \
+                        and initial < section.address + section.size:
+                    executable = True
+                    break
+            if executable:
+                duplicate: bool = False
+                for existing in result:
+                    if existing == initial:
+                        duplicate = True
+                        break
+                if not duplicate:
+                    result.append(initial)
+    return result

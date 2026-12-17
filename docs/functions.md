@@ -8,6 +8,9 @@ already present in the loaded image and lifted IR:
 - indirect calls, unresolved targets, and calls outside the decoded image are
   not turned into guessed functions;
 - each seed retains a source and confidence value.
+- common ELF `.eh_frame_hdr` initial locations can be added as medium-confidence
+  `unwind` seeds when they fall inside the currently decoded instruction window;
+  the complete table is never treated as a whole-file disassembly.
 
 These are analysis seeds, not claims about the original source-level function
 boundaries. Later passes can add symbol-table, unwind, export, prologue, and
@@ -38,6 +41,11 @@ whole-file coverage.
 The same command also prints direct and indirect call edges. An indirect edge
 uses `callee=unknown` until register/data-flow or relocation evidence resolves
 it.
+
+For an ELF `.eh_frame_hdr`, `tigrrev unwind FILE` gives a bounded count and
+sample of executable FDE initial locations. The parser currently accepts the
+common absolute, PC-relative, data-relative, and 32-bit/ULEB forms needed by
+the fixture corpus; it does not interpret the full DWARF CFI program.
 
 For symbol evidence, use:
 

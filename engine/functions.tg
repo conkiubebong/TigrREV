@@ -81,7 +81,8 @@ def has_recent_prologue(instructions: list[IrInstruction],
 
 def discover_functions(instructions: list[IrInstruction],
                        sections: list[SectionInfo], entry: int,
-                       relocations: list[RelocationInfo] = []) \
+                       relocations: list[RelocationInfo] = [],
+                       unwind_starts: list[int] = []) \
         -> list[FunctionInfo]:
     result: list[FunctionInfo] = []
     if entry > 0 and executable_address(sections, entry):
@@ -107,6 +108,12 @@ def discover_functions(instructions: list[IrInstruction],
                 and executable_address(sections, relocation.addend):
             add_function(result, relocation.addend, "relative-relocation",
                          "medium")
+    for unwind_start in unwind_starts:
+        for instruction in instructions:
+            if instruction.address == unwind_start \
+                    and executable_address(sections, unwind_start):
+                add_function(result, unwind_start, "unwind", "medium")
+                break
     return result
 
 

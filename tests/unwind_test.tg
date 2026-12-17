@@ -1,0 +1,37 @@
+"""Bounded .eh_frame_hdr function-start parsing tests."""
+
+from engine.binary import BinaryInfo, SectionInfo
+from engine.unwind import parse_eh_frame_hdr
+
+
+def test_common_absolute_table_encoding() -> None:
+    data: list[int] = []
+    for index in range(64):
+        data.append(0)
+    data[0] = 1
+    data[1] = 0
+    data[2] = 3
+    data[3] = 3
+    # eh_frame pointer = 0; FDE count = 2.
+    data[8] = 2
+    # initial-location/FDE pairs: 0x2000/0x3000 and 0x2040/0x3040.
+    data[12] = 0x00
+    data[13] = 0x20
+    data[16] = 0x00
+    data[17] = 0x30
+    data[20] = 0x40
+    data[21] = 0x20
+    data[24] = 0x40
+    data[25] = 0x30
+    info: BinaryInfo = BinaryInfo(
+        "ELF", 64, "arm64", 0,
+        [SectionInfo(".eh_frame_hdr", 0, 28, 0, 28, 4),
+         SectionInfo(".text", 0x2000, 0x100, 0, 0, 4)])
+    starts: list[int] = parse_eh_frame_hdr(data, info)
+    assert len(starts) == 2
+    assert starts[0] == 0x2000
+    assert starts[1] == 0x2040
+
+
+test_common_absolute_table_encoding()
+print("unwind tests: ok")

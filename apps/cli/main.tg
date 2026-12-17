@@ -47,6 +47,7 @@ from engine.structs import infer_struct_fields, render_struct_fields
 from engine.syscall_surface import infer_syscalls, render_syscalls
 from engine.symbols import (RelocationInfo, SymbolInfo, parse_dex_method_names,
                             parse_elf_relocations, parse_symbols)
+from engine.unwind import parse_eh_frame_hdr
 from engine.strings import extract_strings
 from architectures.x86_64 import Instruction, decode_block
 from architectures.arm64 import decode_block as decode_arm64_block
@@ -60,6 +61,7 @@ from architectures.wasm import decode_block as decode_wasm_block
 def usage() -> None:
     print("usage: tigrrev inspect FILE")
     print("       tigrrev symbols FILE")
+    print("       tigrrev unwind FILE")
     print("       tigrrev strings FILE [MIN_LENGTH]")
     print("       tigrrev disasm FILE OFFSET COUNT [ADDRESS]")
     print("       tigrrev disasm-raw ARCH FILE ADDRESS COUNT")
@@ -318,6 +320,21 @@ def symbols_file(path: str) -> int:
               + " size=" + str(symbol.size) + " kind=" + symbol.kind
               + " binding=" + symbol.binding
               + " defined=" + str(symbol.defined))
+    return 0
+
+
+def unwind_file(path: str) -> int:
+    data: list[int] = fs.read_bytes(path)
+    info: BinaryInfo = inspect_bytes(data)
+    if info.format != "ELF":
+        print("format=" + info.format)
+        return 1
+    starts: list[int] = parse_eh_frame_hdr(data, info)
+    print("format=ELF machine=" + info.machine + " unwind_starts="
+          + str(len(starts)))
+    limit: int = 32 if len(starts) > 32 else len(starts)
+    for index in range(limit):
+        print("unwind_start=" + str(starts[index]))
     return 0
 
 
@@ -821,9 +838,10 @@ def package_candidate(candidate_path: str, function_name: str,
 def print_function_seeds(instructions: list[IrInstruction],
                          info: BinaryInfo,
                          symbols: list[SymbolInfo],
-                         relocations: list[RelocationInfo] = []) -> None:
+                         relocations: list[RelocationInfo] = [],
+                         unwind_starts: list[int] = []) -> None:
     session = build_analysis_session(instructions, info, symbols, 0,
-                                     relocations)
+                                     relocations, unwind_starts)
     functions: list[FunctionInfo] = session.functions
     print("functions=" + str(len(functions)))
     for function in functions:
@@ -860,6 +878,7 @@ def analyze_file(path: str, offset_text: str, count_text: str,
     info: BinaryInfo = inspect_bytes(data)
     symbols: list[SymbolInfo] = parse_symbols(data)
     relocations = parse_elf_relocations(data)
+    unwind_starts = parse_eh_frame_hdr(data, info)
     if info.machine == "dex":
         window_end: int = offset + count * 2
         printed_methods: int = 0
@@ -875,7 +894,8 @@ def analyze_file(path: str, offset_text: str, count_text: str,
     if info.machine == "arm64":
         decoded_arm64 = decode_arm64_block(data, offset, address, count)
         lifted_arm64: list[IrInstruction] = lift_arm64_block(decoded_arm64)
-        print_function_seeds(lifted_arm64, info, symbols, relocations)
+        print_function_seeds(lifted_arm64, info, symbols, relocations,
+                             unwind_starts)
         return 0
     if info.machine == "arm":
         if thumb_mode:
@@ -883,18 +903,21 @@ def analyze_file(path: str, offset_text: str, count_text: str,
         else:
             decoded_arm32 = decode_arm32_block(data, offset, address, count)
         lifted_arm32: list[IrInstruction] = lift_arm32_block(decoded_arm32)
-        print_function_seeds(lifted_arm32, info, symbols, relocations)
+        print_function_seeds(lifted_arm32, info, symbols, relocations,
+                             unwind_starts)
         return 0
     if info.machine == "riscv":
         decoded_riscv = decode_riscv_block(data, offset, address, count)
         lifted_riscv: list[IrInstruction] = lift_riscv_block(decoded_riscv)
-        print_function_seeds(lifted_riscv, info, symbols, relocations)
+        print_function_seeds(lifted_riscv, info, symbols, relocations,
+                             unwind_starts)
         return 0
     if info.machine == "x86-64":
         decoded_x86: list[Instruction] = decode_block(data, offset, address,
                                                        count)
         lifted_x86: list[IrInstruction] = lift_block(decoded_x86)
-        print_function_seeds(lifted_x86, info, symbols, relocations)
+        print_function_seeds(lifted_x86, info, symbols, relocations,
+                             unwind_starts)
         return 0
     print("unsupported machine=" + info.machine)
     return 1
@@ -1067,6 +1090,7 @@ def decompile_file(path: str, address_text: str,
         print("export-tigr currently supports native machine functions only")
         return 1
     symbols: list[SymbolInfo] = parse_symbols(data)
+    unwind_starts: list[int] = parse_eh_frame_hdr(data, info)
     if info.machine == "arm" and thumb_mode:
         normalize_thumb_symbols(symbols)
     if info.format == "DEX":
@@ -1096,6 +1120,10 @@ def decompile_file(path: str, address_text: str,
         return 0
     functions: list[FunctionInfo] = []
     add_symbol_functions(functions, symbols, info.sections)
+    for unwind_start in unwind_starts:
+        if unwind_start == address:
+            add_function(functions, address, "unwind", "medium")
+            break
     requested_known: bool = False
     for function in functions:
         if function.address == address:
@@ -1129,7 +1157,7 @@ def decompile_file(path: str, address_text: str,
             probe_instructions = lift_arm64_block(
                 probe_decoded_arm64)
             merge_function_seeds(functions, discover_functions(
-                probe_instructions, info.sections, 0))
+                probe_instructions, info.sections, 0, [], unwind_starts))
         elif info.machine == "arm":
             probe_count_arm32: int = probe_size // (2 if thumb_mode else 4)
             if thumb_mode:
@@ -1141,7 +1169,7 @@ def decompile_file(path: str, address_text: str,
             probe_instructions = lift_arm32_block(
                 probe_decoded_arm32)
             merge_function_seeds(functions, discover_functions(
-                probe_instructions, info.sections, 0))
+                probe_instructions, info.sections, 0, [], unwind_starts))
         elif info.machine == "riscv":
             probe_count_riscv: int = probe_size // 2
             probe_decoded_riscv = decode_riscv_block(data, probe_offset,
@@ -1150,14 +1178,14 @@ def decompile_file(path: str, address_text: str,
             probe_instructions = lift_riscv_block(
                 probe_decoded_riscv)
             merge_function_seeds(functions, discover_functions(
-                probe_instructions, info.sections, 0))
+                probe_instructions, info.sections, 0, [], unwind_starts))
         elif info.machine == "x86-64":
             probe_decoded_x86: list[Instruction] = decode_block(
                 data, probe_offset, selected.start, probe_size)
             probe_instructions = lift_block(
                 probe_decoded_x86)
             merge_function_seeds(functions, discover_functions(
-                probe_instructions, info.sections, 0))
+                probe_instructions, info.sections, 0, [], unwind_starts))
         if len(probe_instructions) > 0:
             ranges = infer_ranges_from_instructions(
                 functions, info.sections, probe_instructions)
@@ -1178,7 +1206,7 @@ def decompile_file(path: str, address_text: str,
         function_ssa: SsaFunction = build_ssa(build_cfg(lifted_arm64),
                                               lifted_arm64)
         final_session = build_analysis_session(lifted_arm64, info, symbols,
-                                               address)
+                                               address, [], unwind_starts)
     elif info.machine == "arm":
         count_arm32: int = byte_size // (2 if thumb_mode else 4)
         if thumb_mode:
@@ -1190,7 +1218,7 @@ def decompile_file(path: str, address_text: str,
         lifted_arm32: list[IrInstruction] = lift_arm32_block(decoded_arm32)
         function_ssa = build_ssa(build_cfg(lifted_arm32), lifted_arm32)
         final_session = build_analysis_session(lifted_arm32, info, symbols,
-                                               address)
+                                               address, [], unwind_starts)
     elif info.machine == "riscv":
         count_riscv: int = byte_size // 2
         decoded_riscv = decode_riscv_block(data, offset, selected.start,
@@ -1198,7 +1226,7 @@ def decompile_file(path: str, address_text: str,
         lifted_riscv: list[IrInstruction] = lift_riscv_block(decoded_riscv)
         function_ssa = build_ssa(build_cfg(lifted_riscv), lifted_riscv)
         final_session = build_analysis_session(lifted_riscv, info, symbols,
-                                               address)
+                                               address, [], unwind_starts)
     elif info.machine == "x86-64":
         decoded_x86: list[Instruction] = decode_block(data, offset,
                                                        selected.start,
@@ -1206,7 +1234,7 @@ def decompile_file(path: str, address_text: str,
         lifted_x86: list[IrInstruction] = lift_block(decoded_x86)
         function_ssa = build_ssa(build_cfg(lifted_x86), lifted_x86)
         final_session = build_analysis_session(lifted_x86, info, symbols,
-                                               address)
+                                               address, [], unwind_starts)
     else:
         print("unsupported machine=" + info.machine)
         return 1
@@ -1257,6 +1285,7 @@ def main() -> None:
     args = normalized_args
     base: int = 1
     if len(args) > 0 and (args[0] == "inspect" or args[0] == "symbols"
+            or args[0] == "unwind"
             or args[0] == "strings"
             or args[0] == "disasm" or args[0] == "analyze"
             or args[0] == "disasm-raw"
@@ -1284,6 +1313,8 @@ def main() -> None:
         sys.exit(inspect_file(args[base + 1]))
     if count == 2 and args[base] == "symbols":
         sys.exit(symbols_file(args[base + 1]))
+    if count == 2 and args[base] == "unwind":
+        sys.exit(unwind_file(args[base + 1]))
     if count == 2 and args[base] == "strings":
         sys.exit(strings_file(args[base + 1]))
     if count == 3 and args[base] == "strings":
