@@ -1,0 +1,59 @@
+"""Conservative comparison of metadata-only call traces."""
+
+from engine.runtime_trace import RuntimeTrace, runtime_edge_keys
+
+
+class TraceComparison:
+    exact_sequence: bool
+    same_edge_set: bool
+    missing: list[str]
+    unexpected: list[str]
+
+    def __init__(self) -> None:
+        self.exact_sequence = True
+        self.same_edge_set = True
+        self.missing = []
+        self.unexpected = []
+
+
+def contains(values: list[str], value: str) -> bool:
+    for item in values:
+        if item == value:
+            return True
+    return False
+
+
+def compare_runtime_calls(original: RuntimeTrace,
+                          rebuilt: RuntimeTrace) -> TraceComparison:
+    result: TraceComparison = TraceComparison()
+    expected: list[str] = runtime_edge_keys(original)
+    actual: list[str] = runtime_edge_keys(rebuilt)
+    if len(expected) != len(actual):
+        result.exact_sequence = False
+    else:
+        for index in range(len(expected)):
+            if expected[index] != actual[index]:
+                result.exact_sequence = False
+    for edge in expected:
+        if not contains(actual, edge):
+            result.missing.append(edge)
+            result.same_edge_set = False
+    for edge in actual:
+        if not contains(expected, edge):
+            result.unexpected.append(edge)
+            result.same_edge_set = False
+    return result
+
+
+def render_trace_comparison(comparison: TraceComparison) -> str:
+    lines: list[str] = [
+        "exact_sequence=" + str(comparison.exact_sequence),
+        "same_edge_set=" + str(comparison.same_edge_set),
+        "missing=" + str(len(comparison.missing)),
+        "unexpected=" + str(len(comparison.unexpected)),
+    ]
+    for edge in comparison.missing:
+        lines.append("missing_edge=" + edge)
+    for edge in comparison.unexpected:
+        lines.append("unexpected_edge=" + edge)
+    return "\n".join(lines)

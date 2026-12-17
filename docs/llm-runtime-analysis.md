@@ -1,0 +1,31 @@
+# LLM-assisted runtime analysis
+
+TigrRev treats LLM output as an optional reconstruction step, not as a
+decoder. `TigrDisasm`, TigrIL, CFG, SSA and the call graph remain the source of
+machine-code evidence. `engine/llm_context.tg` creates a bounded context that
+includes function boundaries, graph relationships, TigrIL operations and
+runtime observations.
+
+When an authorized `.so` decrypts or generates code only after startup, a
+platform adapter may feed metadata into `engine/runtime_trace.tg`:
+
+- `decrypt_write` identifies a write into a candidate code region;
+- `code_region` records a bounded executable-region observation;
+- `execute` records an observed transfer into that region;
+- `call` records a runtime call edge.
+
+The trace intentionally stores addresses, sizes, thread IDs and confidence,
+not raw memory bytes. Raw snapshots and generated analysis stay under ignored
+`work/` or outside the repository. A future Linux/Android adapter can capture
+the permitted snapshot and pass the resulting region back through the normal
+Tigr decoder.
+
+The LLM contract is evidence-first: preserve unknown operations, report
+confidence, and identify runtime dependencies. A generated Tigr source file is
+still a reconstruction candidate and must be compiled, tested and compared
+against observed behavior before being accepted.
+
+`engine/trace_compare.tg` compares original and rebuilt metadata traces. An
+exact sequence and edge set are useful acceptance signals, but they are not a
+mathematical proof of equivalence: the harness must also compare return values,
+memory effects, errors and representative inputs.

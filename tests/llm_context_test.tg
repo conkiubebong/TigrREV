@@ -1,0 +1,47 @@
+"""Evidence and runtime context tests; no binary or memory bytes are used."""
+
+from engine.callgraph import CallGraph, add_edge
+from engine.functions import FunctionInfo
+from engine.ir import IrInstruction
+from engine.llm_context import build_llm_context, render_llm_context
+from engine.runtime_trace import (RuntimeTrace, add_observation,
+                                   render_runtime_trace, runtime_code_regions)
+
+
+def test_runtime_trace_is_metadata_only() -> None:
+    trace: RuntimeTrace = RuntimeTrace()
+    add_observation(trace, "decrypt_write", 0x7000, 0, 128, 4,
+                    "observed", "writable-to-executable candidate")
+    add_observation(trace, "execute", 0x7000, 0x7100, 16, 4)
+    add_observation(trace, "call", 0x7100, 0x7200, 0, 4)
+    rendered: str = render_runtime_trace(trace)
+    assert rendered.find(str(0x7000)) >= 0
+    assert rendered.find("bytes=") < 0
+    assert len(runtime_code_regions(trace)) == 2
+    assert len(trace.observations) == 3
+
+
+def test_llm_context_keeps_graph_and_runtime_evidence() -> None:
+    caller: FunctionInfo = FunctionInfo(0x1000, "caller", "symbol", "high")
+    callee: FunctionInfo = FunctionInfo(0x1100, "callee", "symbol", "high")
+    caller_address: int = caller.address
+    callee_address: int = callee.address
+    functions: list[FunctionInfo] = [caller, callee]
+    graph: CallGraph = CallGraph(functions)
+    add_edge(graph, caller_address, callee_address, "direct", "high")
+    instruction: IrInstruction = IrInstruction(0x1100, 4, "unknown")
+    trace: RuntimeTrace = RuntimeTrace()
+    add_observation(trace, "execute", 0x1100, 0x1200, 4, 1)
+    instructions: list[IrInstruction] = [instruction]
+    context = build_llm_context(instructions, graph, 0x1100, "arm64",
+                                0x1100, 0x1104, trace)
+    rendered: str = render_llm_context(context)
+    assert rendered.find("caller [direct]") >= 0
+    assert rendered.find("runtime") >= 0
+    assert rendered.find("unknown") >= 0
+    assert rendered.find("reconstruct behavior only from supplied evidence") >= 0
+
+
+test_runtime_trace_is_metadata_only()
+test_llm_context_keeps_graph_and_runtime_evidence()
+print("llm context tests: ok")

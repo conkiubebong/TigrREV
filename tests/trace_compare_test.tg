@@ -1,0 +1,35 @@
+from engine.runtime_trace import RuntimeTrace, add_observation
+from engine.trace_compare import (compare_runtime_calls,
+                                  render_trace_comparison)
+
+
+def test_trace_compare_reports_call_differences() -> None:
+    original: RuntimeTrace = RuntimeTrace()
+    rebuilt: RuntimeTrace = RuntimeTrace()
+    add_observation(original, "call", 0x1000, 0x2000)
+    add_observation(original, "call", 0x2000, 0x3000)
+    add_observation(rebuilt, "call", 0x1000, 0x2000)
+    add_observation(rebuilt, "call", 0x2000, 0x4000)
+    comparison = compare_runtime_calls(original, rebuilt)
+    assert not comparison.exact_sequence
+    assert not comparison.same_edge_set
+    assert len(comparison.missing) == 1
+    assert len(comparison.unexpected) == 1
+    rendered: str = render_trace_comparison(comparison)
+    assert rendered.find("missing_edge") >= 0
+    assert rendered.find("unexpected_edge") >= 0
+
+
+def test_trace_compare_accepts_identical_call_edges() -> None:
+    original: RuntimeTrace = RuntimeTrace()
+    rebuilt: RuntimeTrace = RuntimeTrace()
+    add_observation(original, "call", 0x1000, 0x2000)
+    add_observation(rebuilt, "call", 0x1000, 0x2000)
+    comparison = compare_runtime_calls(original, rebuilt)
+    assert comparison.exact_sequence
+    assert comparison.same_edge_set
+
+
+test_trace_compare_reports_call_differences()
+test_trace_compare_accepts_identical_call_edges()
+print("trace comparison tests: ok")

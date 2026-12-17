@@ -1,0 +1,36 @@
+# RE knowledge packs
+
+`engine/re_knowledge.tg` contains small, deterministic reverse-engineering
+playbooks. Each playbook has a signal, a proposed action, required evidence and
+a safety/interpretation risk. The list is intended to be supplied to a future
+DaoMai Graph assistant or LLM backend as guidance, not as an authority that
+can override observed bytes, traces or analyst decisions.
+
+The important path for a packed or runtime-decrypted `.so` is:
+
+1. Static triage establishes format, architecture and safe section bounds.
+2. An authorized isolated runtime adapter records executable-region and call
+   metadata when static bytes do not contain the final code.
+3. TigrRev decodes the observed region and joins it to the static graph.
+4. ABI/type candidates are inferred only from repeated evidence.
+5. A Tigr replacement is built in a separate ignored work directory.
+6. Exported symbols, ABI calls, return values, memory effects and error paths
+   are compared against the original under the same permitted test harness.
+
+`engine/trace_compare.tg` reports missing and unexpected call edges and order
+mismatches. This makes a failed reconstruction visible instead of silently
+accepting a replacement that merely builds.
+
+The framework must report mismatches. It must not claim that a rebuilt `.so`
+is equivalent merely because it compiles or passes a small sample. Original
+`.so` files, snapshots, generated libraries and traces remain local work
+products and are excluded by repository hygiene rules.
+
+The external case notes also establish reusable clues for TigrRev: inspect
+`JNI_OnLoad` and `.init_array` early; model `RegisterNatives`; preserve
+indirect-table/flattened control flow; correlate indexed runtime string
+decryptors; distinguish raw syscalls from libc wrappers; and retain tool
+version, stderr and digest with every observation. These are now represented as
+skills in `engine/re_knowledge.tg`. The Ghidra `idata/~index.dat` file is only
+project-index metadata (the inspected entry points at `libnzxkjmfw.so` and an
+MD5 record); it is not the unpacked native code and is not copied into TigrRev.

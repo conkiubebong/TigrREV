@@ -1,0 +1,120 @@
+"""Small, auditable RE playbooks used to choose the next analysis step."""
+
+
+class ReSkill:
+    name: str
+    signal: str
+    action: str
+    evidence: str
+    risk: str
+
+    def __init__(self, name: str, signal: str, action: str,
+                 evidence: str, risk: str) -> None:
+        self.name = name
+        self.signal = signal
+        self.action = action
+        self.evidence = evidence
+        self.risk = risk
+
+
+def re_skills() -> list[ReSkill]:
+    result: list[ReSkill] = []
+    result.append(ReSkill(
+        "static-triage",
+        "unknown format, stripped symbols, or many unresolved functions",
+        "inspect headers, sections, imports, strings, symbols and entry point",
+        "format, machine, section bounds and decoder confidence",
+        "do not infer a function boundary from a single byte pattern"))
+    result.append(ReSkill(
+        "runtime-unpacking",
+        "write-to-executable transition or code region absent from the file",
+        "use an authorized isolated runtime adapter and record metadata-only events",
+        "decrypt_write/code_region/execute events and region size",
+        "never execute an unknown library on a production host"))
+    result.append(ReSkill(
+        "indirect-call-resolution",
+        "indirect call, jump table, PLT, or dynamic symbol resolver",
+        "combine register/memory data flow with imports and runtime edges",
+        "resolved target, source instruction and confidence",
+        "keep unresolved edges explicit instead of inventing callees"))
+    result.append(ReSkill(
+        "abi-and-type-recovery",
+        "consistent argument registers, stack slots, or imported API usage",
+        "derive candidate types from ABI facts and cross-function agreement",
+        "register/stack evidence plus all conflicting observations",
+        "candidate types are not original source types"))
+    result.append(ReSkill(
+        "behavioral-validation",
+        "a reconstructed Tigr function can be built in a test harness",
+        "compare return values, memory effects, calls and error paths",
+        "same input corpus, trace schema and mismatch report",
+        "passing a few examples does not prove equivalence"))
+    result.append(ReSkill(
+        "repackaging",
+        "function-level candidates have stable boundaries and ABI notes",
+        "build a replacement shared library and compare exported/call behavior",
+        "export table, ABI, symbol map and differential test results",
+        "do not overwrite or commit the original or generated .so"))
+    result.append(ReSkill(
+        "loader-and-init-array",
+        "many init_array entries, constructor activity, or JNI_OnLoad",
+        "map constructor slots to targets before analyzing ordinary callers",
+        "slot address, target address, call references and load order",
+        "constructor evidence is load-time behavior, not proof of a detector"))
+    result.append(ReSkill(
+        "jni-registration",
+        "JNI_OnLoad plus RegisterNatives or many native methods",
+        "recover class, method, signature and native-target relations",
+        "JNI table entries, signatures, target addresses and ABI registers",
+        "obfuscated Java names do not identify native semantics by themselves"))
+    result.append(ReSkill(
+        "control-flow-flattening",
+        "adrp/ldr/br dispatch tables, state variables, or unresolved indirect branches",
+        "lift dispatcher state, preserve indirect edges, then simplify only proven transitions",
+        "state reads/writes, table base, branch targets and path confidence",
+        "do not replace a dispatcher with guessed structured code"))
+    result.append(ReSkill(
+        "runtime-string-table",
+        "encrypted literals, empty file blobs, or indexed Java decryptor calls",
+        "correlate decryptor index callers with runtime string observations",
+        "index, caller, returned length/content class and timestamp",
+        "captured strings are runtime evidence and must not be treated as source"))
+    result.append(ReSkill(
+        "syscall-vs-wrapper",
+        "raw svc/syscall sites mixed with libc imports or environment checks",
+        "separate kernel observations from userspace wrapper observations in the graph",
+        "syscall number, ABI register, wrapper path and observed result",
+        "a raw syscall observation does not prove why a verdict was produced"))
+    result.append(ReSkill(
+        "tool-evidence-normalization",
+        "Rizin/Ghidra output has warnings, version-specific commands, or missing decompiler support",
+        "retain command, tool version, stderr and artifact digest beside each claim",
+        "reproducible command plus bounded output and failure status",
+        "a tool warning or failed command cannot be promoted to a fact"))
+    return result
+
+
+def selected_re_skills(has_runtime_trace: bool, has_unknown: bool) \
+        -> list[ReSkill]:
+    all_skills: list[ReSkill] = re_skills()
+    result: list[ReSkill] = []
+    for skill in all_skills:
+        if skill.name == "runtime-unpacking" and not has_runtime_trace:
+            continue
+        if skill.name == "static-triage" and not has_unknown:
+            continue
+        copy: ReSkill = ReSkill(skill.name, skill.signal, skill.action,
+                                skill.evidence, skill.risk)
+        result.append(copy)
+    return result
+
+
+def render_re_skills(skills: list[ReSkill]) -> str:
+    lines: list[str] = ["TIGRREV_RE_KNOWLEDGE/1"]
+    for skill in skills:
+        lines.append("skill=" + skill.name)
+        lines.append("signal=" + skill.signal)
+        lines.append("action=" + skill.action)
+        lines.append("evidence=" + skill.evidence)
+        lines.append("risk=" + skill.risk)
+    return "\n".join(lines)

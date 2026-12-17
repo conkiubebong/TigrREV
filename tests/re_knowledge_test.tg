@@ -1,0 +1,25 @@
+from engine.re_knowledge import (render_re_skills, re_skills,
+                                  selected_re_skills)
+
+
+def test_re_knowledge_has_unpack_and_validation_paths() -> None:
+    skills = re_skills()
+    assert len(skills) >= 12
+    selected = selected_re_skills(True, True)
+    rendered: str = render_re_skills(selected)
+    assert rendered.find("runtime-unpacking") >= 0
+    assert rendered.find("behavioral-validation") >= 0
+    assert rendered.find("do not overwrite or commit") >= 0
+    assert rendered.find("JNI") >= 0
+    assert rendered.find("control-flow-flattening") >= 0
+
+
+def test_re_knowledge_does_not_select_runtime_without_observation() -> None:
+    selected = selected_re_skills(False, True)
+    rendered: str = render_re_skills(selected)
+    assert rendered.find("runtime-unpacking") < 0
+
+
+test_re_knowledge_has_unpack_and_validation_paths()
+test_re_knowledge_does_not_select_runtime_without_observation()
+print("RE knowledge tests: ok")

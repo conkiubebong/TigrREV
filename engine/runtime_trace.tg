@@ -1,0 +1,100 @@
+"""Metadata-only runtime observations for code that appears after startup.
+
+This module stores addresses and relationships, not observed bytes or memory
+contents. Platform adapters may feed it events from an authorized sandbox.
+"""
+
+
+class RuntimeObservation:
+    sequence: int
+    kind: str
+    address: int
+    target: int
+    size: int
+    thread: int
+    confidence: str
+    note: str
+
+    def __init__(self, sequence: int, kind: str, address: int,
+                 target: int, size: int, thread: int, confidence: str,
+                 note: str) -> None:
+        self.sequence = sequence
+        self.kind = kind
+        self.address = address
+        self.target = target
+        self.size = size
+        self.thread = thread
+        self.confidence = confidence
+        self.note = note
+
+
+class RuntimeTrace:
+    observations: list[RuntimeObservation]
+
+    def __init__(self) -> None:
+        self.observations = []
+
+
+def add_observation(trace: RuntimeTrace, kind: str, address: int,
+                    target: int = 0, size: int = 0, thread: int = 0,
+                    confidence: str = "observed", note: str = "") -> None:
+    sequence: int = len(trace.observations)
+    trace.observations.append(RuntimeObservation(
+        sequence, kind, address, target, size, thread, confidence, note))
+
+
+def contains_edge(edges: list[str], edge: str) -> bool:
+    for existing in edges:
+        if existing == edge:
+            return True
+    return False
+
+
+def runtime_edge_keys(trace: RuntimeTrace) -> list[str]:
+    """Return stable, deduplicated edges without embedding raw bytes."""
+    result: list[str] = []
+    for observation in trace.observations:
+        if observation.kind != "call" and observation.kind != "execute":
+            continue
+        if observation.address <= 0 or observation.target <= 0:
+            continue
+        key: str = str(observation.address) + "->" \
+            + str(observation.target) + ":" + observation.kind
+        if not contains_edge(result, key):
+            result.append(key)
+    return result
+
+
+def runtime_code_regions(trace: RuntimeTrace) -> list[RuntimeObservation]:
+    result: list[RuntimeObservation] = []
+    for observation in trace.observations:
+        if observation.kind == "code_region" \
+                or observation.kind == "decrypt_write" \
+                or observation.kind == "execute":
+            copy: RuntimeObservation = RuntimeObservation(
+                observation.sequence, observation.kind, observation.address,
+                observation.target, observation.size, observation.thread,
+                observation.confidence, observation.note)
+            result.append(copy)
+    return result
+
+
+def render_runtime_trace(trace: RuntimeTrace) -> str:
+    lines: list[str] = ["runtime_observations="
+                        + str(len(trace.observations))]
+    for observation in trace.observations:
+        line: str = "event=" + str(observation.sequence) \
+            + " kind=" + observation.kind \
+            + " address=" + str(observation.address) \
+            + " target=" + str(observation.target) \
+            + " size=" + str(observation.size) \
+            + " thread=" + str(observation.thread) \
+            + " confidence=" + observation.confidence
+        if observation.note != "":
+            line = line + " note=" + observation.note
+        lines.append(line)
+    edges: list[str] = runtime_edge_keys(trace)
+    lines.append("runtime_edges=" + str(len(edges)))
+    for edge in edges:
+        lines.append("edge=" + edge)
+    return "\n".join(lines)

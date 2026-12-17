@@ -38,6 +38,10 @@ evidence-driven quality on real, authorized binaries:
 6. Record repeatable native loader/decoder/analysis baselines with
    `scripts\benchmark.ps1`, always keyed by input SHA-256 and build target.
 
+7. Keep optional LLM reconstruction evidence-first: graph context and
+   runtime code-region observations are metadata-only, while raw snapshots
+   remain local work products.
+
 Acceptance commands:
 
 ```powershell

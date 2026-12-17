@@ -1,0 +1,120 @@
+"""Evidence-first context builder for optional LLM reconstruction backends."""
+
+from engine.callgraph import CallGraph
+from engine.ir import IrInstruction
+from engine.runtime_trace import RuntimeTrace, runtime_edge_keys
+
+
+class LlmEvidence:
+    kind: str
+    value: str
+    confidence: str
+
+    def __init__(self, kind: str, value: str, confidence: str) -> None:
+        self.kind = kind
+        self.value = value
+        self.confidence = confidence
+
+
+class LlmFunctionContext:
+    address: int
+    name: str
+    architecture: str
+    start: int
+    end: int
+    instructions: list[IrInstruction]
+    callers: list[str]
+    callees: list[str]
+    evidence: list[LlmEvidence]
+    runtime_edges: list[str]
+
+    def __init__(self, address: int, name: str, architecture: str,
+                 start: int, end: int) -> None:
+        self.address = address
+        self.name = name
+        self.architecture = architecture
+        self.start = start
+        self.end = end
+        self.instructions = []
+        self.callers = []
+        self.callees = []
+        self.evidence = []
+        self.runtime_edges = []
+
+
+def add_evidence(context: LlmFunctionContext, kind: str, value: str,
+                 confidence: str) -> None:
+    context.evidence.append(LlmEvidence(kind, value, confidence))
+
+
+def edge_label(graph: CallGraph, address: int) -> str:
+    for function in graph.functions:
+        if function.address == address:
+            if function.name != "":
+                return function.name
+            return "sub_" + str(address)
+    return "unknown_" + str(address)
+
+
+def build_llm_context(instructions: list[IrInstruction], graph: CallGraph,
+                      address: int, architecture: str, start: int,
+                      end: int, runtime: RuntimeTrace = None) \
+        -> LlmFunctionContext:
+    context: LlmFunctionContext = LlmFunctionContext(
+        address, edge_label(graph, address), architecture, start, end)
+    for instruction in instructions:
+        if instruction.address >= start and instruction.address < end:
+            copy: IrInstruction = IrInstruction(instruction.address,
+                                                 instruction.size,
+                                                 instruction.opcode)
+            copy.condition = instruction.condition
+            copy.immediate = instruction.immediate
+            copy.target = instruction.target
+            context.instructions.append(copy)
+    for edge in graph.edges:
+        if edge.callee == address:
+            context.callers.append(edge_label(graph, edge.caller)
+                                    + " [" + edge.kind + "]")
+        if edge.caller == address and edge.callee > 0:
+            context.callees.append(edge_label(graph, edge.callee)
+                                    + " [" + edge.kind + "]")
+    if runtime != None:
+        context.runtime_edges = runtime_edge_keys(runtime)
+        for observation in runtime.observations:
+            if observation.address == address or observation.target == address:
+                add_evidence(context, "runtime", observation.kind
+                             + " address=" + str(observation.address),
+                             observation.confidence)
+    add_evidence(context, "boundary", str(start) + ".." + str(end),
+                 "observed" if end > start else "unknown")
+    return context
+
+
+def render_llm_context(context: LlmFunctionContext) -> str:
+    """Render bounded prompt context; never ask the model to guess."""
+    lines: list[str] = [
+        "TIGRREV_LLM_CONTEXT/1",
+        "instruction= reconstruct behavior only from supplied evidence",
+        "instruction= preserve unknown operations and runtime dependencies",
+        "instruction= return confidence and evidence for every inferred type",
+        "function=" + context.name,
+        "address=" + str(context.address),
+        "architecture=" + context.architecture,
+        "range=" + str(context.start) + ".." + str(context.end),
+        "callers=" + (";".join(context.callers)
+                       if len(context.callers) > 0 else "none"),
+        "callees=" + (";".join(context.callees)
+                       if len(context.callees) > 0 else "none"),
+        "evidence:",
+    ]
+    for item in context.evidence:
+        lines.append("- " + item.kind + " value=" + item.value
+                     + " confidence=" + item.confidence)
+    lines.append("runtime_edges=" + (";".join(context.runtime_edges)
+                                      if len(context.runtime_edges) > 0
+                                      else "none"))
+    lines.append("tigril:")
+    for instruction in context.instructions:
+        lines.append("- " + str(instruction.address) + " "
+                     + instruction.opcode)
+    return "\n".join(lines)
