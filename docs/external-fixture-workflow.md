@@ -11,9 +11,11 @@ other supported native input:
 
 The script records the input SHA-256, resolves the named defined function,
 writes the reconstructed Tigr candidate under `work\external\`, and builds
-that candidate unless `-SkipBuild` is supplied. The input is read in place and
-is never copied into the repository. Both generated source and the optional
-candidate binary are ignored by Git.
+that candidate unless `-SkipBuild` is supplied. It also writes a bounded
+`*.skills.txt` profile from `tigrrev re-skills-file`, so the recommended next
+analysis directions are preserved beside JNI evidence and the manifest. The
+input is read in place and is never copied into the repository. Both generated
+source and the optional candidate binary are ignored by Git.
 The script also writes a text manifest beside the generated files by default;
 use `-ManifestPath` to choose another local-work destination. The manifest
 records the input hash, selected symbol, command exit codes, warnings and

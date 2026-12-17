@@ -15,6 +15,7 @@ $safeSymbol = $Symbol -replace '[^A-Za-z0-9_.-]', '_'
 $sourcePath = Join-Path $workRoot ($safeSymbol + ".tg")
 $binaryPath = Join-Path $workRoot ($safeSymbol + ".exe")
 $jniEvidencePath = Join-Path $workRoot ($safeSymbol + ".jni.txt")
+$skillsEvidencePath = Join-Path $workRoot ($safeSymbol + ".skills.txt")
 $hash = (Get-FileHash -LiteralPath $resolvedInput -Algorithm SHA256).Hash
 if ($ManifestPath -eq "") {
     $ManifestPath = Join-Path $workRoot ($safeSymbol + ".manifest.txt")
@@ -26,6 +27,7 @@ $manifestLines = @(
     "source=$sourcePath",
     "candidate=$binaryPath",
     "jni_evidence=$jniEvidencePath",
+    "skills_evidence=$skillsEvidencePath",
     "skip_build=$SkipBuild"
 )
 Set-Content -LiteralPath $ManifestPath -Value $manifestLines -Encoding utf8
@@ -43,6 +45,15 @@ try {
     Add-Content -LiteralPath $ManifestPath -Value "jni_exit=$jniExit"
     if ($jniExit -ne 0) {
         exit $jniExit
+    }
+    $skillsOutput = & (Join-Path $repoRoot "out\tigrrev.exe") `
+        re-skills-file $resolvedInput 2>&1
+    $skillsExit = $LASTEXITCODE
+    $skillsOutput | Set-Content -LiteralPath $skillsEvidencePath -Encoding utf8
+    $skillsOutput | ForEach-Object { Write-Host $_ }
+    Add-Content -LiteralPath $ManifestPath -Value "skills_exit=$skillsExit"
+    if ($skillsExit -ne 0) {
+        exit $skillsExit
     }
     $decompileOutput = & (Join-Path $repoRoot "out\tigrrev.exe") `
         decompile-name $resolvedInput $Symbol $sourcePath 2>&1
