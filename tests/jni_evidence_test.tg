@@ -1,8 +1,8 @@
 """Focused tests for conservative ELF/AArch64 JNI evidence."""
 
 from engine.binary import BinaryInfo, SectionInfo
-from engine.jni_evidence import (analyze_jni_evidence, indirect_load_slot,
-                                 safe_pointer)
+from engine.jni_evidence import (analyze_jni_evidence, indirect_load_register,
+                                 indirect_load_slot, safe_pointer)
 from engine.symbols import RelocationInfo, SymbolInfo
 
 
@@ -71,6 +71,8 @@ def test_indirect_slot_is_only_metadata() -> None:
     assert indirect_load_slot("x8, [x8, #48]") == 48
     assert indirect_load_slot("x8, [x8]") == 0
     assert indirect_load_slot("x8, [x8, #bad]") == -1
+    assert indirect_load_register("x8, [sp, #16]") == "x8"
+    assert indirect_load_register("x9, [x8, #16]") != "x8"
 
 
 def test_relocated_native_method_table_is_recovered() -> None:

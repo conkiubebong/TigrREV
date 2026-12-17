@@ -150,6 +150,13 @@ def indirect_load_slot(operands: str) -> int:
     return value
 
 
+def indirect_load_register(operands: str) -> str:
+    comma: int = operands.find(",")
+    if comma <= 0:
+        return ""
+    return operands[:comma].strip()
+
+
 def method_pointer(data: list[int], info: BinaryInfo, address: int) -> int:
     offset: int = elf_virtual_to_file(data, info, address, 1)
     if offset < 0 or offset >= len(data):
@@ -366,7 +373,9 @@ def scan_jni_indirect_calls(data: list[int], info: BinaryInfo,
             previous_operands: str = ""
             for instruction in instructions:
                 if instruction.mnemonic == "blr" \
-                        and previous_mnemonic == "ldr":
+                        and previous_mnemonic == "ldr" \
+                        and indirect_load_register(previous_operands) \
+                            == instruction.operands.strip():
                     add_indirect_call_site(result, JniIndirectCallSite(
                         instruction.address, previous_operands,
                         indirect_load_slot(previous_operands), "low"))
