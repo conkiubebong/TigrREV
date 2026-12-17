@@ -9,7 +9,9 @@ param(
     [ValidateSet("arm32", "arm32-thumb", "arm64", "riscv", "x86-64")]
     [string]$Architecture = "arm64",
     [switch]$StrictCount,
-    [string]$WslObjdump
+    [string]$WslObjdump,
+    [ValidatePattern('^[A-Za-z0-9_-]+$')]
+    [string]$ArtifactLabel
 )
 
 if ($InstructionCount -lt 1 -or $InstructionCount -gt 65536) {
@@ -28,6 +30,9 @@ New-Item -ItemType Directory -Force -Path $workRoot | Out-Null
 $addressWidth = if ($Architecture -eq "x86-64") { 16 } else { 4 }
 $stopAddress = $Address + ($InstructionCount * $addressWidth)
 $stamp = $Address.ToString("X")
+if ($ArtifactLabel) {
+    $stamp = $ArtifactLabel + "-" + $stamp
+}
 $tigrOutput = Join-Path $workRoot ("tigr-" + $Architecture + "-" + $stamp + ".txt")
 $objdumpOutput = Join-Path $workRoot ("objdump-" + $Architecture + "-" + $stamp + ".txt")
 

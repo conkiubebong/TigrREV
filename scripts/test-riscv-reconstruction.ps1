@@ -1,0 +1,140 @@
+param([string]$WslBinutilsDirectory)
+
+$ErrorActionPreference = "Stop"
+$repoRoot = Split-Path -Parent $PSScriptRoot
+
+function Invoke-Checked {
+    param([string]$Command, [string[]]$Arguments)
+    & $Command @Arguments
+    if ($LASTEXITCODE -ne 0) {
+        throw ("command failed with exit " + $LASTEXITCODE + ": " + $Command +
+            " " + ($Arguments -join " "))
+    }
+}
+
+function Get-BinutilsTool {
+    param([string]$Name)
+    if ($WslBinutilsDirectory) {
+        return $WslBinutilsDirectory.TrimEnd("/") + "/riscv64-linux-gnu-" + $Name
+    }
+    return "riscv64-linux-gnu-" + $Name
+}
+
+$fixtures = @(
+    @{
+        Id = "mixed"; Symbol = "riscv_mixed"; Count = 6; Arity = 0
+        Source = "acceptance-riscv.s"; Runner = "acceptance-riscv-runner.s"
+        March = "rv64gc"; Address = 18; FileOffset = 82
+        Cases = @(@{ Arguments = "-"; Result = "40" })
+    }
+    @{
+        Id = "abi"; Symbol = "rv_difference"; Count = 2; Arity = 3
+        Cases = @(
+            @{ Arguments = "7,777,40"; Result = "33" }
+            @{ Arguments = "-7,8,19"; Result = "26" }
+            @{ Arguments = "100,-12,-5"; Result = "-105" }
+        )
+    }
+    @{
+        Id = "branch"; Symbol = "rv_equal"; Count = 5; Arity = 2
+        Cases = @(
+            @{ Arguments = "-12,-12"; Result = "-5" }
+            @{ Arguments = "41,42"; Result = "36" }
+        )
+    }
+    @{
+        Id = "join"; Symbol = "rv_join"; Count = 7; Arity = 2
+        Cases = @(
+            @{ Arguments = "-12,-12"; Result = "-17" }
+            @{ Arguments = "41,42"; Result = "78" }
+        )
+    }
+    @{
+        Id = "stack"; Symbol = "rv_spill"; Count = 8; Arity = 2
+        Cases = @(
+            @{ Arguments = "41,42"; Result = "9" }
+            @{ Arguments = "27,-2"; Result = "-51" }
+        )
+    }
+)
+
+Push-Location $repoRoot
+try {
+    $wslRoot = (Invoke-Checked wsl.exe @("--", "wslpath", "-a",
+        $repoRoot.Replace("\", "/"))).Trim()
+    $assembler = Get-BinutilsTool "as"
+    $linker = Get-BinutilsTool "ld"
+    $objdump = Get-BinutilsTool "objdump"
+    foreach ($tool in @($assembler, $linker, $objdump, "qemu-riscv64", "python3")) {
+        Invoke-Checked wsl.exe @("--", $tool, "--version") | Out-Null
+    }
+
+    $runId = "rv64-" + [guid]::NewGuid().ToString("N").Substring(0, 12)
+    $work = "work/reconstruction/" + $runId
+    $wslWork = "$wslRoot/$work"
+    New-Item -ItemType Directory -Force -Path $work, "out" | Out-Null
+    $cli = ".\out\tigrrev.exe"
+    Invoke-Checked daomai @("build", "--strict", "--release",
+        "apps/cli/main.tg", "--path", ".", "-o", $cli)
+
+    $checkedCalls = 0
+    foreach ($fixture in $fixtures) {
+        $id = $fixture.Id
+        $symbol = $fixture.Symbol
+        $object = "$wslWork/$id.o"
+        $program = "$wslWork/$id-original"
+        $candidate = "$work/$id.tg"
+        $library = "$work/$id.so"
+        $source = if ($fixture.Source) { $fixture.Source } else { "acceptance-riscv-$id.s" }
+        $march = if ($fixture.March) { $fixture.March } else { "rv64g" }
+        $fileOffset = if ($fixture.FileOffset) { $fixture.FileOffset } else { 64 }
+        $address = [int64]$fixture.Address
+        Write-Host "[rv64] $id"
+        Invoke-Checked wsl.exe @("--", $assembler, "-march=$march", "-o", $object,
+            "$wslRoot/tests/fixtures/$source")
+        $linkObjects = @($object)
+        if ($fixture.Runner) {
+            $runner = "$wslWork/$id-runner.o"
+            Invoke-Checked wsl.exe @("--", $assembler, "-march=$march", "-o", $runner,
+                "$wslRoot/tests/fixtures/$($fixture.Runner)")
+            $linkObjects += $runner
+        }
+        Invoke-Checked wsl.exe (@("--", $linker, "-static", "-o", $program) + $linkObjects)
+        Invoke-Checked wsl.exe @("--", "qemu-riscv64", $program)
+
+        & .\scripts\compare-objdump.ps1 -StrictCount -Architecture riscv `
+            -InputPath "$work/$id.o" -FileOffset $fileOffset -Address $address `
+            -InstructionCount $fixture.Count -WslObjdump $objdump `
+            -ArtifactLabel "$runId-$id"
+        if ($LASTEXITCODE -ne 0) {
+            throw "objdump comparison failed for $id"
+        }
+
+        $export = @(Invoke-Checked $cli @("decompile-name", "$work/$id-original",
+            $symbol, $candidate))
+        $export | Write-Host
+        if (-not ($export -match '^exported=.* complete=True warnings=0$') `
+                -or -not (Test-Path -LiteralPath $candidate -PathType Leaf)) {
+            throw "candidate export is incomplete for $id"
+        }
+
+        & .\scripts\package-tigr-candidate.ps1 -CandidatePath $candidate `
+            -FunctionName $symbol -Arity $fixture.Arity `
+            -ProjectDir "$work/$id-project" -OutputPath $library
+        if ($LASTEXITCODE -ne 0) {
+            throw "packaging failed for $id"
+        }
+        $contract = "tigrrev-i64/1:${symbol}:$($fixture.Arity)"
+        foreach ($case in $fixture.Cases) {
+            Invoke-Checked wsl.exe @("--", "python3",
+                "$wslRoot/scripts/candidate_abi_harness.py", "$wslWork/$id.so",
+                $symbol, $case.Result, $contract, [string]$fixture.Arity,
+                $case.Arguments)
+            $checkedCalls++
+        }
+    }
+    Write-Host ("RV64 reconstruction: ok fixtures=" + $fixtures.Count +
+        " cases=" + $checkedCalls + " artifacts=" + $work)
+} finally {
+    Pop-Location
+}

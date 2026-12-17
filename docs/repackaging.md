@@ -105,6 +105,22 @@ stack frame and initialized, aligned 64-bit slots wholly inside the frame.
 The reconstruction keeps memory warnings for unproven cases, including
 mixed-width stores and frame-external accesses.
 
+Run the five source-backed RV64 reconstruction fixtures from Windows with:
+
+```powershell
+.\scripts\test-riscv-reconstruction.ps1
+```
+
+The gate requires DaoMai on Windows and GNU RISC-V Binutils, QEMU user mode
+(`qemu-riscv64`) and Python 3 in WSL. With an extracted Binutils toolchain,
+pass `-WslBinutilsDirectory /path/to/bin` and use the toolchain's library
+environment if required. The gate builds the strict CLI, runs each original
+under QEMU, compares instruction boundaries and mnemonics, exports by symbol
+name with zero warnings, packages each candidate once, and checks ten ABI
+input/output cases through the direct export and callback. Per-run artifacts
+are saved under `work/reconstruction/` with labeled disassembly logs under
+`work/external/`.
+
 The combined helper performs packaging and, when both traces are provided,
 fails unless `trace-compare` reports matching calls, effects and ABI register
 checkpoints:
