@@ -148,6 +148,21 @@ def test_sectionless_elf_dynamic_symbols() -> None:
     assert foo.size == 12
     assert bar.address == 0x1010
     assert bar.size == 4
+    # Repeat with GNU_HASH only, as used by some stripped Android loaders.
+    put_u64(image, dynamic, 0x6FFFFEF5)
+    put_u32(image, 280, 1)
+    put_u32(image, 284, 1)
+    put_u32(image, 288, 1)
+    put_u32(image, 292, 5)
+    put_u64(image, 296, 0)
+    put_u32(image, 304, 1)
+    put_u32(image, 308, 0)
+    put_u32(image, 312, 1)
+    symbols = parse_symbols(image)
+    foo = find_symbol(symbols, "foo")
+    bar = find_symbol(symbols, "bar")
+    assert foo.address == 0x1000
+    assert bar.address == 0x1010
 
 
 test_elf64_symbols()

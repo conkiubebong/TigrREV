@@ -265,6 +265,7 @@ def parse_elf_dynamic_symbols(data: list[int], info: BinaryInfo,
     string_size: int = -1
     symbol_entry_size: int = 24 if info.bits == 64 else 16
     hash_address: int = -1
+    gnu_hash_address: int = -1
     cursor: int = dynamic_offset
     limit: int = dynamic_offset + dynamic_size
     dynamic_entry_size: int = 16 if info.bits == 64 else 8
@@ -279,6 +280,8 @@ def parse_elf_dynamic_symbols(data: list[int], info: BinaryInfo,
             break
         if tag == 4:
             hash_address = value
+        elif tag == 0x6FFFFEF5:
+            gnu_hash_address = value
         elif tag == 5:
             string_address = value
         elif tag == 6:
@@ -303,6 +306,41 @@ def parse_elf_dynamic_symbols(data: list[int], info: BinaryInfo,
         hash_offset: int = elf_virtual_to_file(data, info, hash_address, 8)
         if hash_offset >= 0:
             symbol_count = read_u32(data, hash_offset + 4)
+    if symbol_count <= 0 and gnu_hash_address >= 0:
+        gnu_offset: int = elf_virtual_to_file(data, info, gnu_hash_address,
+                                               16)
+        if gnu_offset >= 0:
+            bucket_count: int = read_u32(data, gnu_offset)
+            symbol_offset: int = read_u32(data, gnu_offset + 4)
+            bloom_count: int = read_u32(data, gnu_offset + 8)
+            word_size: int = 8 if info.bits == 64 else 4
+            if bucket_count > 0 and bucket_count <= 1000000 \
+                    and bloom_count > 0 and bloom_count <= 1000000 \
+                    and symbol_offset >= 0:
+                bucket_offset: int = gnu_offset + 16 \
+                    + bloom_count * word_size
+                chain_offset: int = bucket_offset + bucket_count * 4
+                if chain_offset <= len(data):
+                    highest: int = symbol_offset - 1
+                    for bucket_index in range(bucket_count):
+                        bucket: int = read_u32(data,
+                                               bucket_offset + bucket_index * 4)
+                        if bucket < symbol_offset:
+                            continue
+                        chain_index: int = bucket - symbol_offset
+                        for _chain_step in range(1000000):
+                            chain_entry: int = chain_offset + chain_index * 4
+                            if chain_entry + 4 > len(data):
+                                break
+                            chain_value: int = read_u32(data, chain_entry)
+                            if bucket > highest:
+                                highest = bucket
+                            if (chain_value & 1) != 0:
+                                break
+                            bucket = bucket + 1
+                            chain_index = chain_index + 1
+                    if highest >= symbol_offset:
+                        symbol_count = highest + 1
     if symbol_count <= 0:
         return
     if symbol_count > 1000000:
