@@ -681,9 +681,11 @@ def render_instruction_with_symbols(instruction: SsaInstruction,
                             + imported_iat + "(" + arguments_iat \
                             + "); /* indirect via IAT" + suffix_iat \
                             + " */"
-            return "call_indirect(memory[" + instruction.memory_reads[0] \
+            return call_result_prefix(instruction) \
+                + "call_indirect(memory[" + instruction.memory_reads[0] \
                 + "]);"
-        return "call_indirect(" + source + ");"
+        return call_result_prefix(instruction) \
+            + "call_indirect(" + source + ");"
     if instruction.opcode == "control.jump":
         return "goto block_" + str(instruction.target) + ";"
     if instruction.opcode == "control.indirect_jump":

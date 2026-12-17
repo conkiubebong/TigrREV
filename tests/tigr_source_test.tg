@@ -108,6 +108,23 @@ def test_known_call_stub_preserves_prototype_arity() -> None:
     assert output.source.find("strlen(arg_rdi)") >= 0
 
 
+def test_indirect_call_preserves_used_return_value() -> None:
+    function: SsaFunction = SsaFunction(0x5200)
+    block = SsaBlock(0x5200)
+    call = SsaInstruction(0x5200, "control.indirect_call")
+    call.reads.append("x8#1")
+    call.writes.append("x0#1")
+    call.call_result_used = True
+    returned = SsaInstruction(0x5204, "control.return")
+    returned.reads.append("x0#1")
+    block.instructions.append(call)
+    block.instructions.append(returned)
+    function.blocks.append(block)
+    output = render_tigr_source(function)
+    assert output.source.find("x0_v1 = call_indirect(x8_v1)") >= 0
+    assert output.source.find("return x0_v1") >= 0
+
+
 def test_structured_branch_is_tigr_control_flow() -> None:
     function: SsaFunction = SsaFunction(0x4000)
     header = SsaBlock(0x4000)
@@ -139,5 +156,6 @@ test_immediate_normalization()
 test_abi_arguments_in_signature()
 test_external_call_gets_explicit_stub()
 test_known_call_stub_preserves_prototype_arity()
+test_indirect_call_preserves_used_return_value()
 test_structured_branch_is_tigr_control_flow()
 print("Tigr source tests: ok")
