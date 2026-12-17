@@ -5,6 +5,7 @@ import fs
 from engine.binary import BinaryInfo, SectionInfo, inspect_bytes
 from engine.callgraph import callee_label
 from engine.diff import BinaryDiff, diff_bytes
+from engine.export_policy import is_export_path_allowed
 from sdk.plugin import PluginOutput, plugin_descriptors, run_plugin
 from engine.project import ProjectState, parse_project, serialize_project
 from engine.cfg import build_cfg
@@ -367,6 +368,10 @@ def merge_function_seeds(functions: list[FunctionInfo],
 def decompile_file(path: str, address_text: str,
                    output_path: str = "") -> int:
     address: int = int(address_text)
+    if output_path != "" and not is_export_path_allowed(output_path):
+        print("refusing export outside ignored work path: " + output_path)
+        print("use work/, analysis/, artifacts/, fixtures-local/, or an absolute external path")
+        return 2
     data: list[int] = fs.read_bytes(path)
     info: BinaryInfo = inspect_bytes(data)
     if info.format == "unknown":

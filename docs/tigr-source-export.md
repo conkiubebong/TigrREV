@@ -27,3 +27,7 @@ Use a path under `work/`, `analysis/`, or `artifacts/` for generated output.
 These paths, together with common native binary and memory-dump extensions,
 are ignored by Git. Original `.so`, APK, dump, and similar inputs must remain
 outside the repository or under the ignored local-work paths.
+
+The CLI rejects a relative output path outside the ignored work directories.
+An absolute path is accepted when the result is intentionally stored outside
+the repository.

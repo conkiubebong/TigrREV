@@ -1,0 +1,16 @@
+"""Generated-source export path policy tests."""
+
+from engine.export_policy import is_export_path_allowed
+
+
+def test_export_path_policy() -> None:
+    assert is_export_path_allowed("work/recovered.tg")
+    assert is_export_path_allowed("./analysis/recovered.tg")
+    assert is_export_path_allowed("E:/external/recovered.tg")
+    assert is_export_path_allowed("/tmp/recovered.tg")
+    assert not is_export_path_allowed("recovered.tg")
+    assert not is_export_path_allowed("src/recovered.tg")
+
+
+test_export_path_policy()
+print("export policy tests: ok")

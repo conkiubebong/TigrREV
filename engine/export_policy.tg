@@ -1,0 +1,18 @@
+"""Safety policy for generated reverse-engineering source exports."""
+
+
+def is_export_path_allowed(path: str) -> bool:
+    """Allow ignored local work paths or explicitly external absolute paths."""
+    normalized: str = path.replace("\\", "/")
+    if normalized.startswith("./"):
+        normalized = normalized[2:]
+    if normalized.startswith("work/") or normalized.startswith("analysis/") \
+            or normalized.startswith("artifacts/") \
+            or normalized.startswith("fixtures-local/"):
+        return True
+    # Windows drive paths and Unix absolute paths are outside the repository
+    # by explicit caller choice and are therefore safe for repo hygiene.
+    if normalized.startswith("/"):
+        return True
+    return len(normalized) >= 3 and normalized[1] == ":" \
+        and normalized[2] == "/"

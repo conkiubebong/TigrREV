@@ -13,6 +13,8 @@ tigrrev decompile-name FILE SYMBOL [OUTPUT]
 For example, `decompile-name lib.so JNI_OnLoad work/JNI_OnLoad.tg` resolves
 the symbol and writes reconstructed Tigr source to the ignored local work
 area. The input binary and generated source remain outside repository content.
+Relative export paths must be under `work/`, `analysis/`, `artifacts/`, or
+`fixtures-local/`; use an absolute path for an external output location.
 
 The command resolves the requested virtual address against defined ELF
 function symbols, maps it to a file offset through executable sections, and
