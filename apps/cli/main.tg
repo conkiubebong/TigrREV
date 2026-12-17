@@ -34,11 +34,13 @@ from engine.abi_signature import infer_abi_signature, render_abi_signature
 from engine.memory import parse_maps
 from engine.indirect_flow import (detect_indirect_flow,
                                   annotate_static_targets,
+                                  annotate_relocations,
                                   annotate_slot_symbols,
                                   render_indirect_flow)
 from engine.runtime_relocations import annotate_runtime_targets
 from engine.ssa import SsaFunction, build_ssa
-from engine.symbols import (SymbolInfo, parse_dex_method_names, parse_symbols)
+from engine.symbols import (SymbolInfo, parse_dex_method_names,
+                            parse_elf_relocations, parse_symbols)
 from engine.strings import extract_strings
 from architectures.x86_64 import Instruction, decode_block
 from architectures.arm64 import decode_block as decode_arm64_block
@@ -582,6 +584,7 @@ def dispatch_file(path: str, offset_text: str, count_text: str,
           + " instructions=" + str(len(instructions)))
     evidence = detect_indirect_flow(instructions)
     annotate_static_targets(data, info.sections, evidence)
+    annotate_relocations(parse_elf_relocations(data), evidence)
     annotate_slot_symbols(parse_symbols(data), evidence)
     print(render_indirect_flow(evidence))
     return 0

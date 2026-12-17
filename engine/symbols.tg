@@ -22,6 +22,22 @@ class SymbolInfo:
         self.defined = defined
 
 
+class RelocationInfo:
+    slot_address: int
+    relocation_type: int
+    symbol_name: str
+    addend: int
+    kind: str
+
+    def __init__(self, slot_address: int, relocation_type: int,
+                 symbol_name: str, addend: int, kind: str) -> None:
+        self.slot_address = slot_address
+        self.relocation_type = relocation_type
+        self.symbol_name = symbol_name
+        self.addend = addend
+        self.kind = kind
+
+
 class ElfSection:
     section_type: int
     offset: int
@@ -525,6 +541,51 @@ def parse_elf_got_symbols(data: list[int], symbols: list[SymbolInfo]) -> None:
                 imported.binding, False)
             if not duplicate_symbol(symbols, candidate):
                 symbols.append(candidate)
+
+
+def parse_elf_relocations(data: list[int]) -> list[RelocationInfo]:
+    """Return bounded ELF RELA entries, including internal relative addends."""
+    info: BinaryInfo = inspect_bytes(data)
+    if info.format != "ELF" or info.bits != 64:
+        return []
+    sections: list[ElfSection] = elf_sections(data, info)
+    if len(sections) != len(info.sections):
+        return []
+    dynsym_index: int = -1
+    relocation_indices: list[int] = []
+    for i in range(len(info.sections)):
+        section_name: str = info.sections[i].name
+        if section_name == ".dynsym":
+            dynsym_index = i
+        elif section_name == ".rela.dyn" or section_name == ".rela.plt":
+            relocation_indices.append(i)
+    dyn_symbols: list[SymbolInfo] = []
+    if dynsym_index >= 0:
+        parse_symbol_section(data, info, sections, dynsym_index, dyn_symbols)
+    result: list[RelocationInfo] = []
+    for relocation_index in relocation_indices:
+        rela: ElfSection = sections[relocation_index]
+        if rela.entry_size < 24 or rela.offset + rela.size > len(data):
+            continue
+        count: int = rela.size // rela.entry_size
+        if count > 1000000:
+            count = 1000000
+        for i in range(count):
+            offset: int = rela.offset + i * rela.entry_size
+            slot: int = read_u64(data, offset)
+            relocation_type: int = read_u32(data, offset + 8)
+            symbol_index: int = read_u32(data, offset + 12)
+            addend: int = read_u64(data, offset + 16)
+            if slot <= 0 or relocation_type < 0 or addend < 0:
+                continue
+            symbol_name: str = ""
+            if symbol_index >= 0 and symbol_index < len(dyn_symbols):
+                symbol_name = dyn_symbols[symbol_index].name
+            kind: str = "relative" if relocation_type == 1027 \
+                else "symbol"
+            result.append(RelocationInfo(slot, relocation_type, symbol_name,
+                                         addend, kind))
+    return result
 
 
 def parse_dex_symbols(data: list[int], symbols: list[SymbolInfo]) -> None:

@@ -2,12 +2,14 @@
 
 from engine.indirect_flow import (detect_indirect_flow,
                                   annotate_static_targets,
+                                  annotate_relocations,
                                   annotate_slot_symbols,
                                   render_indirect_flow)
 from engine.binary import SectionInfo
 from engine.memory import MemoryRange
 from engine.runtime_relocations import annotate_runtime_targets
 from engine.symbols import SymbolInfo
+from engine.symbols import RelocationInfo
 from engine.ir import IrInstruction
 
 
@@ -65,6 +67,24 @@ def test_static_pointer_is_evidence_only() -> None:
     assert render_indirect_flow(evidence).find("slot_symbol=native_entry") >= 0
 
 
+def test_relative_relocation_recovers_internal_target() -> None:
+    adrp: IrInstruction = IrInstruction(0x7000, 4, "address.make")
+    adrp.writes.append("x8")
+    adrp.immediate = 0x9000
+    load: IrInstruction = IrInstruction(0x7004, 4, "memory.load")
+    load.writes.append("x8")
+    load.memory_reads.append("memory[x8]")
+    branch: IrInstruction = IrInstruction(0x7008, 4,
+                                           "control.indirect_call")
+    branch.reads.append("x8")
+    evidence = detect_indirect_flow([adrp, load, branch])
+    relocations: list[RelocationInfo] = [RelocationInfo(0x9000, 1027, "",
+                                                         0x4210, "relative")]
+    annotate_relocations(relocations, evidence)
+    assert evidence[0].static_target == 0x4210
+    assert evidence[0].confidence == "medium"
+
+
 def test_runtime_pointer_maps_back_to_image() -> None:
     adrp: IrInstruction = IrInstruction(0x7000, 4, "address.make")
     adrp.writes.append("x8")
@@ -94,4 +114,5 @@ def test_runtime_pointer_maps_back_to_image() -> None:
 
 test_arm64_dispatch_chain()
 test_unknown_dispatch_is_preserved()
+test_relative_relocation_recovers_internal_target()
 print("indirect flow tests: ok")

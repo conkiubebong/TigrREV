@@ -35,5 +35,10 @@ skills in `engine/re_knowledge.tg`. The Ghidra `idata/~index.dat` file is only
 project-index metadata (the inspected entry points at `libnzxkjmfw.so` and an
 MD5 record); it is not the unpacked native code and is not copied into TigrRev.
 
+For AArch64 dispatch tables, ELF RELA evidence is separated into two cases:
+named import slots identify an external call contract, while
+`R_AARCH64_RELATIVE` addends identify an image-relative pointer. Neither is
+treated as a runtime address until the load mapping or capture confirms it.
+
 The same selection is available through `tigrrev re-skills`; pass `true true`
 when a runtime trace exists and unresolved/obfuscated code is present.

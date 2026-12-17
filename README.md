@@ -178,6 +178,10 @@ For an executable container, `tigrrev dispatch FILE OFFSET COUNT [ADDRESS]`
 selects the architecture from the header and analyzes the selected file
 region without extracting or modifying the input.
 
+For ELF AArch64, the same report also checks exact RELA slots. Internal
+`R_AARCH64_RELATIVE` addends are shown as image-relative targets, while zero
+GOT entries and unresolved external pointers remain explicit `unknown`.
+
 For an authorized runtime capture, `tigrrev dispatch-runtime IMAGE CAPTURE
 CAPTURE_ADDRESS MAPS OFFSET COUNT [ADDRESS]` joins the original image's
 sections, local capture and saved maps listing. It resolves a pointer only

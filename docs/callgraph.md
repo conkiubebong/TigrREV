@@ -32,6 +32,9 @@ uncertainty:
   runtime pointer. A named import identifies the call contract, but does not
   claim that the external library's runtime address is inside the analyzed
   image.
+- AArch64 `R_AARCH64_RELATIVE` slots retain their ELF addend as an internal
+  static target. The addend is evidence for the image-relative target, not a
+  runtime pointer until the load bias/capture is observed.
 
 Vtable discovery and general pointer/data-flow based indirect-call recovery
 remain later evidence passes.
