@@ -1,0 +1,22 @@
+"""Native import prototype evidence tests."""
+
+from engine.import_prototypes import prototype_for, prototype_text
+
+
+def test_known_import() -> None:
+    prototype = prototype_for("atoi")
+    assert prototype.return_type == "i32"
+    assert prototype.confidence == "medium"
+    assert prototype_text(prototype).find("atoi(const char*)") >= 0
+
+
+def test_unknown_import_stays_unknown() -> None:
+    prototype = prototype_for("obfuscated_api_42")
+    assert prototype.name == ""
+    assert prototype.return_type == "unknown"
+    assert prototype_text(prototype) == "unknown"
+
+
+test_known_import()
+test_unknown_import_stays_unknown()
+print("import prototype tests: ok")

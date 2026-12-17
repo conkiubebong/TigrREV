@@ -1,0 +1,100 @@
+"""Small, explicit prototype catalog for common native imports.
+
+These are ABI hints for rendering and analysis, not proof of the library
+version or the original source declaration. Unknown imports intentionally have
+no inferred prototype.
+"""
+
+
+class ImportPrototype:
+    name: str
+    return_type: str
+    arguments: list[str]
+    confidence: str
+    provenance: str
+
+    def __init__(self, name: str = "") -> None:
+        self.name = name
+        self.return_type = "unknown"
+        self.arguments = []
+        self.confidence = "unknown"
+        self.provenance = "no catalog entry"
+
+
+def known(name: str, return_type: str, arguments: list[str]) \
+        -> ImportPrototype:
+    result: ImportPrototype = ImportPrototype(name)
+    result.return_type = return_type
+    for argument in arguments:
+        result.arguments.append(argument)
+    result.confidence = "medium"
+    result.provenance = "TigrRev native import catalog"
+    return result
+
+
+def prototype_for(name: str) -> ImportPrototype:
+    if name == "atoi":
+        return known(name, "i32", ["const char*"])
+    if name == "strlen":
+        return known(name, "usize", ["const char*"])
+    if name == "strcmp" or name == "strncmp":
+        return known(name, "i32", ["const char*", "const char*"])
+    if name == "strstr":
+        return known(name, "char*", ["const char*", "const char*"])
+    if name == "strtol" or name == "strtoul":
+        return known(name, "long", ["const char*", "char**", "i32"])
+    if name == "memcpy" or name == "memmove":
+        return known(name, "void*", ["void*", "const void*", "usize"])
+    if name == "memset":
+        return known(name, "void*", ["void*", "i32", "usize"])
+    if name == "memcmp":
+        return known(name, "i32", ["const void*", "const void*", "usize"])
+    if name == "malloc":
+        return known(name, "void*", ["usize"])
+    if name == "calloc":
+        return known(name, "void*", ["usize", "usize"])
+    if name == "realloc":
+        return known(name, "void*", ["void*", "usize"])
+    if name == "free":
+        return known(name, "void", ["void*"])
+    if name == "open" or name == "openat":
+        return known(name, "i32", ["i32", "const char*", "i32"])
+    if name == "close":
+        return known(name, "i32", ["i32"])
+    if name == "read" or name == "write":
+        return known(name, "ssize", ["i32", "void*", "usize"])
+    if name == "mmap":
+        return known(name, "void*", ["void*", "usize", "i32", "i32",
+                                       "i32", "off"])
+    if name == "munmap":
+        return known(name, "i32", ["void*", "usize"])
+    if name == "getpid" or name == "getuid":
+        return known(name, "i32", [])
+    if name == "uname":
+        return known(name, "i32", ["struct utsname*"])
+    if name == "__system_property_get":
+        return known(name, "i32", ["const char*", "char*"])
+    if name == "dlopen":
+        return known(name, "void*", ["const char*", "i32"])
+    if name == "dlsym":
+        return known(name, "void*", ["void*", "const char*"])
+    if name == "dlclose":
+        return known(name, "i32", ["void*"])
+    if name == "pthread_create":
+        return known(name, "i32", ["pthread_t*", "void*", "void*",
+                                    "void*"])
+    if name == "pthread_self":
+        return known(name, "pthread_t", [])
+    if name == "syscall":
+        return known(name, "long", ["long", "..."])
+    if name == "__android_log_write":
+        return known(name, "i32", ["i32", "const char*", "const char*"])
+    return ImportPrototype()
+
+
+def prototype_text(prototype: ImportPrototype) -> str:
+    if prototype.name == "":
+        return "unknown"
+    argument_text: str = ", ".join(prototype.arguments)
+    return prototype.return_type + " " + prototype.name + "(" \
+        + argument_text + ")"

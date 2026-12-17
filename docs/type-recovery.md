@@ -16,6 +16,10 @@ facts using ABI arguments, symbol/debug metadata, memory access widths, JNI
 signatures, and user annotations without replacing an uncertain type with a
 guess.
 
+`engine/import_prototypes.tg` provides a deliberately small catalog for common
+libc/Android imports. Its entries are rendered as prototype evidence only;
+they do not override observed register use or assert the original headers.
+
 The CLI and desktop pseudocode views emit these facts as comments containing
 the inferred type, confidence, and provenance. They remain separate from the
 semantic expressions so an inferred type is not mistaken for a recovered

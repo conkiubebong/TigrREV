@@ -21,6 +21,8 @@ with the resolved import name when the symbol/relocation table identifies the
 IAT/GOT slot; otherwise they remain explicit `call_indirect(...)` operations.
 The comment distinguishes a resolved slot from a runtime function pointer, so
 the renderer does not claim that the external address is statically known.
+Known libc/Android imports also receive a catalog prototype comment with
+medium confidence; unknown or version-specific imports remain untyped.
 
 DEX methods currently use a separate bounded code-item renderer. It validates
 the `code_item` header and instruction extent before emitting supported

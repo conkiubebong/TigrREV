@@ -3,6 +3,7 @@
 from engine.ssa import SsaBlock, SsaFunction, SsaInstruction
 from engine.symbols import SymbolInfo
 from engine.types import TypeFact, infer_types
+from engine.import_prototypes import prototype_for, prototype_text
 
 
 def first(values: list[str], fallback: str) -> str:
@@ -623,8 +624,13 @@ def render_instruction_with_symbols(instruction: SsaInstruction,
                 if symbol.address == instruction.indirect_target \
                         and symbol.name != "" \
                         and (symbol.defined or symbol.kind == "import"):
+                    prototype = prototype_for(symbol.name)
+                    suffix: str = ""
+                    if prototype.name != "":
+                        suffix = "; prototype=" + prototype_text(prototype)
                     return "call " + safe_function_name(symbol.name) \
-                        + "(); /* indirect via resolved slot */"
+                        + "(); /* indirect via resolved slot" + suffix \
+                        + " */"
         if len(instruction.memory_reads) > 0:
             indirect_target: int = indirect_memory_target(
                 instruction.memory_reads[0])
@@ -633,8 +639,14 @@ def render_instruction_with_symbols(instruction: SsaInstruction,
                     if symbol.address == indirect_target \
                             and symbol.name != "" \
                             and (symbol.defined or symbol.kind == "import"):
+                        prototype = prototype_for(symbol.name)
+                        suffix_iat: str = ""
+                        if prototype.name != "":
+                            suffix_iat = "; prototype=" \
+                                + prototype_text(prototype)
                         return "call " + safe_function_name(symbol.name) \
-                            + "(); /* indirect via IAT */"
+                            + "(); /* indirect via IAT" + suffix_iat \
+                            + " */"
             return "call_indirect(memory[" + instruction.memory_reads[0] \
                 + "]);"
         return "call_indirect(" + source + ");"
