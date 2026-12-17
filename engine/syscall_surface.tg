@@ -1,0 +1,66 @@
+"""Evidence-only raw syscall surface extraction from SSA."""
+
+from engine.ssa import SsaFunction, SsaInstruction
+
+
+class SyscallEvidence:
+    address: int
+    number: str
+    abi_value: str
+    trap: str
+    confidence: str
+    provenance: str
+
+    def __init__(self, address: int, number: str, abi_value: str,
+                 trap: str, confidence: str, provenance: str) -> None:
+        self.address = address
+        self.number = number
+        self.abi_value = abi_value
+        self.trap = trap
+        self.confidence = confidence
+        self.provenance = provenance
+
+
+def immediate_for_value(function: SsaFunction, value: str) -> str:
+    for block in function.blocks:
+        for instruction in block.instructions:
+            for write in instruction.writes:
+                if write == value and instruction.opcode == "reg.move" \
+                        and len(instruction.reads) == 0:
+                    return str(instruction.immediate)
+    return "unknown"
+
+
+def trap_value(instruction: SsaInstruction) -> str:
+    for effect in instruction.effects:
+        if effect.startswith("trap_imm="):
+            return effect[9:]
+    return "unknown"
+
+
+def infer_syscalls(function: SsaFunction) -> list[SyscallEvidence]:
+    result: list[SyscallEvidence] = []
+    for block in function.blocks:
+        for instruction in block.instructions:
+            if instruction.opcode != "system.call":
+                continue
+            abi_value: str = instruction.reads[0] \
+                if len(instruction.reads) > 0 else "unknown"
+            number: str = immediate_for_value(function, abi_value)
+            confidence: str = "high" if number != "unknown" else "low"
+            provenance: str = "x8 immediate data-flow" \
+                if number != "unknown" else "x8 value unresolved"
+            result.append(SyscallEvidence(instruction.address, number,
+                                          abi_value, trap_value(instruction),
+                                          confidence, provenance))
+    return result
+
+
+def render_syscalls(evidence: list[SyscallEvidence]) -> str:
+    lines: list[str] = ["syscalls=" + str(len(evidence))]
+    for item in evidence:
+        lines.append("syscall address=" + str(item.address) + " number="
+                     + item.number + " abi_value=" + item.abi_value
+                     + " trap=" + item.trap + " confidence="
+                     + item.confidence + " provenance=" + item.provenance)
+    return "\n".join(lines)

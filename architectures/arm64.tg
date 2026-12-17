@@ -1429,6 +1429,8 @@ def decode_one(data: list[int], offset: int, address: int) -> Instruction:
             or (word & 0xFFE0FC00) == 0xF8E00000:
         return Instruction(address, 4, atomic_add_mnemonic(word),
                            atomic_add_operands(word))
+    if (word & 0xFFE0001F) == 0xD4000001:
+        return Instruction(address, 4, "svc", "#" + str((word >> 5) & 0xFFFF))
     if (word & 0xFFE0001F) == 0:
         return Instruction(address, 4, "udf", "#" + str(udf_immediate(word)))
     if (word & 0x7F800000) == 0x12800000 \

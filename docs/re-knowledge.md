@@ -56,3 +56,8 @@ mapping metadata, and `environment-path-differential` for keeping raw syscall,
 wrapper, vDSO, file and hardware observations separate. These playbooks guide
 measurement and attribution; they do not instruct the analyst to bypass a
 protection or modify the target environment.
+
+The `syscalls-raw` CLI implements the first part of the syscall-vs-wrapper
+playbook for bounded raw code: AArch64 `svc` traps are retained with trap
+immediate, `x8` SSA source and constant-number confidence. A missing constant
+is reported as unresolved rather than guessed from a nearby call.

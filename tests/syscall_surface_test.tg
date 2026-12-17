@@ -1,0 +1,30 @@
+"""Raw syscall evidence tests."""
+
+from engine.ssa import SsaBlock, SsaFunction, SsaInstruction
+from engine.syscall_surface import infer_syscalls, render_syscalls
+from architectures.arm64 import decode_one
+
+
+decoded = decode_one([0x01, 0x00, 0x00, 0xD4], 0, 0x2000)
+assert decoded.mnemonic == "svc"
+assert decoded.operands == "#0"
+
+
+function: SsaFunction = SsaFunction(0x1000)
+block = SsaBlock(0x1000)
+move = SsaInstruction(0x1000, "reg.move")
+move.writes.append("x8#1")
+move.immediate = 93
+svc = SsaInstruction(0x1004, "system.call")
+svc.reads.append("x8#1")
+svc.effects.append("trap_imm=0")
+block.instructions.append(move)
+block.instructions.append(svc)
+function.blocks.append(block)
+evidence = infer_syscalls(function)
+assert len(evidence) == 1
+assert evidence[0].number == "93"
+assert evidence[0].trap == "0"
+assert evidence[0].confidence == "high"
+assert render_syscalls(evidence).find("number=93") >= 0
+print("syscall surface tests: ok")

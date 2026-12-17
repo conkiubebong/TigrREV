@@ -1088,6 +1088,12 @@ def lift_arm64_instruction(instruction: Arm64Instruction) -> IrInstruction:
         # AArch64 RET x30 uses x30 as the return address; x0 carries the
         # function result under AAPCS64.
         ir.reads.append("x0")
+    elif instruction.mnemonic == "svc":
+        ir.opcode = "system.call"
+        ir.effects.append("call")
+        ir.effects.append("trap_imm=" + instruction.operands.replace("#", ""))
+        # Linux/AArch64 carries the syscall number in x8.
+        ir.reads.append("x8")
     elif instruction.mnemonic == "nop":
         ir.opcode = "nop"
     elif instruction.mnemonic == "bti" or instruction.mnemonic == "paciasp" \
