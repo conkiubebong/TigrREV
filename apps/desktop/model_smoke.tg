@@ -23,6 +23,8 @@ assert len(snapshot.strings_lines) > 0
 assert len(snapshot.import_lines) > 0
 assert len(snapshot.export_lines) > 0
 assert len(snapshot.relocation_lines) > 0
+assert len(snapshot.jni_lines) > 0
+assert has_line(snapshot.jni_lines, "jni_onload=")
 assert len(snapshot.xref_lines) > 0
 assert len(snapshot.function_lines) > 0
 assert len(snapshot.function_addresses) == len(snapshot.function_lines)

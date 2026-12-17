@@ -14,6 +14,7 @@ from engine.ssa import SsaFunction, build_ssa
 from engine.session import build_analysis_session
 from engine.symbols import (SymbolInfo, parse_dex_method_names,
                             parse_elf_relocations, parse_symbols)
+from engine.jni_evidence import analyze_jni_evidence, render_jni_evidence
 from engine.unwind import parse_eh_frame_hdr
 from engine.strings import extract_strings
 from engine.xrefs import XrefInfo, build_xrefs
@@ -44,6 +45,7 @@ class AnalysisSnapshot:
     import_lines: list[str]
     export_lines: list[str]
     relocation_lines: list[str]
+    jni_lines: list[str]
     xref_lines: list[str]
     function_lines: list[str]
     function_addresses: list[int]
@@ -68,6 +70,7 @@ class AnalysisSnapshot:
         self.import_lines = []
         self.export_lines = []
         self.relocation_lines = []
+        self.jni_lines = []
         self.xref_lines = []
         self.function_lines = []
         self.function_addresses = []
@@ -206,6 +209,13 @@ def snapshot_from_file(path: str, requested_address: int = 0,
         if len(result.strings_lines) >= 64:
             break
     symbols: list[SymbolInfo] = parse_symbols(data)
+    jni_result = analyze_jni_evidence(data, info, symbols, relocations)
+    jni_text: str = render_jni_evidence(jni_result)
+    jni_rendered: list[str] = jni_text.split("\n")
+    for line in jni_rendered:
+        result.jni_lines.append(line)
+        if len(result.jni_lines) >= 48:
+            break
     # The desktop explorer only needs a bounded seed preview. The CLI unwind
     # command retains the full table for evidence and counting.
     unwind_starts: list[int] = parse_eh_frame_hdr(data, info, 64)
