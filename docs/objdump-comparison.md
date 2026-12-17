@@ -26,3 +26,16 @@ The script prefers `aarch64-linux-gnu-objdump` when available (needed by the
 Android ARM64 fixture), then falls back to `objdump`. It is an optional
 developer acceptance tool. It does not execute the input binary or make GNU
 objdump a product dependency.
+
+For repeatable sampling across a large executable section, use:
+
+```powershell
+.\scripts\sample-objdump.ps1 `
+  -InputPath E:\path\to\external\lib.so `
+  -StartOffset 1340320 -EndOffset 12249088 `
+  -Step 50000 -InstructionCount 8
+```
+
+The sampler passes the same external path to `compare-objdump.ps1`, reports
+only mismatch summaries, and leaves detailed comparison files under the
+ignored `work\external\` directory. It never copies or commits the fixture.
