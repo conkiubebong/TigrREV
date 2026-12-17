@@ -103,8 +103,12 @@ authorized path is permitted.
 The target-specific CLI entry points expose the same read-only operations:
 `apps/cli/windows_memory.tg` supports `read` and `regs`, while
 `apps/cli/linux_memory.tg` and `apps/cli/android_memory.tg` support `read`,
-`maps`, and `regs`. Each command requires an explicit PID/TID, address, and
-length where applicable; none performs a system-wide memory scan.
+`maps`, and `regs`. They also support `regions`, which only classifies
+executable mappings from `/proc/<pid>/maps`; it does not read process bytes.
+Anonymous, `memfd:` and deleted executable mappings are surfaced as candidates
+for a later authorized runtime unpacking trace. Each command requires an
+explicit PID/TID, address, and length where applicable; none performs a
+system-wide memory scan.
 
 The DaoMaiUI workspace now exposes a `Memory / Registers` panel. It shows
 verified file-backed image ranges immediately and explicitly reports when no

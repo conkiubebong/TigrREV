@@ -42,6 +42,10 @@ evidence-driven quality on real, authorized binaries:
    runtime code-region observations are metadata-only, while raw snapshots
    remain local work products.
 
+8. Discover runtime executable regions from Linux/Android maps before any
+   optional bounded memory capture; permissions and pathname evidence must be
+   explicit.
+
 Acceptance commands:
 
 ```powershell

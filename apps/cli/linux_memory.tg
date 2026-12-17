@@ -5,18 +5,22 @@ from engine.memory import (render_memory_ranges, render_memory_read,
                             render_register_read)
 from platform.linux_memory import ReadResult, read_process, readable_maps
 from platform.linux_registers import RegisterResult, read_thread_registers
+from engine.runtime_regions import (discover_runtime_regions,
+                                    render_runtime_regions)
 
 
 def usage() -> None:
     print("usage: tigrrev-memory-linux read PID ADDRESS LENGTH")
     print("       tigrrev-memory-linux maps PID")
+    print("       tigrrev-memory-linux regions PID")
     print("       tigrrev-memory-linux regs TID")
 
 
 def main() -> None:
     args: list[str] = sys.argv
     base: int = 1
-    if len(args) > 0 and (args[0] == "read" or args[0] == "maps" or args[0] == "regs"):
+    if len(args) > 0 and (args[0] == "read" or args[0] == "maps"
+                          or args[0] == "regions" or args[0] == "regs"):
         base = 0
     if len(args) == base + 4 and args[base] == "read":
         read_result: ReadResult = read_process(int(args[base + 1]), int(args[base + 2]), int(args[base + 3]))
@@ -40,6 +44,14 @@ def main() -> None:
             "linux", int(args[base + 1]), register_result.ok,
             register_result.error, register_result.snapshot)
         for line in register_lines:
+            print(line)
+        return
+    if len(args) == base + 2 and args[base] == "regions":
+        pid: int = int(args[base + 1])
+        maps = readable_maps(pid)
+        regions = discover_runtime_regions(maps)
+        lines = render_runtime_regions("linux", pid, regions)
+        for line in lines:
             print(line)
         return
     usage()

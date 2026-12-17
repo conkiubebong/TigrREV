@@ -1,0 +1,55 @@
+"""Executable-region discovery without reading process bytes."""
+
+from engine.memory import MemoryRange
+
+
+class RuntimeRegion:
+    start: int
+    end: int
+    pathname: str
+    kind: str
+    confidence: str
+
+    def __init__(self, start: int, end: int, pathname: str, kind: str,
+                 confidence: str) -> None:
+        self.start = start
+        self.end = end
+        self.pathname = pathname
+        self.kind = kind
+        self.confidence = confidence
+
+
+def is_runtime_path(pathname: str) -> bool:
+    return pathname == "" or pathname.find("memfd:") >= 0 \
+        or pathname.find("(deleted)") >= 0 \
+        or pathname.startswith("[anon")
+
+
+def discover_runtime_regions(ranges: list[MemoryRange]) \
+        -> list[RuntimeRegion]:
+    result: list[RuntimeRegion] = []
+    for item in ranges:
+        if not item.executable or item.end <= item.start:
+            continue
+        if is_runtime_path(item.pathname):
+            kind: str = "anonymous-executable"
+            confidence: str = "observed-map"
+        else:
+            kind = "file-backed-executable"
+            confidence = "observed-map"
+        result.append(RuntimeRegion(item.start, item.end, item.pathname,
+                                    kind, confidence))
+    return result
+
+
+def render_runtime_regions(source: str, pid: int,
+                           regions: list[RuntimeRegion]) -> list[str]:
+    result: list[str] = []
+    result.append("source=" + source + " pid=" + str(pid)
+                  + " runtime_regions=" + str(len(regions)))
+    for region in regions:
+        result.append("code_region=" + str(region.start) + "-"
+                      + str(region.end) + " kind=" + region.kind
+                      + " confidence=" + region.confidence
+                      + " path=" + region.pathname)
+    return result

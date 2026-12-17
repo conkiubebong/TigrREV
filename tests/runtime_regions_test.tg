@@ -1,0 +1,30 @@
+from engine.memory import MemoryRange
+from engine.runtime_regions import (discover_runtime_regions,
+                                    render_runtime_regions)
+
+
+def make_range(start: int, end: int, executable: bool,
+               pathname: str) -> MemoryRange:
+    item: MemoryRange = MemoryRange()
+    item.start = start
+    item.end = end
+    item.executable = executable
+    item.pathname = pathname
+    return item
+
+
+def test_runtime_region_discovery_is_metadata_only() -> None:
+    anonymous = make_range(0x7000, 0x8000, True, "[anon:jit]")
+    mapped = make_range(0x9000, 0xA000, True, "/lib/libc.so")
+    writable = make_range(0xB000, 0xC000, False, "[anon:heap]")
+    ranges: list[MemoryRange] = [anonymous, mapped, writable]
+    regions = discover_runtime_regions(ranges)
+    assert len(regions) == 2
+    assert regions[0].kind == "anonymous-executable"
+    lines = render_runtime_regions("linux", 42, regions)
+    assert lines[0].find("runtime_regions=2") >= 0
+    assert lines[1].find("code_region=") >= 0
+
+
+test_runtime_region_discovery_is_metadata_only()
+print("runtime region tests: ok")
