@@ -8,7 +8,7 @@ from engine.runtime_trace import RuntimeTrace, add_observation
 
 
 @extern("C", dll="libc.so.6", name="ptrace")
-def ptrace(request: u64, thread_id: i32, address: int, data: int) -> int:
+def ptrace(request: u64, thread_id: i32, address: int, data: int) -> i64:
     pass
 
 
@@ -53,7 +53,7 @@ class TraceResult:
 
 
 def read_regs(thread_id: int, regs: int) -> int:
-    if ptrace(u64(PTRACE_GETREGS), i32(thread_id), 0, regs) != 0:
+    if ptrace(u64(PTRACE_GETREGS), i32(thread_id), 0, regs) != i64(0):
         return -1
     # Linux x86-64 user_regs_struct.rip is at byte offset 128.
     return int(mem.read_u64(regs + 128))
@@ -62,17 +62,17 @@ def read_regs(thread_id: int, regs: int) -> int:
 def code_bytes(thread_id: int, address: int, count: int) -> list[int]:
     result: list[int] = []
     current_word_address: int = -1
-    word: int = 0
+    word: i64 = 0
     for index in range(count):
         byte_address: int = address + index
         aligned: int = byte_address - (byte_address % 8)
         if aligned != current_word_address:
             word = ptrace(u64(PTRACE_PEEKDATA), i32(thread_id), aligned, 0)
-            if word < 0:
+            if word == i64(-1):
                 return result
             current_word_address = aligned
         shift: int = (byte_address - aligned) * 8
-        result.append((word >> shift) & 255)
+        result.append(int((word >> shift) & i64(255)))
     return result
 
 
@@ -101,8 +101,8 @@ def trace_calls(thread_id: int, ranges: list[MemoryRange],
         result.error = 22
         return result
     set_image_range(result.trace, ranges)
-    attached: int = ptrace(u64(PTRACE_ATTACH), i32(thread_id), 0, 0)
-    if attached != 0:
+    attached: i64 = ptrace(u64(PTRACE_ATTACH), i32(thread_id), 0, 0)
+    if attached != i64(0):
         result.error = int(mem.read_i32(errno_location()))
         return result
     status: int = calloc(1, 4)
@@ -126,9 +126,9 @@ def trace_calls(thread_id: int, ranges: list[MemoryRange],
                 or instruction.mnemonic == "call_indirect"
             direct_target: int = direct_call_target(instruction.operands) \
                 if instruction.mnemonic == "call" else -1
-            stepped: int = ptrace(u64(PTRACE_SINGLESTEP), i32(thread_id),
+            stepped: i64 = ptrace(u64(PTRACE_SINGLESTEP), i32(thread_id),
                                   0, 0)
-            if stepped != 0:
+            if stepped != i64(0):
                 result.error = int(mem.read_i32(errno_location()))
                 break
             waited = waitpid(i32(thread_id), status, i32(0))
