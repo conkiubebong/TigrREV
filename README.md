@@ -301,8 +301,9 @@ does not copy or expose captured memory bytes.
 
 Target-specific process inspection CLIs are in `apps/cli/`. Build the matching
 entry point for `windows-x64`, `linux-x64`, or `android-arm64`; commands are
-explicitly scoped to `read`, `maps` (Linux/Android), `regs`, and the bounded
-`capture-code` workflow for an approved PID/TID. `capture-code` requires the
+explicitly scoped to `read`, `maps` (Linux/Android), `regs`, and bounded
+`capture`/`capture-code` workflows for an approved PID/TID. `capture-code`
+requires the
 selected range to be both readable and executable, writes raw bytes only to an
 ignored/external output path, and can emit a metadata-only code digest trace.
 `watch-code` adds a bounded digest sequence for lazy runtime code changes

@@ -109,7 +109,8 @@ remains an explicit read error. Android policy still controls whether either
 authorized path is permitted.
 
 The target-specific CLI entry points expose the same read-only operations:
-`apps/cli/windows_memory.tg` supports `read` and `regs`, while
+`apps/cli/windows_memory.tg` supports `read`, `capture`, `capture-code`,
+`code-digest`, `watch-code`, and `regs`, while
 `apps/cli/linux_memory.tg` and `apps/cli/android_memory.tg` support `read`,
 `maps`, and `regs`. They also support `regions`, which only classifies
 executable mappings from `/proc/<pid>/maps`; it does not read process bytes.
@@ -135,7 +136,8 @@ decoder. Its compile gate verifies the FFI/error path; execution still requires
 an authorized debuggable Android process because host Linux cannot prove an
 Android ptrace session.
 
-Both native CLIs also support `code-digest PID ADDRESS LENGTH OUTPUT [PATH]`.
+Linux and Android native CLIs also support `code-digest PID ADDRESS LENGTH
+OUTPUT [PATH]`; Windows uses the same command without the optional image path.
 The adapter reads the bounded range, requires it to be readable and
 executable, and writes only a digest event to the ignored trace output. This
 is the preferred evidence path for runtime-decrypted code when retaining raw
@@ -147,11 +149,14 @@ or an explicitly external absolute path, and the complete mapped range is
 validated before reading. A capture is evidence for a later decoder pass, not
 proof that the region is safe or semantically equivalent to the original file.
 
-For runtime-unpacked or JIT code, use the stricter `capture-code` form:
+For runtime-unpacked or JIT code, use the stricter `capture-code` form. Linux
+and Android accept an optional trace and image path; Windows accepts the
+optional trace and validates the range through `VirtualQueryEx`:
 
 ```text
 tigrrev-memory-linux capture-code PID ADDRESS LENGTH RAW_OUTPUT [TRACE] [PATH]
 tigrrev-memory-android capture-code PID ADDRESS LENGTH RAW_OUTPUT [TRACE] [PATH]
+tigrrev-memory-windows capture-code PID ADDRESS LENGTH RAW_OUTPUT [TRACE]
 ```
 
 It refuses ranges that are not simultaneously readable and executable. When
@@ -162,9 +167,10 @@ file-backed image used for ASLR normalization. Feed the raw output to
 
 For lazy code that changes after startup, `watch-code PID ADDRESS LENGTH
 SAMPLES INTERVAL_US OUTPUT [PATH]` records a bounded sequence of code digests
-from the same verified executable range. It reports digest changes without
-retaining sampled bytes; use `capture-code` after a change to preserve a
-specific local snapshot for decoding.
+from the same verified executable range. Windows uses the same form without
+the optional image path. It reports digest changes without retaining sampled
+bytes; use `capture-code` after a change to preserve a specific local snapshot
+for decoding.
 
 The core CLI can join such a capture with the original image and a saved maps
 listing using `dispatch-runtime`. The join maps runtime pointers through the

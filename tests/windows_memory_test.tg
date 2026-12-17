@@ -1,7 +1,9 @@
 """Native Windows smoke test for the explicit process-memory reader."""
 
 import mem
-from platform.windows_memory import ReadResult, current_pid, read_process
+from platform.windows_memory import (ReadResult, current_pid,
+                                     executable_process_range, read_process,
+                                     OpenProcess, CloseHandle)
 
 
 def main() -> None:
@@ -15,6 +17,11 @@ def main() -> None:
     assert result.transferred == 4
     assert result.data[0] == 0x54
     assert result.data[3] == 0x52
+    process: int = OpenProcess(u32(0x10 + 0x400), i32(0),
+                               u32(current_pid()))
+    assert process != 0
+    assert not executable_process_range(process, source, 4)
+    CloseHandle(process)
     mem.free(source)
     print("windows memory tests: ok")
 

@@ -67,6 +67,10 @@ CONTEXT_CONTROL: int = 0x1
 MEM_COMMIT: int = 0x1000
 PAGE_NOACCESS: int = 0x01
 PAGE_GUARD: int = 0x100
+PAGE_EXECUTE: int = 0x10
+PAGE_EXECUTE_READ: int = 0x20
+PAGE_EXECUTE_READWRITE: int = 0x40
+PAGE_EXECUTE_WRITECOPY: int = 0x80
 MEMORY_BASIC_INFORMATION_SIZE: int = 48
 
 
@@ -117,6 +121,35 @@ def readable_process_range(process: int, address: int, length: int) -> bool:
         return False
     basic_protection: int = protect & 0xFF
     if basic_protection == PAGE_NOACCESS or (protect & PAGE_GUARD) != 0:
+        return False
+    if address < base or address > 9223372036854775807 - length:
+        return False
+    return address + length <= base + region_size
+
+
+def executable_process_range(process: int, address: int, length: int) -> bool:
+    """Require a committed, non-guard executable VirtualQueryEx range."""
+    if address < 0 or length <= 0 \
+            or address > 9223372036854775807 - length:
+        return False
+    query: int = mem.alloc(MEMORY_BASIC_INFORMATION_SIZE)
+    queried: int = VirtualQueryEx(process, address, query,
+                                  MEMORY_BASIC_INFORMATION_SIZE)
+    if queried == 0:
+        mem.free(query)
+        return False
+    base: int = int(mem.read_u64(query))
+    region_size: int = int(mem.read_u64(query + 24))
+    state: int = int(mem.read_u32(query + 32))
+    protect: int = int(mem.read_u32(query + 36))
+    mem.free(query)
+    basic_protection: int = protect & 0xFF
+    executable: bool = basic_protection == PAGE_EXECUTE \
+        or basic_protection == PAGE_EXECUTE_READ \
+        or basic_protection == PAGE_EXECUTE_READWRITE \
+        or basic_protection == PAGE_EXECUTE_WRITECOPY
+    if state != MEM_COMMIT or region_size <= 0 or not executable \
+            or (protect & PAGE_GUARD) != 0:
         return False
     if address < base or address > 9223372036854775807 - length:
         return False
