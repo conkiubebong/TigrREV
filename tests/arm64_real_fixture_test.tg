@@ -185,6 +185,35 @@ def test_fixture_condition_and_multiply() -> None:
     assert "rotate=5" in lifted[3].effects
 
 
+def test_fixture_register_flag_arithmetic() -> None:
+    data: list[int] = []
+    # subs x8, x8, x9 from the external Android fixture.
+    put_u32(data, 0xEB090108)
+    decoded = decode_one(data, 0, 0x16E3C8)
+    assert decoded.mnemonic == "subs"
+    assert decoded.operands == "x8, x8, x9"
+    lifted = lift_arm64_block([decoded])
+    assert lifted[0].opcode == "reg.sub_reg"
+    assert "sets_flags" in lifted[0].effects
+
+
+def test_fixture_aliases_and_bti() -> None:
+    data: list[int] = []
+    # tst w8, #1; lsl w8, w20, #1; bti j from the external fixture.
+    put_u32(data, 0x7200011F)
+    put_u32(data, 0x531F7AC8)
+    put_u32(data, 0xD503249F)
+    test = decode_one(data, 0, 0x4B6250)
+    shift = decode_one(data, 4, 0x8B789C)
+    bti = decode_one(data, 8, 0xB93F30)
+    assert test.mnemonic == "tst"
+    assert test.operands == "w8, #1"
+    assert shift.mnemonic == "lsl"
+    assert shift.operands == "w8, w22, #1"
+    assert bti.mnemonic == "bti"
+    assert bti.operands == "j"
+
+
 def test_fixture_select_high_multiply_and_bic() -> None:
     data: list[int] = []
     # csel x17,x4,x17,eq; mul x15,x11,x11; umulh x5,x11,x11;
@@ -1326,6 +1355,8 @@ test_fixture_memory_widths()
 test_fixture_vector_and_zero_registers()
 test_fixture_rotate_alias()
 test_fixture_condition_and_multiply()
+test_fixture_register_flag_arithmetic()
+test_fixture_aliases_and_bti()
 test_fixture_select_high_multiply_and_bic()
 test_fixture_bit_manipulation_aliases()
 test_fixture_load_store_forms()

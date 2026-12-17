@@ -776,6 +776,9 @@ def lift_arm64_instruction(instruction: Arm64Instruction) -> IrInstruction:
                 ir.reads.append(parts[2])
                 if len(parts) >= 4 and parts[3].startswith("lsl #"):
                     ir.effects.append("shift=" + parts[3][5:])
+                if instruction.mnemonic == "adds" \
+                        or instruction.mnemonic == "subs":
+                    ir.effects.append("sets_flags")
             else:
                 ir.opcode = "reg.add_imm" if instruction.mnemonic == "add" \
                     or instruction.mnemonic == "adds" \

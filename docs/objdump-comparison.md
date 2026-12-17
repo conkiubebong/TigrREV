@@ -19,8 +19,8 @@ by TigrRev; `Address` is the virtual address used for PC-relative targets.
 This keeps the comparison explicit when a format's virtual address and file
 offset differ. For `mrs` and `msr`, the script also compares the decoded
 system-register operands. The comparison accepts the documented `movz`/`mov`
-and `movn`/`mov` aliases while the TigrRev fixture still checks register
-width and move-wide semantics.
+and `movn`/`mov` aliases, plus `word`/`.inst` for an unsupported raw encoding,
+while the TigrRev fixture still checks register width and move-wide semantics.
 
 The script prefers `aarch64-linux-gnu-objdump` when available (needed by the
 Android ARM64 fixture), then falls back to `objdump`. It is an optional

@@ -241,6 +241,10 @@ def decode_one_core(data: list[int], offset: int, address: int) -> Instruction:
         return Instruction(address, 4, "nop", "")
     if word == 0xD503245F:
         return Instruction(address, 4, "bti", "c")
+    if word == 0xD503247F:
+        return Instruction(address, 4, "bti", "jc")
+    if word == 0xD503249F:
+        return Instruction(address, 4, "bti", "j")
     if word == 0xD503233F:
         return Instruction(address, 4, "paciasp", "")
     if word == 0xD50323BF:
@@ -367,6 +371,8 @@ def decode_one_core(data: list[int], offset: int, address: int) -> Instruction:
         register_is64: bool = (word & 0x80000000) != 0
         if register_sets_flags and register_destination == 31:
             register_mnemonic: str = "cmp" if register_sub else "cmn"
+        elif register_sets_flags:
+            register_mnemonic = "subs" if register_sub else "adds"
         else:
             register_mnemonic = "sub" if register_sub else "add"
         register_text: str = reg_name_width(register_destination,
@@ -474,11 +480,19 @@ def decode_one_core(data: list[int], offset: int, address: int) -> Instruction:
             logical_imm_mnemonic = "eor"
         elif logical_imm_op == 3:
             logical_imm_mnemonic = "ands"
+        if logical_imm_mnemonic == "ands" and (word & 0x1F) == 31:
+            logical_imm_mnemonic = "tst"
         logical_imm_value: int = logical_immediate(word, logical_imm_is64)
+        if logical_imm_mnemonic == "tst":
+            return Instruction(address, 4, "tst",
+                reg_name_width((word >> 5) & 0x1F, logical_imm_is64)
+                + ", #" + str(logical_imm_value))
         return Instruction(address, 4, logical_imm_mnemonic,
-            reg_name_width(word & 0x1F, logical_imm_is64) + ", "
-            + reg_name_width((word >> 5) & 0x1F, logical_imm_is64) + ", #"
-            + str(logical_imm_value))
+                           reg_name_width(word & 0x1F, logical_imm_is64)
+                           + ", "
+                           + reg_name_width((word >> 5) & 0x1F,
+                                             logical_imm_is64) + ", #"
+                           + str(logical_imm_value))
 
     # Conditional compare immediate (CCMP/CCMN). Preserve the selected
     # condition and fallback NZCV value; both affect later flag consumers.
@@ -787,6 +801,11 @@ def decode_one_core(data: list[int], offset: int, address: int) -> Instruction:
                 + ", #" + str(bitfield_width - rotate) + ", #"
                 + str(mask + 1))
         if not bitfield_signed and rotate > mask:
+            if mask == rotate - 1:
+                return Instruction(address, 4, "lsl",
+                    reg_name_width(word & 0x1F, bitfield_is64) + ", "
+                    + reg_name_width((word >> 5) & 0x1F, bitfield_is64)
+                    + ", #" + str(bitfield_width - rotate))
             return Instruction(address, 4, "ubfiz",
                 reg_name_width(word & 0x1F, bitfield_is64) + ", "
                 + reg_name_width((word >> 5) & 0x1F, bitfield_is64)
