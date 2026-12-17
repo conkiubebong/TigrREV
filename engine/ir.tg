@@ -396,6 +396,48 @@ def lift_arm64_instruction(instruction: Arm64Instruction) -> IrInstruction:
             if vector_lane_name.startswith("v"):
                 ir.writes.append("q" + vector_lane_name[1:])
         ir.memory_reads.append(memory_slot(parts[1]))
+    elif instruction.mnemonic == "ld1r":
+        ir.opcode = "vector.ld1r"
+        ir.effects.append("replicate_memory")
+        if len(parts) >= 1:
+            destination_text: str = parts[0].replace("{", "").replace("}", "")
+            destination_fields: list[str] = destination_text.split(".")
+            destination_register: str = destination_fields[0]
+            if destination_register.startswith("v"):
+                ir.writes.append("q" + destination_register[1:])
+        if len(parts) >= 2:
+            ir.memory_reads.append(memory_slot(parts[1]))
+        ir.effects.append("read_memory")
+    elif instruction.mnemonic == "ld2" or instruction.mnemonic == "st2":
+        ir.opcode = "vector." + instruction.mnemonic
+        ir.effects.append("interleaved_count=2")
+        destination_text: str = parts[0].replace("{", "").replace("}", "") \
+            if len(parts) >= 1 else ""
+        destination_parts: list[str] = destination_text.split("-")
+        if len(destination_parts) == 2:
+            first_fields: list[str] = destination_parts[0].split(".")
+            second_fields: list[str] = destination_parts[1].split(".")
+            first_vector: str = first_fields[0]
+            second_vector: str = second_fields[0]
+            if first_vector.startswith("v"):
+                if instruction.mnemonic == "ld2":
+                    ir.writes.append("q" + first_vector[1:])
+                else:
+                    ir.reads.append("q" + first_vector[1:])
+            if second_vector.startswith("v"):
+                if instruction.mnemonic == "ld2":
+                    ir.writes.append("q" + second_vector[1:])
+                else:
+                    ir.reads.append("q" + second_vector[1:])
+        if len(parts) >= 2:
+            if instruction.mnemonic == "ld2":
+                ir.memory_reads.append(memory_slot(parts[1]))
+            else:
+                ir.memory_writes.append(memory_slot(parts[1]))
+        if len(parts) >= 3:
+            ir.effects.append("writeback=" + parts[2][1:])
+        ir.effects.append("read_memory" if instruction.mnemonic == "ld2"
+                          else "write_memory")
     elif instruction.mnemonic == "movi":
         ir.opcode = "reg.vector_zero" if len(parts) >= 2 \
             and parts[1] == "#0" else "reg.vector_movi"

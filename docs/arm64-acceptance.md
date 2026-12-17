@@ -104,6 +104,9 @@ reversal (`rev64`), high-half interleave (`zip2`), and pairwise addition
 Single-lane `ld1` loads retain the vector lane, element width, and base
 address as a bounded `vector.ld1_lane` operation; scalar vector loads are not
 classified as lane loads.
+The fixture's structure-transfer forms `ld2`, `st2`, post-indexed `ld2`, and
+`ld1r` retain their vector lists, interleaving/replication semantics, memory
+effect, and `#32` write-back in TigrIL and pseudocode.
 Exclusive `ldxr`/`ldaxr` and `stxr`/`stlxr` primitives retain the exclusive
 transaction, acquire/release ordering, transfer width, and store-status
 register so lock-free Android code is not reduced to ordinary loads/stores.

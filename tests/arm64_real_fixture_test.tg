@@ -931,6 +931,43 @@ def test_fixture_vector_lane_loads() -> None:
     assert "vector_load_lane" in rendered
 
 
+def test_fixture_vector_structure_loads() -> None:
+    data: list[int] = []
+    # ld2/st2, post-indexed ld2, and ld1r from the external Android fixture.
+    put_u32(data, 0x4C408E00)
+    put_u32(data, 0x4C008E20)
+    put_u32(data, 0x4CDF8D65)
+    put_u32(data, 0x4D40CD20)
+    load_pair = decode_one(data, 0, 0x18037C)
+    store_pair = decode_one(data, 4, 0x180394)
+    load_pair_post = decode_one(data, 8, 0xB1BE64)
+    replicate = decode_one(data, 12, 0xB170F4)
+    assert load_pair.mnemonic == "ld2"
+    assert load_pair.operands == "{v0.2d-v1.2d}, [x16]"
+    assert store_pair.mnemonic == "st2"
+    assert store_pair.operands == "{v0.2d-v1.2d}, [x17]"
+    assert load_pair_post.mnemonic == "ld2"
+    assert load_pair_post.operands == "{v5.2d-v6.2d}, [x11], #32"
+    assert replicate.mnemonic == "ld1r"
+    assert replicate.operands == "{v0.2d}, [x9]"
+    lifted = lift_arm64_block([
+        load_pair, store_pair, load_pair_post, replicate])
+    assert lifted[0].opcode == "vector.ld2"
+    assert lifted[0].writes == ["q0", "q1"]
+    assert lifted[0].memory_reads == ["memory[x16]"]
+    assert lifted[1].opcode == "vector.st2"
+    assert lifted[1].reads == ["q0", "q1"]
+    assert lifted[1].memory_writes == ["memory[x17]"]
+    assert "writeback=32" in lifted[2].effects
+    assert lifted[3].opcode == "vector.ld1r"
+    assert lifted[3].writes == ["q0"]
+    rendered: str = render_function(build_ssa(
+        build_cfg(lifted), lifted))
+    assert "vector_load_interleaved2" in rendered
+    assert "vector_store_interleaved2" in rendered
+    assert "vector_load_replicated" in rendered
+
+
 def test_fixture_exclusive_atomics() -> None:
     data: list[int] = []
     # ldaxr/stlxr and ldxr/stxr from the external Android fixture.
@@ -1190,6 +1227,7 @@ test_fixture_scalar_aliases_and_vector_bif()
 test_fixture_signed_divide_and_bit_reverse()
 test_fixture_vector_high_half_and_pairwise_ops()
 test_fixture_vector_lane_loads()
+test_fixture_vector_structure_loads()
 test_fixture_exclusive_atomics()
 test_fixture_compare_exchange_and_swap()
 test_fixture_scalar_floating_point()

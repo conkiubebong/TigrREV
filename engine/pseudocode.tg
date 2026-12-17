@@ -181,6 +181,15 @@ def render_instruction_with_symbols(instruction: SsaInstruction,
     if instruction.opcode == "vector.ld4":
         return destination + " = vector_load_interleaved4(" \
             + memory_read + ");"
+    if instruction.opcode == "vector.ld1r":
+        return destination + " = vector_load_replicated(" + memory_read + ");"
+    if instruction.opcode == "vector.ld2":
+        return destination + " = vector_load_interleaved2(" \
+            + memory_read + ");"
+    if instruction.opcode == "vector.st2":
+        return "vector_store_interleaved2(" + source + ", " \
+            + second(instruction.reads, "unknown") + ", " \
+            + memory_write + ");"
     if instruction.opcode == "vector.ld1_lane":
         lane_load: str = "?"
         element_load: str = "?"
