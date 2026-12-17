@@ -91,7 +91,10 @@ def indirect_memory_target(slot: str) -> int:
     end: int = slot.find("]", len(marker))
     if end < 0:
         return -1
-    return int(slot[len(marker):end])
+    displacement: str = slot[len(marker):end]
+    if not decimal_text(displacement):
+        return -1
+    return int(displacement)
 
 
 def decimal_text(text: str) -> bool:

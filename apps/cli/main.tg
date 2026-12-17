@@ -14,7 +14,8 @@ from engine.cache import CacheIndex, build_cache_index, parse_cache, serialize_c
 from engine.cfg import build_cfg
 from engine.functions import (FunctionInfo, add_function,
                               add_symbol_functions, add_unwind_functions,
-                              discover_functions, is_executable)
+                              discover_functions, executable_address,
+                              is_executable)
 from engine.ir import (IrInstruction, lift_arm32_block, lift_arm64_block,
                        lift_block, lift_riscv_block)
 from engine.ranges import (FunctionRange, infer_ranges,
@@ -36,7 +37,7 @@ from engine.library_pack import (render_library_bridge,
                                   render_library_manifest,
                                   validate_library_contract)
 from engine.abi_signature import infer_abi_signature, render_abi_signature
-from engine.memory import normalize_cli_argument, parse_maps
+from engine.memory import normalize_cli_argument, parse_decimal, parse_maps
 from engine.indirect_flow import (detect_indirect_flow,
                                   annotate_static_targets,
                                   annotate_relocations,
@@ -1087,16 +1088,23 @@ def callgraph_file(path: str, max_bytes_text: str = "") -> int:
         return 1
     max_bytes: int = 8 * 1024 * 1024
     if max_bytes_text != "":
-        max_bytes = int(max_bytes_text)
+        max_bytes = parse_decimal(max_bytes_text)
+        if max_bytes < 0:
+            print("max bytes must be an integer")
+            return 2
     if max_bytes <= 0:
         print("max bytes must be positive")
         return 2
+    if max_bytes > 64 * 1024 * 1024:
+        print("max bytes exceeds 64 MiB safety limit")
+        return 2
     symbols: list[SymbolInfo] = parse_symbols(data)
-    relocations = parse_elf_relocations(data)
-    unwind_starts = parse_eh_frame_hdr(data, info)
     if info.machine == "arm":
         normalize_thumb_symbols(symbols)
+    relocations = parse_elf_relocations(data)
+    unwind_starts = parse_eh_frame_hdr(data, info)
     instructions: list[IrInstruction] = []
+    scanned_sections: list[SectionInfo] = []
     consumed: int = 0
     for section in info.sections:
         if not is_executable(section) or section.file_size <= 0:
@@ -1116,26 +1124,43 @@ def callgraph_file(path: str, max_bytes_text: str = "") -> int:
         if count <= 0:
             continue
         used: int = count * unit
+        section_data: list[int] = data[section.file_offset:
+                                         section.file_offset + used]
+        scanned_sections.append(SectionInfo(section.name, section.address,
+                                            used, 0, used, section.flags))
         lifted: list[IrInstruction] = []
         if info.machine == "arm64":
             lifted = lift_arm64_block(decode_arm64_block(
-                data, section.file_offset, section.address, count))
+                section_data, 0, section.address, count))
         elif info.machine == "arm":
             lifted = lift_arm32_block(decode_arm32_block(
-                data, section.file_offset, section.address, count))
+                section_data, 0, section.address, count))
         elif info.machine == "riscv":
             lifted = lift_riscv_block(decode_riscv_block(
-                data, section.file_offset, section.address, count))
+                section_data, 0, section.address, count))
         else:
-            lifted = lift_block(decode_block(
-                data, section.file_offset, section.address, used))
+            lifted = lift_block(decode_block(section_data, 0,
+                                             section.address, used))
         instructions.extend(lifted)
         consumed = consumed + used
     if len(instructions) == 0:
         print("no executable file sections")
         return 1
-    session = build_analysis_session(instructions, info, symbols, 0,
-                                     relocations, unwind_starts)
+    graph_symbols: list[SymbolInfo] = []
+    for symbol in symbols:
+        if symbol.kind == "import" or (symbol.kind == "func"
+                and symbol.defined
+                and executable_address(scanned_sections, symbol.address)):
+            graph_symbols.append(symbol)
+    graph_relocations: list[RelocationInfo] = []
+    for relocation in relocations:
+        if relocation.kind == "relative" \
+                and executable_address(scanned_sections, relocation.addend):
+            graph_relocations.append(relocation)
+        elif relocation.kind == "symbol":
+            graph_relocations.append(relocation)
+    session = build_analysis_session(instructions, info, graph_symbols, 0,
+                                     graph_relocations, unwind_starts)
     print("format=" + info.format + " machine=" + info.machine
           + " bytes=" + str(consumed)
           + " instructions=" + str(len(instructions)))
@@ -1147,7 +1172,8 @@ def callgraph_file(path: str, max_bytes_text: str = "") -> int:
     print("calls=" + str(len(session.call_graph.edges)))
     for edge in session.call_graph.edges:
         callee: str = "unknown" if edge.callee == 0 else str(edge.callee) \
-            + " (" + callee_label(session.functions, edge.callee, symbols) + ")"
+            + " (" + callee_label(session.functions, edge.callee,
+                                   graph_symbols) + ")"
         print("call=" + str(edge.caller) + "->" + callee
               + " kind=" + edge.kind + " confidence=" + edge.confidence)
     return 0

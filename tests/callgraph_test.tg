@@ -2,7 +2,8 @@
 
 from architectures.arm64 import decode_block
 from engine.binary import SectionInfo
-from engine.callgraph import CallGraph, build_call_graph
+from engine.callgraph import (CallGraph, build_call_graph,
+                               indirect_memory_target)
 from engine.functions import FunctionInfo, discover_functions
 from engine.ir import IrInstruction, lift_arm64_block
 from engine.symbols import SymbolInfo
@@ -126,10 +127,16 @@ def test_indirect_tail_jump_preserves_dispatch_edge() -> None:
     assert graph.edges[0].confidence == "medium"
 
 
+def test_malformed_indirect_memory_slot_is_unknown() -> None:
+    assert indirect_memory_target("memory[rip+not-a-number]") == -1
+    assert indirect_memory_target("memory[rip+42]") == 42
+
+
 test_call_graph()
 test_resolved_indirect_import()
 test_resolved_arm64_register_import()
 test_resolved_got_import_has_explicit_kind()
 test_relative_relocation_call_has_internal_target()
 test_indirect_tail_jump_preserves_dispatch_edge()
+test_malformed_indirect_memory_slot_is_unknown()
 print("call graph tests: ok")

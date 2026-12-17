@@ -58,7 +58,14 @@ sections rather than only the currently selected function:
 tigrrev callgraph FILE [MAX_BYTES]
 ```
 
-The default limit is 8 MiB. Output includes function seeds and edges with
+The default scan limit is 8 MiB and the accepted maximum is 64 MiB. The
+loader still reads the input image to inspect its metadata; the limit bounds
+the executable instruction scan and graph construction. Output includes
+function seeds and edges with
 `kind` and `confidence`; unresolved indirect calls are retained as
 `callee=unknown`. The input file and any captured runtime data remain local
 work products.
+
+For ARM32, the command uses the A32 decoder. Thumb analysis remains explicit
+through `analyze-thumb`/`decompile-thumb` until a mixed ARM/Thumb function
+mode map is available.

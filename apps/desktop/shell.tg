@@ -141,7 +141,10 @@ def call_graph(ui: Ui, lines: list[str]) -> None:
             label_separator: int = target_text.find(" (")
             if label_separator >= 0:
                 target_text = target_text[:label_separator]
-            if target_text != "unknown":
+            if target_text == "unknown":
+                if not cfg_has(node_ids, 0) and len(node_ids) < 12:
+                    node_ids.append(0)
+            else:
                 target: int = int(target_text)
                 if not cfg_has(node_ids, target) and len(node_ids) < 12:
                     node_ids.append(target)
@@ -162,9 +165,7 @@ def call_graph(ui: Ui, lines: list[str]) -> None:
         label_separator = target_text.find(" (")
         if label_separator >= 0:
             target_text = target_text[:label_separator]
-        if target_text == "unknown":
-            continue
-        target = int(target_text)
+        target = 0 if target_text == "unknown" else int(target_text)
         if not cfg_has(node_ids, caller) or not cfg_has(node_ids, target):
             continue
         caller_index: int = node_ids.index(caller)
@@ -176,9 +177,14 @@ def call_graph(ui: Ui, lines: list[str]) -> None:
     for index in range(len(node_ids)):
         ui.paint_rrect(node_x[index], node_y[index], 108, 28, 5,
                        ui.style.col_panel)
+        node_label: str = "?" if node_ids[index] == 0 \
+            else "C" + str(node_ids[index])
         ui.paint_text(node_x[index] + 6, node_y[index] + 7,
-                      "C" + str(node_ids[index]), ui.font,
+                      node_label, ui.font,
                       ui.style.col_text)
+    ui.paint_text(origin_x + 8, origin_y + 145,
+                  "Legend: ? = unresolved indirect target", ui.font,
+                  ui.style.col_text)
 
 
 def shell_frame(ui: Ui, state: ShellState) -> int:
