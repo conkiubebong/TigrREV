@@ -1,0 +1,99 @@
+"""Bounded reader for APK-scoped JNI registration observations."""
+
+from engine.binary import read_u16, read_u32
+from engine.elf_dependencies import ElfDynamicSegment, elf_value, read_elf_dynamic_segment
+
+
+class ApkJniRegistration:
+    method: str
+    member: str
+    rva: int
+    executable: bool
+
+    def __init__(self, method: str, member: str, rva: int) -> None:
+        self.method = method
+        self.member = member
+        self.rva = rva
+        self.executable = False
+
+
+class ApkJniTrace:
+    digest: str
+    registrations: list[ApkJniRegistration]
+
+    def __init__(self) -> None:
+        self.digest = ""
+        self.registrations = []
+
+
+def jni_method_fields(owner: str, name: str, signature: str) -> str:
+    return "owner=" + owner + " name=" + name + " signature=" + signature
+
+
+def read_apk_jni_trace(raw: list[int]) -> ApkJniTrace:
+    result: ApkJniTrace = ApkJniTrace()
+    if len(raw) > 16384:
+        return result
+    content: str = ""
+    for value in raw:
+        if value != 10 and value != 13 and (value < 32 or value > 126):
+            return result
+        content = content + chr(value)
+    lines: list[str] = content.replace("\r\n", "\n").strip().split("\n")
+    if len(lines) < 3 or len(lines) > 130 or lines[0] != "TIGRSTUDIO_APK_JNI_TRACE/1":
+        return result
+    digest: str = lines[1]
+    if len(digest) != 64:
+        return result
+    for digit in digest:
+        if digit not in "0123456789abcdef":
+            return result
+    for index in range(2, len(lines)):
+        fields: list[str] = lines[index].split("|")
+        if len(fields) != 5 or len(fields[0]) < 3 or len(fields[1]) == 0 \
+                or len(fields[2]) < 3 or len(fields[3]) == 0 or len(fields[4]) == 0 \
+                or len(fields[4]) > 12:
+            return result
+        acceptable: str = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.$/;[]()+-"
+        for field_index in range(4):
+            for character in fields[field_index]:
+                if character not in acceptable:
+                    return result
+        address: int = 0
+        for digit in fields[4]:
+            if digit not in "0123456789":
+                return result
+            address = address * 10 + ord(digit) - 48
+        method: str = jni_method_fields(fields[0], fields[1], fields[2])
+        result.registrations.append(ApkJniRegistration(method, fields[3], address))
+    result.digest = digest
+    return result
+
+
+def apk_jni_rva_is_executable(data: list[int], wide: bool, rva: int) -> bool:
+    # Trace addresses are relative to the image base, with the file header
+    # mapped at virtual address zero. Resolve the address against PT_LOAD.
+    if read_u16(data, 16) != 3:
+        return False
+    layout: ElfDynamicSegment = read_elf_dynamic_segment(data, wide)
+    if layout.status != "ok":
+        return False
+    zero_base: bool = False
+    matches: int = 0
+    for index in range(layout.count):
+        header: int = layout.phoff + index * layout.stride
+        if read_u32(data, header) != 1:
+            continue
+        flags: int = read_u32(data, header + (4 if wide else 24))
+        offset: int = elf_value(data, header + (8 if wide else 4), wide)
+        base: int = elf_value(data, header + (16 if wide else 8), wide)
+        size: int = elf_value(data, header + (32 if wide else 16), wide)
+        if offset < 0 or base < 0 or size <= 0 or offset > len(data) or size > len(data) - offset:
+            continue
+        if offset == 0 and base == 0:
+            zero_base = True
+        if rva >= base and rva - base < size:
+            if (flags & 1) == 0:
+                return False
+            matches = matches + 1
+    return zero_base and matches == 1

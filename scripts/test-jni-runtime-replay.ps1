@@ -69,6 +69,20 @@ function Invoke-InstalledReplay {
         }
         $traceBytes = [Convert]::FromBase64String(($traceLine[0] -creplace '^INSTRUMENTATION_RESULT: fixture_trace=', ''))
         $trace = [Text.Encoding]::UTF8.GetString($traceBytes).TrimEnd() -split '\r?\n'
+        $apkHash = (Get-FileHash -Algorithm SHA256 -LiteralPath "$variantWork/fixture.apk").Hash.ToLowerInvariant()
+        if ($raw -cnotcontains "INSTRUMENTATION_RESULT: fixture_apk_sha256=$apkHash") {
+            throw "$Variant reported an unexpected installed APK digest"
+        }
+        $registrationRows = @('TIGRSTUDIO_APK_JNI_TRACE/1', $apkHash)
+        foreach ($observation in @($trace -cmatch '^registration_target ')) {
+            if ($observation -cnotmatch '^registration_target owner=(\S+) name=(\S+) signature=(\S+) path=(\S+) rva=([0-9]+)$' -or
+                    $Matches[4] -cne "$libraryDir/libjni-bridge.so") {
+                throw "$Variant registered a callback outside the expected JNI bridge"
+            }
+            $registrationRows += "$($Matches[1])|$($Matches[2])|$($Matches[3])|lib/x86_64/libjni-bridge.so|$($Matches[5])"
+        }
+        if ($registrationRows.Count -ne 4) { throw "$Variant did not report two registration targets" }
+        [IO.File]::WriteAllLines((Join-Path $repoRoot "$variantWork/apk-jni.trace"), [string[]]$registrationRows)
         return @{ trace = $trace; helper = "$libraryDir/libjni-logic.so" }
     } finally {
         Invoke-ReplayCommand $AdbPath ($adb + @('uninstall', $Package)) | Write-Host

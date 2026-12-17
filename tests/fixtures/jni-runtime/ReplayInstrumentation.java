@@ -25,6 +25,8 @@ public final class ReplayInstrumentation extends Instrumentation {
         result.putString("fixture_library_dir", libraryDir);
         ByteArrayOutputStream bytes = new ByteArrayOutputStream();
         try (PrintStream trace = new PrintStream(bytes, true, "UTF-8")) {
+            String apk = context.getApplicationInfo().sourceDir;
+            result.putString("fixture_apk_sha256", Example.sha256(Paths.get(apk)));
             Example.run(Paths.get(libraryDir, "libjni-bridge.so"), trace);
             result.putString("fixture_trace", Base64.getEncoder().encodeToString(bytes.toByteArray()));
             finish(Activity.RESULT_OK, result);

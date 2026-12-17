@@ -1,6 +1,7 @@
 #define _GNU_SOURCE
 #include <dlfcn.h>
 #include <jni.h>
+#include <stdint.h>
 
 /* This shared adapter is used with both implementations of the scalar helper. */
 extern jlong jni_subtract(jlong left, jlong right);
@@ -36,7 +37,7 @@ JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *vm, void *reserved)
     if (record_path == NULL)
         return JNI_ERR;
     jmethodID record_method = (*env)->GetStaticMethodID(env, owner, "recordRegistration",
-                                                      "(Ljava/lang/String;Ljava/lang/String;I)V");
+                                                      "(Ljava/lang/String;Ljava/lang/String;ILjava/lang/String;J)V");
     if (record_method == NULL)
         return JNI_ERR;
     jstring path = (*env)->NewStringUTF(env, location.dli_fname);
@@ -55,13 +56,22 @@ JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *vm, void *reserved)
     if (status != JNI_OK)
         return JNI_ERR;
     for (int i = 0; i < count; ++i) {
+        Dl_info callback;
+        uintptr_t entry = (uintptr_t)methods[i].fnPtr;
+        if (dladdr(methods[i].fnPtr, &callback) == 0 || callback.dli_fname == NULL ||
+                callback.dli_fbase == NULL || entry < (uintptr_t)callback.dli_fbase)
+            return JNI_ERR;
         jstring name = (*env)->NewStringUTF(env, methods[i].name);
         if (name == NULL)
             return JNI_ERR;
         jstring descriptor = (*env)->NewStringUTF(env, methods[i].signature);
         if (descriptor == NULL)
             return JNI_ERR;
-        (*env)->CallStaticVoidMethod(env, owner, record_method, name, descriptor, status);
+        jstring module = (*env)->NewStringUTF(env, callback.dli_fname);
+        if (module == NULL)
+            return JNI_ERR;
+        jlong rva = (jlong)(entry - (uintptr_t)callback.dli_fbase);
+        (*env)->CallStaticVoidMethod(env, owner, record_method, name, descriptor, status, module, rva);
         if ((*env)->ExceptionCheck(env))
             return JNI_ERR;
     }

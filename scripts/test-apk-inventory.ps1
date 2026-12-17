@@ -36,7 +36,7 @@ function Write-ApkEntries {
 Push-Location $repoRoot
 try {
     $modulePaths = @("--path", $repoRoot)
-    foreach ($module in @("tigr_zip", "tigr_deflate", "tigr_checksums", "tigr_bytesutil")) {
+    foreach ($module in @("tigr_zip", "tigr_deflate", "tigr_checksums", "tigr_bytesutil", "tigr_sha256")) {
         $modulePath = Join-Path $ModuleRoot $module
         if (-not (Test-Path -LiteralPath $modulePath -PathType Container)) {
             throw "missing dependency checkout: $modulePath"
@@ -221,6 +221,37 @@ try {
                 $graph -match '^edge=JNI_SYMBOL .* abi=x86_64') {
             throw "hidden or ABI-mismatched JNI symbol escaped filtering"
         }
+
+        $target = & wsl.exe -- aarch64-linux-gnu-nm -D --defined-only "$wslWork/libmain.so" |
+            Where-Object { $_ -cmatch '^([0-9a-f]+) T Java_Example_call__I$' }
+        if ($LASTEXITCODE -ne 0 -or $target -cnotmatch '^([0-9a-f]+) T Java_Example_call__I$') {
+            throw "could not locate the executable RVA for the trace reader test"
+        }
+        $rva = [Convert]::ToInt64($Matches[1], 16)
+        $tracePath = Join-Path $work "native-jni.trace"
+        [IO.File]::WriteAllLines($tracePath, [string[]]@(
+            'TIGRSTUDIO_APK_JNI_TRACE/1', $nativeBefore.ToLowerInvariant(),
+            "LExample;|call|(I)I|lib/arm64-v8a/libmain.so|$rva",
+            'LExample;|call|(J)I|lib/arm64-v8a/libsupport.so|999999999999',
+            "LExample;|call|()I|lib/arm64-v8a/libmain.so|$rva",
+            "LExample;|call|(I)I|lib/x86_64/libsupport.so|$rva"
+        ))
+        $runtimeGraph = @(& $cli analyze-runtime $nativeApk $tracePath)
+        if ($LASTEXITCODE -ne 0 -or @($runtimeGraph -cmatch '^edge=JNI_REGISTER .* status=trace_matched ').Count -ne 1) {
+            throw "trace join did not identify exactly one matching declaration and executable target"
+        }
+        foreach ($expected in @(
+                "edge=JNI_REGISTER owner=LExample; name=call signature=(I)I to=lib/arm64-v8a/libmain.so rva=$rva status=trace_matched from=classes.dex",
+                'edge=JNI_REGISTER owner=LExample; name=call signature=(J)I to=lib/arm64-v8a/libsupport.so rva=999999999999 status=target_unverified',
+                "edge=JNI_REGISTER owner=LExample; name=call signature=()I to=lib/arm64-v8a/libmain.so rva=$rva status=declaration_missing",
+                "edge=JNI_REGISTER owner=LExample; name=call signature=(I)I to=lib/x86_64/libsupport.so rva=$rva status=target_unverified")) {
+            if ($runtimeGraph -cnotcontains $expected) { throw "missing trace graph line: $expected" }
+        }
+        $wrongApk = @(& $cli analyze-runtime $apk $tracePath)
+        if ($LASTEXITCODE -ne 1 -or $wrongApk -cnotcontains 'apk JNI trace error: invalid trace or APK SHA-256 mismatch') {
+            throw "a trace from a different APK was accepted"
+        }
+        Write-Host "APK JNI trace join: ok (digest binding, DEX signatures, executable RVA and ABI)"
 
         $sectionlessApk = Join-Path $work "native-sectionless.apk"
         $zip = [System.IO.Compression.ZipFile]::Open(

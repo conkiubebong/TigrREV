@@ -1,5 +1,6 @@
 package org.tigrrev.jnifixture;
 
+import java.io.InputStream;
 import java.io.PrintStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -17,9 +18,11 @@ public final class Example {
         trace.println("implementation_path=" + path);
     }
 
-    private static void recordRegistration(String name, String signature, int status) {
+    private static void recordRegistration(String name, String signature, int status, String path, long rva) {
         trace.printf(Locale.ROOT, "registration owner=Lorg/tigrrev/jnifixture/Example; name=%s signature=%s status=%d%n",
                      name, signature, status);
+        trace.printf(Locale.ROOT, "registration_target owner=Lorg/tigrrev/jnifixture/Example; name=%s signature=%s path=%s rva=%d%n",
+                     name, signature, path, rva);
     }
 
     private static void check(String signature, long left, long right,
@@ -69,14 +72,24 @@ public final class Example {
         }
     }
 
+    static String sha256(Path file) throws Exception {
+        MessageDigest sha = MessageDigest.getInstance("SHA-256");
+        byte[] buffer = new byte[65536];
+        try (InputStream stream = Files.newInputStream(file)) {
+            int length;
+            while ((length = stream.read(buffer)) != -1)
+                sha.update(buffer, 0, length);
+        }
+        StringBuilder digest = new StringBuilder();
+        for (byte value : sha.digest())
+            digest.append(String.format(Locale.ROOT, "%02x", value & 255));
+        return digest.toString();
+    }
+
     private static void verify(Path bridge) throws Exception {
         Path implementation = bridge.resolveSibling("libjni-logic.so");
-        byte[] hash = MessageDigest.getInstance("SHA-256").digest(Files.readAllBytes(implementation));
-        StringBuilder digest = new StringBuilder();
-        for (byte value : hash)
-            digest.append(String.format(Locale.ROOT, "%02x", value & 255));
         trace.println("fixture=TIGRSTUDIO_JNI_REPLAY/1 vm=" + System.getProperty("java.vm.name"));
-        trace.println("implementation_sha256=" + digest);
+        trace.println("implementation_sha256=" + sha256(implementation));
         System.load(bridge.toString());
         Example instance = new Example();
         check("(II)I", 27, -2, subtract(27, -2), 29);

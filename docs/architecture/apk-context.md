@@ -85,7 +85,7 @@ GNU objcopy to remove section headers and checks that both hash styles
 preserve the JNI candidates.
 
 The optional CLI uses the existing sibling checkouts `tigr_zip`,
-`tigr_deflate`, `tigr_checksums` and `tigr_bytesutil`. Pass `-ModuleRoot`
+`tigr_deflate`, `tigr_checksums`, `tigr_bytesutil` and `tigr_sha256`. Pass `-ModuleRoot`
 to the smoke script if they live under a different directory. The default
 portable TigrRev CLI continues to build without these ZIP dependencies.
 The optional inventory uses a release build. The current ZIP checkout
@@ -93,8 +93,8 @@ reports ownership diagnostics under DaoMai's strict mode.
 
 ## Dependency and runtime evidence
 
-Full binary XML and resource resolution, APK signature verification and JNI
-registration edges remain open. DEX declarations describe interfaces. Keep declared JNI interfaces
+Full binary XML and resource resolution and APK signature verification
+remain open. DEX declarations describe interfaces. Keep declared JNI interfaces
 separate from observed registration and unresolved graph edges visible
 when the corresponding file or runtime evidence is absent.
 DEX declarations can refer to definitions in other files or in
@@ -172,3 +172,28 @@ each signed APK identified the two DEX native declarations, `JNI_OnLoad`, and
 the `DT_NEEDED` edge from the bridge to its packaged helper. Instrumentation
 confirmed both dynamic registrations. Activity lifecycle, ARM64, and general
 Android `.so` emission remain separate verification targets.
+
+### Join an installed replay trace to the APK graph
+
+The installed replay writes `apk-jni.trace` beside each signed APK after the
+app reports the same SHA-256 as the host file. Each observation comes from
+a successful `RegisterNatives` call and records the method owner, name,
+descriptor, callback's APK member and image-relative address from `dladdr`.
+
+```powershell
+.\out\tigrrev-apk.exe analyze-runtime work\RUN\rebuilt\fixture.apk work\RUN\rebuilt\apk-jni.trace
+```
+
+The importer checks the entire APK SHA-256 and joins each tuple to a unique
+declaration across the scanned DEX members. `JNI_REGISTER` reports
+`trace_matched` when the selected library matches its ABI directory and the
+RVA lies in a file-backed executable `PT_LOAD` of a zero-based ELF image.
+The output identifies the JNI bridge as the callback owner. The existing
+`DT_NEEDED` edge identifies the bridge's dependency on the helper.
+
+The ASCII format starts with `TIGRSTUDIO_APK_JNI_TRACE/1`, followed by the
+lowercase APK SHA-256 and one `owner|name|descriptor|member|decimal RVA`
+record per line. The reader accepts up to 128 records and 16 KiB. A matched
+edge links evidence supplied by the trace producer to the inspected APK.
+The hash checks artifact identity. Trust in the observed registration
+depends on the trace producer.
