@@ -499,7 +499,8 @@ def snapshot_from_file(path: str, requested_address: int = 0,
                 + " (" + callee_label(session.call_graph.functions,
                                       edge.callee, symbols) + ")"
             result.call_lines.append(str(edge.caller) + " -> " + callee
-                                     + " [" + edge.kind + "]")
+                                     + " [" + edge.kind + " confidence="
+                                     + edge.confidence + "]")
         rendered: str = render_function_typed_named_symbols(function_ssa,
                                                              selected_name,
                                                              symbols)

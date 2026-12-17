@@ -18,8 +18,8 @@ state.cfg_lines = [
     "block_4140 -> (return/indirect)",
 ]
 state.call_lines = [
-    "4096 -> 8192 [direct]",
-    "8192 -> unknown [indirect]",
+    "4096 -> 8192 [direct confidence=high]",
+    "8192 -> unknown [indirect confidence=unknown]",
 ]
 state.memory_lines = [
     "Live process: not attached",
