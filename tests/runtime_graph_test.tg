@@ -1,5 +1,5 @@
 from engine.binary import SectionInfo
-from engine.functions import FunctionInfo
+from engine.functions import FunctionInfo, add_unwind_functions
 from engine.memory import MemoryRange
 from engine.runtime_graph import (join_runtime_calls,
                                   render_runtime_call_matches)
@@ -34,4 +34,12 @@ assert matches[1].static_target < 0
 assert matches[1].confidence == "medium"
 assert render_runtime_call_matches(matches).find("target=unknown") >= 0
 assert matches[1].caller_label == "caller"
+unwind_functions: list[FunctionInfo] = []
+unwind_starts: list[int] = [0x1100, 0x1200]
+add_unwind_functions(unwind_functions, unwind_starts, sections)
+unwind_matches = join_runtime_calls(trace, sections, ranges,
+                                    unwind_functions, symbols)
+assert unwind_matches[0].caller_label == "sub_4352"
+assert unwind_matches[0].target_label == "sub_4608"
+assert unwind_matches[0].confidence == "high"
 print("runtime graph tests: ok")

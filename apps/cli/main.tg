@@ -12,7 +12,8 @@ from sdk.version import compatibility_summary
 from engine.project import ProjectState, parse_project, serialize_project
 from engine.cache import CacheIndex, build_cache_index, parse_cache, serialize_cache
 from engine.cfg import build_cfg
-from engine.functions import (FunctionInfo, add_function, add_symbol_functions,
+from engine.functions import (FunctionInfo, add_function,
+                              add_symbol_functions, add_unwind_functions,
                               discover_functions)
 from engine.ir import (IrInstruction, lift_arm32_block, lift_arm64_block,
                        lift_block, lift_riscv_block)
@@ -235,6 +236,8 @@ def runtime_join_file(image_path: str, trace_path: str,
     ranges = parse_maps(fs.read_text(maps_path))
     symbols: list[SymbolInfo] = parse_symbols(data)
     functions: list[FunctionInfo] = []
+    add_unwind_functions(functions, parse_eh_frame_hdr(data, info),
+                         info.sections)
     add_symbol_functions(functions, symbols, info.sections)
     matches = join_runtime_calls(trace, info.sections, ranges, functions,
                                  symbols)

@@ -2,7 +2,8 @@
 
 from architectures.arm64 import decode_block
 from engine.binary import SectionInfo
-from engine.functions import FunctionInfo, discover_functions
+from engine.functions import (FunctionInfo, add_unwind_functions,
+                              discover_functions)
 from engine.functions import add_symbol_functions
 from engine.ir import IrInstruction, lift_arm64_block
 from engine.symbols import SymbolInfo
@@ -98,6 +99,18 @@ def test_unwind_seed_is_limited_to_decoded_window() -> None:
     assert functions[0].confidence == "medium"
 
 
+def test_sized_unwind_functions_are_linear_and_medium_confidence() -> None:
+    functions: list[FunctionInfo] = []
+    add_unwind_functions(
+        functions, [0x5000, 0x5020, 0x5060],
+        [SectionInfo(".text", 0x5000, 0x100, 0, 0x100, 0x6)])
+    assert len(functions) == 3
+    assert functions[0].size == 0x20
+    assert functions[1].size == 0x40
+    assert functions[2].size == 0xA0
+    assert functions[0].confidence == "medium"
+
+
 test_function_seeds()
 test_outside_executable_section()
 test_named_symbol_seed()
@@ -105,4 +118,5 @@ test_symbol_overrides_inferred_seed()
 test_prologue_seed()
 test_adjacent_prologue_stores_do_not_split_function()
 test_unwind_seed_is_limited_to_decoded_window()
+test_sized_unwind_functions_are_linear_and_medium_confidence()
 print("function discovery tests: ok")

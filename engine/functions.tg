@@ -124,6 +124,39 @@ def contains_value(values: list[str], value: str) -> bool:
     return False
 
 
+def add_unwind_functions(functions: list[FunctionInfo],
+                         unwind_starts: list[int],
+                         sections: list[SectionInfo]) -> None:
+    """Add sized, medium-confidence function ranges from unwind starts."""
+    initial_count: int = len(functions)
+    for unwind_index in range(len(unwind_starts)):
+        unwind_start: int = unwind_starts[unwind_index]
+        if not executable_address(sections, unwind_start):
+            continue
+        duplicate: bool = False
+        for existing_index in range(initial_count):
+            if functions[existing_index].address == unwind_start:
+                duplicate = True
+                break
+        if duplicate:
+            continue
+        function: FunctionInfo = FunctionInfo(
+            unwind_start, "sub_" + str(unwind_start), "unwind", "medium")
+        next_start: int = 0
+        if unwind_index + 1 < len(unwind_starts):
+            next_start = unwind_starts[unwind_index + 1]
+        for section in sections:
+            if is_executable(section) and contains_address(section,
+                                                             unwind_start):
+                section_end: int = section.address + section.size
+                if next_start == 0 or next_start > section_end:
+                    next_start = section_end
+                break
+        if next_start > unwind_start:
+            function.size = next_start - unwind_start
+        functions.append(function)
+
+
 def add_symbol_functions(functions: list[FunctionInfo],
                          symbols: list[SymbolInfo],
                          sections: list[SectionInfo]) -> None:
