@@ -51,6 +51,8 @@ back to an unknown instruction. Carry arithmetic (`adc`/`adcs`/`sbc`/`sbcs`)
 retains carry and flag effects, while `cmn` remains an additive comparison.
 Signed bitfield aliases such as `asr` and `ubfiz` are preserved separately
 from logical `lsr`/`ubfm` operations.
+Signed extraction and insertion aliases (`sbfx`, `sxtb`, `sxth`, `bfxil`, and
+`bfi`) retain sign extension or bit insertion semantics as appropriate.
 Scalar `fmov` transfers between `xN` and `dN` retain their register classes
 as opaque `float_bits_move` operations; floating-point/SIMD arithmetic remains
 explicit future scope.

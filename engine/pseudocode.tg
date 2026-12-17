@@ -267,6 +267,30 @@ def render_instruction_with_symbols(instruction: SsaInstruction,
                 width = effect_ubfx[6:]
         return destination + " = bit_extract(" + source + ", " + lsb \
             + ", " + width + ");"
+    if instruction.opcode == "reg.sbfx":
+        lsb_sbfx: str = "0"
+        width_sbfx: str = "0"
+        for effect_sbfx in instruction.effects:
+            if effect_sbfx.startswith("lsb="):
+                lsb_sbfx = effect_sbfx[4:]
+            elif effect_sbfx.startswith("width="):
+                width_sbfx = effect_sbfx[6:]
+        return destination + " = sign_extend_bits(" + source + ", " \
+            + lsb_sbfx + ", " + width_sbfx + ");"
+    if instruction.opcode == "reg.bfxil" or instruction.opcode == "reg.bfi":
+        lsb_bfi: str = "0"
+        width_bfi: str = "0"
+        for effect_bfi in instruction.effects:
+            if effect_bfi.startswith("lsb="):
+                lsb_bfi = effect_bfi[4:]
+            elif effect_bfi.startswith("width="):
+                width_bfi = effect_bfi[6:]
+        return destination + " = bit_insert(" + source + ", " \
+            + lsb_bfi + ", " + width_bfi + ");"
+    if instruction.opcode == "reg.sxtb":
+        return destination + " = sign_extend_i8(" + source + ");"
+    if instruction.opcode == "reg.sxth":
+        return destination + " = sign_extend_i16(" + source + ");"
     if instruction.opcode == "reg.ubfiz":
         lsb_ubfiz: str = "0"
         width_ubfiz: str = "0"

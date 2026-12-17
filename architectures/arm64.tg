@@ -614,6 +614,7 @@ def decode_one(data: list[int], offset: int, address: int) -> Instruction:
     if bitfield_class == 0x13000000:
         bitfield_is64: bool = (word & 0x80000000) != 0
         bitfield_signed: bool = (word & 0x40000000) == 0
+        bitfield_insert: bool = (word & 0x20000000) != 0
         bitfield_width: int = 64 if bitfield_is64 else 32
         rotate: int = (word >> 16) & 0x3F
         mask: int = (word >> 10) & 0x3F
@@ -623,6 +624,26 @@ def decode_one(data: list[int], offset: int, address: int) -> Instruction:
                 reg_name_width(word & 0x1F, bitfield_is64) + ", "
                 + reg_name_width((word >> 5) & 0x1F, bitfield_is64)
                 + ", #" + str(rotate))
+        if bitfield_signed and rotate == 0 and mask == 7:
+            return Instruction(address, 4, "sxtb",
+                reg_name_width(word & 0x1F, bitfield_is64) + ", "
+                + reg_name_width((word >> 5) & 0x1F, bitfield_is64))
+        if bitfield_signed and rotate == 0 and mask == 15:
+            return Instruction(address, 4, "sxth",
+                reg_name_width(word & 0x1F, bitfield_is64) + ", "
+                + reg_name_width((word >> 5) & 0x1F, bitfield_is64))
+        if bitfield_insert and rotate <= mask:
+            return Instruction(address, 4, "bfxil",
+                reg_name_width(word & 0x1F, bitfield_is64) + ", "
+                + reg_name_width((word >> 5) & 0x1F, bitfield_is64)
+                + ", #" + str(rotate) + ", #"
+                + str(mask - rotate + 1))
+        if bitfield_insert and rotate > mask:
+            return Instruction(address, 4, "bfi",
+                reg_name_width(word & 0x1F, bitfield_is64) + ", "
+                + reg_name_width((word >> 5) & 0x1F, bitfield_is64)
+                + ", #" + str(bitfield_width - rotate) + ", #"
+                + str(mask + 1))
         if not bitfield_signed and rotate > mask:
             return Instruction(address, 4, "ubfiz",
                 reg_name_width(word & 0x1F, bitfield_is64) + ", "
@@ -630,7 +651,8 @@ def decode_one(data: list[int], offset: int, address: int) -> Instruction:
                 + ", #" + str(bitfield_width - rotate) + ", #"
                 + str(mask + 1))
         if rotate <= mask:
-            return Instruction(address, 4, "ubfx",
+            return Instruction(address, 4,
+                "sbfx" if bitfield_signed else "ubfx",
                 reg_name_width(word & 0x1F, bitfield_is64) + ", "
                 + reg_name_width((word >> 5) & 0x1F, bitfield_is64)
                 + ", #" + str(rotate) + ", #"

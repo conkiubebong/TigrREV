@@ -282,7 +282,7 @@ def test_fixture_carry_and_cmn() -> None:
     assert "compare_add" in rendered
 
 
-def test_fixture_signed_bitfield_aliases() -> None:
+def test_fixture_signed_bitfield_aliases_extended() -> None:
     data: list[int] = []
     # asr x27,x13,#2; ubfiz x8,x8,#1,#52.
     put_u32(data, 0x9342FDBB)
@@ -761,6 +761,38 @@ def test_fixture_integer_high_products_and_vector_masks() -> None:
     assert "vector_unzip_low" in rendered
 
 
+def test_fixture_signed_bitfield_aliases() -> None:
+    data: list[int] = []
+    # sbfx, sxtb, bfxil, and bfi from the external fixture.
+    put_u32(data, 0x130002B8)
+    put_u32(data, 0x13001E7A)
+    put_u32(data, 0xB340010D)
+    put_u32(data, 0x331C6E60)
+    signed_extract = decode_one(data, 0, 0x147A30)
+    signed_byte = decode_one(data, 4, 0x147A34)
+    insert_low = decode_one(data, 8, 0x152484)
+    insert_high = decode_one(data, 12, 0x147E34)
+    assert signed_extract.mnemonic == "sbfx"
+    assert signed_extract.operands == "w24, w21, #0, #1"
+    assert signed_byte.mnemonic == "sxtb"
+    assert signed_byte.operands == "w26, w19"
+    assert insert_low.mnemonic == "bfxil"
+    assert insert_low.operands == "x13, x8, #0, #1"
+    assert insert_high.mnemonic == "bfi"
+    assert insert_high.operands == "w0, w19, #4, #28"
+    lifted = lift_arm64_block([
+        signed_extract, signed_byte, insert_low, insert_high])
+    assert lifted[0].opcode == "reg.sbfx"
+    assert lifted[1].opcode == "reg.sxtb"
+    assert lifted[2].opcode == "reg.bfxil"
+    assert lifted[3].opcode == "reg.bfi"
+    rendered: str = render_function(build_ssa(
+        build_cfg(lifted), lifted))
+    assert "sign_extend_bits" in rendered
+    assert "sign_extend_i8" in rendered
+    assert "bit_insert" in rendered
+
+
 test_fixture_words()
 test_fixture_pair_words()
 test_fixture_scalar_memory_and_mask()
@@ -772,7 +804,7 @@ test_fixture_select_high_multiply_and_bic()
 test_fixture_bit_manipulation_aliases()
 test_fixture_load_store_forms()
 test_fixture_carry_and_cmn()
-test_fixture_signed_bitfield_aliases()
+test_fixture_signed_bitfield_aliases_extended()
 test_fixture_scalar_fmov()
 test_fixture_logical_immediate_64()
 test_fixture_vector_register_forms()
@@ -795,4 +827,5 @@ test_fixture_vector_right_shift_and_zip()
 test_fixture_acquire_release_byte_atomics()
 test_fixture_acquire_release_word_atomics()
 test_fixture_integer_high_products_and_vector_masks()
+test_fixture_signed_bitfield_aliases()
 print("ARM64 fixture instruction tests: ok")
