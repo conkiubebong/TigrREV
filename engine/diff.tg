@@ -7,6 +7,8 @@ from engine.symbols import SymbolInfo, parse_symbols
 class DiffEntry:
     name: str
     address: int
+    left_address: int
+    right_address: int
     left_size: int
     right_size: int
     left_hash: int
@@ -15,9 +17,12 @@ class DiffEntry:
 
     def __init__(self, name: str, address: int, left_size: int,
                  right_size: int, status: str, left_hash: int = 0,
-                 right_hash: int = 0) -> None:
+                 right_hash: int = 0, left_address: int = -1,
+                 right_address: int = -1) -> None:
         self.name = name
         self.address = address
+        self.left_address = address if left_address < 0 else left_address
+        self.right_address = address if right_address < 0 else right_address
         self.left_size = left_size
         self.right_size = right_size
         self.left_hash = left_hash
@@ -100,20 +105,23 @@ def diff_bytes(left_data: list[int], right_data: list[int]) -> BinaryDiff:
         if left_symbol.name == "":
             entries.append(DiffEntry(right_symbol.name, right_symbol.address,
                                      0, right_symbol.size, "added", 0,
-                                     right_hash))
+                                     right_hash, 0, right_symbol.address))
         elif right_symbol.name == "":
             entries.append(DiffEntry(left_symbol.name, left_symbol.address,
-                                     left_symbol.size, 0, "removed"))
+                                     left_symbol.size, 0, "removed", 0, 0,
+                                     left_symbol.address, 0))
         elif left_symbol.address != right_symbol.address \
                 or left_symbol.size != right_symbol.size \
                 or left_hash != right_hash:
             entries.append(DiffEntry(left_symbol.name, right_symbol.address,
                                      left_symbol.size, right_symbol.size,
-                                     "changed", left_hash, right_hash))
+                                     "changed", left_hash, right_hash,
+                                     left_symbol.address, right_symbol.address))
         else:
             entries.append(DiffEntry(left_symbol.name, left_symbol.address,
                                      left_symbol.size, right_symbol.size,
-                                     "unchanged", left_hash, right_hash))
+                                     "unchanged", left_hash, right_hash,
+                                     left_symbol.address, right_symbol.address))
     result: BinaryDiff = BinaryDiff(left_info, right_info)
     result.entries = entries
     return result

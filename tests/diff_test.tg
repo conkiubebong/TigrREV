@@ -12,6 +12,8 @@ diff.entries.append(DiffEntry("JNI_OnLoad", 1394216, 196, 204, "changed"))
 assert diff.entries[0].status == "changed"
 assert diff.entries[0].left_size == 196
 assert diff.entries[0].right_size == 204
+assert diff.entries[0].left_address == 1394216
+assert diff.entries[0].right_address == 1394216
 assert diff.entries[0].left_hash == 0
 assert diff.entries[0].right_hash == 0
 section = SectionInfo(".text", 100, 4, 0, 4, 6)
