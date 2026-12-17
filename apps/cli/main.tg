@@ -199,7 +199,9 @@ def trace_compare(original_path: str, rebuilt_path: str) -> int:
         and comparison.exact_effect_sequence \
         and comparison.same_effect_set \
         and comparison.exact_register_sequence \
-        and comparison.same_register_set else 1
+        and comparison.same_register_set \
+        and comparison.exact_code_digest_sequence \
+        and comparison.same_code_digest_set else 1
 
 
 def runtime_join_file(image_path: str, trace_path: str,

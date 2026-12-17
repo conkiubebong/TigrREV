@@ -58,6 +58,30 @@ def record_code_region(trace: RuntimeTrace, start: int, size: int,
     return True
 
 
+def code_digest(data: list[int]) -> int:
+    """Stable bounded FNV-1a-style digest; bytes are not retained."""
+    value: int = 2166136261
+    modulus: int = 4294967296
+    for byte in data:
+        value = ((value ^ byte) * 16777619) % modulus
+    return value
+
+
+def record_code_digest(trace: RuntimeTrace, ranges: list[MemoryRange],
+                       start: int, data: list[int], thread: int = 0,
+                       note: str = "") -> bool:
+    """Record a digest of a proven readable/executable runtime code span."""
+    size: int = len(data)
+    if size <= 0 or size > 16777216:
+        return False
+    if not contains_range(ranges, start, size, readable=True,
+                          executable=True):
+        return False
+    add_observation(trace, "code_digest", start, code_digest(data), size,
+                    thread, "observed", note if note != "" else "FNV1a")
+    return True
+
+
 def record_execute(trace: RuntimeTrace, ranges: list[MemoryRange],
                    address: int, target: int, thread: int = 0) -> bool:
     if not contains_range(ranges, address, 1, executable=True):

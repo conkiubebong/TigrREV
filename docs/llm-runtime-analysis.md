@@ -86,6 +86,11 @@ effects are rejected; `set_image_range` records only a file-backed executable
 image span. The module does not read process bytes or claim that a map alone
 proves execution.
 
+`record_code_digest` accepts a bounded byte slice already read by an authorized
+adapter, verifies that the range is readable and executable, and stores only a
+32-bit FNV-style digest. `trace-compare` checks the digest sequence and set;
+raw captured bytes remain outside the trace and repository.
+
 After a bounded capture, use the explicit raw decoder path:
 
 ```text

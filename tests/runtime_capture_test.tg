@@ -2,6 +2,7 @@ from engine.memory import MemoryRange
 from engine.runtime_capture import (contains_range, record_code_region,
                                     record_execute, record_memory_effect,
                                     record_register, record_return,
+                                    record_code_digest,
                                     set_image_range)
 from engine.runtime_trace import RuntimeTrace, runtime_effect_sequence
 
@@ -35,6 +36,16 @@ assert record_return(trace, ranges, 0x1100, 7)
 assert record_memory_effect(trace, ranges, "memory_write", 0x3100, 8)
 assert not record_memory_effect(trace, ranges, "memory_write", 0x5100, 8)
 assert record_memory_effect(trace, ranges, "memory_read", 0x5100, 8)
+digest_bytes: list[int] = []
+digest_bytes.append(1)
+digest_bytes.append(2)
+digest_bytes.append(3)
+digest_bytes.append(4)
+assert record_code_digest(trace, ranges, 0x1100, digest_bytes, 4)
+bad_digest_bytes: list[int] = []
+bad_digest_bytes.append(1)
+bad_digest_bytes.append(2)
+assert not record_code_digest(trace, ranges, 0x3100, bad_digest_bytes, 4)
 assert record_register(trace, "x0", 0x1234, 4)
 assert not record_register(trace, "", 0x1234, 4)
 assert not record_memory_effect(trace, ranges, "memory_write", 0x2100, 8)

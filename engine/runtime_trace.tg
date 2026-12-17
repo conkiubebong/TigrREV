@@ -132,6 +132,18 @@ def runtime_register_sequence(trace: RuntimeTrace) -> list[str]:
     return result
 
 
+def runtime_code_digest_sequence(trace: RuntimeTrace) -> list[str]:
+    """Return ordered runtime code digests without retaining captured bytes."""
+    result: list[str] = []
+    for observation in trace.observations:
+        if observation.kind != "code_digest":
+            continue
+        result.append(str(normalized_trace_address(trace, observation.address))
+                     + "=" + str(observation.target) + ":"
+                     + str(observation.size))
+    return result
+
+
 def trace_field(line: str, key: str) -> str:
     marker: str = key + "="
     start: int = line.find(marker)
