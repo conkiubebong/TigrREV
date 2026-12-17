@@ -93,7 +93,24 @@ For a verified C ABI shim, TigrRev provides a bounded NDK wrapper:
 ```
 
 Use `-DryRun` to inspect the exact target triple and Clang command even before
-the NDK is installed. This
+the NDK is installed. The wrapper detects `linux-x86_64` automatically when
+PowerShell is running inside WSL; on Windows it defaults to
+`windows-x86_64`. For an unusual NDK layout or a WSL-mounted toolchain, pass
+the executable explicitly with `-ClangPath` (this also avoids requiring
+`ANDROID_NDK_HOME`):
+
+```powershell
+pwsh ./scripts/package-android-shim.ps1 `
+  -SourcePath work/candidate-shim.c `
+  -OutputPath work/android/arm64-v8a/libcandidate.so `
+  -ClangPath /opt/android-sdk/ndk/27.2.12479018/toolchains/llvm/prebuilt/linux-x86_64/bin/clang `
+  -Abi arm64-v8a -Api 21 -DryRun
+```
+
+When using `-NdkRoot` instead, `-NdkHostTag linux-x86_64` can be supplied
+explicitly. A dry-run only prints the command and does not prove that the
+executable exists; a real run reports the exact missing clang path and the
+accepted override parameters. This
 wrapper packages C ABI source only; it does not translate Tigr source and it
 does not establish behavioral equivalence to the original library.
 

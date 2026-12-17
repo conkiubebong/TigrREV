@@ -5,6 +5,8 @@ param(
     [string]$Abi = "arm64-v8a",
     [ValidateRange(21, 35)][int]$Api = 21,
     [string]$NdkRoot = "",
+    [string]$ClangPath = "",
+    [string]$NdkHostTag = "",
     [string[]]$IncludePath = @(),
     [string[]]$LibraryPath = @(),
     [string[]]$Libraries = @(),
@@ -20,14 +22,26 @@ if ($OutputPath -notmatch '^(.?[\\/])?(work|analysis|artifacts|fixtures-local)([
 }
 if ($NdkRoot -eq "") { $NdkRoot = $env:ANDROID_NDK_HOME }
 if ($NdkRoot -eq "") { $NdkRoot = $env:ANDROID_NDK_ROOT }
-if ($NdkRoot -eq "") {
-    throw "NdkRoot is required (or set ANDROID_NDK_HOME/ANDROID_NDK_ROOT)"
+if ($ClangPath -ne "") {
+    $clang = [System.IO.Path]::GetFullPath($ClangPath)
+} else {
+    if ($NdkRoot -eq "") {
+        throw "NdkRoot is required unless ClangPath is supplied (or set ANDROID_NDK_HOME/ANDROID_NDK_ROOT)"
+    }
+    $resolvedNdk = [System.IO.Path]::GetFullPath($NdkRoot)
+    if ($NdkHostTag -eq "") {
+        $NdkHostTag = if ($IsLinux) { "linux-x86_64" } else { "windows-x86_64" }
+    }
+    $clangName = if ($IsLinux) { "clang" } else { "clang.exe" }
+    $llvmBin = Join-Path $resolvedNdk "toolchains"
+    $llvmBin = Join-Path $llvmBin "llvm"
+    $llvmBin = Join-Path $llvmBin "prebuilt"
+    $llvmBin = Join-Path $llvmBin $NdkHostTag
+    $llvmBin = Join-Path $llvmBin "bin"
+    $clang = Join-Path $llvmBin $clangName
 }
-$resolvedNdk = [System.IO.Path]::GetFullPath($NdkRoot)
-$llvmBin = Join-Path $resolvedNdk "toolchains\llvm\prebuilt\windows-x86_64\bin"
-$clang = Join-Path $llvmBin "clang.exe"
 if (-not $DryRun -and -not (Test-Path -LiteralPath $clang -PathType Leaf)) {
-    throw "Android NDK clang not found: $clang"
+    throw "Android NDK clang not found: $clang (set -ClangPath or -NdkRoot/-NdkHostTag)"
 }
 
 if ($Abi -eq "arm64-v8a") {
@@ -50,6 +64,7 @@ Write-Host ("source=" + $resolvedSource)
 Write-Host ("target=" + $target)
 Write-Host ("output=" + $resolvedOutput)
 Write-Host ("clang=" + $clang)
+if ($NdkHostTag -ne "") { Write-Host ("ndk-host-tag=" + $NdkHostTag) }
 if ($DryRun) {
     Write-Host ("command=" + $clang + " " + ($arguments -join " "))
     exit 0
