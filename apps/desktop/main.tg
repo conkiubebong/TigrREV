@@ -23,6 +23,8 @@ else:
     fb = UiFramebuffer()
     state = ShellState()
     binary_path: str = ""
+    project_section: str = ""
+    project_analysis_limit: int = 0
 
     def number_value(text: str) -> int:
         if text.startswith("0x") or text.startswith("0X"):
@@ -106,8 +108,11 @@ else:
             if project.valid:
                 binary_path = project.binary_path
                 requested_address = project.selected_address
-        snapshot: AnalysisSnapshot = snapshot_from_file(binary_path,
-                                                         requested_address)
+                project_section = project.selected_section
+                project_analysis_limit = project.analysis_limit
+        snapshot: AnalysisSnapshot = snapshot_from_file(
+            binary_path, requested_address, project_section,
+            project_analysis_limit)
         apply_snapshot(snapshot)
         append_live_memory(live_pid, live_tid, live_address, live_length)
     while win.poll(inp, 16):

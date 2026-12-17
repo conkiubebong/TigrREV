@@ -49,7 +49,9 @@ class AnalysisSnapshot:
         self.status = "Ready — analysis is read-only"
 
 
-def snapshot_from_file(path: str, requested_address: int = 0) -> AnalysisSnapshot:
+def snapshot_from_file(path: str, requested_address: int = 0,
+                       requested_section: str = "",
+                       analysis_limit: int = 0) -> AnalysisSnapshot:
     result: AnalysisSnapshot = AnalysisSnapshot()
     result.file_name = path
     data: list[int] = fs.read_bytes(path)
@@ -83,12 +85,26 @@ def snapshot_from_file(path: str, requested_address: int = 0) -> AnalysisSnapsho
             and symbol.address == requested_address
         first_sized: bool = requested_address == 0 \
             and selected_address == 0
+        section_match: bool = True
+        if requested_section != "":
+            section_match = False
+            for section in info.sections:
+                if section.name == requested_section \
+                        and symbol.address >= section.address \
+                        and symbol.address < section.address + section.size:
+                    section_match = True
         if symbol.kind == "func" and symbol.defined \
-                and symbol.size > 0 and (requested_match or first_sized):
+                and symbol.size > 0 and section_match \
+                and (requested_match or first_sized):
             selected_address = symbol.address
             selected_size = symbol.size
             selected_name = symbol.name
             break
+    if analysis_limit > 0 and selected_size > analysis_limit:
+        selected_size = analysis_limit
+    if requested_section != "":
+        result.status = "Ready — section " + requested_section \
+            + " (read-only)"
     file_offset: int = -1
     for section in info.sections:
         if selected_address >= section.address \

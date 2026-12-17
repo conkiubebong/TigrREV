@@ -14,5 +14,7 @@ tigrrev project-show PROJECT
 ```
 
 The native desktop entry point also accepts a `.tigrproj` path. It resolves the
-manifest's binary and restores its selected virtual address before populating
-the Assembly, Pseudocode, CFG, Call Graph, and Hex panes.
+manifest's binary, section, selected virtual address, and byte limit before
+populating the Assembly, Pseudocode, CFG, Call Graph, and Hex panes. A limit
+only bounds the reopened analysis window; it never copies binary data into the
+project manifest.

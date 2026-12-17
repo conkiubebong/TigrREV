@@ -22,5 +22,6 @@ legacy: ProjectState = parse_project("TIGRREV_PROJECT 1\n"
 assert legacy.valid
 assert legacy.version == 1
 assert legacy.selected_section == ""
+assert legacy.analysis_limit == 0
 assert not parse_project("bad project\n").valid
 print("project tests: ok")
