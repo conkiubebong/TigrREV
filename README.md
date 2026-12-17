@@ -139,6 +139,10 @@ For DEX inputs it selects a bounded method by `code_off` and displays the
 Dalvik pseudocode renderer in the same workspace.
 For WASM inputs it indexes code-section bodies, exposes their instruction
 offsets in Function Explorer, and renders the selected bounded stack body.
+For stripped native images with no usable function symbols, the desktop uses
+the ELF entry point or the first executable section as a low-confidence,
+bounded analysis seed; it does not claim that seed is an exact function
+boundary.
 
 `tigrrev diff LEFT RIGHT` compares defined named ELF symbols and reports
 added, removed, changed, and unchanged address/size records deterministically.

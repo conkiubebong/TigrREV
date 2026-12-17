@@ -133,6 +133,25 @@ def load_runtime_graph_evidence(result: AnalysisSnapshot,
             break
 
 
+def bounded_entry_seed(sections: list[SectionInfo], entry: int,
+                       maximum: int = 4096) -> list[int]:
+    """Choose an executable seed and bounded window without naming a function."""
+    for section in sections:
+        executable: bool = (section.flags & 0x4) != 0 \
+            or (section.flags & 0x20000000) != 0
+        if not executable or section.size <= 0:
+            continue
+        candidate: int = section.address
+        if entry >= section.address \
+                and entry < section.address + section.size:
+            candidate = entry
+        size: int = section.address + section.size - candidate
+        if size > maximum:
+            size = maximum
+        return [candidate, size]
+    return []
+
+
 def snapshot_from_file(path: str, requested_address: int = 0,
                        requested_section: str = "",
                        analysis_limit: int = 0,
@@ -170,6 +189,9 @@ def snapshot_from_file(path: str, requested_address: int = 0,
     load_runtime_graph_evidence(result, runtime_trace_path,
                                 runtime_maps_path, info.sections, symbols)
     relocations = parse_elf_relocations(data)
+    selected_address: int = 0
+    selected_size: int = 0
+    selected_name: str = ""
     for symbol in symbols:
         if symbol.name != "" and (not symbol.defined or symbol.kind == "import"):
             result.import_lines.append(symbol.name + "  kind=" + symbol.kind
@@ -243,9 +265,6 @@ def snapshot_from_file(path: str, requested_address: int = 0,
             if len(result.pseudocode_lines) > 40:
                 result.pseudocode_lines = result.pseudocode_lines[:40]
             return result
-    selected_address: int = 0
-    selected_size: int = 0
-    selected_name: str = ""
     for symbol in symbols:
         requested_match: bool = requested_address != 0 \
             and symbol.address == requested_address
@@ -266,6 +285,19 @@ def snapshot_from_file(path: str, requested_address: int = 0,
             selected_size = symbol.size
             selected_name = symbol.name
             break
+    if selected_address == 0:
+        # Stripped/shared objects may have no usable function symbols. Keep a
+        # bounded entry candidate so the UI can still expose evidence without
+        # inventing an exact function boundary.
+        seed: list[int] = bounded_entry_seed(info.sections, info.entry)
+        if len(seed) >= 2:
+            selected_address = seed[0]
+            selected_size = seed[1]
+            selected_name = "entry_candidate_" + str(selected_address)
+            result.function_lines.append(selected_name + "  @"
+                                         + str(selected_address)
+                                         + " [low-confidence seed]")
+            result.function_addresses.append(selected_address)
     if analysis_limit > 0 and selected_size > analysis_limit:
         selected_size = analysis_limit
     if info.format == "DEX" and selected_address > 0:

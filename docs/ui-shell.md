@@ -24,6 +24,9 @@ positions and edge lines; the original text rows remain the model contract and
 fallback. Clicking a function in
 Function Explorer rebuilds the same model for that symbol. The Hex pane shows
 the first 64 bytes of the selected function range with virtual addresses.
+When symbols are absent, the model exposes an explicitly marked
+`low-confidence seed` from the ELF entry point or executable-section start,
+limited to a bounded decode window.
 Launching the shell with `--trace TRACE` adds the trace's image range,
 call/execute events, normalized edges, and behavioral effects to the Runtime
 Evidence panel. Adding `--maps MAPS` also joins observed calls to static

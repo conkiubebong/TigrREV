@@ -1,0 +1,23 @@
+"""Fallback seed contract for stripped native desktop inputs."""
+
+from apps.desktop.model import bounded_entry_seed
+from engine.binary import SectionInfo
+
+
+text: SectionInfo = SectionInfo(".text", 0x1000, 0x3000, 0, 0x2000, 5)
+data: SectionInfo = SectionInfo(".data", 0x4000, 0x1000, 0x2000, 0x1000, 3)
+sections: list[SectionInfo] = [data, text]
+
+seed: list[int] = bounded_entry_seed(sections, 0x1800, 128)
+assert len(seed) == 2
+assert seed[0] == 0x1800
+assert seed[1] == 128
+
+start_seed: list[int] = bounded_entry_seed(sections, 0, 128)
+assert start_seed[0] == 0x1000
+assert start_seed[1] == 128
+
+only_data: SectionInfo = SectionInfo(".data", 0x4000, 0x1000, 0x2000,
+                                    0x1000, 3)
+assert len(bounded_entry_seed([only_data], 0, 128)) == 0
+print("desktop seed tests: ok")
