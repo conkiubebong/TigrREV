@@ -6,6 +6,7 @@ pretending to recover the dispatcher target without backing bytes.
 """
 
 from engine.ir import IrInstruction
+from engine.binary import SectionInfo
 
 
 class IndirectFlowEvidence:
@@ -13,6 +14,7 @@ class IndirectFlowEvidence:
     opcode: str
     register: str
     table_address: int
+    static_target: int
     pattern: str
     confidence: str
     provenance: str
@@ -22,6 +24,7 @@ class IndirectFlowEvidence:
         self.opcode = opcode
         self.register = register
         self.table_address = -1
+        self.static_target = -1
         self.pattern = "register-indirect"
         self.confidence = "unknown"
         self.provenance = "indirect branch preserved"
@@ -125,15 +128,55 @@ def detect_indirect_flow(instructions: list[IrInstruction]) \
     return result
 
 
+def virtual_to_file_offset(sections: list[SectionInfo], address: int) -> int:
+    for section in sections:
+        if address < section.address \
+                or address >= section.address + section.size:
+            continue
+        displacement: int = address - section.address
+        if displacement < 0 or displacement >= section.file_size:
+            return -1
+        return section.file_offset + displacement
+    return -1
+
+
+def read_u64(data: list[int], offset: int) -> int:
+    if offset < 0 or offset + 8 > len(data):
+        return -1
+    value: int = 0
+    for index in range(8):
+        value = value | (data[offset + index] << (index * 8))
+    return value
+
+
+def annotate_static_targets(data: list[int], sections: list[SectionInfo],
+                            evidence: list[IndirectFlowEvidence]) -> None:
+    """Attach only file-backed pointer values; unresolved entries stay -1."""
+    for item in evidence:
+        if item.table_address < 0:
+            continue
+        file_offset: int = virtual_to_file_offset(sections,
+                                                   item.table_address)
+        if file_offset >= 0:
+            value: int = read_u64(data, file_offset)
+            # A zero GOT/jump-table entry is commonly a pending relocation;
+            # it is not a valid recovered target in the file image.
+            if value > 0:
+                item.static_target = value
+
+
 def render_indirect_flow(evidence: list[IndirectFlowEvidence]) -> str:
     lines: list[str] = ["indirect_dispatches=" + str(len(evidence))]
     for item in evidence:
+        target_text: str = str(item.static_target) \
+            if item.static_target >= 0 else "unknown"
         line: str = "dispatch=" + str(item.address) \
             + " opcode=" + item.opcode \
             + " register=" + item.register \
             + " pattern=" + item.pattern \
             + " confidence=" + item.confidence \
             + " table=" + str(item.table_address) \
+            + " target=" + target_text \
             + " provenance=" + item.provenance
         lines.append(line)
     return "\n".join(lines)

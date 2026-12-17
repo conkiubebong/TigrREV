@@ -174,6 +174,10 @@ address while preserving unresolved targets. This is evidence for later
 memory-aware resolution, not a claim that an obfuscated dispatcher has been
 fully decoded.
 
+For an executable container, `tigrrev dispatch FILE OFFSET COUNT [ADDRESS]`
+selects the architecture from the header and analyzes the selected file
+region without extracting or modifying the input.
+
 `decompile-raw ARCH FILE ADDRESS COUNT OUTPUT` emits a bounded Tigr
 reconstruction candidate from that runtime region. It is rejected unless the
 output is in an ignored local-work path or an explicitly external absolute

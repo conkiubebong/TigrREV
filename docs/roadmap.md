@@ -52,6 +52,8 @@ evidence-driven quality on real, authorized binaries:
 10. Preserve table-driven indirect control flow. Report AArch64
     `address.make -> memory.load -> br/blr` evidence and candidate table
     addresses without inventing dispatcher targets.
+11. Run the same indirect-flow evidence pass directly against bounded native
+    executable regions selected by file offset and virtual address.
 
 Acceptance commands:
 
