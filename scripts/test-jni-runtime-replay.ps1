@@ -252,12 +252,24 @@ try {
                 $traces[$variant] = $installedReplay.trace
                 $loaderPaths[$variant] = $installedReplay.helper
             }
+            $linked = @(Invoke-ReplayCommand $cli @('symbols', "$work/rebuilt/libjni-bridge.so") |
+                Where-Object { $_ -cmatch '^symbol=jni_subtract .* kind=import .* link_slot=[0-9]+$' })
+            if ($linked.Count -ne 1 -or $linked[0] -cnotmatch ' link_slot=([0-9]+)$') {
+                throw 'fixture helper did not resolve to one verified import thunk'
+            }
+            $helperSlot = $Matches[1]
+            $rebuiltHash = (Get-FileHash -Algorithm SHA256 -LiteralPath "$work/rebuilt/fixture.apk").Hash.ToLowerInvariant()
+            $contract = "$work/rebuilt/jni-call-abi.txt"
+            [IO.File]::WriteAllLines((Join-Path $repoRoot $contract), [string[]]@(
+                'TIGRSTUDIO_APK_CALL_ABI/1', $rebuiltHash, 'lib/x86_64/libjni-bridge.so',
+                "$helperSlot|jni_subtract|i64|i64,i64"))
             $callbackRanges = @()
             foreach ($signature in @('(II)I', '(JJ)J')) {
                 $suffix = if ($signature -ceq '(II)I') { 'int' } else { 'long' }
                 $callback = "$work/rebuilt/jni-callback-$suffix.tg"
                 $callbackExport = @(Invoke-ReplayCommand $apkCli @('decompile-jni', "$work/rebuilt/fixture.apk",
-                    "$work/rebuilt/apk-jni.trace", 'Lorg/tigrrev/jnifixture/Example;', 'subtract', $signature, $callback))
+                    "$work/rebuilt/apk-jni.trace", 'Lorg/tigrrev/jnifixture/Example;', 'subtract', $signature,
+                    $callback, '--abi', $contract))
                 if (-not ($callbackExport -cmatch '^exported=.* complete=False warnings=[1-9][0-9]*$') -or
                         -not ($callbackExport -cmatch '^warning=JNI trace identifies the entry address;')) {
                     throw "stripped JNI callback $signature did not preserve its boundary uncertainty"
@@ -274,6 +286,12 @@ try {
             if ($ordered[0].End -gt $ordered[1].Start) {
                 throw 'stripped APK reconstruction exceeded the next observed callback address'
             }
+            $smokeSource = "$work/rebuilt/jni-callback-int-smoke.tg"
+            $smokeExe = "$work/rebuilt/jni-callback-int-smoke.exe"
+            Invoke-ReplayCommand wsl.exe @('--', 'python3', "$fixtures/write_callback_smoke.py",
+                "$wslWork/rebuilt/jni-callback-int.tg", "$wslWork/rebuilt/jni-callback-int-smoke.tg")
+            Invoke-ReplayCommand daomai @('build', '--strict', '--release', $smokeSource, '-o', $smokeExe)
+            Invoke-ReplayCommand $smokeExe @() | Write-Host
         } else {
             $remote = "/data/local/tmp/tigr-jni-replay-$runId"
             Invoke-ReplayCommand $AdbPath ($adb + @('shell', 'mkdir', $remote))

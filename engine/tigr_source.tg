@@ -4,7 +4,7 @@ from engine.pseudocode import render_instruction_with_symbols, safe_function_nam
 from engine.ssa import SsaFunction
 from engine.structured import render_structured_function_named_symbols
 from engine.symbols import SymbolInfo
-from engine.import_prototypes import prototype_for
+from engine.import_prototypes import rendered_prototype
 from engine.abi import argument_value, call_argument_registers
 from architectures.x86_64 import full_register_for_dword
 
@@ -488,6 +488,15 @@ def render_tigr_source_named_symbols(function: SsaFunction, name: str,
         "def stack_save() -> None:",
         "    pass",
         "",
+        "def stack_push(value: int) -> None:",
+        "    pass",
+        "",
+        "def stack_pop() -> int:",
+        "    return 0",
+        "",
+        "def stack_leave() -> None:",
+        "    pass",
+        "",
         "def stack_restore() -> None:",
         "    pass",
         "",
@@ -520,7 +529,7 @@ def render_tigr_source_named_symbols(function: SsaFunction, name: str,
                 known = True
         if known:
             continue
-        prototype = prototype_for(call_stub)
+        prototype = rendered_prototype(symbols, call_stub)
         stub_arguments: str = ""
         if prototype.name != "":
             for argument_index in range(len(prototype.arguments)):
@@ -551,7 +560,8 @@ def render_tigr_source_named_symbols(function: SsaFunction, name: str,
             if "unmodeled_compare_operand" in instruction.effects:
                 add_warning(result, "shifted or extended compare operand is unresolved")
             if instruction.opcode == "memory.load" \
-                    or instruction.opcode == "memory.store":
+                    or instruction.opcode == "memory.store" or instruction.opcode == "stack.push" \
+                    or instruction.opcode == "stack.pop" or instruction.opcode == "stack.leave":
                 add_warning(result, "memory operations require a target runtime adapter")
             if instruction.opcode == "reg.cset" \
                     or instruction.opcode == "reg.csetm" \

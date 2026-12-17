@@ -1,0 +1,64 @@
+"""APK-scoped import ABI parsing and call-site binding tests."""
+
+from engine.import_contract import ApkImportContract, ImportAbiEntry, bind_call_abis, parse_apk_import_contract
+from engine.pseudocode import render_instruction_with_symbols
+from engine.ssa import SsaBlock, SsaFunction, SsaInstruction
+from engine.symbols import SymbolInfo
+from engine.tigr_source import render_tigr_source_named_symbols
+
+
+def contract_bytes(row: str) -> list[int]:
+    text: str = "TIGRSTUDIO_APK_CALL_ABI/1\n" + "a" * 64 + "\nlib/x86_64/libbridge.so\n" + row + "\n"
+    data: list[int] = []
+    for character in text:
+        data.append(ord(character))
+    return data
+
+
+def test_parse() -> None:
+    raw: list[int] = contract_bytes("20248|jni_subtract|i64|i64,i64")
+    contract: ApkImportContract = parse_apk_import_contract(raw)
+    assert contract.digest != "" and contract.member == "lib/x86_64/libbridge.so"
+    assert len(contract.entries) == 1 and contract.entries[0].arity == 2
+
+    invalid_rows: list[str] = ["0|jni_subtract|i64|i64", "20248|jni_subtract|i32|i64",
+                               "20248|jni_subtract|i64|i64,i32", "20248|jni_subtract|i64|i64,",
+                               "20248|jni_subtract|i64|i64,i64,i64,i64,i64,i64,i64",
+                               "20248|jni_subtract|i64|-\n20248|another|i64|-"]
+    for row in invalid_rows:
+        invalid: list[int] = contract_bytes(row)
+        rejected: ApkImportContract = parse_apk_import_contract(invalid)
+        assert rejected.digest == ""
+
+
+def test_bind() -> None:
+    function: SsaFunction = SsaFunction(3136)
+    block: SsaBlock = SsaBlock(3136)
+    instruction: SsaInstruction = SsaInstruction(3166, "control.call")
+    instruction.target = 3296
+    instruction.call_arguments = ["left", "right", "unused", "undef"]
+    instruction.writes = ["rax#1"]
+    instruction.call_result_used = True
+    ret: SsaInstruction = SsaInstruction(3176, "control.return")
+    ret.reads = ["rax#1"]
+    block.instructions = [instruction, ret]
+    function.blocks = [block]
+    symbols: list[SymbolInfo] = [SymbolInfo("jni_subtract", 3296, 6, "import", "global", False, 20248)]
+    wrong: list[ImportAbiEntry] = [ImportAbiEntry(20256, "jni_subtract", 2)]
+    assert bind_call_abis(function, symbols, wrong) != ""
+    assert symbols[0].abi_arity == -1
+    unresolved: list[ImportAbiEntry] = [ImportAbiEntry(20248, "jni_subtract", 4)]
+    assert bind_call_abis(function, symbols, unresolved) != ""
+    valid: list[ImportAbiEntry] = [ImportAbiEntry(20248, "jni_subtract", 2)]
+    assert bind_call_abis(function, symbols, valid) == ""
+    output = render_instruction_with_symbols(function.blocks[0].instructions[0], symbols)
+    assert "call tigr_import_20248(left, right);" in output
+    assert "APK import ABI contract: i64 jni_subtract(i64, i64)" in output
+    candidate = render_tigr_source_named_symbols(function, "callback", symbols)
+    assert "def tigr_import_20248(arg0: int, arg1: int) -> int:" in candidate.source
+    assert not candidate.complete
+
+
+test_parse()
+test_bind()
+print("APK import ABI contract tests: ok")

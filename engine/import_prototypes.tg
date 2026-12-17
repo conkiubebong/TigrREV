@@ -5,6 +5,7 @@ version or the original source declaration. Unknown imports intentionally have
 no inferred prototype.
 """
 
+from engine.symbols import SymbolInfo
 
 class ImportPrototype:
     name: str
@@ -98,3 +99,20 @@ def prototype_text(prototype: ImportPrototype) -> str:
     argument_text: str = ", ".join(prototype.arguments)
     return prototype.return_type + " " + prototype.name + "(" \
         + argument_text + ")"
+
+
+def contracted_import_name(symbol: SymbolInfo) -> str:
+    return "tigr_import_" + str(symbol.link_slot)
+
+
+def rendered_prototype(symbols: list[SymbolInfo], name: str) -> ImportPrototype:
+    for symbol in symbols:
+        if symbol.abi_arity >= 0 and contracted_import_name(symbol) == name:
+            result: ImportPrototype = ImportPrototype(symbol.name)
+            result.return_type = "i64"
+            result.confidence = "declared"
+            result.provenance = "APK import ABI contract"
+            for _index in range(symbol.abi_arity):
+                result.arguments.append("i64")
+            return result
+    return prototype_for(name)

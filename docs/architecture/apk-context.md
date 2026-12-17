@@ -259,6 +259,36 @@ the symbol identity. Argument count remains unresolved without a known
 prototype. In a sectionless ELF, decompilation checks direct-call targets
 against relocations recovered from `PT_DYNAMIC`.
 
+### Declare the ABI of an imported call
+
+`decompile-jni` accepts `--abi CONTRACT` after the output path. The file's first
+three lines identify the format, the APK's lowercase SHA-256, and the
+callback's ELF member. Each remaining line gives a decimal GOT slot, the
+relocated symbol name, the return type, and the argument types:
+
+```text
+TIGRSTUDIO_APK_CALL_ABI/1
+<apk-sha256>
+lib/x86_64/libjni-bridge.so
+20248|jni_subtract|i64|i64,i64
+```
+
+The current contract supports x86-64 SysV calls with an `i64` result and up to
+six `i64` arguments. Use `-` for zero arguments. TigrRev applies a row only
+when a direct call in the callback reaches an import thunk whose verified
+slot and symbol both match. A missing register value, conflicting row,
+foreign APK or wrong member prevents export.
+
+The emitter forwards the declared register values to a slot-specific
+adapter such as `tigr_import_20248(rdi_v1, rsi_v1)`. The supplied ABI is an
+assertion by the caller. The emitted adapter remains a stub and the candidate
+keeps its runtime and boundary warnings. The installed replay declares the
+fixture's two `jlong` arguments from its source, then runs the emitted int
+callback with test-local stack and helper adapters in a host-native executable.
+That additional gate checks 49 boundary pairs and 1,024 seeded full-width
+inputs. The Android A/B replay separately checks the original and rebuilt
+helper inside their signed APKs.
+
 ### Export the package relationships as a diagram
 
 `graph-dot` emits a Graphviz DOT graph on standard output. Pass the same

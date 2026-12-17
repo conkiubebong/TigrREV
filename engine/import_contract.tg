@@ -1,0 +1,112 @@
+"""Explicit SysV integer import contracts scoped to a verified ELF GOT slot."""
+
+from engine.ssa import SsaFunction
+from engine.symbols import SymbolInfo
+
+
+class ImportAbiEntry:
+    slot: int
+    name: str
+    arity: int
+
+    def __init__(self, slot: int, name: str, arity: int) -> None:
+        self.slot = slot
+        self.name = name
+        self.arity = arity
+
+
+class ApkImportContract:
+    digest: str
+    member: str
+    entries: list[ImportAbiEntry]
+
+    def __init__(self) -> None:
+        self.digest = ""
+        self.member = ""
+        self.entries = []
+
+
+def parse_apk_import_contract(data: list[int]) -> ApkImportContract:
+    result: ApkImportContract = ApkImportContract()
+    if len(data) > 16384:
+        return result
+    text: str = ""
+    for value in data:
+        if value != 10 and value != 13 and (value < 32 or value > 126):
+            return result
+        text = text + chr(value)
+    lines: list[str] = text.replace("\r\n", "\n").strip().split("\n")
+    if len(lines) < 4 or len(lines) > 67 or lines[0] != "TIGRSTUDIO_APK_CALL_ABI/1":
+        return result
+    digest: str = lines[1]
+    member: str = lines[2]
+    if len(digest) != 64 or member == "":
+        return result
+    for digit in digest:
+        if digit not in "0123456789abcdef":
+            return result
+    slots: dict[int, bool] = {}
+    for index in range(3, len(lines)):
+        fields: list[str] = lines[index].split("|")
+        if len(fields) != 4 or len(fields[0]) == 0 or len(fields[0]) > 12 \
+                or fields[1] == "" or fields[2] != "i64":
+            return result
+        slot: int = 0
+        for digit in fields[0]:
+            if digit not in "0123456789":
+                return result
+            slot = slot * 10 + ord(digit) - 48
+        if slot <= 0 or slot in slots:
+            return result
+        name: str = fields[1]
+        allowed: str = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_"
+        if name[0] not in allowed:
+            return result
+        for character in name:
+            if character not in allowed and character not in "0123456789":
+                return result
+        arity: int = 0
+        if fields[3] != "-":
+            arguments: list[str] = fields[3].split(",")
+            arity = len(arguments)
+            if arity > 6:
+                return result
+            for kind in arguments:
+                if kind != "i64":
+                    return result
+        slots[slot] = True
+        result.entries.append(ImportAbiEntry(slot, name, arity))
+    result.digest = digest
+    result.member = member
+    return result
+
+
+def bind_call_abis(function: SsaFunction, symbols: list[SymbolInfo], entries: list[ImportAbiEntry]) -> str:
+    if len(entries) == 0:
+        return ""
+    if function.architecture != "x86-64":
+        return "declared call ABI requires x86-64 SysV"
+    # Only bind direct calls resolved to a specific GOT relocation.
+    for entry in entries:
+        matched: bool = False
+        adapter_name: str = "tigr_import_" + str(entry.slot)
+        for symbol in symbols:
+            if symbol.name == adapter_name:
+                return "adapter name conflicts with existing symbol " + adapter_name
+        for symbol in symbols:
+            if symbol.link_slot != entry.slot or symbol.name != entry.name:
+                continue
+            for block in function.blocks:
+                for instruction in block.instructions:
+                    if instruction.opcode != "control.call" or instruction.target != symbol.address:
+                        continue
+                    if len(instruction.call_arguments) < entry.arity:
+                        return "missing call registers for " + entry.name
+                    for index in range(entry.arity):
+                        if instruction.call_arguments[index] == "undef":
+                            return "unresolved call register " + str(index) + " for " + entry.name
+                    symbol.abi_arity = entry.arity
+                    matched = True
+        if not matched:
+            return "no direct call matches GOT slot " + str(entry.slot) + " and symbol " + entry.name
+    return ""

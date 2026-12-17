@@ -3,7 +3,8 @@
 from engine.ssa import SsaBlock, SsaFunction, SsaInstruction
 from engine.symbols import SymbolInfo
 from engine.types import TypeFact, infer_types
-from engine.import_prototypes import prototype_for, prototype_text
+from engine.import_prototypes import (prototype_for, prototype_text, rendered_prototype,
+                                      contracted_import_name)
 from engine.abi import call_argument_registers
 
 
@@ -115,6 +116,9 @@ def memory_access_name(instruction: SsaInstruction) -> str:
 
 def callee_name(symbols: list[SymbolInfo], target: int) -> str:
     for symbol in symbols:
+        if symbol.address == target and symbol.abi_arity >= 0:
+            return contracted_import_name(symbol)
+    for symbol in symbols:
         if symbol.address == target and symbol.name != "" \
                 and (symbol.defined or symbol.kind == "import"):
             return safe_function_name(symbol.name)
@@ -123,7 +127,7 @@ def callee_name(symbols: list[SymbolInfo], target: int) -> str:
 
 def call_argument_text(instruction: SsaInstruction,
                        symbols: list[SymbolInfo], name: str) -> str:
-    prototype = prototype_for(name)
+    prototype = rendered_prototype(symbols, name)
     if prototype.name == "":
         return ""
     count: int = len(prototype.arguments)
@@ -149,9 +153,9 @@ def plt_call_evidence(instruction: SsaInstruction, symbols: list[SymbolInfo], na
         if symbol.address != instruction.target or symbol.link_slot < 0:
             continue
         evidence: str = " /* x86-64 import thunk via GOT slot " + str(symbol.link_slot)
-        prototype = prototype_for(name)
+        prototype = rendered_prototype(symbols, name)
         if prototype.name != "":
-            return evidence + "; prototype=" + prototype_text(prototype) + " */"
+            return evidence + "; " + prototype.provenance + ": " + prototype_text(prototype) + " */"
         registers: list[str] = call_argument_registers("x86-64")
         values: list[str] = []
         for index in range(min(len(registers), len(instruction.call_arguments))):

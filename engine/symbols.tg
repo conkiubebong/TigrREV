@@ -12,9 +12,10 @@ class SymbolInfo:
     binding: str
     defined: bool
     link_slot: int
+    abi_arity: int
 
     def __init__(self, name: str, address: int, size: int, kind: str,
-                 binding: str, defined: bool, link_slot: int = -1) -> None:
+                 binding: str, defined: bool, link_slot: int = -1, abi_arity: int = -1) -> None:
         self.name = name
         self.address = address
         self.size = size
@@ -22,10 +23,11 @@ class SymbolInfo:
         self.binding = binding
         self.defined = defined
         self.link_slot = link_slot
+        self.abi_arity = abi_arity
 
     def copy(self) -> SymbolInfo:
         return SymbolInfo(self.name, self.address, self.size, self.kind,
-                          self.binding, self.defined, self.link_slot)
+                          self.binding, self.defined, self.link_slot, self.abi_arity)
 
 
 class RelocationInfo:
