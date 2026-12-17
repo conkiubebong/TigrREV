@@ -34,3 +34,6 @@ version, stderr and digest with every observation. These are now represented as
 skills in `engine/re_knowledge.tg`. The Ghidra `idata/~index.dat` file is only
 project-index metadata (the inspected entry points at `libnzxkjmfw.so` and an
 MD5 record); it is not the unpacked native code and is not copied into TigrRev.
+
+The same selection is available through `tigrrev re-skills`; pass `true true`
+when a runtime trace exists and unresolved/obfuscated code is present.

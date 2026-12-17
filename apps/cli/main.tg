@@ -24,6 +24,7 @@ from engine.structured import render_structured_function_named_symbols
 from engine.tigr_source import render_tigr_source_named_symbols
 from engine.dex_decompiler import render_dex_method
 from engine.wasm_decompiler import render_wasm_method
+from engine.re_knowledge import render_re_skills, selected_re_skills
 from engine.ssa import SsaFunction, build_ssa
 from engine.symbols import (SymbolInfo, parse_dex_method_names, parse_symbols)
 from engine.strings import extract_strings
@@ -56,6 +57,7 @@ def usage() -> None:
     print("       tigrrev project-show PROJECT")
     print("       tigrrev cache-build FILE CACHE [SHA256]")
     print("       tigrrev cache-show CACHE")
+    print("       tigrrev re-skills [RUNTIME_TRACE] [UNKNOWN_CODE]")
     print("       tigrrev version")
 
 
@@ -138,6 +140,15 @@ def list_plugins() -> int:
               + " read_only=" + str(descriptor.read_only)
               + " description=" + descriptor.description)
     print("plugin_sdk=" + PLUGIN_SDK_VERSION)
+    return 0
+
+
+def list_re_skills(runtime_text: str = "false",
+                   unknown_text: str = "true") -> int:
+    has_runtime: bool = runtime_text == "true" or runtime_text == "1"
+    has_unknown: bool = unknown_text == "true" or unknown_text == "1"
+    skills = selected_re_skills(has_runtime, has_unknown)
+    print(render_re_skills(skills))
     return 0
 
 
@@ -681,7 +692,7 @@ def main() -> None:
             or args[0] == "analyze-thumb"
             or args[0] == "analyze-section" or args[0] == "decompile"
             or args[0] == "decompile-thumb"
-            or args[0] == "decompile-name"):
+            or args[0] == "decompile-name" or args[0] == "re-skills"):
         base = 0
     count: int = len(args) - base
     if count == 2 and args[base] == "inspect":
@@ -756,6 +767,12 @@ def main() -> None:
         sys.exit(cache_build(args[base + 1], args[base + 2], args[base + 3]))
     if count == 2 and args[base] == "cache-show":
         sys.exit(cache_show(args[base + 1]))
+    if count == 1 and args[base] == "re-skills":
+        sys.exit(list_re_skills())
+    if count == 2 and args[base] == "re-skills":
+        sys.exit(list_re_skills(args[base + 1]))
+    if count == 3 and args[base] == "re-skills":
+        sys.exit(list_re_skills(args[base + 1], args[base + 2]))
     if count == 1 and args[base] == "version":
         sys.exit(print_version())
     usage()

@@ -147,6 +147,11 @@ The versioned read-only plugin contract is in `sdk/plugin.tg`. Built-in Tigr
 plugins can be listed with `tigrrev plugins` (including SDK version and
 capabilities) and run with `tigrrev plugin FILE NAME`.
 
+The RE playbook set can be inspected with
+`tigrrev re-skills [RUNTIME_TRACE] [UNKNOWN_CODE]`. It exposes static, JNI,
+init-array, control-flow, runtime-string, syscall, validation and repackaging
+guidance without treating any heuristic as proof.
+
 Engine, TigrIL, plugin, project, and cache contract versions are reported by
 `tigrrev version` and documented in `docs\compatibility.md`.
 
