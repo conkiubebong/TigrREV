@@ -245,7 +245,6 @@ def snapshot_from_file(path: str, requested_address: int = 0,
     load_runtime_graph_evidence(result, runtime_trace_path,
                                 runtime_maps_path, info.sections, symbols,
                                 unwind_starts)
-    relocations = parse_elf_relocations(data)
     selected_address: int = 0
     selected_size: int = 0
     selected_name: str = ""
