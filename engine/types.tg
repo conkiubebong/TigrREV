@@ -75,17 +75,31 @@ def infer_types(function: SsaFunction) -> list[TypeFact]:
     for block in function.blocks:
         for phi in block.phis:
             kind: str = "unknown"
+            provenance: str = "phi"
             if len(phi.incoming) > 0:
                 kind = "u64"
                 first: str = base_register(phi.incoming[0])
                 same: bool = True
+                all_known: bool = True
+                known: str = "unknown"
                 for incoming in phi.incoming:
                     if base_register(incoming) != first:
                         same = False
+                    incoming_type: str = known_type(facts, incoming)
+                    if incoming_type == "unknown":
+                        all_known = False
+                    elif known == "unknown":
+                        known = incoming_type
+                    elif known != incoming_type:
+                        all_known = False
+                if all_known and known != "unknown":
+                    kind = known
+                    provenance = "phi data-flow"
                 if same and (first == "rsp" or first == "rbp" \
-                        or first == "rip" or first == "sp"):
+                        or first == "rip" or first == "sp" \
+                        or first == "x29"):
                     kind = "ptr"
-            add_fact(facts, phi.result, kind, "inferred", "phi")
+            add_fact(facts, phi.result, kind, "inferred", provenance)
         for instruction in block.instructions:
             for value in instruction.writes:
                 type_name: str = instruction_type(instruction, value)

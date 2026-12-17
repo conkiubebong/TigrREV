@@ -21,5 +21,35 @@ def test_versions_and_phi() -> None:
     assert len(function.blocks[2].phis[0].incoming) == 2
 
 
+def test_loop_phi_refresh() -> None:
+    seed: IrInstruction = IrInstruction(0x2000, 4, "reg.move")
+    seed.writes.append("x0")
+    seed.immediate = 0
+    jump: IrInstruction = IrInstruction(0x2004, 4, "control.jump")
+    jump.target = 0x2010
+    add: IrInstruction = IrInstruction(0x2010, 4, "reg.add_imm")
+    add.reads.append("x0")
+    add.writes.append("x0")
+    add.immediate = 1
+    branch: IrInstruction = IrInstruction(0x2014, 4, "control.branch_zero")
+    branch.reads.append("x0")
+    branch.condition = "zero"
+    branch.target = 0x2020
+    back: IrInstruction = IrInstruction(0x2018, 4, "control.jump")
+    back.target = 0x2010
+    exit_instruction: IrInstruction = IrInstruction(0x2020, 4, "control.return")
+    instructions: list[IrInstruction] = [seed, jump, add, branch, back,
+                                         exit_instruction]
+    function: SsaFunction = build_ssa(build_cfg(instructions), instructions)
+    loop_block = function.blocks[1]
+    loop_phi_found: bool = False
+    for phi in loop_block.phis:
+        if phi.register == "x0":
+            loop_phi_found = True
+            assert phi.incoming[1] == "x0#3"
+    assert loop_phi_found
+
+
 test_versions_and_phi()
+test_loop_phi_refresh()
 print("SSA tests: ok")

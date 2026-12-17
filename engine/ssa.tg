@@ -317,4 +317,18 @@ def build_ssa(graph: ControlFlowGraph, instructions: list[IrInstruction]) -> Ssa
         outputs[block_index_value] = state
         memory_outputs[block_index_value] = memory_state
         function.blocks.append(ssa_block)
+    # A forward block walk cannot know the final value produced by a
+    # back-edge when it first visits a loop header. Refresh phi inputs from
+    # the completed predecessor outputs so loop-carried values are not left
+    # as provisional undef markers.
+    for block_index_value in range(len(graph.blocks)):
+        graph_block: BasicBlock = graph.blocks[block_index_value]
+        for phi in function.blocks[block_index_value].phis:
+            phi.incoming = []
+            for predecessor in graph_block.predecessors:
+                predecessor_index: int = block_index(graph, predecessor)
+                value: str = "undef"
+                if predecessor_index >= 0:
+                    value = value_of(outputs[predecessor_index], phi.register)
+                phi.incoming.append(value)
     return function
