@@ -3,8 +3,8 @@
 TigrRev is a native reverse-engineering framework written in Tigr.
 
 The project is intended for authorized research, software testing, compiler
-validation, and binary analysis. It will provide a reusable analysis engine
-first, with CLI and DaoMaiUI frontends layered on top.
+validation, and binary analysis. It provides a reusable analysis engine with
+CLI and DaoMaiUI frontends layered on top.
 
 ## Initial scope
 
@@ -17,8 +17,9 @@ The first milestone targets a small, testable vertical slice:
 - a CLI inspection command;
 - fixtures and regression tests for malformed inputs.
 
-Decompiler, SSA, graph analysis, plugins, and the desktop UI will be added
-after this foundation is stable.
+The current repository extends this foundation with TigrIL, CFG/SSA,
+semantic decompilers, call graphs, plugins, project state, memory/register
+readers, binary diffing, and a native desktop UI.
 
 ## Current status
 
