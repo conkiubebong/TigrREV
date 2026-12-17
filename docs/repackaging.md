@@ -38,8 +38,9 @@ does not prove equivalence to the original `.so`; compare the original and
 candidate call/memory traces as described in
 [`llm-runtime-analysis.md`](llm-runtime-analysis.md).
 
-For the zero-argument `tigrrev-i64/1` smoke contract, the repository helper
-performs packaging plus a real WSL `ctypes` call:
+For the narrow `tigrrev-i64/1` smoke contract, the repository helper performs
+packaging plus a real WSL `ctypes` call. It supports arity 0–4 when integer
+arguments are supplied as a comma-separated list:
 
 ```powershell
 .\scripts\test-tigr-candidate-abi.ps1 `
@@ -52,7 +53,8 @@ performs packaging plus a real WSL `ctypes` call:
 
 It checks the exported function, contract string and callback result. This is
 an ABI smoke test, not a claim that the candidate matches an arbitrary
-original library.
+original library. For example, `-Arity 1 -Arguments 41 -ExpectedValue 42`
+checks an `add_one(arg0)` candidate.
 
 The combined helper performs packaging and, when both traces are provided,
 fails unless `trace-compare` reports matching calls, effects and ABI register

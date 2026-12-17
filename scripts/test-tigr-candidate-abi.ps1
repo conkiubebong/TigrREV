@@ -4,15 +4,18 @@ param(
     [Parameter(Mandatory = $true)][int]$Arity,
     [Parameter(Mandatory = $true)][string]$ProjectDir,
     [Parameter(Mandatory = $true)][string]$OutputPath,
+    [string]$Arguments = "",
     [int64]$ExpectedValue = 7
 )
 
 $ErrorActionPreference = "Stop"
-if ($Arity -ne 0) {
-    throw "the runtime ABI smoke currently exercises arity 0; use trace validation for other arities"
-}
 if ($FunctionName -notmatch '^[A-Za-z_][A-Za-z0-9_]*$') {
     throw "FunctionName must be a C/Tigr identifier"
+}
+$argumentValues = @()
+if ($Arguments -ne "") { $argumentValues = @($Arguments -split ",") }
+if ($argumentValues.Count -ne $Arity) {
+    throw "Arguments must contain exactly $Arity comma-separated integer values"
 }
 $repoRoot = Split-Path -Parent $PSScriptRoot
 Push-Location $repoRoot
@@ -32,9 +35,10 @@ try {
     $harnessFile = Join-Path $repoRoot "scripts\candidate_abi_harness.py"
     $harnessPath = (Resolve-Path -LiteralPath $harnessFile -ErrorAction Stop).Path
     $linuxHarness = (& wsl wslpath -a $harnessPath.Replace('\', '/')).Trim()
-    $contract = "tigrrev-i64/1:" + $FunctionName + ":0"
+    $contract = "tigrrev-i64/1:" + $FunctionName + ":" + $Arity
+    $harnessArguments = if ($Arguments -eq "") { "-" } else { $Arguments }
     & wsl python3 $linuxHarness $linuxOutput $FunctionName `
-        ([string]$ExpectedValue) $contract
+        ([string]$ExpectedValue) $contract ([string]$Arity) $harnessArguments
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 } finally {
     Pop-Location

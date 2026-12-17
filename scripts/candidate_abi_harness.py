@@ -5,14 +5,19 @@ import sys
 
 
 def main() -> None:
-    if len(sys.argv) != 5:
-        raise SystemExit("usage: candidate_abi_harness.py SO FUNCTION EXPECTED CONTRACT")
-    path, name, expected_text, contract = sys.argv[1:]
+    if len(sys.argv) != 7:
+        raise SystemExit("usage: candidate_abi_harness.py SO FUNCTION EXPECTED CONTRACT ARITY ARGS")
+    path, name, expected_text, contract, arity_text, args_text = sys.argv[1:]
     expected = int(expected_text)
+    arity = int(arity_text)
+    arguments = [] if args_text == "-" else [int(value) for value in args_text.split(",")]
+    if len(arguments) != arity:
+        raise SystemExit("argument count does not match arity")
     library = ctypes.CDLL(path)
     function = getattr(library, name)
+    function.argtypes = [ctypes.c_longlong] * arity
     function.restype = ctypes.c_longlong
-    if function() != expected:
+    if function(*arguments) != expected:
         raise SystemExit("exported function returned an unexpected value")
 
     library.tigr_i64_contract.argtypes = [ctypes.c_void_p, ctypes.c_int]
@@ -24,10 +29,11 @@ def main() -> None:
     if actual_contract != contract:
         raise SystemExit("contract mismatch: " + actual_contract)
 
-    library.tigr_i64_call_0.argtypes = [ctypes.c_void_p, ctypes.c_int]
+    library.tigr_i64_call_0.argtypes = ([ctypes.c_longlong] * arity
+                                         + [ctypes.c_void_p, ctypes.c_int])
     library.tigr_i64_call_0.restype = ctypes.c_int
     result_buffer = ctypes.create_string_buffer(8)
-    status = library.tigr_i64_call_0(ctypes.addressof(result_buffer), 8)
+    status = library.tigr_i64_call_0(*arguments, ctypes.addressof(result_buffer), 8)
     result = ctypes.c_longlong.from_buffer_copy(result_buffer.raw).value
     if status != 0 or result != expected:
         raise SystemExit("callback mismatch status=" + str(status)
