@@ -35,19 +35,19 @@ def test_matching_runtime_evidence_can_pass() -> None:
 def test_runtime_sites_are_joined_to_executable_sections() -> None:
     left: BinaryInfo = BinaryInfo(
         "ELF", 64, "arm64", 0,
-        [SectionInfo(".text", 0, 0x100, 0, 0, 0x4)])
+        [SectionInfo(".text", 0x1000, 0x100, 0, 0, 0x4)])
     right: BinaryInfo = BinaryInfo(
         "ELF", 64, "arm64", 0,
-        [SectionInfo(".text", 0, 0x100, 0, 0, 0x4)])
+        [SectionInfo(".text", 0x1000, 0x100, 0, 0, 0x4)])
     static_diff: BinaryDiff = BinaryDiff(left, right)
     original: RuntimeTrace = RuntimeTrace()
     rebuilt: RuntimeTrace = RuntimeTrace()
     original.image_start = 0x7000
-    original.image_end = 0x8000
+    original.image_end = 0x9000
     rebuilt.image_start = 0x9000
-    rebuilt.image_end = 0xA000
-    add_observation(original, "call", 0x7010, 0xA000)
-    add_observation(rebuilt, "call", 0x9010, 0xB000)
+    rebuilt.image_end = 0xB000
+    add_observation(original, "call", 0x8010, 0xA000)
+    add_observation(rebuilt, "call", 0xA010, 0xB000)
     result: ReconstructionValidation = ReconstructionValidation(
         static_diff, original, rebuilt)
     assert result.original_mapping_checked
