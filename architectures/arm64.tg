@@ -58,6 +58,10 @@ def vector_reg_name(number: int) -> str:
     return "q" + str(number)
 
 
+def vector_byte_name(number: int, is_q: bool) -> str:
+    return "v" + str(number) + (".16b" if is_q else ".8b")
+
+
 def memory(base: str, displacement: int, writeback: str = "") -> str:
     text: str = "[" + base
     if displacement > 0:
@@ -689,12 +693,16 @@ def decode_one(data: list[int], offset: int, address: int) -> Instruction:
     # LD4 of four Q registers, the interleaved byte load used by the
     # table/lookup helpers in the external Android image. This is the
     # no-writeback form; other addressing forms remain explicit words.
-    if (word & 0xFFE0FC00) == 0x4C400000:
+    if (word & 0xFFE0FC00) == 0x0C400000 \
+            or (word & 0xFFE0FC00) == 0x4C400000:
         vector_load_first: int = word & 0x1F
         vector_load_last: int = vector_load_first + 3
+        vector_load_is_q: bool = (word & 0x40000000) != 0
         return Instruction(address, 4, "ld4",
-                           "{" + vector_reg_name(vector_load_first) + "-"
-                           + vector_reg_name(vector_load_last) + "}, ["
+                           "{" + vector_byte_name(vector_load_first,
+                                                   vector_load_is_q) + "-"
+                           + vector_byte_name(vector_load_last,
+                                              vector_load_is_q) + "}, ["
                            + reg_name((word >> 5) & 0x1F, True) + "]")
 
     # TBL Vd.16B, {Vn.16B}, Vm.16B. The bounded representation uses Q

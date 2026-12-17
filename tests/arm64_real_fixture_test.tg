@@ -620,21 +620,26 @@ def test_fixture_vector_table_and_narrowing() -> None:
     # ld4 {v4.16b-v7.16b}, [x3]; tbl v16.16b, {v7.16b}, v0.16b;
     # xtn v0.2s, v0.2d from the external fixture.
     put_u32(data, 0x4C400064)
+    put_u32(data, 0x0C400202)
     put_u32(data, 0x4E0000F0)
     put_u32(data, 0x0EA12800)
     load = decode_one(data, 0, 0x1500D4)
-    lookup = decode_one(data, 4, 0x1500E0)
-    narrow = decode_one(data, 8, 0x152ED4)
+    narrow_load = decode_one(data, 4, 0x1501C8)
+    lookup = decode_one(data, 8, 0x1500E0)
+    narrow = decode_one(data, 12, 0x152ED4)
     assert load.mnemonic == "ld4"
-    assert load.operands == "{q4-q7}, [x3]"
+    assert load.operands == "{v4.16b-v7.16b}, [x3]"
+    assert narrow_load.mnemonic == "ld4"
+    assert narrow_load.operands == "{v2.8b-v5.8b}, [x16]"
     assert lookup.mnemonic == "tbl"
     assert lookup.operands == "q16, {q7}, q0"
     assert narrow.mnemonic == "xtn"
     assert narrow.operands == "q0, q0"
-    lifted = lift_arm64_block([load, lookup, narrow])
+    lifted = lift_arm64_block([load, narrow_load, lookup, narrow])
     assert lifted[0].opcode == "vector.ld4"
-    assert lifted[1].opcode == "vector.tbl"
-    assert lifted[2].opcode == "vector.xtn"
+    assert lifted[1].opcode == "vector.ld4"
+    assert lifted[2].opcode == "vector.tbl"
+    assert lifted[3].opcode == "vector.xtn"
     rendered: str = render_function(build_ssa(
         build_cfg(lifted), lifted))
     assert "vector_load_interleaved4" in rendered
