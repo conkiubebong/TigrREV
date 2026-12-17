@@ -16,3 +16,8 @@ Return instructions also follow the target ABI: x86-64 `ret` exposes `rax`,
 AArch64 `ret` exposes `x0`, ARM32 `bx lr` exposes `r0`, and RISC-V `ret`
 exposes `x10` (`a0`). The link/return-address register is not mistaken for
 the function result.
+
+For raw runtime captures, `tigrrev abi-raw ARCH FILE ADDRESS COUNT` reports
+the same facts with explicit confidence/provenance. Memory-base use may support
+`ptr`, but it does not distinguish `JNIEnv*`, `char*`, a struct pointer or a
+buffer without additional observations.

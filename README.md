@@ -163,6 +163,10 @@ TigrIL and reports function/range/call evidence with a synthetic `.runtime`
 section. The synthetic container is analysis metadata only; it does not make
 the snapshot a complete executable.
 
+`abi-raw ARCH FILE ADDRESS COUNT` reports register arguments, return register,
+candidate type, confidence and provenance. Unknown pointer/structure evidence
+remains unknown and must not be forced into the shared-library wrapper ABI.
+
 `decompile-raw ARCH FILE ADDRESS COUNT OUTPUT` emits a bounded Tigr
 reconstruction candidate from that runtime region. It is rejected unless the
 output is in an ignored local-work path or an explicitly external absolute

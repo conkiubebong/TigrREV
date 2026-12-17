@@ -1,0 +1,38 @@
+from engine.abi_signature import (infer_abi_signature,
+                                  render_abi_signature)
+from engine.ir import IrInstruction
+
+
+def test_abi_signature_preserves_pointer_uncertainty() -> None:
+    load: IrInstruction = IrInstruction(0x1000, 4, "memory.load")
+    load.reads.append("x0")
+    load.memory_reads.append("memory[x0, #8]")
+    ret: IrInstruction = IrInstruction(0x1004, 4, "control.return")
+    ret.reads.append("x0")
+    instructions: list[IrInstruction] = [load, ret]
+    signature = infer_abi_signature(instructions, "arm64")
+    assert len(signature.arguments) == 1
+    assert signature.arguments[0].register == "x0"
+    assert signature.arguments[0].type_name == "ptr"
+    assert signature.return_register == "x0"
+    assert signature.return_type == "ptr"
+    assert render_abi_signature(signature).find("provenance=") >= 0
+
+
+def test_abi_signature_tracks_sysv_integer_argument() -> None:
+    add: IrInstruction = IrInstruction(0x2000, 2, "reg.add_reg")
+    add.reads.append("rdi")
+    add.reads.append("rsi")
+    add.writes.append("rax")
+    ret: IrInstruction = IrInstruction(0x2002, 1, "control.return")
+    ret.reads.append("rax")
+    instructions: list[IrInstruction] = [add, ret]
+    signature = infer_abi_signature(instructions, "x86-64")
+    assert len(signature.arguments) == 2
+    assert signature.arguments[0].type_name == "i64"
+    assert signature.return_type == "i64"
+
+
+test_abi_signature_preserves_pointer_uncertainty()
+test_abi_signature_tracks_sysv_integer_argument()
+print("ABI signature tests: ok")

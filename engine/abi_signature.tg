@@ -1,0 +1,129 @@
+"""Conservative ABI signature evidence from lifted TigrIL instructions."""
+
+from engine.ir import IrInstruction
+
+
+class AbiArgument:
+    register: str
+    type_name: str
+    confidence: str
+    provenance: str
+
+    def __init__(self, register: str, type_name: str, confidence: str,
+                 provenance: str) -> None:
+        self.register = register
+        self.type_name = type_name
+        self.confidence = confidence
+        self.provenance = provenance
+
+
+class AbiSignature:
+    architecture: str
+    arguments: list[AbiArgument]
+    return_register: str
+    return_type: str
+    return_confidence: str
+
+    def __init__(self, architecture: str) -> None:
+        self.architecture = architecture
+        self.arguments = []
+        self.return_register = "unknown"
+        self.return_type = "unknown"
+        self.return_confidence = "unknown"
+
+
+def abi_registers(architecture: str) -> list[str]:
+    if architecture == "arm64":
+        return ["x0", "x1", "x2", "x3", "x4", "x5", "x6", "x7"]
+    if architecture == "arm32" or architecture == "thumb":
+        return ["r0", "r1", "r2", "r3"]
+    if architecture == "riscv":
+        return ["x10", "x11", "x12", "x13", "x14", "x15", "x16", "x17"]
+    return ["rdi", "rsi", "rdx", "rcx", "r8", "r9"]
+
+
+def return_register(architecture: str) -> str:
+    if architecture == "arm64":
+        return "x0"
+    if architecture == "arm32" or architecture == "thumb":
+        return "r0"
+    if architecture == "riscv":
+        return "x10"
+    return "rax"
+
+
+def contains(values: list[str], value: str) -> bool:
+    for item in values:
+        if item == value:
+            return True
+    return False
+
+
+def register_used_as_memory_base(instructions: list[IrInstruction],
+                                 register: str) -> bool:
+    for instruction in instructions:
+        for memory in instruction.memory_reads:
+            if memory.find("[" + register) >= 0:
+                return True
+        for memory_write in instruction.memory_writes:
+            if memory_write.find("[" + register) >= 0:
+                return True
+    return False
+
+
+def infer_argument_type(instructions: list[IrInstruction],
+                        register: str) -> str:
+    if register_used_as_memory_base(instructions, register):
+        return "ptr"
+    for instruction in instructions:
+        if instruction.opcode == "address.make" and register in instruction.writes:
+            return "ptr"
+    for instruction in instructions:
+        if register in instruction.reads:
+            return "i64"
+    return "unknown"
+
+
+def infer_abi_signature(instructions: list[IrInstruction],
+                        architecture: str) -> AbiSignature:
+    result: AbiSignature = AbiSignature(architecture)
+    registers: list[str] = abi_registers(architecture)
+    written: list[str] = []
+    used: list[str] = []
+    for instruction in instructions:
+        for register in registers:
+            if register in instruction.reads and not contains(written, register):
+                if not contains(used, register):
+                    used.append(register)
+        for register_written in instruction.writes:
+            if contains(registers, register_written) \
+                    and not contains(written, register_written):
+                written.append(register_written)
+    for register in registers:
+        if contains(used, register):
+            type_name: str = infer_argument_type(instructions, register)
+            confidence: str = "medium" if type_name != "unknown" else "low"
+            provenance: str = "pre-write ABI use"
+            result.arguments.append(AbiArgument(register, type_name,
+                                                confidence, provenance))
+    result.return_register = return_register(architecture)
+    for instruction_return in instructions:
+        if instruction_return.opcode == "control.return" \
+                and contains(instruction_return.reads, result.return_register):
+            result.return_type = "ptr" if register_used_as_memory_base(
+                instructions, result.return_register) else "i64"
+            result.return_confidence = "medium"
+    return result
+
+
+def render_abi_signature(signature: AbiSignature) -> str:
+    lines: list[str] = ["architecture=" + signature.architecture]
+    for argument in signature.arguments:
+        lines.append("argument=" + argument.register + " type="
+                     + argument.type_name + " confidence="
+                     + argument.confidence + " provenance="
+                     + argument.provenance)
+    lines.append("return=" + signature.return_register + " type="
+                 + signature.return_type + " confidence="
+                 + signature.return_confidence)
+    return "\n".join(lines)
