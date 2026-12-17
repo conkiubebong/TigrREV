@@ -1,0 +1,76 @@
+from engine.elf_jni_exports import read_elf_jni_exports
+
+
+def put32(data: list[int], offset: int, value: int) -> None:
+    for byte in range(4):
+        data[offset + byte] = (value >> (byte * 8)) & 255
+
+
+def dynamic_jni_fixture(gnu: bool) -> list[int]:
+    data: list[int] = []
+    for _byte in range(512):
+        data.append(0)
+    put32(data, 0, 0x464C457F)
+    data[4] = 2
+    data[5] = 1
+    put32(data, 32, 64)
+    data[54] = 56
+    data[56] = 2
+    put32(data, 64, 1)
+    put32(data, 80, 4096)
+    put32(data, 96, 432)
+    put32(data, 120, 2)
+    put32(data, 128, 192)
+    put32(data, 152, 96)
+    put32(data, 192, 5)
+    put32(data, 200, 4096 + 352)
+    put32(data, 208, 6)
+    put32(data, 216, 4096 + 288)
+    put32(data, 224, 10)
+    put32(data, 232, 32)
+    put32(data, 240, 11)
+    put32(data, 248, 24)
+    put32(data, 256, 0x6FFFFEF5 if gnu else 4)
+    put32(data, 264, 4096 + 400)
+    put32(data, 312, 1)
+    data[316] = 0x12
+    data[318] = 1
+    name: str = "Java_T_f"
+    for index in range(len(name)):
+        data[353 + index] = ord(name[index])
+    put32(data, 400, 1)  # One bucket.
+    if gnu:
+        put32(data, 404, 1)  # First hashed symbol.
+        put32(data, 408, 1)  # One 64-bit Bloom word.
+        put32(data, 424, 1)  # Bucket starts at symbol one.
+        put32(data, 428, 1)  # Chain terminates at the end of PT_LOAD.
+    else:
+        put32(data, 404, 2)  # nchain is the dynamic symbol count.
+        put32(data, 408, 1)
+    return data
+
+
+def test_sectionless_dynamic_jni_exports() -> None:
+    gnu = dynamic_jni_fixture(True)
+    result_gnu = read_elf_jni_exports(gnu, True)
+    assert result_gnu.status == "ok"
+    assert result_gnu.source == "pt_dynamic_gnu_hash"
+    assert len(result_gnu.names) == 1 and result_gnu.names[0] == "Java_T_f"
+    put32(gnu, 428, 0)
+    unterminated = read_elf_jni_exports(gnu, True)
+    assert unterminated.status == "invalid_symbol_hash"
+    assert len(unterminated.names) == 0
+
+    sysv = dynamic_jni_fixture(False)
+    result_sysv = read_elf_jni_exports(sysv, True)
+    assert result_sysv.status == "ok"
+    assert result_sysv.source == "pt_dynamic_sysv_hash"
+    assert len(result_sysv.names) == 1 and result_sysv.names[0] == "Java_T_f"
+    put32(sysv, 404, 1000000)
+    overlong = read_elf_jni_exports(sysv, True)
+    assert overlong.status == "invalid_symbol_hash"
+    assert len(overlong.names) == 0
+
+
+test_sectionless_dynamic_jni_exports()
+print("ELF sectionless JNI export tests: ok")

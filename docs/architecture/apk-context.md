@@ -49,7 +49,14 @@ prototypes.
 ## Static JNI candidates
 
 For ABI-matching ELF members, `analyze` enumerates visible, defined JNI
-function symbols from the section-backed dynamic symbol table. It joins
+function symbols from the dynamic symbol table. It uses `SHT_DYNSYM`
+when available. With section headers removed, it uses file-backed
+`PT_DYNAMIC` metadata and a bounded SysV or GNU hash table. The
+`jni_exports` line records which source provided the names.
+[SysV hash layout](https://gabi.xinuos.com/elf/08-dynamic.html#hash-table),
+[GNU hash layout](https://blogs.oracle.com/solaris/gnu-hash-elf-sections)
+
+The analyzer joins
 ASCII-compatible DEX owner, method and parameter descriptors to the short
 and long JNI spellings. Long names distinguish overloads using the parameter
 descriptor. [JNI naming specification](https://docs.oracle.com/en/java/javase/25/docs/specs/jni/design.html#resolving-native-method-names)
@@ -59,8 +66,10 @@ matching symbol in the examined libraries for an ABI. Short names shared
 by overloads, multiple exporting libraries, and simultaneous short and
 long matches report ambiguity. A `JNI_OnLoad` export is a separate
 observation. Native loading order and `RegisterNatives` behavior remain
-unverified. Sectionless ELF symbol tables and non-ASCII DEX names are outside
-this matcher.
+unverified. Non-ASCII DEX names and sectionless objects without a usable
+dynamic hash table remain unresolved. The optional ELF smoke test uses
+GNU objcopy to remove section headers and checks that both hash styles
+preserve the JNI candidates.
 
 The optional CLI uses the existing sibling checkouts `tigr_zip`,
 `tigr_deflate`, `tigr_checksums` and `tigr_bytesutil`. Pass `-ModuleRoot`

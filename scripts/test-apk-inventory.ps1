@@ -128,11 +128,11 @@ try {
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
         }
         foreach ($library in @("libsupport.so", "liboutside.so")) {
-            & wsl.exe -- aarch64-linux-gnu-ld -shared -soname $library `
+            & wsl.exe -- aarch64-linux-gnu-ld -shared --hash-style=sysv -soname $library `
                 -o "$wslWork/$library" "$wslWork/support.o"
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
         }
-        & wsl.exe -- aarch64-linux-gnu-ld -shared -o "$wslWork/libmain.so" `
+        & wsl.exe -- aarch64-linux-gnu-ld -shared --hash-style=gnu -o "$wslWork/libmain.so" `
             "$wslWork/main.o" --no-as-needed "$wslWork/libsupport.so" "$wslWork/liboutside.so"
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
         $nativeApk = Join-Path $work "native-deps.apk"
@@ -171,6 +171,35 @@ try {
         if ($graph -ccontains "export=jni_symbol path=lib/arm64-v8a/libmain.so name=Java_Example_call__J" -or
                 $graph -match '^edge=JNI_SYMBOL .* abi=x86_64') {
             throw "hidden or ABI-mismatched JNI symbol escaped filtering"
+        }
+
+        $sectionlessApk = Join-Path $work "native-sectionless.apk"
+        $zip = [System.IO.Compression.ZipFile]::Open(
+            $sectionlessApk, [System.IO.Compression.ZipArchiveMode]::Create)
+        try {
+            $null = $zip.CreateEntry("AndroidManifest.xml")
+            $null = [System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile(
+                $zip, $dexPath, "classes.dex")
+            foreach ($library in @("libmain.so", "libsupport.so")) {
+                & wsl.exe -- aarch64-linux-gnu-objcopy --strip-section-headers `
+                    "$wslWork/$library" "$wslWork/sectionless-$library"
+                if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+                $null = [System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile(
+                    $zip, (Join-Path $work "sectionless-$library"), "lib/arm64-v8a/$library")
+            }
+        } finally {
+            $zip.Dispose()
+        }
+        $stripped = @(& $cli analyze $sectionlessApk)
+        if ($LASTEXITCODE -ne 0 -or
+                $stripped -cnotcontains "jni_exports path=lib/arm64-v8a/libmain.so status=ok source=pt_dynamic_gnu_hash names=1" -or
+                $stripped -cnotcontains "jni_exports path=lib/arm64-v8a/libsupport.so status=ok source=pt_dynamic_sysv_hash names=2") {
+            throw "sectionless JNI evidence did not use both dynamic hash formats"
+        }
+        $expectedEdges = @($graph -match '^edge=JNI_SYMBOL ' | Sort-Object)
+        $actualEdges = @($stripped -match '^edge=JNI_SYMBOL ' | Sort-Object)
+        if (Compare-Object $expectedEdges $actualEdges) {
+            throw "stripping section headers changed the JNI candidates"
         }
 
         $ambiguousApk = Join-Path $work "native-ambiguous.apk"

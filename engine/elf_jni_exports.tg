@@ -1,15 +1,18 @@
-"""Read visible, defined JNI function names from bounded ELF SHT_DYNSYM."""
+"""Read visible, defined JNI function names from ELF dynamic symbols."""
 
 from engine.binary import read_u16, read_u32
-from engine.elf_dependencies import elf_value
+from engine.elf_dependencies import (elf_value, elf_load_window,
+    ElfDynamicSegment, ElfLoadWindow, read_elf_dynamic_segment)
 
 
 class ElfJniExports:
     status: str
+    source: str
     names: list[str]
 
     def __init__(self) -> None:
         self.status = "no_dynsym"
+        self.source = "none"
         self.names = []
 
 
@@ -26,6 +29,150 @@ def c_identifier(data: list[int], offset: int, limit: int) -> str:
     return ""
 
 
+def scan_jni_symbols(data: list[int], result: ElfJniExports, wide: bool,
+                     offset: int, entry_size: int, symbol_count: int,
+                     string_base: int, string_size: int, section_limit: int,
+                     first_symbol: int = 0) -> None:
+    seen: dict[str, int] = {}
+    for name in result.names:
+        seen[name] = 1
+    for slot in range(first_symbol, min(symbol_count, 65536)):
+        entry: int = offset + slot * entry_size
+        binding_type: int = data[entry + (4 if wide else 12)]
+        visibility: int = data[entry + (5 if wide else 13)] & 3
+        section: int = read_u16(data, entry + (6 if wide else 14))
+        if (binding_type != 0x12 and binding_type != 0x22) \
+                or (visibility != 0 and visibility != 3) \
+                or section <= 0 or section >= section_limit:
+            continue
+        name_offset: int = read_u32(data, entry)
+        if name_offset < 0 or name_offset > string_size - 4:
+            continue
+        start: int = string_base + name_offset
+        prefix: int = read_u32(data, start)
+        if prefix != 0x6176614A and prefix != 0x5F494E4A:
+            continue
+        name: str = c_identifier(data, start, string_size - name_offset)
+        if (name.startswith("Java_") or name == "JNI_OnLoad") and name not in seen:
+            if len(result.names) >= 1024:
+                result.status = "symbol_budget"
+                return
+            seen[name] = 1
+            result.names.append(name)
+    result.status = "symbol_budget" if symbol_count > 65536 else "ok"
+
+
+def dynamic_window(data: list[int], dynamic: ElfDynamicSegment, wide: bool,
+                   address: int, minimum_size: int) -> ElfLoadWindow:
+    return elf_load_window(data, dynamic.phoff, dynamic.stride, dynamic.count,
+                           wide, address, minimum_size)
+
+
+def sysv_symbol_count(data: list[int], window: ElfLoadWindow) -> int:
+    buckets: int = read_u32(data, window.offset)
+    symbols: int = read_u32(data, window.offset + 4)
+    if buckets <= 0 or symbols <= 0 or symbols > 65536 \
+            or buckets + symbols > (window.length - 8) // 4:
+        return -1
+    return symbols
+
+
+def gnu_symbol_count(data: list[int], window: ElfLoadWindow, wide: bool) -> int:
+    buckets: int = read_u32(data, window.offset)
+    first_symbol: int = read_u32(data, window.offset + 4)
+    bloom_words: int = read_u32(data, window.offset + 8)
+    if buckets <= 0 or buckets > 65536 or first_symbol < 1 or first_symbol > 65536 \
+            or bloom_words <= 0 or bloom_words > 65536:
+        return -1
+    prefix_size: int = 16 + bloom_words * (8 if wide else 4)
+    chain_start: int = prefix_size + buckets * 4
+    if chain_start > window.length:
+        return -1
+    highest_bucket: int = 0
+    for index in range(buckets):
+        bucket: int = read_u32(data, window.offset + prefix_size + index * 4)
+        if bucket != 0:
+            if bucket < first_symbol or bucket >= 65536:
+                return -1
+            highest_bucket = max(bucket, highest_bucket)
+    if highest_bucket == 0:
+        return first_symbol
+    # The final bucket's chain ends at the final hashed symbol.
+    for symbol in range(highest_bucket, 65536):
+        chain: int = chain_start + (symbol - first_symbol) * 4
+        if chain > window.length - 4:
+            return -1
+        if (read_u32(data, window.offset + chain) & 1) != 0:
+            return symbol + 1
+    return -1
+
+
+def read_dynamic_jni_exports(data: list[int], wide: bool) -> ElfJniExports:
+    result: ElfJniExports = ElfJniExports()
+    dynamic: ElfDynamicSegment = read_elf_dynamic_segment(data, wide)
+    if dynamic.status != "ok":
+        if dynamic.status != "no_dynamic_segment":
+            result.status = dynamic.status
+        return result
+    entry_size: int = 16 if wide else 8
+    tags: dict[str, int] = {}
+    gnu_hash_tag: int = 0x6FFFFEF5
+    gnu_hash_key: str = str(gnu_hash_tag)
+    wanted: list[int] = [4, 5, 6, 10, 11, gnu_hash_tag]
+    terminated: bool = False
+    result.status = "invalid_dynamic_symbols"
+    for slot in range(min(dynamic.size // entry_size, 4096)):
+        cursor: int = dynamic.offset + slot * entry_size
+        tag: int = elf_value(data, cursor, wide)
+        if tag == 0:
+            terminated = True
+            break
+        if tag in wanted:
+            key: str = str(tag)
+            value: int = elf_value(data, cursor + entry_size // 2, wide)
+            if value < 0 or key in tags:
+                return result
+            tags[key] = value
+    if not terminated or "5" not in tags or "6" not in tags \
+            or "10" not in tags or "11" not in tags:
+        return result
+    symbol_size: int = tags["11"]
+    string_size: int = tags["10"]
+    if symbol_size != (24 if wide else 16) or string_size <= 0:
+        return result
+    strings: ElfLoadWindow = dynamic_window(data, dynamic, wide, tags["5"], string_size)
+    if strings.offset < 0:
+        return result
+    symbol_count: int = -1
+    first_symbol: int = 0
+    result.status = "invalid_symbol_hash"
+    if "4" in tags:
+        sysv: ElfLoadWindow = dynamic_window(data, dynamic, wide, tags["4"], 8)
+        if sysv.offset >= 0:
+            symbol_count = sysv_symbol_count(data, sysv)
+        result.source = "pt_dynamic_sysv_hash"
+    elif gnu_hash_key in tags:
+        gnu: ElfLoadWindow = dynamic_window(data, dynamic, wide, tags[gnu_hash_key], 16)
+        if gnu.offset >= 0:
+            symbol_count = gnu_symbol_count(data, gnu, wide)
+            first_symbol = read_u32(data, gnu.offset + 4)
+        result.source = "pt_dynamic_gnu_hash"
+    else:
+        result.status = "no_symbol_hash"
+        return result
+    if symbol_count <= 0:
+        return result
+    result.status = "invalid_dynamic_symbols"
+    symbols: ElfLoadWindow = dynamic_window(data, dynamic, wide, tags["6"],
+                                             symbol_count * symbol_size)
+    if symbols.offset < 0:
+        return result
+    scan_jni_symbols(data, result, wide, symbols.offset, symbol_size,
+                     symbol_count, strings.offset, string_size, 0xFF00,
+                     first_symbol)
+    return result
+
+
 def read_elf_jni_exports(data: list[int], wide: bool) -> ElfJniExports:
     result: ElfJniExports = ElfJniExports()
     if len(data) < (64 if wide else 52) or read_u32(data, 0) != 0x464C457F \
@@ -36,19 +183,19 @@ def read_elf_jni_exports(data: list[int], wide: bool) -> ElfJniExports:
     stride: int = read_u16(data, 58 if wide else 46)
     count: int = read_u16(data, 60 if wide else 48)
     if section_start == 0 and count == 0:
-        return result
+        return read_dynamic_jni_exports(data, wide)
     if section_start < (64 if wide else 52) or section_start > len(data) \
             or stride < (64 if wide else 40) or count <= 0 or count > 4096 \
             or stride * count > len(data) - section_start:
         result.status = "invalid_sections"
         return result
     scanned: int = 0
-    seen: dict[str, int] = {}
     for index in range(count):
         header: int = section_start + index * stride
         if read_u32(data, header + 4) != 11:
             continue
         result.status = "invalid_dynsym"
+        result.source = "sht_dynsym"
         offset: int = elf_value(data, header + (24 if wide else 16), wide)
         size: int = elf_value(data, header + (32 if wide else 20), wide)
         link: int = read_u32(data, header + (40 if wide else 24))
@@ -64,29 +211,13 @@ def read_elf_jni_exports(data: list[int], wide: bool) -> ElfJniExports:
                 or string_base > len(data) or string_size < 0 \
                 or string_size > len(data) - string_base:
             return result
-        for slot in range(size // entry_size):
-            if scanned >= 65536 or len(result.names) >= 1024:
-                result.status = "symbol_budget"
-                return result
-            scanned = scanned + 1
-            entry: int = offset + slot * entry_size
-            binding_type: int = data[entry + (4 if wide else 12)]
-            visibility: int = data[entry + (5 if wide else 13)] & 3
-            section: int = read_u16(data, entry + (6 if wide else 14))
-            if (binding_type != 0x12 and binding_type != 0x22) \
-                    or (visibility != 0 and visibility != 3) \
-                    or section <= 0 or section >= count:
-                continue
-            name_offset: int = read_u32(data, entry)
-            if name_offset < 0 or name_offset > string_size - 4:
-                continue
-            start: int = string_base + name_offset
-            prefix: int = read_u32(data, start)
-            if prefix != 0x6176614A and prefix != 0x5F494E4A:
-                continue
-            name: str = c_identifier(data, start, string_size - name_offset)
-            if (name.startswith("Java_") or name == "JNI_OnLoad") and name not in seen:
-                seen[name] = 1
-                result.names.append(name)
-        result.status = "ok"
+        symbols: int = size // entry_size
+        if symbols > 65536 - scanned:
+            result.status = "symbol_budget"
+            return result
+        scanned = scanned + symbols
+        scan_jni_symbols(data, result, wide, offset, entry_size, symbols,
+                         string_base, string_size, count)
+        if result.status != "ok":
+            return result
     return result
