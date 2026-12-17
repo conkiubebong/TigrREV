@@ -149,6 +149,9 @@ else:
                 apply_snapshot(load_snapshot(chosen_path))
             else:
                 state.status = "Open cancelled"
+        if state.action == "analyze" and binary_path != "":
+            apply_snapshot(load_snapshot(binary_path))
+            state.status = "Analysis refreshed (read-only)"
         if state.action == "export" and state.tigr_source != "":
             output_path: str = dialog.save_file(
                 title="Export Tigr reconstruction",

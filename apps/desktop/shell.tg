@@ -181,6 +181,7 @@ def shell_frame(ui: Ui, state: ShellState) -> int:
         state.action = "open"
         state.status = "Opening native file dialog"
     if ui.button("Analyze"):
+        state.action = "analyze"
         state.status = "Analysis requested"
     if ui.button("Export pseudocode"):
         state.action = "export"
