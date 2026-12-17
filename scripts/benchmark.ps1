@@ -46,6 +46,7 @@ foreach ($command in $commands) {
     $rows += [pscustomobject]@{
         Command = $label
         Iterations = $Iterations
+        InputSha256 = $hash
         MinMs = [math]::Round((($samples | Measure-Object -Minimum).Minimum), 3)
         AvgMs = [math]::Round((($samples | Measure-Object -Average).Average), 3)
         MaxMs = [math]::Round((($samples | Measure-Object -Maximum).Maximum), 3)

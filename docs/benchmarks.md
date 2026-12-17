@@ -29,6 +29,8 @@ measured by the headless DaoMaiUI/model harness:
   -Iterations 5
 ```
 
-It measures one UI smoke frame and one desktop model pass. This is a
-repeatable responsiveness baseline, not a claim about interactive GPU/input
-latency; those measurements require a platform-specific interactive runner.
+It builds the two benchmark executables once and measures their native runs,
+so compiler startup is not mistaken for UI/model latency. Each CSV row carries
+the input SHA-256. This is a repeatable responsiveness baseline, not a claim
+about interactive GPU/input latency; those measurements require a
+platform-specific interactive runner.

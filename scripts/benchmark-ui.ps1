@@ -14,11 +14,12 @@ $resolvedInput = (Resolve-Path -LiteralPath $InputPath -ErrorAction Stop).Path
 $hash = (Get-FileHash -LiteralPath $resolvedInput -Algorithm SHA256).Hash
 $rows = @()
 
-function Measure-Daomai([string]$label, [string[]]$arguments) {
+function Measure-Executable([string]$label, [string]$program,
+                            [string[]]$arguments) {
     $samples = @()
     for ($iteration = 0; $iteration -lt $Iterations; $iteration++) {
         $watch = [System.Diagnostics.Stopwatch]::StartNew()
-        & daomai @arguments *> $null
+        & $program @arguments *> $null
         $exitCode = $LASTEXITCODE
         $watch.Stop()
         if ($exitCode -ne 0) {
@@ -29,6 +30,7 @@ function Measure-Daomai([string]$label, [string[]]$arguments) {
     return [pscustomobject]@{
         Command = $label
         Iterations = $Iterations
+        InputSha256 = $hash
         MinMs = [math]::Round((($samples | Measure-Object -Minimum).Minimum), 3)
         AvgMs = [math]::Round((($samples | Measure-Object -Average).Average), 3)
         MaxMs = [math]::Round((($samples | Measure-Object -Maximum).Maximum), 3)
@@ -37,13 +39,18 @@ function Measure-Daomai([string]$label, [string[]]$arguments) {
 
 Push-Location $repoRoot
 try {
-    $uiArguments = @(
-        "run", "--strict", "--path", ".", "apps\desktop\ui_smoke.tg")
-    $modelArguments = @(
-        "run", "--strict", "--path", ".",
-        "apps\desktop\model_benchmark.tg", $resolvedInput)
-    $rows += Measure-Daomai "ui-smoke" $uiArguments
-    $rows += Measure-Daomai "desktop-model" $modelArguments
+    $benchmarkRoot = Join-Path $repoRoot "work\benchmarks"
+    New-Item -ItemType Directory -Force -Path $benchmarkRoot | Out-Null
+    $uiExecutable = Join-Path $benchmarkRoot "ui-smoke-benchmark.exe"
+    $modelExecutable = Join-Path $benchmarkRoot "model-benchmark.exe"
+    & daomai build --release apps\desktop\ui_smoke.tg --path . `
+        -o $uiExecutable *> $null
+    if ($LASTEXITCODE -ne 0) { throw "UI smoke build failed" }
+    & daomai build --release apps\desktop\model_benchmark.tg --path . `
+        -o $modelExecutable *> $null
+    if ($LASTEXITCODE -ne 0) { throw "desktop model build failed" }
+    $rows += Measure-Executable "ui-smoke" $uiExecutable @()
+    $rows += Measure-Executable "desktop-model" $modelExecutable @($resolvedInput)
 }
 finally {
     Pop-Location
