@@ -86,3 +86,5 @@ their shift amount and both vector sources preserved.
 Acquire/release byte atomics (`ldarb` and `stlrb`) preserve their memory
 ordering in TigrIL and pseudocode instead of being treated as ordinary loads
 and stores.
+The word and doubleword `ldar`/`stlr` forms retain their transfer width and
+ordering as well.

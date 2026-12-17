@@ -342,10 +342,22 @@ def render_instruction_with_symbols(instruction: SsaInstruction,
     if instruction.opcode == "memory.store":
         return memory_name + "[" + memory_write + "] = " + source + ";"
     if instruction.opcode == "memory.atomic_load":
-        return destination + " = atomic_load_u8_acquire(" \
+        atomic_load_name: str = "atomic_load_u8_acquire"
+        for atomic_load_effect in instruction.effects:
+            if atomic_load_effect == "width=32":
+                atomic_load_name = "atomic_load_u32_acquire"
+            elif atomic_load_effect == "width=64":
+                atomic_load_name = "atomic_load_u64_acquire"
+        return destination + " = " + atomic_load_name + "(" \
             + memory_read + ");"
     if instruction.opcode == "memory.atomic_store":
-        return "atomic_store_u8_release(" + memory_write + ", " \
+        atomic_store_name: str = "atomic_store_u8_release"
+        for atomic_store_effect in instruction.effects:
+            if atomic_store_effect == "width=32":
+                atomic_store_name = "atomic_store_u32_release"
+            elif atomic_store_effect == "width=64":
+                atomic_store_name = "atomic_store_u64_release"
+        return atomic_store_name + "(" + memory_write + ", " \
             + source + ");"
     if instruction.opcode == "memory.load":
         if resolved_memory != "undef":

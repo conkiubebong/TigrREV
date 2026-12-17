@@ -689,6 +689,34 @@ def test_fixture_acquire_release_byte_atomics() -> None:
     assert "atomic_store_u8_release" in rendered
 
 
+def test_fixture_acquire_release_word_atomics() -> None:
+    data: list[int] = []
+    # ldar w8, [x8]; ldar x8, [x20]; stlr x22, [x9].
+    put_u32(data, 0x88DFFD08)
+    put_u32(data, 0xC8DFFE88)
+    put_u32(data, 0xC89FFD36)
+    word_load = decode_one(data, 0, 0x271F64)
+    double_load = decode_one(data, 4, 0xB86B38)
+    double_store = decode_one(data, 8, 0xBA9FD0)
+    assert word_load.mnemonic == "ldar"
+    assert word_load.operands == "w8, [x8]"
+    assert double_load.operands == "x8, [x20]"
+    assert double_store.mnemonic == "stlr"
+    assert double_store.operands == "x22, [x9]"
+    lifted = lift_arm64_block([word_load, double_load, double_store])
+    assert lifted[0].opcode == "memory.atomic_load"
+    assert "width=32" in lifted[0].effects
+    assert lifted[1].opcode == "memory.atomic_load"
+    assert "width=64" in lifted[1].effects
+    assert lifted[2].opcode == "memory.atomic_store"
+    assert "width=64" in lifted[2].effects
+    rendered: str = render_function(build_ssa(
+        build_cfg(lifted), lifted))
+    assert "atomic_load_u32_acquire" in rendered
+    assert "atomic_load_u64_acquire" in rendered
+    assert "atomic_store_u64_release" in rendered
+
+
 test_fixture_words()
 test_fixture_pair_words()
 test_fixture_scalar_memory_and_mask()
@@ -721,4 +749,5 @@ test_fixture_variable_register_shifts()
 test_fixture_vector_table_and_narrowing()
 test_fixture_vector_right_shift_and_zip()
 test_fixture_acquire_release_byte_atomics()
+test_fixture_acquire_release_word_atomics()
 print("ARM64 fixture instruction tests: ok")

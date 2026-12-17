@@ -855,6 +855,20 @@ def decode_one(data: list[int], offset: int, address: int) -> Instruction:
         return Instruction(address, 4, "stlrb",
                            "w" + str(word & 0x1F) + ", ["
                            + reg_name((word >> 5) & 0x1F, True) + "]")
+    if (word & 0xFFFFFC00) == 0x88DFFC00 \
+            or (word & 0xFFFFFC00) == 0xC8DFFC00:
+        atomic_load_is64: bool = (word & 0x40000000) != 0
+        return Instruction(address, 4, "ldar",
+                           reg_name_width(word & 0x1F, atomic_load_is64)
+                           + ", [" + reg_name((word >> 5) & 0x1F, True)
+                           + "]")
+    if (word & 0xFFFFFC00) == 0x889FFC00 \
+            or (word & 0xFFFFFC00) == 0xC89FFC00:
+        atomic_store_is64: bool = (word & 0x40000000) != 0
+        return Instruction(address, 4, "stlr",
+                           reg_name_width(word & 0x1F, atomic_store_is64)
+                           + ", [" + reg_name((word >> 5) & 0x1F, True)
+                           + "]")
 
     # Register-offset byte/word/doubleword LDR/STR forms.
     vector_load_store: int = word & 0x3F000000
