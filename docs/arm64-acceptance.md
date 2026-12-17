@@ -33,6 +33,23 @@ The same 49-instruction window also passed the strict multi-architecture
 acceptance validator on 2026-12-18. It matched GNU `objdump` boundaries,
 mnemonics, and system-register operands for the SHA-256 recorded above.
 
+## Native decoder build
+
+The ARM64 decoder uses separate instruction-family functions to keep native
+bootstrap stack frames within DaoMai 0.2.29 limits. The decoder reads each
+word once, tries the families in the original match order, and emits
+`word` if no family matches. The Windows CLI matched the output of commit
+`6cd5132` line for line, including operands, on both the 49- and
+937-instruction windows in this document and 33,376 generated words.
+
+```powershell
+.\scripts\test.ps1 -IncludeTargetSpecific -RunLinuxTarget
+```
+
+This gate builds the Android ARM64, Android ARMv7, and macOS ARM64
+executables. It runs the ARM64 decoder fixtures on the Windows host and the
+Linux runtime smoke tests under WSL.
+
 ## Obfuscated ARM64 fixture
 
 The authorized `libmediapage.so` fixture provides a larger acceptance window

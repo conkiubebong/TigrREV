@@ -70,13 +70,10 @@ Acceptance commands:
 
 ## Verified workspace evidence
 
-- An earlier `scripts\release-check.ps1` run passed the Windows, Linux,
-  Android executable, macOS, and WASM artifact matrix.
-- A later full test with DaoMai 0.2.29 reproduced bootstrap stack-frame
-  limits in `architectures.arm64.decode_one_core` on both the Thumb
-  acceptance change and its base commit. The affected native CLI targets
-  are Android ARM64, Android ARMv7, and macOS ARM64. The Android ARM64 trace
-  and memory targets also hit this compiler limit.
+- With DaoMai 0.2.29, the full target suite passes after splitting the ARM64
+  decoder into bounded instruction-family functions. This restores builds
+  for Android ARM64 and ARMv7 and for macOS ARM64, including the affected
+  Android memory and trace targets.
 - GNU `objdump` comparison and aligned sampling matched TigrRev on authorized
   AArch64 windows from `libnzxkjmfw.so`, `libmediapage.so`, and the recorded
   `libil2cpp.so` sample, plus a 32-instruction x86-64 PE window from the local
