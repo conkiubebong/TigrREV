@@ -75,7 +75,10 @@ regular file size; native `calloc`/`free` buffers are used for ELF FFI calls.
 `platform/linux_registers.tg` attaches only to the
 requested TID, waits for the stop, reads the x86-64 `user_regs_struct`, and
 detaches on every path. `tests/linux_memory_test.tg` and the register compile
-smoke are intended for `linux-x64` in WSL. The Android ARM64 counterparts use
+smoke are intended for `linux-x64` in WSL. The
+`tests/linux_register_runtime_test.tg` gate creates a short-lived child,
+attaches while it is sleeping, verifies the register snapshot, and waits for
+cleanup. The Android ARM64 counterparts use
 bionic `libc.so` with the same bounded procfs/native-allocation contract in
 `platform/android_memory.tg` and
 `platform/android_registers.tg`; the latter reads `NT_PRSTATUS` through

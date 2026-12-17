@@ -1,0 +1,53 @@
+"""Linux runtime smoke test for authorized child-thread register access."""
+
+import mem
+from platform.linux_registers import RegisterResult, read_thread_registers
+
+
+@extern("C", dll="libc.so.6", name="fork")
+def fork() -> i32:
+    pass
+
+
+@extern("C", dll="libc.so.6", name="sleep")
+def sleep_seconds(seconds: u32) -> u32:
+    pass
+
+
+@extern("C", dll="libc.so.6", name="waitpid")
+def wait_process(process: i32, status: int, options: i32) -> i32:
+    pass
+
+
+@extern("C", dll="libc.so.6", name="_exit")
+def exit_process(status: i32) -> None:
+    pass
+
+
+@extern("C", dll="libc.so.6", name="calloc")
+def calloc(count: int, size: int) -> int:
+    pass
+
+
+@extern("C", dll="libc.so.6", name="free")
+def free(address: int) -> None:
+    pass
+
+
+def main() -> None:
+    child: i32 = fork()
+    if child == i32(0):
+        sleep_seconds(u32(2))
+        exit_process(i32(0))
+    assert child > i32(0)
+    result: RegisterResult = read_thread_registers(int(child))
+    status: int = calloc(1, 4)
+    waited: i32 = wait_process(child, status, i32(0))
+    free(status)
+    assert waited == child
+    assert result.ok
+    assert len(result.snapshot.values) >= 9
+    print("linux register runtime tests: ok")
+
+
+main()
