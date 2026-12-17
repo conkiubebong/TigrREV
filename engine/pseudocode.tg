@@ -269,6 +269,10 @@ def render_instruction_with_symbols(instruction: SsaInstruction,
         return destination + " = count_leading_zeroes(" + source + ");"
     if instruction.opcode == "reg.rev":
         return destination + " = byte_reverse(" + source + ");"
+    if instruction.opcode == "reg.rbit":
+        return destination + " = reverse_bits(" + source + ");"
+    if instruction.opcode == "reg.rev16":
+        return destination + " = byte_reverse16(" + source + ");"
     if instruction.opcode == "reg.extr":
         return destination + " = extract(" + source + ", " \
             + second(instruction.reads, "unknown") + ", " \
@@ -348,9 +352,12 @@ def render_instruction_with_symbols(instruction: SsaInstruction,
             + second(instruction.reads, "unknown") + ", " \
             + accumulator_long + ");"
     if instruction.opcode == "reg.smaddl" or instruction.opcode == "reg.umull" \
-            or instruction.opcode == "reg.udiv":
+            or instruction.opcode == "reg.udiv" or instruction.opcode == "reg.sdiv":
         if instruction.opcode == "reg.udiv":
             return destination + " = unsigned_divide(" + source + ", " \
+                + second(instruction.reads, "unknown") + ");"
+        if instruction.opcode == "reg.sdiv":
+            return destination + " = signed_divide(" + source + ", " \
                 + second(instruction.reads, "unknown") + ");"
         if instruction.opcode == "reg.umull":
             return destination + " = umull(" + source + ", " \

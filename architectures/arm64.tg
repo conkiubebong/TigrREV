@@ -567,6 +567,16 @@ def decode_one(data: list[int], offset: int, address: int) -> Instruction:
         return Instruction(address, 4, "sxtw",
             reg_name_width(word & 0x1F, True) + ", "
             + reg_name_width((word >> 5) & 0x1F, False))
+    if (word & 0x7FE0FC00) == 0x5AC00000:
+        rbit_is64: bool = (word & 0x80000000) != 0
+        return Instruction(address, 4, "rbit",
+            reg_name_width(word & 0x1F, rbit_is64) + ", "
+            + reg_name_width((word >> 5) & 0x1F, rbit_is64))
+    if (word & 0x7FE0FC00) == 0x5AC00400:
+        rev16_is64: bool = (word & 0x80000000) != 0
+        return Instruction(address, 4, "rev16",
+            reg_name_width(word & 0x1F, rev16_is64) + ", "
+            + reg_name_width((word >> 5) & 0x1F, rev16_is64))
     if (word & 0x7FE0FC00) == 0x5AC01000:
         clz_is64: bool = (word & 0x80000000) != 0
         return Instruction(address, 4, "clz",
@@ -614,6 +624,14 @@ def decode_one(data: list[int], offset: int, address: int) -> Instruction:
                                             (word & 0x80000000) != 0) + ", "
                            + reg_name_width((word >> 16) & 0x1F,
                                             (word & 0x80000000) != 0))
+    if (word & 0x1FE0FC00) == 0x1AC00C00:
+        return Instruction(address, 4, "sdiv",
+                           reg_name_width(word & 0x1F,
+                                          (word & 0x80000000) != 0) + ", "
+                           + reg_name_width((word >> 5) & 0x1F,
+                                             (word & 0x80000000) != 0) + ", "
+                           + reg_name_width((word >> 16) & 0x1F,
+                                             (word & 0x80000000) != 0))
 
     # UMULH uses the high-product variant of the integer multiply encoding.
     multiply_high_class: int = word & 0x1F800000

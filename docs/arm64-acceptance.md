@@ -95,3 +95,6 @@ with conditional `cneg`/`csetm`, are preserved with explicit operand flow.
 Vector `bif` and modified-immediate `mvni` are also lifted; the decoder keeps
 the overlapping `mvni`/`ushr` encoding classes ordered by their architectural
 `immh` range so a right shift is not misclassified as an immediate mask.
+Signed division (`sdiv`) and bit/byte-reversal aliases (`rbit`, `rev16`) now
+retain their register width and semantic operation through TigrIL and
+pseudocode.

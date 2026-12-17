@@ -850,6 +850,32 @@ def test_fixture_scalar_aliases_and_vector_bif() -> None:
     assert "vector_broadcast_not" in rendered
 
 
+def test_fixture_signed_divide_and_bit_reverse() -> None:
+    data: list[int] = []
+    # sdiv, rbit, and rev16 from the external Android fixture.
+    put_u32(data, 0x1AD30EB3)
+    put_u32(data, 0xDAC00108)
+    put_u32(data, 0xDAC00510)
+    divide = decode_one(data, 0, 0x2663FC)
+    reverse_bits = decode_one(data, 4, 0x2E5CF8)
+    reverse_bytes = decode_one(data, 8, 0xB40758)
+    assert divide.mnemonic == "sdiv"
+    assert divide.operands == "w19, w21, w19"
+    assert reverse_bits.mnemonic == "rbit"
+    assert reverse_bits.operands == "x8, x8"
+    assert reverse_bytes.mnemonic == "rev16"
+    assert reverse_bytes.operands == "x16, x8"
+    lifted = lift_arm64_block([divide, reverse_bits, reverse_bytes])
+    assert lifted[0].opcode == "reg.sdiv"
+    assert lifted[1].opcode == "reg.rbit"
+    assert lifted[2].opcode == "reg.rev16"
+    rendered: str = render_function(build_ssa(
+        build_cfg(lifted), lifted))
+    assert "signed_divide" in rendered
+    assert "reverse_bits" in rendered
+    assert "byte_reverse16" in rendered
+
+
 test_fixture_words()
 test_fixture_pair_words()
 test_fixture_scalar_memory_and_mask()
@@ -886,4 +912,5 @@ test_fixture_acquire_release_word_atomics()
 test_fixture_integer_high_products_and_vector_masks()
 test_fixture_signed_bitfield_aliases()
 test_fixture_scalar_aliases_and_vector_bif()
+test_fixture_signed_divide_and_bit_reverse()
 print("ARM64 fixture instruction tests: ok")
