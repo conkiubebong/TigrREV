@@ -16,7 +16,7 @@ def test_compare_condition() -> None:
     assert lifted[1].condition == "ne"
     text: str = render_function(build_ssa(build_cfg(lifted), lifted))
     assert text.find("compare(undef, undef);") >= 0
-    assert text.find("compare_not_equal") >= 0
+    assert text.find("if (undef != undef) goto block_4108;") >= 0
 
 
 def test_zero_condition() -> None:

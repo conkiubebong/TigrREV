@@ -13,6 +13,55 @@ def second(values: list[str], fallback: str) -> str:
     return values[1] if len(values) > 1 else fallback
 
 
+def comparison_operands(instruction: SsaInstruction) -> list[str]:
+    if instruction.opcode != "flags.compare":
+        return []
+    left: str = first(instruction.reads, "unknown")
+    right: str = second(instruction.reads, "unknown")
+    for effect in instruction.effects:
+        if effect.startswith("immediate="):
+            right = effect[10:]
+    return [left, right]
+
+
+def comparison_operator(condition: str) -> str:
+    if condition == "eq":
+        return "=="
+    if condition == "ne":
+        return "!="
+    if condition == "l":
+        return "<"
+    if condition == "ge":
+        return ">="
+    if condition == "le":
+        return "<="
+    if condition == "g":
+        return ">"
+    if condition == "b":
+        return "<u"
+    if condition == "ae":
+        return ">=u"
+    if condition == "be":
+        return "<=u"
+    if condition == "a":
+        return ">u"
+    return ""
+
+
+def render_branch_with_comparison(instruction: SsaInstruction,
+                                  left: str, right: str) -> str:
+    condition: str = instruction.condition
+    if instruction.opcode == "control.branch_zero" and condition == "eq":
+        condition = "eq"
+    elif instruction.opcode == "control.branch_nonzero" and condition == "ne":
+        condition = "ne"
+    operator: str = comparison_operator(condition)
+    if operator == "":
+        return ""
+    return "if (" + left + " " + operator + " " + right \
+        + ") goto block_" + str(instruction.target) + ";"
+
+
 def memory_access_name(instruction: SsaInstruction) -> str:
     width: str = ""
     signed: bool = False
@@ -214,9 +263,21 @@ def render_block_with_symbols(block: SsaBlock, lines: list[str],
     lines.append("block_" + str(block.start) + ":")
     for phi in block.phis:
         lines.append("    " + phi.result + " = phi(" + ", ".join(phi.incoming) + ");")
+    comparison: list[str] = []
     for instruction in block.instructions:
-        lines.append("    " + render_instruction_with_symbols(instruction,
-                                                               symbols))
+        rendered: str = render_instruction_with_symbols(instruction, symbols)
+        if instruction.opcode == "flags.compare":
+            comparison = comparison_operands(instruction)
+        elif (instruction.opcode == "control.branch_zero"
+              or instruction.opcode == "control.branch_nonzero"
+              or instruction.opcode == "control.branch_condition") \
+                and len(comparison) == 2:
+            compared: str = render_branch_with_comparison(instruction,
+                                                          comparison[0],
+                                                          comparison[1])
+            if compared != "":
+                rendered = compared
+        lines.append("    " + rendered)
 
 
 def render_block(block: SsaBlock, lines: list[str]) -> None:
@@ -276,9 +337,21 @@ def render_function_typed_named_symbols(function: SsaFunction, name: str,
         lines.append("block_" + str(block.start) + ":")
         for phi in block.phis:
             lines.append("    " + phi.result + " = phi(" + ", ".join(phi.incoming) + ");")
+        comparison_typed: list[str] = []
         for instruction in block.instructions:
-            lines.append("    " + render_instruction_with_symbols(instruction,
-                                                                   symbols))
+            rendered_typed: str = render_instruction_with_symbols(instruction,
+                                                                   symbols)
+            if instruction.opcode == "flags.compare":
+                comparison_typed = comparison_operands(instruction)
+            elif (instruction.opcode == "control.branch_zero"
+                  or instruction.opcode == "control.branch_nonzero"
+                  or instruction.opcode == "control.branch_condition") \
+                    and len(comparison_typed) == 2:
+                compared_typed: str = render_branch_with_comparison(
+                    instruction, comparison_typed[0], comparison_typed[1])
+                if compared_typed != "":
+                    rendered_typed = compared_typed
+            lines.append("    " + rendered_typed)
     lines.append("}")
     return "\n".join(lines)
 

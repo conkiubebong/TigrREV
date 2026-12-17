@@ -1,6 +1,8 @@
 """Conservative structured rendering for simple CFG diamonds and loops."""
 
-from engine.pseudocode import (first, infer_types, render_instruction_with_symbols,
+from engine.pseudocode import (comparison_operands, comparison_operator, first,
+                               infer_types, render_branch_with_comparison,
+                               render_instruction_with_symbols,
                                safe_function_name)
 from engine.ssa import SsaBlock, SsaFunction, SsaInstruction
 from engine.symbols import SymbolInfo
@@ -59,7 +61,12 @@ def render_body(block: SsaBlock, lines: list[str], symbols: list[SymbolInfo],
             block.instructions[index], symbols))
 
 
-def condition_text(instruction: SsaInstruction) -> str:
+def condition_text(instruction: SsaInstruction,
+                   comparison: list[str]) -> str:
+    if len(comparison) == 2:
+        operator: str = comparison_operator(instruction.condition)
+        if operator != "":
+            return comparison[0] + " " + operator + " " + comparison[1]
     source: str = first(instruction.reads, "flags")
     if instruction.opcode == "control.branch_zero":
         if instruction.condition == "zero":
@@ -105,9 +112,20 @@ def render_fallback_block(block: SsaBlock, lines: list[str],
                           symbols: list[SymbolInfo]) -> None:
     lines.append("block_" + str(block.start) + ":")
     render_phi_lines(block, lines, "    ")
+    comparison: list[str] = []
     for instruction in block.instructions:
-        lines.append("    " + render_instruction_with_symbols(instruction,
-                                                               symbols))
+        rendered: str = render_instruction_with_symbols(instruction, symbols)
+        if instruction.opcode == "flags.compare":
+            comparison = comparison_operands(instruction)
+        elif (instruction.opcode == "control.branch_zero"
+              or instruction.opcode == "control.branch_nonzero"
+              or instruction.opcode == "control.branch_condition") \
+                and len(comparison) == 2:
+            compared: str = render_branch_with_comparison(
+                instruction, comparison[0], comparison[1])
+            if compared != "":
+                rendered = compared
+        lines.append("    " + rendered)
 
 
 def render_structured_function_named_symbols(function: SsaFunction, name: str,
@@ -133,6 +151,10 @@ def render_structured_function_named_symbols(function: SsaFunction, name: str,
             continue
         block: SsaBlock = function.blocks[index]
         last: SsaInstruction = last_instruction(block)
+        comparison_structured: list[str] = []
+        for candidate in block.instructions:
+            if candidate.opcode == "flags.compare":
+                comparison_structured = comparison_operands(candidate)
         if is_conditional(last) and index + 1 < len(function.blocks):
             fallthrough: SsaBlock = function.blocks[index + 1]
             target_index: int = block_index(function, last.target)
@@ -143,7 +165,7 @@ def render_structured_function_named_symbols(function: SsaFunction, name: str,
                     lines.append("    /* structured loop from CFG evidence */")
                     render_body(block, lines, symbols, True)
                     lines.append("    while (" + negate_condition(
-                        condition_text(last)) + ") {")
+                        condition_text(last, comparison_structured)) + ") {")
                     render_body(fallthrough, lines, symbols, True)
                     lines.append("    }")
                     visited.append(index)
@@ -161,7 +183,8 @@ def render_structured_function_named_symbols(function: SsaFunction, name: str,
                     if join_index > target_index:
                         lines.append("    /* structured branch from CFG evidence */")
                         render_body(block, lines, symbols, True)
-                        lines.append("    if (" + condition_text(last) + ") {")
+                        lines.append("    if (" + condition_text(
+                            last, comparison_structured) + ") {")
                         render_body(target_block, lines, symbols, True)
                         lines.append("    } else {")
                         render_body(fallthrough, lines, symbols, True)

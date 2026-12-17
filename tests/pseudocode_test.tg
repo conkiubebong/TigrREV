@@ -50,6 +50,22 @@ def test_named_callee() -> None:
     assert named.find("call known_api();") >= 0
 
 
+def test_comparison_condition_rendering() -> None:
+    comparison = SsaInstruction(0x3000, "flags.compare")
+    comparison.reads.append("eax#1")
+    comparison.effects.append("immediate=42")
+    branch = SsaInstruction(0x3004, "control.branch_condition")
+    branch.condition = "l"
+    branch.target = 0x3010
+    block = SsaBlock(0x3000)
+    block.instructions.append(comparison)
+    block.instructions.append(branch)
+    function = SsaFunction(0x3000)
+    function.blocks.append(block)
+    text: str = render_function_typed_named_symbols(function, "compare", [])
+    assert "if (eax#1 < 42) goto block_12304;" in text
+
+
 def test_structured_diamond_and_loop() -> None:
     diamond = SsaFunction(0x1000)
     first_block = SsaBlock(0x1000)
@@ -95,6 +111,7 @@ test_structured_diamond_and_loop()
 
 
 test_named_callee()
+test_comparison_condition_rendering()
 
 
 test_render()

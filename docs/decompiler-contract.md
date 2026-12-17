@@ -11,6 +11,8 @@ supported by the recovered evidence.
    addresses match an independent decoder.
 2. **Control-flow correctness** — recovered basic blocks and edges account for
    direct branches, calls, returns, and documented indirect-flow uncertainty.
+   When a block contains a proven comparison, its following conditional edge
+   retains the recovered operands and signed/unsigned relation.
 3. **Data-flow correctness** — register, stack-slot, memory-read, and
    memory-write dependencies are represented without inventing values.
    Scalar memory widths and sign-extending loads remain explicit in the
