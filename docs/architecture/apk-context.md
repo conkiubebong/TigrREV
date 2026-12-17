@@ -289,22 +289,22 @@ That additional gate checks 49 boundary pairs and 1,024 seeded full-width
 inputs. The Android A/B replay separately checks the original and rebuilt
 helper inside their signed APKs.
 
-### Run the reconstructed int callback inside an installed APK
+### Run both reconstructed callbacks inside an installed APK
 
 The installed replay also builds a third APK. The fixture binder verifies
-the exact emitted callback body before lowering its two private dword frame
-slots to invocation-local Tigr values. It connects the declared import to
-the reconstructed scalar helper. The resulting `libjni-callback.so` uses
-the same ELF section metadata packaging as the standalone Tigr helper.
+each emitted callback body before lowering the `(II)I` private dword spills
+to invocation-local Tigr values. For `(JJ)J`, the emitted SSA already
+forwards the full-width values. Both bodies call the reconstructed scalar
+helper. The resulting `libjni-callback-int.so` and `libjni-callback-long.so`
+use the same ELF section metadata packaging as the standalone Tigr helper.
 
-The package retains a C adapter for the JNI `jint` and pointer calling
-convention. It loads the callback library from the installed native library
-directory during `JNI_OnLoad` and invokes `tigr_jni_callback` for `(II)I`.
-Instrumentation records the callback library's loaded path and SHA-256 and
-checks the same expected behavior as the other APKs. The `(JJ)J` overload
-continues to exercise the separate scalar helper. The frame binder is
-specific to the two known private slots in this fixture and rejects changes
-to the emitted body that it cannot account for.
+The package retains a C adapter for the JNI integer widths and pointer
+calling convention. During `JNI_OnLoad`, it loads both libraries from the
+installed native library directory and resolves the corresponding exports,
+`tigr_jni_callback_int` and `tigr_jni_callback_long`. The replay verifies
+each library's resolved path and SHA-256, then checks the same corpus for
+each overload across the three APKs. The binder accepts the private frames
+and instruction sequences from this fixture and rejects unexpected changes.
 
 ### Export the package relationships as a diagram
 

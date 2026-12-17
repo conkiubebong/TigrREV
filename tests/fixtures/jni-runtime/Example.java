@@ -18,8 +18,12 @@ public final class Example {
         trace.println("implementation_path=" + path);
     }
 
-    private static void recordCallbackImplementation(String path) {
-        trace.println("callback_implementation_path=" + path);
+    private static void recordIntCallbackImplementation(String path) {
+        trace.println("callback_int_implementation_path=" + path);
+    }
+
+    private static void recordLongCallbackImplementation(String path) {
+        trace.println("callback_long_implementation_path=" + path);
     }
 
     private static void recordRegistration(String name, String signature, int status, String path, long rva) {
@@ -117,9 +121,11 @@ public final class Example {
         Path implementation = bridge.resolveSibling("libjni-logic.so");
         trace.println("fixture=TIGRSTUDIO_JNI_REPLAY/1 vm=" + System.getProperty("java.vm.name"));
         trace.println("implementation_sha256=" + sha256(implementation));
-        Path callback = bridge.resolveSibling("libjni-callback.so");
-        if (Files.isRegularFile(callback))
-            trace.println("callback_implementation_sha256=" + sha256(callback));
+        for (String width : new String[]{"int", "long"}) {
+            Path callback = bridge.resolveSibling("libjni-callback-" + width + ".so");
+            if (Files.isRegularFile(callback))
+                trace.println("callback_" + width + "_implementation_sha256=" + sha256(callback));
+        }
         System.load(bridge.toString());
         Example instance = new Example();
         check("(II)I", 27, -2, subtract(27, -2), 29);

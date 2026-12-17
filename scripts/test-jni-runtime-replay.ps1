@@ -33,7 +33,7 @@ function New-FixtureApk {
     $zip = [IO.Compression.ZipFile]::Open((Join-Path $repoRoot "$variantWork/unsigned.apk"), 'Update')
     try {
         $libraries = @('libjni-logic.so', 'libjni-bridge.so')
-        if ($Variant -ceq 'callback') { $libraries += 'libjni-callback.so' }
+        if ($Variant -ceq 'callback') { $libraries += 'libjni-callback-int.so', 'libjni-callback-long.so' }
         foreach ($library in $libraries) {
             $null = [IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip,
                 (Join-Path $repoRoot "$variantWork/$library"), "lib/x86_64/$library")
@@ -83,10 +83,13 @@ function Invoke-InstalledReplay {
             throw "$Variant reported an unexpected installed APK digest"
         }
         if ($Variant -ceq 'callback') {
-            $callbackHash = (Get-FileHash -Algorithm SHA256 -LiteralPath "$variantWork/libjni-callback.so").Hash.ToLowerInvariant()
-            if ($trace -cnotcontains "callback_implementation_path=$libraryDir/libjni-callback.so" -or
-                    $trace -cnotcontains "callback_implementation_sha256=$callbackHash") {
-                throw 'Android did not load the expected reconstructed callback library'
+            foreach ($width in 'int', 'long') {
+                $library = "libjni-callback-$width.so"
+                $callbackHash = (Get-FileHash -Algorithm SHA256 -LiteralPath "$variantWork/$library").Hash.ToLowerInvariant()
+                if ($trace -cnotcontains "callback_${width}_implementation_path=$libraryDir/$library" -or
+                        $trace -cnotcontains "callback_${width}_implementation_sha256=$callbackHash") {
+                    throw "Android did not load the expected $width callback library"
+                }
             }
         }
         $registrationRows = @('TIGRSTUDIO_APK_JNI_TRACE/1', $apkHash)
@@ -307,14 +310,18 @@ try {
             Invoke-ReplayCommand daomai @('build', '--strict', '--release', $smokeSource, '-o', $smokeExe)
             Invoke-ReplayCommand $smokeExe @() | Write-Host
 
-            $callbackRuntime = "$work/callback-runtime.tg"
             New-Item -ItemType Directory -Path "$work/callback" | Out-Null
-            Invoke-ReplayCommand wsl.exe @('--', 'python3', "$fixtures/bind_callback_fixture.py",
-                "$wslWork/rebuilt/jni-callback-int.tg", "$wslWork/jni-subtract.tg", "$wslWork/callback-runtime.tg")
-            & .\scripts\package-tigr-candidate.ps1 -CandidatePath $callbackRuntime -FunctionName tigr_jni_callback `
-                -Arity 4 -ProjectDir "$work/callback-project" -OutputPath "$work/tigr/libjni-callback.so"
-            if ($LASTEXITCODE -ne 0) { throw 'could not package the reconstructed callback' }
-            Publish-ArtFixture "$work/tigr/libjni-callback.so" "$work/callback/libjni-callback.so"
+            foreach ($width in 'int', 'long') {
+                $callbackRuntime = "$work/callback-$width-runtime.tg"
+                $library = "libjni-callback-$width.so"
+                Invoke-ReplayCommand wsl.exe @('--', 'python3', "$fixtures/bind_callback_fixture.py", $width,
+                    "$wslWork/rebuilt/jni-callback-$width.tg", "$wslWork/jni-subtract.tg",
+                    "$wslWork/callback-$width-runtime.tg")
+                & .\scripts\package-tigr-candidate.ps1 -CandidatePath $callbackRuntime -FunctionName "tigr_jni_callback_$width" `
+                    -Arity 4 -ProjectDir "$work/callback-$width-project" -OutputPath "$work/tigr/$library"
+                if ($LASTEXITCODE -ne 0) { throw "could not package the reconstructed $width callback" }
+                Publish-ArtFixture "$work/tigr/$library" "$work/callback/$library"
+            }
             Copy-Item -LiteralPath $rebuiltHelper -Destination "$work/callback/libjni-logic.so"
             Invoke-ReplayCommand wsl.exe @('--', $clang, '--target=x86_64-linux-android26',
                 '-DTIGR_CALLBACK', '-shared', '-fPIC', '-Wall', '-Wextra', '-Werror',

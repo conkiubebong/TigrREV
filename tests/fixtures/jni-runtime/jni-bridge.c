@@ -12,26 +12,31 @@
 extern jlong jni_subtract(jlong left, jlong right);
 
 #ifdef TIGR_CALLBACK
-static jlong (*reconstructed_int)(jlong, jlong, jlong, jlong);
+typedef jlong (*ReconstructedCallback)(jlong, jlong, jlong, jlong);
+static ReconstructedCallback reconstructed_int;
+static ReconstructedCallback reconstructed_long;
 
-static int load_int_callback(JNIEnv *env, jclass owner, const char *helper_path)
+static int load_callback(JNIEnv *env, jclass owner, const char *helper_path,
+                         const char *library, const char *symbol, const char *record_method,
+                         ReconstructedCallback *callback)
 {
     const char *separator = strrchr(helper_path, '/');
     if (separator == NULL)
         return JNI_ERR;
     char path[PATH_MAX];
-    int length = snprintf(path, sizeof path, "%.*s/libjni-callback.so",
-                          (int)(separator - helper_path), helper_path);
+    int length = snprintf(path, sizeof path, "%.*s/%s",
+                          (int)(separator - helper_path), helper_path, library);
     if (length < 0 || (size_t)length >= sizeof path)
         return JNI_ERR;
     void *module = dlopen(path, RTLD_NOW | RTLD_LOCAL);
     if (module == NULL)
         return JNI_ERR;
-    void *entry = dlsym(module, "tigr_jni_callback");
+    void *entry = dlsym(module, symbol);
     Dl_info location;
-    if (entry == NULL || dladdr(entry, &location) == 0 || location.dli_fname == NULL)
+    if (entry == NULL || dladdr(entry, &location) == 0 || location.dli_fname == NULL ||
+            strcmp(path, location.dli_fname) != 0)
         return JNI_ERR;
-    jmethodID record = (*env)->GetStaticMethodID(env, owner, "recordCallbackImplementation",
+    jmethodID record = (*env)->GetStaticMethodID(env, owner, record_method,
                                                 "(Ljava/lang/String;)V");
     if (record == NULL)
         return JNI_ERR;
@@ -41,7 +46,7 @@ static int load_int_callback(JNIEnv *env, jclass owner, const char *helper_path)
     (*env)->CallStaticVoidMethod(env, owner, record, callback_path);
     if ((*env)->ExceptionCheck(env))
         return JNI_ERR;
-    reconstructed_int = (jlong (*)(jlong, jlong, jlong, jlong))entry;
+    *callback = (ReconstructedCallback)entry;
     return JNI_OK;
 }
 #endif
@@ -59,9 +64,13 @@ static jint subtract_int(JNIEnv *env, jclass owner, jint left, jint right)
 
 static jlong subtract_long(JNIEnv *env, jobject receiver, jlong left, jlong right)
 {
+#ifdef TIGR_CALLBACK
+    return reconstructed_long((jlong)(uintptr_t)env, (jlong)(uintptr_t)receiver, left, right);
+#else
     (void)env;
     (void)receiver;
     return jni_subtract(left, right);
+#endif
 }
 
 JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *vm, void *reserved)
@@ -91,7 +100,10 @@ JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *vm, void *reserved)
     if ((*env)->ExceptionCheck(env))
         return JNI_ERR;
 #ifdef TIGR_CALLBACK
-    if (load_int_callback(env, owner, location.dli_fname) != JNI_OK)
+    if (load_callback(env, owner, location.dli_fname, "libjni-callback-int.so", "tigr_jni_callback_int",
+                      "recordIntCallbackImplementation", &reconstructed_int) != JNI_OK ||
+        load_callback(env, owner, location.dli_fname, "libjni-callback-long.so", "tigr_jni_callback_long",
+                      "recordLongCallbackImplementation", &reconstructed_long) != JNI_OK)
         return JNI_ERR;
 #endif
 
