@@ -697,10 +697,12 @@ def decode_one(data: list[int], offset: int, address: int) -> Instruction:
     if vector_logic_class == 0x4E201C00 \
             or vector_logic_class == 0x4EA01C00 \
             or vector_logic_class == 0x4EB01C00 \
-            or vector_logic_class == 0x6E201C00:
+            or vector_logic_class == 0x6E201C00 \
+            or vector_logic_class == 0x0EA01C00:
         vector_logic_mnemonic: str = "and"
         if vector_logic_class == 0x4EA01C00 \
-                or vector_logic_class == 0x4EB01C00:
+                or vector_logic_class == 0x4EB01C00 \
+                or vector_logic_class == 0x0EA01C00:
             vector_logic_mnemonic = "orr"
         elif vector_logic_class == 0x6E201C00:
             vector_logic_mnemonic = "eor"
@@ -713,6 +715,18 @@ def decode_one(data: list[int], offset: int, address: int) -> Instruction:
                            "q" + str(word & 0x1F) + ", q"
                            + str((word >> 5) & 0x1F) + ", q"
                            + str((word >> 16) & 0x1F))
+    if (word & 0xFF00FC00) == 0x6E004000:
+        return Instruction(address, 4, "ext",
+                           "q" + str(word & 0x1F) + ", q"
+                           + str((word >> 5) & 0x1F) + ", q"
+                           + str((word >> 16) & 0x1F) + ", #"
+                           + str((word >> 11) & 0xF))
+    if (word & 0xFF00FC00) == 0x0E003C00:
+        umov_lane: int = ((word >> 16) & 0x1F) >> 1
+        return Instruction(address, 4, "umov",
+                           "w" + str(word & 0x1F) + ", q"
+                           + str((word >> 5) & 0x1F) + ", lane #"
+                           + str(umov_lane))
 
     # Common two-lane vector arithmetic and lane extraction seen in the
     # fixture's bigint helpers.

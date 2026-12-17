@@ -71,3 +71,5 @@ as vector operations with explicit lane provenance.
 The fixture-derived vector set also includes 32-bit and lane `dup`, `uxtl`,
 `cmlt`, and variable-shift `ushl`; conditional compare register forms retain
 both source registers and fallback NZCV data.
+Byte-vector `ext` and `umov` lane extraction are preserved as vector/lane
+operations, including their byte offset and lane index.

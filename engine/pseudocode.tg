@@ -162,6 +162,13 @@ def render_instruction_with_symbols(instruction: SsaInstruction,
     if instruction.opcode == "vector.ushl":
         return destination + " = vector_ushl(" + source + ", " \
             + second(instruction.reads, "unknown") + ");"
+    if instruction.opcode == "vector.ext":
+        offset_ext: str = "?"
+        for ext_effect in instruction.effects:
+            if ext_effect.startswith("offset="):
+                offset_ext = ext_effect[7:]
+        return destination + " = vector_extract_bytes(" + source + ", " \
+            + second(instruction.reads, "unknown") + ", " + offset_ext + ");"
     if instruction.opcode == "vector.and" or instruction.opcode == "vector.orr" \
             or instruction.opcode == "vector.eor" or instruction.opcode == "vector.bsl":
         vector_right: str = second(instruction.reads, "unknown")
