@@ -471,6 +471,77 @@ def test_fixture_vector_arithmetic_and_lane_extract() -> None:
     assert "vector_lane_extract" in rendered
 
 
+def test_fixture_vector_broadcast_32() -> None:
+    data: list[int] = []
+    # dup v0.2s, w17 from the external fixture.
+    put_u32(data, 0x0E040E20)
+    decoded = decode_one(data, 0, 0x14B5B8)
+    assert decoded.mnemonic == "dup"
+    assert decoded.operands == "q0, w17"
+    lifted = lift_arm64_block([decoded])
+    assert lifted[0].opcode == "reg.dup"
+    assert "broadcast_32" in lifted[0].effects
+    rendered: str = render_function(build_ssa(
+        build_cfg(lifted), lifted))
+    assert "vector_broadcast_32" in rendered
+
+
+def test_fixture_vector_widen_compare_and_lane_dup() -> None:
+    data: list[int] = []
+    # uxtl v0.2d, v0.2s; cmlt v0.2d, v0.2d, #0;
+    # dup v2.2d, v0.d[1].
+    put_u32(data, 0x2F20A400)
+    put_u32(data, 0x4EE0A800)
+    put_u32(data, 0x4E180402)
+    widen = decode_one(data, 0, 0x14B5F8)
+    compare = decode_one(data, 4, 0x14B630)
+    lane_dup = decode_one(data, 8, 0x14B674)
+    assert widen.mnemonic == "uxtl"
+    assert compare.mnemonic == "cmlt"
+    assert lane_dup.mnemonic == "dup"
+    assert lane_dup.operands == "q2, q0, lane #1"
+    lifted = lift_arm64_block([widen, compare, lane_dup])
+    assert lifted[0].opcode == "vector.uxtl"
+    assert lifted[1].opcode == "vector.cmlt"
+    assert lifted[2].opcode == "reg.vector_lane_dup"
+    rendered: str = render_function(build_ssa(
+        build_cfg(lifted), lifted))
+    assert "vector_widen_low_32_to_64" in rendered
+    assert "vector_compare_less_zero" in rendered
+    assert "vector_broadcast_lane" in rendered
+
+
+def test_fixture_vector_variable_shift() -> None:
+    data: list[int] = []
+    # ushl v1.2d, v0.2d, v1.2d from the external fixture.
+    put_u32(data, 0x6EE14401)
+    decoded = decode_one(data, 0, 0x14B688)
+    assert decoded.mnemonic == "ushl"
+    assert decoded.operands == "q1, q0, q1"
+    lifted = lift_arm64_block([decoded])
+    assert lifted[0].opcode == "vector.ushl"
+    assert len(lifted[0].reads) == 2
+    rendered: str = render_function(build_ssa(
+        build_cfg(lifted), lifted))
+    assert "vector_ushl" in rendered
+
+
+def test_fixture_conditional_compare_register() -> None:
+    data: list[int] = []
+    # ccmp x12, x8, #0, eq from the external fixture.
+    put_u32(data, 0xFA480180)
+    decoded = decode_one(data, 0, 0x14B820)
+    assert decoded.mnemonic == "ccmp"
+    assert decoded.operands == "x12, x8, #0, eq"
+    lifted = lift_arm64_block([decoded])
+    assert lifted[0].opcode == "flags.conditional_compare"
+    assert lifted[0].reads[0] == "x12"
+    assert lifted[0].reads[1] == "x8"
+    rendered: str = render_function(build_ssa(
+        build_cfg(lifted), lifted))
+    assert "conditional_compare" in rendered
+
+
 test_fixture_words()
 test_fixture_pair_words()
 test_fixture_scalar_memory_and_mask()
@@ -492,4 +563,8 @@ test_fixture_conditional_compare()
 test_fixture_nzcv_write()
 test_fixture_vector_memory_initialization()
 test_fixture_vector_arithmetic_and_lane_extract()
+test_fixture_vector_broadcast_32()
+test_fixture_vector_widen_compare_and_lane_dup()
+test_fixture_vector_variable_shift()
+test_fixture_conditional_compare_register()
 print("ARM64 fixture instruction tests: ok")

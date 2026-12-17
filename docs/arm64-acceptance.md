@@ -68,3 +68,6 @@ Unscaled Q-register loads/stores, Q-register pairs, and zero `movi` forms are
 also retained; unsupported SIMD arithmetic remains explicit unknown words.
 Two-lane vector `shl`/`add`/`sub` and Q-register lane extraction are retained
 as vector operations with explicit lane provenance.
+The fixture-derived vector set also includes 32-bit and lane `dup`, `uxtl`,
+`cmlt`, and variable-shift `ushl`; conditional compare register forms retain
+both source registers and fallback NZCV data.

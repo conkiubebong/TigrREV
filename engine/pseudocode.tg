@@ -116,7 +116,22 @@ def render_instruction_with_symbols(instruction: SsaInstruction,
     if instruction.opcode == "reg.fmove":
         return destination + " = float_bits_move(" + source + ");"
     if instruction.opcode == "reg.dup":
-        return destination + " = vector_broadcast_64(" + source + ");"
+        broadcast_name: str = "vector_broadcast_64"
+        for broadcast_effect in instruction.effects:
+            if broadcast_effect == "broadcast_32":
+                broadcast_name = "vector_broadcast_32"
+        return destination + " = " + broadcast_name + "(" + source + ");"
+    if instruction.opcode == "reg.vector_lane_dup":
+        lane_dup: str = "?"
+        for lane_dup_effect in instruction.effects:
+            if lane_dup_effect.startswith("lane="):
+                lane_dup = lane_dup_effect[5:]
+        return destination + " = vector_broadcast_lane(" + source + ", " \
+            + lane_dup + ");"
+    if instruction.opcode == "vector.uxtl":
+        return destination + " = vector_widen_low_32_to_64(" + source + ");"
+    if instruction.opcode == "vector.cmlt":
+        return destination + " = vector_compare_less_zero(" + source + ");"
     if instruction.opcode == "reg.vector_zero":
         return destination + " = vector_zero();"
     if instruction.opcode == "reg.vector_lane_move":
@@ -144,6 +159,9 @@ def render_instruction_with_symbols(instruction: SsaInstruction,
         vector_rhs: str = second(instruction.reads, "unknown")
         return destination + " = vector_" + instruction.opcode[7:] \
             + "(" + source + ", " + vector_rhs + ");"
+    if instruction.opcode == "vector.ushl":
+        return destination + " = vector_ushl(" + source + ", " \
+            + second(instruction.reads, "unknown") + ");"
     if instruction.opcode == "vector.and" or instruction.opcode == "vector.orr" \
             or instruction.opcode == "vector.eor" or instruction.opcode == "vector.bsl":
         vector_right: str = second(instruction.reads, "unknown")
@@ -369,7 +387,7 @@ def render_instruction_with_symbols(instruction: SsaInstruction,
             return "compare_add(" + source + ", " + right_compare + ");"
         return "compare(" + source + ", " + right_compare + ");"
     if instruction.opcode == "flags.conditional_compare":
-        compare_operand: str = "unknown"
+        compare_operand: str = second(instruction.reads, "unknown")
         fallback_nzcv: str = "unknown"
         for conditional_effect in instruction.effects:
             if conditional_effect.startswith("operand="):
