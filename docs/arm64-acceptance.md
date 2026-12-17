@@ -40,4 +40,7 @@ covered by the fixture regression test. The same test covers conditional
 in TigrIL. Byte/halfword operations and `ldrsw` retain their width and
 sign-extension effects through TigrIL into pseudocode. Common SIMD `qN`
 loads/stores are retained as vector registers, and `xzr/wzr` operands are
-normalized to the semantic zero value rather than a mutable register.
+normalized to the semantic zero value rather than a mutable register. The
+fixture-derived scalar set also covers conditional select (`csel`/`csinc`
+family), `mul`, `umulh`, and inverted logical operations such as `bics`; their
+operands remain explicit in TigrIL and pseudocode.

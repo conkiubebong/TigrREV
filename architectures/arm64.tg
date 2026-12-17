@@ -296,13 +296,19 @@ def decode_one(data: list[int], offset: int, address: int) -> Instruction:
     logical_class: int = word & 0x1F000000
     if logical_class == 0x0A000000:
         logical_op: int = (word >> 29) & 0x3
+        logical_invert: bool = (word & 0x00200000) != 0
         logical_mnemonic: str = "and"
-        if logical_op == 1:
+        if logical_op == 0 and logical_invert:
+            logical_mnemonic = "bic"
+        elif logical_op == 1:
             logical_mnemonic = "mov" if ((word >> 5) & 0x1F) == 31 else "orr"
         elif logical_op == 2:
             logical_mnemonic = "eor"
         elif logical_op == 3:
-            logical_mnemonic = "tst" if (word & 0x1F) == 31 else "ands"
+            if logical_invert:
+                logical_mnemonic = "bics"
+            else:
+                logical_mnemonic = "tst" if (word & 0x1F) == 31 else "ands"
         logical_destination: int = word & 0x1F
         logical_first: int = (word >> 5) & 0x1F
         logical_second: int = (word >> 16) & 0x1F
@@ -366,10 +372,43 @@ def decode_one(data: list[int], offset: int, address: int) -> Instruction:
             reg_name_width(word & 0x1F, cset_is64) + ", "
             + condition_name(cset_condition))
 
-    # MADD/MSUB integer multiply-add/subtract.
+    # Conditional select family; keep both operands and the condition.
+    conditional_select_encoding: int = word & 0x1FE00000
+    if conditional_select_encoding == 0x1A800000:
+        select_is64: bool = (word & 0x80000000) != 0
+        select_operation: int = (word >> 10) & 0x3
+        select_name: str = "csel"
+        if select_operation == 1:
+            select_name = "csinc"
+        elif select_operation == 2:
+            select_name = "csinv"
+        elif select_operation == 3:
+            select_name = "csneg"
+        return Instruction(address, 4, select_name,
+            reg_name_width(word & 0x1F, select_is64) + ", "
+            + reg_name_width((word >> 5) & 0x1F, select_is64) + ", "
+            + reg_name_width((word >> 16) & 0x1F, select_is64) + ", "
+            + condition_name((word >> 12) & 0xF))
+
+    # UMULH uses the high-product variant of the integer multiply encoding.
+    multiply_high_class: int = word & 0x1F800000
+    if multiply_high_class == 0x1B800000:
+        multiply_high_is64: bool = (word & 0x80000000) != 0
+        return Instruction(address, 4, "umulh",
+            reg_name_width(word & 0x1F, multiply_high_is64) + ", "
+            + reg_name_width((word >> 5) & 0x1F, multiply_high_is64) + ", "
+            + reg_name_width((word >> 16) & 0x1F, multiply_high_is64))
+
+    # MADD/MSUB integer multiply-add/subtract; an XZR accumulator is MUL.
     multiply_add_class: int = word & 0x1F000000
     if multiply_add_class == 0x1B000000:
         multiply_is64: bool = (word & 0x80000000) != 0
+        multiply_accumulator: int = (word >> 10) & 0x1F
+        if multiply_accumulator == 31 and (word & 0x00800000) == 0:
+            return Instruction(address, 4, "mul",
+                reg_name_width(word & 0x1F, multiply_is64) + ", "
+                + reg_name_width((word >> 5) & 0x1F, multiply_is64) + ", "
+                + reg_name_width((word >> 16) & 0x1F, multiply_is64))
         multiply_mnemonic: str = "msub" if (word & 0x00800000) != 0 \
             else "madd"
         return Instruction(address, 4, multiply_mnemonic,

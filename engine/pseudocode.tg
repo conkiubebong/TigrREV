@@ -127,6 +127,24 @@ def render_instruction_with_symbols(instruction: SsaInstruction,
             + str(instruction.immediate) + ");"
     if instruction.opcode == "reg.cset":
         return destination + " = condition(" + instruction.condition + ");"
+    if instruction.opcode == "reg.csel" or instruction.opcode == "reg.csinc" \
+            or instruction.opcode == "reg.csinv" \
+            or instruction.opcode == "reg.csneg":
+        alternate: str = second(instruction.reads, "unknown")
+        if instruction.opcode == "reg.csinc":
+            alternate = "(" + alternate + " + 1)"
+        elif instruction.opcode == "reg.csinv":
+            alternate = "(~" + alternate + ")"
+        elif instruction.opcode == "reg.csneg":
+            alternate = "(-" + alternate + ")"
+        return destination + " = select(" + instruction.condition + ", " \
+            + source + ", " + alternate + ");"
+    if instruction.opcode == "reg.mul" or instruction.opcode == "reg.umulh":
+        right_multiply: str = second(instruction.reads, "unknown")
+        operation_multiply: str = "*" if instruction.opcode == "reg.mul" \
+            else "umulh"
+        return destination + " = " + source + " " + operation_multiply \
+            + " " + right_multiply + ";"
     if instruction.opcode == "reg.madd" or instruction.opcode == "reg.msub":
         right_multiply: str = second(instruction.reads, "unknown")
         accumulator: str = "unknown"
@@ -144,9 +162,13 @@ def render_instruction_with_symbols(instruction: SsaInstruction,
                 right = "(" + right + " << " + effect[6:] + ")"
         return destination + " = " + source + " " + operation + " " \
             + right + ";"
-    if instruction.opcode == "reg.and" or instruction.opcode == "reg.orr" \
-            or instruction.opcode == "reg.eor" or instruction.opcode == "reg.ands":
+    if instruction.opcode == "reg.and" or instruction.opcode == "reg.bic" \
+            or instruction.opcode == "reg.orr" \
+            or instruction.opcode == "reg.eor" or instruction.opcode == "reg.ands" \
+            or instruction.opcode == "reg.bics":
         operation_logic: str = "&"
+        invert_logic: bool = instruction.opcode == "reg.bic" \
+            or instruction.opcode == "reg.bics"
         if instruction.opcode == "reg.orr":
             operation_logic = "|"
         elif instruction.opcode == "reg.eor":
@@ -158,6 +180,10 @@ def render_instruction_with_symbols(instruction: SsaInstruction,
             elif effect_logic.startswith("rotate="):
                 right_logic = "rotate_right(" + right_logic + ", " \
                     + effect_logic[7:] + ")"
+            elif effect_logic == "invert_right":
+                invert_logic = True
+        if invert_logic:
+            right_logic = "~(" + right_logic + ")"
         return destination + " = " + source + " " + operation_logic + " " \
             + right_logic + ";"
     if instruction.opcode == "reg.tst":

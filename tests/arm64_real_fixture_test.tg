@@ -169,6 +169,36 @@ def test_fixture_condition_and_multiply() -> None:
     assert "rotate=5" in lifted[3].effects
 
 
+def test_fixture_select_high_multiply_and_bic() -> None:
+    data: list[int] = []
+    # csel x17,x4,x17,eq; mul x15,x11,x11; umulh x5,x11,x11;
+    # bics wzr,w10,w9.
+    put_u32(data, 0x9A910091)
+    put_u32(data, 0x9B0B7D6F)
+    put_u32(data, 0x9BCB7D65)
+    put_u32(data, 0x6A29015F)
+    csel = decode_one(data, 0, 0x155100)
+    mul = decode_one(data, 4, 0x155104)
+    umulh = decode_one(data, 8, 0x155108)
+    bics = decode_one(data, 12, 0x15510C)
+    assert csel.mnemonic == "csel"
+    assert csel.operands == "x17, x4, x17, eq"
+    assert mul.mnemonic == "mul"
+    assert umulh.mnemonic == "umulh"
+    assert bics.mnemonic == "bics"
+    lifted = lift_arm64_block([csel, mul, umulh, bics])
+    assert lifted[0].opcode == "reg.csel"
+    assert lifted[0].condition == "eq"
+    assert lifted[1].opcode == "reg.mul"
+    assert lifted[2].opcode == "reg.umulh"
+    assert lifted[3].opcode == "reg.bics"
+    rendered: str = render_function(build_ssa(
+        build_cfg(lifted), lifted))
+    assert "select(eq" in rendered
+    assert "umulh" in rendered
+    assert "~(" in rendered
+
+
 test_fixture_words()
 test_fixture_pair_words()
 test_fixture_scalar_memory_and_mask()
@@ -176,4 +206,5 @@ test_fixture_memory_widths()
 test_fixture_vector_and_zero_registers()
 test_fixture_rotate_alias()
 test_fixture_condition_and_multiply()
+test_fixture_select_high_multiply_and_bic()
 print("ARM64 fixture instruction tests: ok")
