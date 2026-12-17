@@ -1,0 +1,85 @@
+"""Evidence grading for an original/rebuilt native-image comparison."""
+
+from engine.diff import BinaryDiff, diff_bytes
+from engine.runtime_trace import RuntimeTrace
+from engine.trace_compare import TraceComparison, compare_runtime_calls
+
+
+class ReconstructionValidation:
+    static_format_match: bool
+    static_machine_match: bool
+    static_bits_match: bool
+    static_sections: int
+    changed_sections: int
+    original_events: int
+    rebuilt_events: int
+    runtime_evidence: bool
+    trace: TraceComparison
+    passed: bool
+
+    def __init__(self, static_diff: BinaryDiff,
+                 original: RuntimeTrace, rebuilt: RuntimeTrace) -> None:
+        self.static_format_match = static_diff.left.format != "unknown" \
+            and static_diff.right.format != "unknown" \
+            and static_diff.left.format == static_diff.right.format
+        self.static_machine_match = static_diff.left.machine != "unknown" \
+            and static_diff.left.machine == static_diff.right.machine
+        self.static_bits_match = static_diff.left.bits > 0 \
+            and static_diff.left.bits == static_diff.right.bits
+        self.static_sections = len(static_diff.section_entries)
+        self.changed_sections = 0
+        for entry in static_diff.section_entries:
+            if entry.status == "changed":
+                self.changed_sections = self.changed_sections + 1
+        self.original_events = len(original.observations)
+        self.rebuilt_events = len(rebuilt.observations)
+        self.runtime_evidence = self.original_events > 0 \
+            and self.rebuilt_events > 0
+        self.trace = compare_runtime_calls(original, rebuilt)
+        self.passed = self.static_format_match \
+            and self.static_machine_match \
+            and self.static_bits_match \
+            and self.runtime_evidence \
+            and self.trace.exact_sequence \
+            and self.trace.same_edge_set \
+            and self.trace.exact_effect_sequence \
+            and self.trace.same_effect_set \
+            and self.trace.exact_register_sequence \
+            and self.trace.same_register_set \
+            and self.trace.exact_code_digest_sequence \
+            and self.trace.same_code_digest_set
+
+
+def validate_reconstruction(original_data: list[int], rebuilt_data: list[int],
+                            original: RuntimeTrace,
+                            rebuilt: RuntimeTrace) \
+        -> ReconstructionValidation:
+    static_diff: BinaryDiff = diff_bytes(original_data, rebuilt_data)
+    return ReconstructionValidation(static_diff, original, rebuilt)
+
+
+def render_reconstruction_validation(result: ReconstructionValidation) -> str:
+    lines: list[str] = [
+        "passed=" + str(result.passed),
+        "static_format_match=" + str(result.static_format_match),
+        "static_machine_match=" + str(result.static_machine_match),
+        "static_bits_match=" + str(result.static_bits_match),
+        "static_sections=" + str(result.static_sections),
+        "changed_sections=" + str(result.changed_sections),
+        "original_events=" + str(result.original_events),
+        "rebuilt_events=" + str(result.rebuilt_events),
+        "runtime_evidence=" + str(result.runtime_evidence),
+        "trace_exact_sequence=" + str(result.trace.exact_sequence),
+        "trace_same_edge_set=" + str(result.trace.same_edge_set),
+        "trace_exact_effect_sequence="
+        + str(result.trace.exact_effect_sequence),
+        "trace_same_effect_set=" + str(result.trace.same_effect_set),
+        "trace_exact_register_sequence="
+        + str(result.trace.exact_register_sequence),
+        "trace_same_register_set=" + str(result.trace.same_register_set),
+        "trace_exact_code_digest_sequence="
+        + str(result.trace.exact_code_digest_sequence),
+        "trace_same_code_digest_set="
+        + str(result.trace.same_code_digest_set),
+    ]
+    return "\n".join(lines)

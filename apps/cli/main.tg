@@ -29,6 +29,8 @@ from engine.runtime_trace import parse_runtime_trace, render_runtime_trace
 from engine.runtime_graph import (join_runtime_calls,
                                   render_runtime_call_matches)
 from engine.trace_compare import compare_runtime_calls, render_trace_comparison
+from engine.reconstruction_validation import (
+    render_reconstruction_validation, validate_reconstruction)
 from engine.library_pack import (render_library_bridge,
                                   render_library_manifest,
                                   validate_library_contract)
@@ -89,6 +91,7 @@ def usage() -> None:
     print("       tigrrev re-skills [RUNTIME_TRACE] [UNKNOWN_CODE]")
     print("       tigrrev runtime-show TRACE")
     print("       tigrrev trace-compare ORIGINAL_TRACE REBUILT_TRACE")
+    print("       tigrrev validate-reconstruction ORIGINAL REBUILT ORIGINAL_TRACE REBUILT_TRACE")
     print("       tigrrev runtime-join IMAGE TRACE MAPS")
     print("       tigrrev version")
 
@@ -204,6 +207,19 @@ def trace_compare(original_path: str, rebuilt_path: str) -> int:
         and comparison.same_register_set \
         and comparison.exact_code_digest_sequence \
         and comparison.same_code_digest_set else 1
+
+
+def validate_reconstruction_file(original_path: str, rebuilt_path: str,
+                                 original_trace_path: str,
+                                 rebuilt_trace_path: str) -> int:
+    original_data: list[int] = fs.read_bytes(original_path)
+    rebuilt_data: list[int] = fs.read_bytes(rebuilt_path)
+    original_trace = parse_runtime_trace(fs.read_text(original_trace_path))
+    rebuilt_trace = parse_runtime_trace(fs.read_text(rebuilt_trace_path))
+    result = validate_reconstruction(original_data, rebuilt_data,
+                                     original_trace, rebuilt_trace)
+    print(render_reconstruction_validation(result))
+    return 0 if result.passed else 1
 
 
 def runtime_join_file(image_path: str, trace_path: str,
@@ -1260,6 +1276,7 @@ def main() -> None:
             or args[0] == "decompile-thumb"
             or args[0] == "decompile-name" or args[0] == "re-skills"
             or args[0] == "runtime-show" or args[0] == "trace-compare"
+            or args[0] == "validate-reconstruction"
             or args[0] == "runtime-join"):
         base = 0
     count: int = len(args) - base
@@ -1392,6 +1409,9 @@ def main() -> None:
         sys.exit(runtime_show(args[base + 1]))
     if count == 3 and args[base] == "trace-compare":
         sys.exit(trace_compare(args[base + 1], args[base + 2]))
+    if count == 5 and args[base] == "validate-reconstruction":
+        sys.exit(validate_reconstruction_file(
+            args[base + 1], args[base + 2], args[base + 3], args[base + 4]))
     if count == 4 and args[base] == "runtime-join":
         sys.exit(runtime_join_file(args[base + 1], args[base + 2],
                                    args[base + 3]))

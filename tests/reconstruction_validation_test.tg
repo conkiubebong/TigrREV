@@ -1,0 +1,37 @@
+"""Evidence grading tests for original/rebuilt comparisons."""
+
+from engine.binary import BinaryInfo
+from engine.diff import BinaryDiff
+from engine.reconstruction_validation import ReconstructionValidation
+from engine.runtime_trace import RuntimeTrace, add_observation
+
+
+def test_empty_runtime_evidence_does_not_pass() -> None:
+    left: BinaryInfo = BinaryInfo("ELF", 64, "arm64", 0, [])
+    right: BinaryInfo = BinaryInfo("ELF", 64, "arm64", 0, [])
+    static_diff: BinaryDiff = BinaryDiff(left, right)
+    original: RuntimeTrace = RuntimeTrace()
+    rebuilt: RuntimeTrace = RuntimeTrace()
+    result: ReconstructionValidation = ReconstructionValidation(
+        static_diff, original, rebuilt)
+    assert not result.runtime_evidence
+    assert not result.passed
+
+
+def test_matching_runtime_evidence_can_pass() -> None:
+    left: BinaryInfo = BinaryInfo("ELF", 64, "arm64", 0, [])
+    right: BinaryInfo = BinaryInfo("ELF", 64, "arm64", 0, [])
+    static_diff: BinaryDiff = BinaryDiff(left, right)
+    original: RuntimeTrace = RuntimeTrace()
+    rebuilt: RuntimeTrace = RuntimeTrace()
+    add_observation(original, "call", 0x1000, 0x2000)
+    add_observation(rebuilt, "call", 0x1000, 0x2000)
+    result: ReconstructionValidation = ReconstructionValidation(
+        static_diff, original, rebuilt)
+    assert result.runtime_evidence
+    assert result.passed
+
+
+test_empty_runtime_evidence_does_not_pass()
+test_matching_runtime_evidence_can_pass()
+print("reconstruction validation tests: ok")

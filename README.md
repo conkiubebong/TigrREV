@@ -232,6 +232,12 @@ Linux and Android ptrace tracers also record ABI register checkpoints at
 observed call/return boundaries (`rax/rdi/rsi/rdx/rsp/rbp` on x86-64 and
 `x0-x3/x29/x30/sp` on AArch64). `trace-compare` reports register sequence and
 set mismatches separately from call and memory-effect mismatches.
+For a single evidence grade across rebuilt binaries and traces, use
+`tigrrev validate-reconstruction ORIGINAL REBUILT ORIGINAL_TRACE
+REBUILT_TRACE`. It requires known matching format/architecture/word size and
+non-empty runtime evidence, then requires exact call, effect, register, and
+code-digest comparisons. Static section changes are reported separately and
+are expected when a candidate is relinked at a different layout.
 Adapters can record `decrypt_write` only for a bounded writable or executable
 destination; `trace-compare` treats its size/address as a behavioral effect.
 Authorized adapters may also record bounded `code_digest` observations for

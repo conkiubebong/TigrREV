@@ -18,6 +18,12 @@ The session contains analysis metadata only. Input binaries, memory captures,
 and generated pseudocode remain local work products and are excluded by the
 repository hygiene rules.
 
+The `validate-reconstruction` CLI combines this static evidence with two
+metadata-only runtime traces. It refuses to pass with empty runtime evidence
+and requires matching format/architecture/word size plus exact call, effect,
+register, and code-digest sequences/sets. This is a reproducibility grade, not
+a claim that source names or comments were recovered.
+
 `tigrrev diff LEFT RIGHT` complements the session with section fingerprints.
 This is important for stripped ELF/PE inputs where named-symbol diff has little
 coverage. Section entries report address, mapped size, file-backed size, and a
