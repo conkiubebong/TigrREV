@@ -10,6 +10,8 @@ inp = UiInput()
 inp.screen_w = 1280
 inp.screen_h = 800
 state = ShellState()
+state.tab_paths = ["first.so", "second.so"]
+state.active_tab = 1
 state.cfg_lines = [
     "block_4096 -> 4120, 4140",
     "block_4120 -> 4140",

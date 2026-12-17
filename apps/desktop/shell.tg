@@ -5,6 +5,7 @@ from daomaiui.core.context import Ui
 
 class ShellState:
     file_name: str
+    tab_paths: list[str]
     active_tab: int
     selected_function: str
     status: str
@@ -28,6 +29,7 @@ class ShellState:
 
     def __init__(self) -> None:
         self.file_name = "No binary opened"
+        self.tab_paths = []
         self.active_tab = 0
         self.selected_function = "JNI_OnLoad"
         self.status = "Ready — analysis is read-only"
@@ -195,6 +197,17 @@ def shell_frame(ui: Ui, state: ShellState) -> int:
         else:
             state.status = "Tigr source ready with semantic warnings"
     ui.end_row()
+    if len(state.tab_paths) > 0:
+        ui.begin_row()
+        for tab_index in range(len(state.tab_paths)):
+            tab_label: str = "[" + str(tab_index + 1) + "] " \
+                + state.tab_paths[tab_index]
+            if tab_index == state.active_tab:
+                tab_label = "* " + tab_label
+            if ui.small_button(tab_label):
+                state.action = "tab:" + str(tab_index)
+                state.status = "Switching analysis tab"
+        ui.end_row()
     ui.label("File: " + state.file_name + "  [" + state.machine + "]")
     function_lines: list[str] = []
     for line in state.function_lines:
