@@ -260,6 +260,11 @@ def lift_instruction(instruction: Instruction) -> IrInstruction:
         ir.effects.append("return")
         # x86 RET pops the return address; SysV scalar results use rax.
         ir.reads.append("rax")
+    elif instruction.mnemonic == "syscall":
+        ir.opcode = "system.call"
+        ir.effects.append("call")
+        # SysV x86-64 carries the syscall number in rax.
+        ir.reads.append("rax")
     elif instruction.mnemonic == "leave":
         ir.opcode = "stack.leave"
         ir.effects.append("read_memory")
@@ -1147,6 +1152,9 @@ def lift_arm32_instruction(instruction: Arm32Instruction) -> IrInstruction:
     elif mnemonic == "svc":
         ir.opcode = "system.call"
         ir.effects.append("call")
+        ir.reads.append("r7")
+        if len(parts) == 1:
+            ir.effects.append("trap_imm=" + parts[0].replace("#", ""))
     elif mnemonic == "b" or mnemonic.startswith("b."):
         if len(parts) == 1:
             ir.target = int(parts[0])
@@ -1336,6 +1344,8 @@ def lift_riscv_instruction(instruction: RiscvInstruction) -> IrInstruction:
     elif instruction.mnemonic == "ecall":
         ir.opcode = "system.call"
         ir.effects.append("call")
+        # RISC-V Linux carries the syscall number in a7/x17.
+        ir.reads.append("x17")
     elif instruction.mnemonic == "word" or instruction.mnemonic == "c.half":
         ir.opcode = "data.word"
         ir.immediate = int(instruction.operands)

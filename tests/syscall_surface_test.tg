@@ -3,11 +3,14 @@
 from engine.ssa import SsaBlock, SsaFunction, SsaInstruction
 from engine.syscall_surface import infer_syscalls, render_syscalls
 from architectures.arm64 import decode_one
+from architectures.x86_64 import decode_one as decode_x86_one
 
 
 decoded = decode_one([0x01, 0x00, 0x00, 0xD4], 0, 0x2000)
 assert decoded.mnemonic == "svc"
 assert decoded.operands == "#0"
+decoded_x86 = decode_x86_one([0x0F, 0x05], 0, 0x3000)
+assert decoded_x86.mnemonic == "syscall"
 
 
 function: SsaFunction = SsaFunction(0x1000)

@@ -407,6 +407,8 @@ def decode_one(data: list[int], offset: int, address: int) -> Instruction:
         return Instruction(address, 2, jcc_name(op - 0x70), str(target8))
     if op == 0x0F:
         branch: int = byte_at(data, offset + 1)
+        if branch == 0x05:
+            return Instruction(address, 2, "syscall", "")
         if branch == 0x28 or branch == 0x29:
             simd_modrm: int = byte_at(data, offset + 2)
             simd_mode: int = (simd_modrm >> 6) & 0x3

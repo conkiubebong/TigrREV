@@ -176,9 +176,10 @@ evidence from lifted memory accesses: base register, offset, access width,
 read/write counts, confidence and provenance. It does not invent a C struct;
 the evidence can later be joined with runtime maps or debug metadata.
 
-`syscalls-raw ARCH FILE ADDRESS COUNT` reports raw syscall instructions. On
-AArch64 it recognizes `svc #imm` and follows the SSA value of `x8` when a
-constant syscall number is proven; unresolved numbers remain explicit.
+`syscalls-raw ARCH FILE ADDRESS COUNT` reports raw syscall instructions. It
+recognizes AArch64 `svc`/`x8`, ARM32 `svc`/`r7`, RISC-V `ecall`/`x17`, and
+x86-64 `syscall`/`rax`; constant numbers are followed through SSA and
+unresolved numbers remain explicit.
 
 For protected AArch64 code that uses an indirect dispatcher,
 `dispatch-raw arm64 FILE ADDRESS COUNT` recognizes the bounded
