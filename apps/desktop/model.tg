@@ -5,7 +5,7 @@ from engine.binary import BinaryInfo, inspect_bytes
 from engine.callgraph import callee_label
 from engine.cfg import build_cfg
 from engine.ir import (IrInstruction, lift_arm32_block, lift_arm64_block,
-                       lift_block)
+                       lift_block, lift_riscv_block)
 from engine.pseudocode import render_function_typed_named_symbols
 from engine.ssa import SsaFunction, build_ssa
 from engine.session import build_analysis_session
@@ -16,6 +16,7 @@ from architectures.x86_64 import Instruction, decode_block
 from architectures.arm64 import decode_block as decode_arm64_block
 from architectures.arm32 import decode_block as decode_arm32_block
 from architectures.arm32_thumb import decode_block as decode_thumb_block
+from architectures.riscv import decode_block as decode_riscv_block
 
 
 class AnalysisSnapshot:
@@ -154,7 +155,8 @@ def snapshot_from_file(path: str, requested_address: int = 0,
             if delta < section.file_size:
                 file_offset = section.file_offset + delta
     if file_offset >= 0 and selected_size > 0 \
-            and (info.machine == "arm64" or info.machine == "x86-64"):
+            and (info.machine == "arm64" or info.machine == "x86-64"
+                 or info.machine == "arm" or info.machine == "riscv"):
         hex_count: int = selected_size
         if hex_count > 64:
             hex_count = 64
@@ -218,6 +220,27 @@ def snapshot_from_file(path: str, requested_address: int = 0,
                     arm32_text = arm32_text + " " \
                         + arm32_instruction.operands
                 result.assembly_lines.append(arm32_text)
+        elif info.machine == "riscv":
+            riscv_count: int = selected_size // 2
+            decoded_riscv = decode_riscv_block(data, file_offset,
+                                               decode_address, riscv_count)
+            lifted_riscv: list[IrInstruction] = lift_riscv_block(
+                decoded_riscv)
+            graph = build_cfg(lifted_riscv)
+            session = build_analysis_session(lifted_riscv, info, symbols)
+            riscv_xrefs: list[XrefInfo] = build_xrefs(lifted_riscv)
+            for xref in riscv_xrefs:
+                result.xref_lines.append(str(xref.source) + " -> "
+                                         + str(xref.target) + " ["
+                                         + xref.kind + "]")
+            function_ssa = build_ssa(graph, lifted_riscv)
+            for riscv_instruction in decoded_riscv:
+                riscv_text: str = str(riscv_instruction.address) + ": " \
+                    + riscv_instruction.mnemonic
+                if riscv_instruction.operands != "":
+                    riscv_text = riscv_text + " " \
+                        + riscv_instruction.operands
+                result.assembly_lines.append(riscv_text)
         else:
             decoded_x86: list[Instruction] = decode_block(data, file_offset,
                                                            selected_address,
