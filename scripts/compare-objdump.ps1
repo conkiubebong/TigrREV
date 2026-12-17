@@ -179,9 +179,9 @@ try {
             }
         }
         if ($Architecture -eq "riscv" -and
-                $tigrRows[$index].Mnemonic -eq "c.nop" -and
-                $objdumpRows[$index].Mnemonic -eq "nop") {
-            $aliasMatch = $true
+                $tigrRows[$index].Mnemonic -in @("c.nop", "c.addi", "c.li", "c.mv", "c.add")) {
+            $aliasMatch = $aliasMatch -or
+                ($tigrRows[$index].Mnemonic.Substring(2) -eq $objdumpRows[$index].Mnemonic)
         }
         if ($tigrRows[$index].Mnemonic -ne $objdumpRows[$index].Mnemonic -and -not $aliasMatch) {
             throw ("mnemonic mismatch at address " + $tigrRows[$index].Address + ": tigrrev=" + $tigrRows[$index].Mnemonic + " objdump=" + $objdumpRows[$index].Mnemonic)

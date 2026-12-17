@@ -38,6 +38,34 @@ def test_branch_and_compressed_unknown() -> None:
     assert decode_one(compressed, 2, 0x3002).mnemonic == "c.half"
 
 
+def test_mixed_width_data_flow() -> None:
+    # riscv_mixed from tests/fixtures/acceptance-riscv.s.
+    code: list[int] = [
+        0x1D, 0x45, 0x75, 0x15, 0xAA, 0x85, 0x2E, 0x95,
+        0x13, 0x05, 0x05, 0x02, 0x82, 0x80,
+    ]
+    instructions = decode_block(code, 0, 0x12, 6)
+    assert len(instructions) == 6
+    assert instructions[0].mnemonic == "c.li"
+    assert instructions[1].mnemonic == "c.addi"
+    assert instructions[1].operands == "x10, #-3"
+    assert instructions[2].mnemonic == "c.mv"
+    assert instructions[3].mnemonic == "c.add"
+    assert instructions[4].address == 0x1A and instructions[4].size == 4
+    assert instructions[5].address == 0x1E and instructions[5].size == 2
+    lifted = lift_riscv_block(instructions)
+    assert lifted[0].immediate == 7
+    assert lifted[1].immediate == -3 and lifted[1].reads[0] == "x10"
+    assert lifted[2].writes[0] == "x11" and lifted[2].reads[0] == "x10"
+    assert lifted[3].reads[0] == "x10" and lifted[3].reads[1] == "x11"
+    assert lifted[5].opcode == "control.return"
+    text: str = render_function(build_ssa(build_cfg(lifted), lifted))
+    assert text.find("return ") >= 0
+    assert text.find(" + -3") >= 0
+    assert text.find(" + 32") >= 0
+
+
 test_common_instructions()
 test_branch_and_compressed_unknown()
+test_mixed_width_data_flow()
 print("riscv tests: ok")

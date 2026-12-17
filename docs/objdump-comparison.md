@@ -95,6 +95,7 @@ both the read and write operands for NZCV.
 | ARM32 | arm.o | 52 | 0 | 6 |
 | Thumb | arm.o | 76 | 24 | 5 |
 | RISC-V | rv.o | 64 | 0 | 5 |
+| RISC-V mixed-width arithmetic | rv.o | 82 | 18 | 6 |
 | AArch64 | a64.o | 64 | 0 | 3 |
 
 From the repository root in WSL:
@@ -110,9 +111,31 @@ sha256sum work/cross-binutils/{arm,rv,a64}.o
 The checked `arm.o` had SHA-256
 `5A40609FEB9056DAB0573F8766B26B19EB89504CCE002763023FB5E72AEAFEEC`;
 `rv.o` had SHA-256
-`242995732F9D4C2E949EE5569556A80CF695AEBF3B48CB269319BE8AC41A6129`;
+`C05CCE57CB2C4ABC76E0B9C1FD83E4BD5B371C4D2B187C9A50EBE982867E73DC`;
 `a64.o` had SHA-256
 `DD1440D9E2672A31D0CDDB941252A9802A949BDC4B9F7E6870CDCA3D0665ECE4`.
 Use the offsets and instruction counts above with `-StrictCount`. These
 windows cover the fixture instructions. Broader compiler-generated coverage
 for ARM32, Thumb, and RISC-V remains open.
+
+The mixed-width window also exercises reconstruction. Link
+`acceptance-riscv-runner.s` with `rv.o` and run the result with
+`qemu-riscv64`. The runner checks the full RV64 return register equals 40.
+
+```sh
+riscv64-linux-gnu-as -march=rv64gc -o work/cross-binutils/rv-runner.o tests/fixtures/acceptance-riscv-runner.s
+riscv64-linux-gnu-ld -static -o work/cross-binutils/rv-original work/cross-binutils/rv-runner.o work/cross-binutils/rv.o
+qemu-riscv64 work/cross-binutils/rv-original
+```
+
+Export the same six instructions and test the generated source in the
+Linux x86-64 shared-library ABI harness:
+
+```powershell
+.\out\tigrrev.exe decompile-region work\cross-binutils\rv.o 82 6 work\cross-binutils\rv-mixed.tg 18
+.\scripts\test-tigr-candidate-abi.ps1 -CandidatePath work\cross-binutils\rv-mixed.tg `
+  -FunctionName runtime_18 -Arity 0 -ExpectedValue 40 `
+  -ProjectDir work\cross-binutils\rv-candidate-project -OutputPath work\cross-binutils\rv-candidate.so
+```
+
+The harness verified the exported zero-argument function returned 40.

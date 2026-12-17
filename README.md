@@ -48,7 +48,9 @@ The ARM64 decoder also recognizes common W-register forms (`ldr/str`,
 encodings remain explicit `word` records.
 
 The RISC-V baseline covers RV32/RV64 base arithmetic, loads/stores, branches,
-jumps, calls, returns, and bounded recognition of compressed halfwords.
+jumps, and calls. Compressed `c.nop`, `c.li`, `c.addi`, `c.mv`, `c.add`,
+and `c.jr ra` also lift to TigrIL. Other compressed encodings remain explicit
+halfword records.
 
 The WASM baseline decodes common control, local, constant, call, arithmetic,
 and i32 memory instructions from bounded module byte ranges. The command

@@ -1301,7 +1301,25 @@ def lift_riscv_instruction(instruction: RiscvInstruction) -> IrInstruction:
     ir: IrInstruction = IrInstruction(instruction.address, instruction.size,
                                       "unknown")
     parts: list[str] = operand_parts(instruction.operands)
-    if instruction.mnemonic == "addi":
+    if instruction.mnemonic == "c.addi" or instruction.mnemonic == "c.add":
+        immediate_add: bool = instruction.mnemonic == "c.addi"
+        ir.opcode = "reg.add_imm" if immediate_add else "reg.add_reg"
+        if len(parts) == 2:
+            ir.writes.append(parts[0])
+            ir.reads.append(parts[0])
+            if immediate_add:
+                ir.immediate = riscv_immediate(parts[1])
+            else:
+                ir.reads.append(parts[1])
+    elif instruction.mnemonic == "c.li" or instruction.mnemonic == "c.mv":
+        ir.opcode = "reg.move"
+        if len(parts) == 2:
+            ir.writes.append(parts[0])
+            if instruction.mnemonic == "c.li":
+                ir.immediate = riscv_immediate(parts[1])
+            else:
+                ir.reads.append(parts[1])
+    elif instruction.mnemonic == "addi":
         ir.opcode = "reg.add_imm"
         if len(parts) == 3:
             if is_register(parts[0]):
@@ -1395,7 +1413,7 @@ def lift_riscv_instruction(instruction: RiscvInstruction) -> IrInstruction:
         ir.effects.append("return")
         # RISC-V ABI returns scalar values in x10 (a0).
         ir.reads.append("x10")
-    elif instruction.mnemonic == "nop":
+    elif instruction.mnemonic == "nop" or instruction.mnemonic == "c.nop":
         ir.opcode = "nop"
     elif instruction.mnemonic == "ecall":
         ir.opcode = "system.call"

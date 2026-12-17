@@ -48,6 +48,22 @@ def branch_target(address: int, immediate: int, bits: int) -> int:
 def decode_compressed(half: int, address: int) -> Instruction:
     if half == 0x0001:
         return Instruction(address, 2, "c.nop", "")
+    rd: int = (half >> 7) & 0x1F
+    if (half & 0xE003) == 0x0001 or (half & 0xE003) == 0x4001:
+        immediate: int = signed_bits(((half >> 7) & 0x20)
+                                    | ((half >> 2) & 0x1F), 6)
+        is_li: bool = (half & 0x4000) != 0
+        if rd != 0 and (is_li or immediate != 0):
+            return Instruction(address, 2, "c.li" if is_li else "c.addi",
+                               reg_name(rd) + ", #" + str(immediate))
+    if half == 0x8082:
+        return Instruction(address, 2, "ret", "")
+    if (half & 0xE003) == 0x8002:
+        rs2: int = (half >> 2) & 0x1F
+        if rd != 0 and rs2 != 0:
+            mnemonic: str = "c.add" if (half & 0x1000) != 0 else "c.mv"
+            return Instruction(address, 2, mnemonic,
+                               reg_name(rd) + ", " + reg_name(rs2))
     return Instruction(address, 2, "c.half", str(half))
 
 
