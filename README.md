@@ -86,6 +86,10 @@ and defined state. PE imports are retained as non-code IAT symbols, while ELF
 64-bit AArch64 and x86-64 `.rela.plt` entries are mapped to `.plt` slots so
 imported calls can retain API names.
 
+`tigrrev strings FILE [MIN_LENGTH]` extracts bounded printable ASCII strings
+and maps strings inside file-backed sections to virtual addresses. It is a
+read-only scan and caps output so large shared libraries remain responsive.
+
 `tigrrev decompile FILE ADDRESS` uses a symbol/range when available and runs
 the selected bytes through TigrIL, CFG, SSA, and the semantic pseudocode
 renderer for x86-64, ARM32, ARM64, and RISC-V native images. Proven simple CFG

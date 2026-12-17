@@ -1,0 +1,48 @@
+"""Bounded printable-string extraction with section address mapping."""
+
+from engine.binary import SectionInfo
+
+
+class StringInfo:
+    offset: int
+    address: int
+    text: str
+
+    def __init__(self, offset: int, address: int, text: str) -> None:
+        self.offset = offset
+        self.address = address
+        self.text = text
+
+
+def virtual_address(sections: list[SectionInfo], offset: int) -> int:
+    for section in sections:
+        if offset >= section.file_offset \
+                and offset < section.file_offset + section.file_size:
+            return section.address + offset - section.file_offset
+    return 0
+
+
+def extract_strings(data: list[int], sections: list[SectionInfo],
+                    minimum: int = 4) -> list[StringInfo]:
+    """Extract bounded ASCII runs; no input is treated as executable code."""
+    result: list[StringInfo] = []
+    required: int = minimum if minimum >= 1 else 1
+    cursor: int = 0
+    while cursor < len(data):
+        start: int = cursor
+        while cursor < len(data) and data[cursor] >= 32 \
+                and data[cursor] <= 126:
+            cursor = cursor + 1
+        if cursor - start >= required:
+            text: str = ""
+            index: int = start
+            while index < cursor:
+                text = text + chr(data[index])
+                index = index + 1
+            result.append(StringInfo(start, virtual_address(sections, start),
+                                     text))
+        if cursor == start:
+            cursor = cursor + 1
+        if len(result) >= 4096:
+            break
+    return result

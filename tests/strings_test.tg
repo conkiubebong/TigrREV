@@ -1,0 +1,29 @@
+"""Printable string extraction tests."""
+
+from engine.binary import SectionInfo
+from engine.strings import StringInfo, extract_strings
+
+
+def test_strings() -> None:
+    data: list[int] = [0, 65, 80, 73, 32, 108, 111, 97, 100, 0,
+                       1, 66, 121, 101, 33, 0]
+    sections: list[SectionInfo] = [SectionInfo(".rodata", 0x2000, 14, 0, 14,
+                                               0x2)]
+    strings: list[StringInfo] = extract_strings(data, sections, 4)
+    assert len(strings) == 2
+    assert strings[0].text == "API load"
+    assert strings[0].address == 0x2001
+    assert strings[1].text == "Bye!"
+
+
+def test_minimum_and_unmapped() -> None:
+    data: list[int] = [65, 66, 0, 67, 68, 69, 70]
+    strings: list[StringInfo] = extract_strings(data, [], 4)
+    assert len(strings) == 1
+    assert strings[0].text == "CDEF"
+    assert strings[0].address == 0
+
+
+test_strings()
+test_minimum_and_unmapped()
+print("string extraction tests: ok")
