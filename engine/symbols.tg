@@ -1,7 +1,7 @@
 """Bounded ELF symbol-table parsing for function and data provenance."""
 
-from engine.binary import (BinaryInfo, inspect_bytes, read_u16, read_u32,
-                           read_u64, read_uleb)
+from engine.binary import (BinaryInfo, SectionInfo, inspect_bytes, read_u16,
+                           read_u32, read_u64, read_uleb)
 
 
 class SymbolInfo:
@@ -369,6 +369,57 @@ def parse_dex_method_names(data: list[int]) -> list[str]:
     return result
 
 
+def parse_elf_plt_symbols(data: list[int], symbols: list[SymbolInfo]) -> None:
+    """Map bounded ELF PLT relocation slots to imported function names."""
+    info: BinaryInfo = inspect_bytes(data)
+    if info.format != "ELF" or info.bits != 64:
+        return
+    sections: list[ElfSection] = elf_sections(data, info)
+    if len(sections) != len(info.sections):
+        return
+    plt_index: int = -1
+    rela_index: int = -1
+    dynsym_index: int = -1
+    for i in range(len(info.sections)):
+        section_name: str = info.sections[i].name
+        if section_name == ".plt":
+            plt_index = i
+        elif section_name == ".rela.plt" or section_name == ".rela.plt.sec":
+            rela_index = i
+        elif section_name == ".dynsym":
+            dynsym_index = i
+    if plt_index < 0 or rela_index < 0 or dynsym_index < 0:
+        return
+    plt: SectionInfo = info.sections[plt_index]
+    rela: ElfSection = sections[rela_index]
+    if rela.entry_size < 24 or rela.size < rela.entry_size \
+            or rela.offset + rela.size > len(data):
+        return
+    dyn_symbols: list[SymbolInfo] = []
+    parse_symbol_section(data, info, sections, dynsym_index, dyn_symbols)
+    relocation_count: int = rela.size // rela.entry_size
+    if relocation_count > 1000000:
+        return
+    for i in range(relocation_count):
+        relocation: int = rela.offset + i * rela.entry_size
+        symbol_index: int = read_u32(data, relocation + 12)
+        if symbol_index < 0 or symbol_index >= len(dyn_symbols):
+            continue
+        imported: SymbolInfo = dyn_symbols[symbol_index]
+        if imported.name == "" or imported.kind != "func":
+            continue
+        # AArch64 ELF reserves the first 32 bytes of .plt for the resolver;
+        # each following jump slot is 16 bytes.
+        slot_address: int = plt.address + 32 + i * 16
+        if slot_address < plt.address \
+                or slot_address + 16 > plt.address + plt.size:
+            continue
+        candidate: SymbolInfo = SymbolInfo(imported.name, slot_address, 16,
+                                            "func", imported.binding, True)
+        if not duplicate_symbol(symbols, candidate):
+            symbols.append(candidate)
+
+
 def parse_dex_symbols(data: list[int], symbols: list[SymbolInfo]) -> None:
     """Read bounded DEX method definitions and their code offsets."""
     info: BinaryInfo = inspect_bytes(data)
@@ -491,4 +542,5 @@ def parse_symbols(data: list[int]) -> list[SymbolInfo]:
         return result
     for i in range(len(sections)):
         parse_symbol_section(data, info, sections, i, result)
+    parse_elf_plt_symbols(data, result)
     return result
