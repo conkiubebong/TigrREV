@@ -383,7 +383,8 @@ def incoming_memory(graph: ControlFlowGraph, block: BasicBlock,
 def rv64_frame_adjustment(instruction: IrInstruction) -> bool:
     return instruction.opcode == "reg.add_imm" and len(instruction.reads) == 1 \
         and instruction.reads[0] == "x2" and len(instruction.writes) == 1 \
-        and instruction.writes[0] == "x2"
+        and instruction.writes[0] == "x2" \
+        and "sign_extend_i32_result" not in instruction.effects
 
 
 def rv64_stack_slot_is_local(slots: list[str], frame_size: int) -> bool:

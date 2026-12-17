@@ -52,6 +52,16 @@ $fixtures = @(
         )
     }
     @{
+        Id = "word"; Symbol = "rv_word"; Count = 8; Arity = 2
+        March = "rv64gc"
+        Cases = @(
+            @{ Arguments = "0,0"; Result = "-12" }
+            @{ Arguments = "9223372036854775807,-9223372036854775808"; Result = "8" }
+            @{ Arguments = "-9223372036854775808,9223372036854775807"; Result = "11" }
+            @{ Arguments = "0,2147483647"; Result = "-2147483637" }
+        )
+    }
+    @{
         Id = "join"; Symbol = "rv_join"; Count = 7; Arity = 2
         Cases = @(
             @{ Arguments = "-12,-12"; Result = "-17" }

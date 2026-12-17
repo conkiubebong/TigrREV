@@ -184,7 +184,8 @@ def register_value_at(instructions: list[IrInstruction], index: int,
                                          lower_bound)
             return candidate.immediate
         if candidate.opcode == "reg.add_imm" or candidate.opcode == "reg.sub_imm":
-            if len(candidate.reads) == 0:
+            if len(candidate.reads) == 0 or "sign_extend_i32_result" in candidate.effects \
+                    or "wrap_u32" in candidate.effects:
                 return -1
             base: int = register_value_at(instructions, cursor,
                                          candidate.reads[0], depth + 1,

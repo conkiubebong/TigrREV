@@ -141,9 +141,9 @@ From WSL, compile a reference runner with the same `$clang`:
 ```sh
 "$clang" --target=armv7a-linux-gnueabihf -O2 -ffreestanding -marm \
   -nostdlib -static -fuse-ld=lld tests/fixtures/acceptance-compiler.c \
-  tests/fixtures/acceptance-compiler-arm-runner.c -o work/compiler-decoder/a32-original
+  tests/fixtures/acceptance-compiler-runner.c -o work/compiler-decoder/a32-original
 qemu-arm work/compiler-decoder/a32-original > work/compiler-decoder/a32-results.bin
-python3 tests/fixtures/verify-a32-arithmetic.py work/compiler-decoder/a32-results.bin \
+python3 tests/fixtures/verify-compiler-arithmetic.py a32 work/compiler-decoder/a32-results.bin \
   work/compiler-decoder/a32-arithmetic.so
 ```
 
@@ -212,14 +212,36 @@ riscv64-linux-gnu-objdump -dh work/compiler-decoder/rv64.elf
 ELF analysis selects RV32 or RV64 from the header. Raw RISC-V commands
 default to RV64. TigrIL covers compressed branches, full-width logical
 operations, stack adjustments and doubleword spills. Word arithmetic,
-compressed shifts, narrow compressed loads and XOR-immediate currently
-have decoder coverage only.
+including the compressed forms, truncates the result to 32 bits and
+sign-extends it to 64 bits. XOR-immediate also lifts to TigrIL. Compressed
+shifts and narrow compressed loads currently have decoder coverage only.
+
+The exported `arithmetic` function returns the same signed 64-bit value as
+the original RV64GC function on all 1,073 input pairs. The reference runner
+captures the whole `a0` register, including bits 63 through 32.
+
+```powershell
+.\out\tigrrev.exe decompile-name work\compiler-decoder\rv64.elf arithmetic work\compiler-decoder\rv64-arithmetic.tg
+.\scripts\package-tigr-candidate.ps1 -CandidatePath work\compiler-decoder\rv64-arithmetic.tg `
+  -FunctionName arithmetic -Arity 2 -ProjectDir work\compiler-decoder\rv64-candidate `
+  -OutputPath work\compiler-decoder\rv64-arithmetic.so
+```
+
+```sh
+"$clang" --target=riscv64-linux-gnu -march=rv64gc -O2 -ffreestanding \
+  -nostdlib -static -fuse-ld=lld tests/fixtures/acceptance-compiler.c \
+  tests/fixtures/acceptance-compiler-runner.c -o work/compiler-decoder/rv64-original
+qemu-riscv64 work/compiler-decoder/rv64-original > work/compiler-decoder/rv64-results.bin
+python3 tests/fixtures/verify-compiler-arithmetic.py rv64 work/compiler-decoder/rv64-results.bin \
+  work/compiler-decoder/rv64-arithmetic.so
+```
 
 ## RISC-V reconstruction
 
 `scripts\test-riscv-reconstruction.ps1` includes a compressed conditional
 branch and checks both outcomes against the original under QEMU and the
-generated Tigr library on Linux x86-64.
+generated Tigr library on Linux x86-64. The word-arithmetic fixture checks
+both compressed and four-byte forms with full-width boundary inputs.
 
 The mixed-width window also exercises reconstruction. Link
 `acceptance-riscv-runner.s` with `rv.o` and run the result with

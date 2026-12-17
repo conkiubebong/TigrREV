@@ -332,7 +332,8 @@ def render_tigr_source_named_symbols(function: SsaFunction, name: str,
                 has_x86_dword_memory = True
                 if "sign_extend" in instruction_return.effects:
                     has_sign_extension = True
-            if instruction_return.opcode == "reg.sxtw":
+            if instruction_return.opcode == "reg.sxtw" \
+                    or "sign_extend_i32_result" in instruction_return.effects:
                 has_sign_extension = True
     arguments: list[str] = known_abi_arguments(name)
     discovered: list[str] = discovered_arguments(function)

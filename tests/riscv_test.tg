@@ -6,6 +6,8 @@ from engine.cfg import build_cfg
 from engine.ssa import build_ssa
 from engine.pseudocode import render_function
 from engine.tigr_source import render_tigr_source
+from engine.callgraph import indirect_slot_target
+from engine.indirect_flow import detect_indirect_flow
 
 
 def test_common_instructions() -> None:
@@ -69,7 +71,10 @@ def test_compiler_compressed_instructions() -> None:
     assert rows[11].mnemonic == "c.addi16sp" and rows[11].operands == "x2, #32"
 
     lifted = lift_riscv_block(rows)
-    assert lifted[1].opcode == "unknown"
+    assert lifted[1].opcode == "reg.sub_reg"
+    assert "sign_extend_i32_result" in lifted[0].effects
+    assert "sign_extend_i32_result" in lifted[1].effects
+    assert "sign_extend_i32_result" in lifted[6].effects
     assert lifted[2].opcode == "reg.eor"
     assert lifted[2].reads[0] == "x10" and lifted[2].reads[1] == "x12"
     assert lifted[7].opcode == "memory.store" and "width=64" in lifted[7].effects
@@ -89,6 +94,44 @@ def test_compiler_compressed_instructions() -> None:
     alternate_link = decode_one([0xEF, 0x02, 0x40, 0x00], 0, 0)
     assert alternate_link.mnemonic == "jal" and alternate_link.operands == "x5, 4"
     assert decode_one([0x01, 0x61], 0, 0).mnemonic == "c.half"  # reserved zero C.ADDI16SP
+
+
+def test_word_arithmetic_export() -> None:
+    code: list[int] = [
+        0x1B, 0x85, 0xF5, 0xFE,  # addiw x10, x11, -17
+        0x13, 0x45, 0xA5, 0xFF,  # xori x10, x10, -6
+        0x82, 0x80,              # ret
+    ]
+    rows = decode_block(code, 0, 0, 3)
+    assert rows[0].mnemonic == "addiw" and rows[0].operands == "x10, x11, #-17"
+    assert decode_one(code, 0, 0, 32).mnemonic == "word"
+    lifted = lift_riscv_block(rows)
+    assert lifted[0].opcode == "reg.add_imm" and lifted[0].immediate == -17
+    assert lifted[1].opcode == "reg.eor" and lifted[1].immediate == -6
+    result = render_tigr_source(build_ssa(build_cfg(lifted), lifted))
+    assert result.complete
+    assert result.source.find("def sign_extend_i32(") >= 0
+    assert result.source.find("sign_extend_i32(sign_extend_i32(arg_x11) + -17)") >= 0
+    assert result.source.find("x10_v1 ^ -6") >= 0
+
+
+def test_word_arithmetic_does_not_inherit_a_full_width_address() -> None:
+    code: list[int] = [
+        0x17, 0x05, 0x00, 0x00,  # auipc a0, 0
+        0x13, 0x05, 0x85, 0x00,  # addi a0, a0, 8
+        0x03, 0x35, 0x05, 0x00,  # ld a0, 0(a0)
+        0xE7, 0x00, 0x05, 0x00,  # jalr ra, 0(a0)
+    ]
+    lifted = lift_riscv_block(decode_block(code, 0, 0, 4))
+    assert indirect_slot_target(lifted, 3) == 8
+    original = detect_indirect_flow(lifted)
+    assert original[0].table_address == 8
+
+    code[4] = 0x1B  # ADDIW sign-extends after truncation.
+    narrowed = lift_riscv_block(decode_block(code, 0, 0, 4))
+    assert indirect_slot_target(narrowed, 3) == -1
+    conservative = detect_indirect_flow(narrowed)
+    assert conservative[0].table_address == -1
 
 
 def test_compressed_branch_export() -> None:
@@ -243,6 +286,8 @@ def test_rv64_private_stack_spill() -> None:
 test_common_instructions()
 test_branch_and_compressed_unknown()
 test_compiler_compressed_instructions()
+test_word_arithmetic_export()
+test_word_arithmetic_does_not_inherit_a_full_width_address()
 test_compressed_branch_export()
 test_mixed_width_data_flow()
 test_sparse_argument_slots()

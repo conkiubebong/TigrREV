@@ -195,6 +195,8 @@ try {
             }
             $aliasMatch = $aliasMatch -or ($riscvMnemonic -eq 'call' -and $referenceMnemonic -eq 'jal')
             $aliasMatch = $aliasMatch -or ($riscvMnemonic -eq 'c.addi16sp' -and $referenceMnemonic -eq 'addi')
+            $aliasMatch = $aliasMatch -or ($riscvMnemonic -in @('addiw', 'c.addiw') -and
+                $referenceMnemonic -eq 'sext.w' -and $tigrRows[$index].Operands -match ', #0$')
         }
         if ($tigrRows[$index].Mnemonic -ne $objdumpRows[$index].Mnemonic -and -not $aliasMatch) {
             throw ("mnemonic mismatch at address " + $tigrRows[$index].Address + ": tigrrev=" + $tigrRows[$index].Mnemonic + " objdump=" + $objdumpRows[$index].Mnemonic)

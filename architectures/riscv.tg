@@ -172,9 +172,9 @@ def decode_one(data: list[int], offset: int, address: int, bits: int = 64) -> In
     if opcode == 0x17:
         return Instruction(address, 4, "auipc", reg_name(rd) + ", #"
                            + str(word & 0xFFFFF000))
-    if opcode == 0x13 and funct3 == 0:
+    if (opcode == 0x13 or (opcode == 0x1B and bits == 64)) and funct3 == 0:
         immediate: int = signed_bits((word >> 20) & 0xFFF, 12)
-        return Instruction(address, 4, "addi", reg_name(rd) + ", "
+        return Instruction(address, 4, "addi" if opcode == 0x13 else "addiw", reg_name(rd) + ", "
                            + reg_name(rs1) + ", #" + str(immediate))
     if opcode == 0x13 and funct3 == 4:
         return Instruction(address, 4, "xori", reg_name(rd) + ", "

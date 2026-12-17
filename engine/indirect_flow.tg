@@ -79,7 +79,9 @@ def address_before(instructions: list[IrInstruction], index: int,
             continue
         if candidate.opcode == "address.make":
             return candidate.immediate
-        if candidate.opcode == "reg.add_imm" and len(candidate.reads) > 0:
+        if candidate.opcode == "reg.add_imm" and len(candidate.reads) > 0 \
+                and "sign_extend_i32_result" not in candidate.effects \
+                and "wrap_u32" not in candidate.effects:
             base: int = address_before(instructions, cursor,
                                         candidate.reads[0], depth + 1)
             if base >= 0:

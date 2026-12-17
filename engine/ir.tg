@@ -1396,9 +1396,12 @@ def lift_riscv_instruction(instruction: RiscvInstruction) -> IrInstruction:
     ir.architecture = "riscv"
     parts: list[str] = operand_parts(instruction.operands)
     mnemonic: str = instruction.mnemonic
-    if mnemonic == "c.addi" or mnemonic == "c.addi16sp" or mnemonic == "c.add":
-        immediate_add: bool = mnemonic != "c.add"
-        ir.opcode = "reg.add_imm" if immediate_add else "reg.add_reg"
+    if mnemonic == "c.addi" or mnemonic == "c.addi16sp" or mnemonic == "c.add" \
+            or mnemonic == "c.addiw" or mnemonic == "c.addw" or mnemonic == "c.subw":
+        immediate_add: bool = mnemonic == "c.addi" or mnemonic == "c.addi16sp" \
+            or mnemonic == "c.addiw"
+        ir.opcode = "reg.add_imm" if immediate_add else "reg.sub_reg" \
+            if mnemonic == "c.subw" else "reg.add_reg"
         if len(parts) == 2:
             ir.writes.append(parts[0])
             ir.reads.append(parts[0])
@@ -1414,7 +1417,7 @@ def lift_riscv_instruction(instruction: RiscvInstruction) -> IrInstruction:
                 ir.immediate = riscv_immediate(parts[1])
             else:
                 ir.reads.append(parts[1])
-    elif instruction.mnemonic == "addi":
+    elif mnemonic == "addi" or mnemonic == "addiw":
         ir.opcode = "reg.add_imm"
         if len(parts) == 3:
             if is_register(parts[0]):
@@ -1422,8 +1425,8 @@ def lift_riscv_instruction(instruction: RiscvInstruction) -> IrInstruction:
             if is_register(parts[1]):
                 ir.reads.append(parts[1])
             ir.immediate = riscv_immediate(parts[2])
-    elif instruction.mnemonic == "add" or instruction.mnemonic == "sub":
-        ir.opcode = "reg.add_reg" if instruction.mnemonic == "add" \
+    elif mnemonic == "add" or mnemonic == "sub" or mnemonic == "addw" or mnemonic == "subw":
+        ir.opcode = "reg.add_reg" if mnemonic == "add" or mnemonic == "addw" \
             else "reg.sub_reg"
         for index in range(len(parts)):
             if is_register(parts[index]):
@@ -1453,6 +1456,12 @@ def lift_riscv_instruction(instruction: RiscvInstruction) -> IrInstruction:
                     ir.writes.append(parts[index])
                 else:
                     ir.reads.append(parts[index])
+    elif mnemonic == "xori" and len(parts) == 3:
+        ir.opcode = "reg.eor"
+        ir.writes.append(parts[0])
+        ir.reads.append(parts[1])
+        ir.immediate = riscv_immediate(parts[2])
+        ir.effects.append("immediate=" + str(ir.immediate))
     elif mnemonic == "ld" or mnemonic == "lw" or mnemonic == "lb" \
             or mnemonic == "c.ld" or mnemonic == "c.ldsp":
         ir.opcode = "memory.load"
@@ -1546,6 +1555,9 @@ def lift_riscv_instruction(instruction: RiscvInstruction) -> IrInstruction:
         parsed_word_riscv: int = parse_ir_number(instruction.operands)
         if parsed_word_riscv >= 0:
             ir.immediate = parsed_word_riscv
+    if mnemonic == "addiw" or mnemonic == "addw" or mnemonic == "subw" \
+            or mnemonic == "c.addiw" or mnemonic == "c.addw" or mnemonic == "c.subw":
+        ir.effects.append("sign_extend_i32_result")
     return ir
 
 

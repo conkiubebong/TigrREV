@@ -30,7 +30,17 @@ def scalar_literal(value: int) -> str:
 def result_expression(instruction: SsaInstruction, expression: str) -> str:
     if "wrap_u32" in instruction.effects:
         return "(" + expression + ") & 4294967295"
+    if "sign_extend_i32_result" in instruction.effects:
+        return "sign_extend_i32(" + expression + ")"
     return expression
+
+
+def arithmetic_operand(instruction: SsaInstruction, operand: str) -> str:
+    # Normalize before arithmetic so the host i64 operation cannot overflow
+    # while computing a result that small-width machine arithmetic truncates.
+    if "sign_extend_i32_result" in instruction.effects:
+        return "sign_extend_i32(" + operand + ")"
+    return operand
 
 
 def comparison_operands(instruction: SsaInstruction) -> list[str]:
@@ -561,7 +571,8 @@ def render_instruction_with_symbols(instruction: SsaInstruction,
             if effect.startswith("shift="):
                 right = "(" + right + " << " + effect[6:] + ")"
         return destination + " = " + result_expression(
-            instruction, source + " " + operation + " " + right) + ";"
+            instruction, arithmetic_operand(instruction, source) + " " + operation
+            + " " + arithmetic_operand(instruction, right)) + ";"
     if instruction.opcode == "reg.and" or instruction.opcode == "reg.bic" \
             or instruction.opcode == "reg.orr" \
             or instruction.opcode == "reg.eor" or instruction.opcode == "reg.ands" \
@@ -595,7 +606,8 @@ def render_instruction_with_symbols(instruction: SsaInstruction,
         return destination + " = address(" + str(instruction.immediate) + ");"
     if instruction.opcode == "reg.add_imm":
         return destination + " = " + result_expression(
-            instruction, source + " + " + str(instruction.immediate)) + ";"
+            instruction, arithmetic_operand(instruction, source)
+            + " + " + str(instruction.immediate)) + ";"
     if instruction.opcode == "reg.sub_imm":
         return destination + " = " + result_expression(
             instruction, source + " - " + str(instruction.immediate)) + ";"
