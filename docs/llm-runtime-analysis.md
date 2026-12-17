@@ -59,6 +59,12 @@ the same command through bionic. The Linux runtime gate exercises a forked
 child and observes direct and indirect call targets; Android is compile-gated
 until an authorized debuggable device is available.
 
+`engine/runtime_graph.tg` joins observed `call` events to static ELF sections
+through the saved runtime maps. Internal caller/target pairs receive static
+addresses and labels; an external target remains `unknown` with reduced
+confidence. The join does not infer a target from a missing map or from a
+load-bias guess.
+
 `engine/runtime_capture.tg` is the shared adapter contract. A platform adapter
 must establish executable/readable/writable ranges from an authorized maps or
 debugger source before recording an event. Out-of-range transfers and memory

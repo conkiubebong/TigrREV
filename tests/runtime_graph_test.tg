@@ -1,0 +1,34 @@
+from engine.binary import SectionInfo
+from engine.functions import FunctionInfo
+from engine.memory import MemoryRange
+from engine.runtime_graph import (join_runtime_calls,
+                                  render_runtime_call_matches)
+from engine.runtime_trace import RuntimeTrace, add_observation
+from engine.symbols import SymbolInfo
+
+
+section: SectionInfo = SectionInfo(".text", 0x1000, 0x1000, 0, 0x1000, 5)
+mapped: MemoryRange = MemoryRange()
+mapped.start = 0x7000
+mapped.end = 0x8000
+mapped.file_offset = 0
+mapped.readable = True
+mapped.executable = True
+trace: RuntimeTrace = RuntimeTrace()
+add_observation(trace, "call", 0x7100, 0x7200, 0, 4)
+add_observation(trace, "call", 0x7104, 0x900000, 0, 4)
+functions: list[FunctionInfo] = [
+    FunctionInfo(0x1100, "caller", "test", "high"),
+    FunctionInfo(0x1200, "callee", "test", "high")]
+symbols: list[SymbolInfo] = []
+sections: list[SectionInfo] = [section]
+ranges: list[MemoryRange] = [mapped]
+matches = join_runtime_calls(trace, sections, ranges, functions, symbols)
+assert len(matches) == 2
+assert matches[0].static_caller == 0x1100
+assert matches[0].static_target == 0x1200
+assert matches[0].confidence == "high"
+assert matches[1].static_target < 0
+assert matches[1].confidence == "medium"
+assert render_runtime_call_matches(matches).find("target=unknown") >= 0
+print("runtime graph tests: ok")

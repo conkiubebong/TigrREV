@@ -1,0 +1,80 @@
+"""Join observed runtime call edges with the static image graph."""
+
+from engine.binary import SectionInfo
+from engine.functions import FunctionInfo
+from engine.memory import MemoryRange
+from engine.runtime_relocations import static_address_for_runtime
+from engine.runtime_trace import RuntimeTrace
+from engine.symbols import SymbolInfo
+
+
+class RuntimeCallMatch:
+    runtime_caller: int
+    runtime_target: int
+    static_caller: int
+    static_target: int
+    caller_label: str
+    target_label: str
+    confidence: str
+
+    def __init__(self, runtime_caller: int, runtime_target: int) -> None:
+        self.runtime_caller = runtime_caller
+        self.runtime_target = runtime_target
+        self.static_caller = -1
+        self.static_target = -1
+        self.caller_label = "unknown"
+        self.target_label = "unknown"
+        self.confidence = "low"
+
+
+def function_label(functions: list[FunctionInfo],
+                   symbols: list[SymbolInfo], address: int) -> str:
+    for function in functions:
+        if function.address == address and function.name != "":
+            return function.name
+    for symbol in symbols:
+        if symbol.address == address and symbol.name != "":
+            return symbol.name
+    if address >= 0:
+        return "sub_" + str(address)
+    return "unknown"
+
+
+def join_runtime_calls(trace: RuntimeTrace, sections: list[SectionInfo],
+                       ranges: list[MemoryRange],
+                       functions: list[FunctionInfo],
+                       symbols: list[SymbolInfo]) -> list[RuntimeCallMatch]:
+    result: list[RuntimeCallMatch] = []
+    for observation in trace.observations:
+        if observation.kind != "call" or observation.address <= 0 \
+                or observation.target <= 0:
+            continue
+        match: RuntimeCallMatch = RuntimeCallMatch(observation.address,
+                                                   observation.target)
+        match.static_caller = static_address_for_runtime(
+            sections, ranges, observation.address)
+        match.static_target = static_address_for_runtime(
+            sections, ranges, observation.target)
+        match.caller_label = function_label(functions, symbols,
+                                             match.static_caller)
+        match.target_label = function_label(functions, symbols,
+                                            match.static_target)
+        if match.static_caller >= 0 and match.static_target >= 0:
+            match.confidence = "high"
+        elif match.static_caller >= 0:
+            match.confidence = "medium"
+        result.append(match)
+    return result
+
+
+def render_runtime_call_matches(matches: list[RuntimeCallMatch]) -> str:
+    lines: list[str] = ["runtime_call_matches=" + str(len(matches))]
+    for match in matches:
+        lines.append("runtime_call=" + str(match.runtime_caller) + "->"
+                     + str(match.runtime_target)
+                     + " static=" + str(match.static_caller) + "->"
+                     + str(match.static_target)
+                     + " caller=" + match.caller_label
+                     + " target=" + match.target_label
+                     + " confidence=" + match.confidence)
+    return "\n".join(lines)
