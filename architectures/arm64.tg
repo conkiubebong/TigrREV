@@ -621,6 +621,18 @@ def decode_one(data: list[int], offset: int, address: int) -> Instruction:
         return Instruction(address, 4, "fcvt",
                            "d" + str(word & 0x1F) + ", s"
                            + str((word >> 5) & 0x1F))
+    if (word & 0xFFFFFC00) == 0x1E790000 \
+            or (word & 0xFFFFFC00) == 0x9E790000:
+        return Instruction(address, 4, "fcvtzu",
+                           ("x" if (word & 0x80000000) != 0 else "w")
+                           + str(word & 0x1F) + ", d"
+                           + str((word >> 5) & 0x1F))
+    if (word & 0xFFFFFC00) == 0x1E380000 \
+            or (word & 0xFFFFFC00) == 0x9E380000:
+        return Instruction(address, 4, "fcvtzs",
+                           ("x" if (word & 0x80000000) != 0 else "w")
+                           + str(word & 0x1F) + ", s"
+                           + str((word >> 5) & 0x1F))
 
     # Common integer cast/bit-manipulation aliases found in optimized code.
     if (word & 0x7FE0FC00) == 0x13407C00:

@@ -1084,6 +1084,26 @@ def test_fixture_floating_conversions_and_minmax() -> None:
     assert "min" in rendered
 
 
+def test_fixture_float_to_integer_conversions() -> None:
+    data: list[int] = []
+    # fcvtzs and fcvtzu from the external Android fixture.
+    put_u32(data, 0x1E380109)
+    put_u32(data, 0x1E790008)
+    signed_integer = decode_one(data, 0, 0x3E8B4C)
+    unsigned_integer = decode_one(data, 4, 0xB14628)
+    assert signed_integer.mnemonic == "fcvtzs"
+    assert signed_integer.operands == "w9, s8"
+    assert unsigned_integer.mnemonic == "fcvtzu"
+    assert unsigned_integer.operands == "w8, d0"
+    lifted = lift_arm64_block([signed_integer, unsigned_integer])
+    assert lifted[0].opcode == "fp.fcvtzs"
+    assert lifted[1].opcode == "fp.fcvtzu"
+    rendered: str = render_function(build_ssa(
+        build_cfg(lifted), lifted))
+    assert "fcvtzs" in rendered
+    assert "fcvtzu" in rendered
+
+
 test_fixture_words()
 test_fixture_pair_words()
 test_fixture_scalar_memory_and_mask()
@@ -1127,4 +1147,5 @@ test_fixture_exclusive_atomics()
 test_fixture_compare_exchange_and_swap()
 test_fixture_scalar_floating_point()
 test_fixture_floating_conversions_and_minmax()
+test_fixture_float_to_integer_conversions()
 print("ARM64 fixture instruction tests: ok")

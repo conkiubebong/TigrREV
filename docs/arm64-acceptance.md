@@ -116,3 +116,5 @@ floating instructions remain explicit unknown words.
 Scalar conversions `ucvtf`, `scvtf`, and `fcvt`, plus `fmin`, `fmaxnm`, and
 `fminnm`, now retain source/destination register classes and explicit
 conversion or numeric-min/max semantics.
+Float-to-integer conversions `fcvtzs` and `fcvtzu` preserve signedness,
+source precision, and W/X destination width in the semantic lift.

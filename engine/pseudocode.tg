@@ -137,7 +137,9 @@ def render_instruction_with_symbols(instruction: SsaInstruction,
         return destination + " = " + source + " " + fp_operation + " " \
             + second(instruction.reads, "unknown") + ";"
     if instruction.opcode == "fp.ucvtf" or instruction.opcode == "fp.scvtf" \
-            or instruction.opcode == "fp.fcvt":
+            or instruction.opcode == "fp.fcvt" \
+            or instruction.opcode == "fp.fcvtzu" \
+            or instruction.opcode == "fp.fcvtzs":
         return destination + " = " + instruction.opcode[3:] + "(" \
             + source + ");"
     if instruction.opcode == "flags.fp_compare":

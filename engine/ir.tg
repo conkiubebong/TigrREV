@@ -293,7 +293,9 @@ def lift_arm64_instruction(instruction: Arm64Instruction) -> IrInstruction:
                 ir.reads.append(parts[index])
         ir.effects.append("scalar_fp")
     elif instruction.mnemonic == "ucvtf" or instruction.mnemonic == "scvtf" \
-            or instruction.mnemonic == "fcvt":
+            or instruction.mnemonic == "fcvt" \
+            or instruction.mnemonic == "fcvtzu" \
+            or instruction.mnemonic == "fcvtzs":
         ir.opcode = "fp." + instruction.mnemonic
         ir.effects.append("scalar_fp")
         if len(parts) >= 1 and is_register(parts[0]):
