@@ -21,5 +21,14 @@ mistakenly compared across different binaries.
 The harness is intentionally a baseline rather than a performance claim.
 Compare reports only when Tigr compiler/runtime, target, build mode, input
 hash, iteration count, and analysis limit are recorded. UI responsiveness is
-covered separately by the native desktop build and DaoMaiUI smoke gate; a
-future interactive benchmark will use the same external-input policy.
+measured by the headless DaoMaiUI/model harness:
+
+```powershell
+.\scripts\benchmark-ui.ps1 `
+  -InputPath E:\path\to\authorized\lib.so `
+  -Iterations 5
+```
+
+It measures one UI smoke frame and one desktop model pass. This is a
+repeatable responsiveness baseline, not a claim about interactive GPU/input
+latency; those measurements require a platform-specific interactive runner.

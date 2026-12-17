@@ -1,0 +1,16 @@
+"""One bounded desktop model pass for external-input benchmarking."""
+
+import sys
+from apps.desktop.model import snapshot_from_file
+
+
+if len(sys.argv) < 2:
+    print("usage: model_benchmark.tg FILE")
+    sys.exit(2)
+snapshot = snapshot_from_file(sys.argv[1])
+if snapshot.format == "unknown":
+    print("unsupported or malformed input")
+    sys.exit(1)
+print("model benchmark format=" + snapshot.format
+      + " machine=" + snapshot.machine
+      + " functions=" + str(len(snapshot.function_lines)))
