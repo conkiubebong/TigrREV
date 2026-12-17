@@ -14,6 +14,7 @@ class ShellState:
     strings_lines: list[str]
     import_lines: list[str]
     export_lines: list[str]
+    relocation_lines: list[str]
     xref_lines: list[str]
     function_lines: list[str]
     function_addresses: list[int]
@@ -39,6 +40,7 @@ class ShellState:
         self.strings_lines = []
         self.import_lines = []
         self.export_lines = []
+        self.relocation_lines = []
         self.xref_lines = []
         self.function_lines = []
         self.function_addresses = []
@@ -277,6 +279,12 @@ def shell_frame(ui: Ui, state: ShellState) -> int:
     if len(export_lines) == 0:
         export_lines.append("No exports")
     shell_panel(ui, "Exports", export_lines)
+    relocation_lines: list[str] = []
+    for line in state.relocation_lines:
+        relocation_lines.append(line)
+    if len(relocation_lines) == 0:
+        relocation_lines.append("No relocation evidence")
+    shell_panel(ui, "Relocations", relocation_lines)
     xref_lines: list[str] = []
     for line in state.xref_lines:
         xref_lines.append(line)

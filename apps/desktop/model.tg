@@ -43,6 +43,7 @@ class AnalysisSnapshot:
     strings_lines: list[str]
     import_lines: list[str]
     export_lines: list[str]
+    relocation_lines: list[str]
     xref_lines: list[str]
     function_lines: list[str]
     function_addresses: list[int]
@@ -66,6 +67,7 @@ class AnalysisSnapshot:
         self.strings_lines = []
         self.import_lines = []
         self.export_lines = []
+        self.relocation_lines = []
         self.xref_lines = []
         self.function_lines = []
         self.function_addresses = []
@@ -172,6 +174,20 @@ def snapshot_from_file(path: str, requested_address: int = 0,
     result.format = info.format
     result.machine = info.machine
     result.bits = info.bits
+    relocations = parse_elf_relocations(data)
+    relocation_limit: int = 128 if len(relocations) > 128 else len(relocations)
+    for relocation_index in range(relocation_limit):
+        relocation = relocations[relocation_index]
+        result.relocation_lines.append(
+            "slot=" + str(relocation.slot_address)
+            + " type=" + str(relocation.relocation_type)
+            + " symbol=" + relocation.symbol_name
+            + " addend=" + str(relocation.addend)
+            + " kind=" + relocation.kind)
+    if len(relocations) > relocation_limit:
+        result.relocation_lines.append(
+            "... " + str(len(relocations) - relocation_limit)
+            + " relocations omitted (bounded UI view)")
     for section in info.sections:
         if section.size > 0:
             result.section_lines.append(section.name + "  "
