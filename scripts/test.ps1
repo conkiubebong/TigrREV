@@ -6,6 +6,10 @@ param(
 $repoRoot = Split-Path -Parent $PSScriptRoot
 Push-Location $repoRoot
 try {
+    & (Join-Path $PSScriptRoot "verify-repository-hygiene.ps1") -Quiet
+    if ($LASTEXITCODE -ne 0) {
+        exit 1
+    }
     $skipped = @(
         "linux_memory_test.tg",
         "linux_register_compile_test.tg",

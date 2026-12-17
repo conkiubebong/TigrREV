@@ -28,8 +28,14 @@ fixtures-local/
 *.ipa
 *.core
 *.dump
+*.dmp
 *.mem
 *.hex
+*.raw
+*.trace
+*.bin
+*.img
+*.map
 *.i64
 *.idb
 

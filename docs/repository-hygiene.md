@@ -12,6 +12,7 @@ such as `.so`, `.dylib`, `.a`, `.elf`, `.apk`, `.ipa`, `.core`, `.dump`, `.mem`,
 Before committing, run:
 
 ```powershell
+.\scripts\verify-repository-hygiene.ps1
 git status --short
 git diff --check
 git ls-files --others --exclude-standard
@@ -20,3 +21,7 @@ git ls-files --others --exclude-standard
 Only source, tests, documentation, and intentionally reviewed project metadata
 should appear in the staged change. Never use `git add -f` for a reverse-
 engineering input or generated result.
+
+The regular test gate runs the same hygiene check before compiling. This check
+examines tracked paths, so local ignored files in `work/` remain available for
+analysis without becoming repository content.
