@@ -85,10 +85,24 @@ def test_adjacent_prologue_stores_do_not_split_function() -> None:
     assert functions[0].address == 0x4100
 
 
+def test_unwind_seed_is_limited_to_decoded_window() -> None:
+    first: IrInstruction = IrInstruction(0x4200, 4, "unknown")
+    second: IrInstruction = IrInstruction(0x4210, 4, "unknown")
+    functions: list[FunctionInfo] = discover_functions(
+        [first, second],
+        [SectionInfo(".text", 0x4200, 0x40, 0, 0x40, 0x6)], 0, [],
+        [0x4210, 0x4300])
+    assert len(functions) == 1
+    assert functions[0].address == 0x4210
+    assert functions[0].source == "unwind"
+    assert functions[0].confidence == "medium"
+
+
 test_function_seeds()
 test_outside_executable_section()
 test_named_symbol_seed()
 test_symbol_overrides_inferred_seed()
 test_prologue_seed()
 test_adjacent_prologue_stores_do_not_split_function()
+test_unwind_seed_is_limited_to_decoded_window()
 print("function discovery tests: ok")
