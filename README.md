@@ -203,6 +203,9 @@ tests/         Fixtures and end-to-end tests
 docs/          Design notes and development roadmap
 ```
 
+The active milestone and acceptance criteria are maintained in
+[`docs/roadmap.md`](docs/roadmap.md).
+
 ## License
 
 TigrRev is dual-licensed under the MIT license and Apache License 2.0. See

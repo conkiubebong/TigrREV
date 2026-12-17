@@ -1,0 +1,64 @@
+# TigrRev development roadmap
+
+This roadmap is the working contract for the framework. Each milestone is
+accepted only when its code, tests, native build, and documentation are all
+present. Reverse-engineering inputs and generated results are always local
+work products under ignored paths; they are never milestone fixtures.
+
+## Accepted foundation
+
+- Repository layout, MIT/Apache-2.0 licensing, and tracked-path hygiene.
+- Bounded PE/ELF/Mach-O/DEX/WASM inspection with malformed-input tests.
+- x86-64, AArch64, ARM A32, ARM Thumb, RISC-V, DEX, and WASM bounded
+  decoders where documented; unknown encodings remain explicit records.
+- TigrIL lifting, CFG, SSA, ranges, call graph, xrefs, stack facts, and
+  evidence-based type facts.
+- Bounded C-like pseudocode and Tigr reconstruction candidates, including
+  proven structured `if`/`else`/`while` output.
+- CLI inspection/decompile/export workflows and DaoMaiUI desktop workspace.
+- Read-only Windows desktop memory/register reads plus Linux/Android target
+  memory/register CLIs, with bounded reads and explicit errors.
+- Desktop native file open, analysis refresh, live-memory refresh, and Tigr
+  source export actions.
+
+## Current milestone: V0.8 analysis quality
+
+The next work is evidence-driven quality on real, authorized binaries:
+
+1. Expand function-boundary evidence without inventing ranges.
+2. Add architecture-specific acceptance windows against GNU `objdump` for
+   every supported native decoder, keeping sampled inputs outside Git.
+3. Improve register/memory data-flow joins and preserve uncertainty through
+   decompilation.
+4. Extend regression coverage from the current ARM32 Thumb symbol-mode and
+   WASM body-index tests to real authorized samples without tracking them.
+5. Keep the external-fixture workflow compiling generated Tigr candidates.
+
+Acceptance commands:
+
+```powershell
+.\scripts\test.ps1 -IncludeTargetSpecific -RunLinuxTarget
+.\scripts\verify-repository-hygiene.ps1
+.\scripts\analyze-external-fixture.ps1 -InputPath PATH -Symbol NAME
+```
+
+## V0.9 integration
+
+- Project manifests with cached analysis indexes and explicit input hashes.
+- Multi-file desktop tabs and selected-function navigation.
+- Plugin SDK versioning and capability discovery.
+- Unified read-only memory snapshot presentation across desktop and target
+  frontends where the platform permits it.
+
+## V1.0 criteria
+
+- Stable public engine/SDK contracts with versioned compatibility notes.
+- Repeatable benchmarks on authorized corpora for loader, decoder, CFG/SSA,
+  decompiler, and UI responsiveness.
+- Complete release builds for the documented native targets.
+- No tracked external binary, APK, shared-library, memory dump, generated
+  candidate, or analysis cache.
+
+The framework must continue to report incomplete recovery explicitly: original
+names/comments/macros, optimized-away structure, exact types, and obfuscated
+semantics are not claimed unless supported by binary or debug metadata.
