@@ -1462,6 +1462,25 @@ def lift_riscv_instruction(instruction: RiscvInstruction) -> IrInstruction:
         ir.reads.append(parts[1])
         ir.immediate = riscv_immediate(parts[2])
         ir.effects.append("immediate=" + str(ir.immediate))
+    elif mnemonic == "slli" or mnemonic == "srli" or mnemonic == "srai" \
+            or mnemonic == "slliw" or mnemonic == "srliw" or mnemonic == "sraiw" \
+            or mnemonic == "c.slli" or mnemonic == "c.srli" or mnemonic == "c.srai":
+        compressed: bool = mnemonic.startswith("c.")
+        word_shift: bool = mnemonic.endswith("w")
+        width: int = instruction.shift_width
+        if (compressed and len(parts) == 2) or (not compressed and len(parts) == 3):
+            amount: int = riscv_immediate(parts[len(parts) - 1])
+            if parts[0] == "x0":
+                ir.opcode = "nop"
+            elif (width == 32 or width == 64) and amount >= 0 and amount < width:
+                ir.opcode = "reg.lsl" if "slli" in mnemonic else "reg.lsr" \
+                    if "srli" in mnemonic else "reg.asr"
+                ir.writes.append(parts[0])
+                ir.reads.append(parts[0] if compressed else parts[1])
+                ir.immediate = amount
+                ir.effects.append("riscv_shift32" if width == 32 else "riscv_shift64")
+                if word_shift:
+                    ir.effects.append("sign_extend_i32_result")
     elif mnemonic == "ld" or mnemonic == "lw" or mnemonic == "lb" \
             or mnemonic == "c.ld" or mnemonic == "c.ldsp":
         ir.opcode = "memory.load"

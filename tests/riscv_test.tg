@@ -75,6 +75,8 @@ def test_compiler_compressed_instructions() -> None:
     assert "sign_extend_i32_result" in lifted[0].effects
     assert "sign_extend_i32_result" in lifted[1].effects
     assert "sign_extend_i32_result" in lifted[6].effects
+    assert lifted[3].opcode == "reg.lsl" and "riscv_shift64" in lifted[3].effects
+    assert lifted[4].opcode == "reg.lsr" and lifted[4].immediate == 30
     assert lifted[2].opcode == "reg.eor"
     assert lifted[2].reads[0] == "x10" and lifted[2].reads[1] == "x12"
     assert lifted[7].opcode == "memory.store" and "width=64" in lifted[7].effects
@@ -113,6 +115,36 @@ def test_word_arithmetic_export() -> None:
     assert result.source.find("def sign_extend_i32(") >= 0
     assert result.source.find("sign_extend_i32(sign_extend_i32(arg_x11) + -17)") >= 0
     assert result.source.find("x10_v1 ^ -6") >= 0
+
+
+def test_immediate_shift_widths() -> None:
+    code: list[int] = [
+        0x13, 0x95, 0xF5, 0x03,  # slli a0, a1, 63
+        0x13, 0x55, 0xF5, 0x43,  # srai a0, a0, 63
+        0x1B, 0x55, 0xF5, 0x01,  # srliw a0, a0, 31
+        0x82, 0x80,              # ret
+    ]
+    rows = decode_block(code, 0, 0, 4)
+    assert rows[0].mnemonic == "slli" and rows[0].shift_width == 64
+    assert rows[1].mnemonic == "srai" and rows[1].operands == "x10, x10, #63"
+    assert rows[2].mnemonic == "srliw" and rows[2].shift_width == 32
+    assert decode_one(code, 0, 0, 32).mnemonic == "word"
+    assert decode_one(code, 4, 4, 32).mnemonic == "word"
+    assert decode_one(code, 8, 8, 32).mnemonic == "word"
+    invalid_word_shift = decode_one([0x1B, 0x55, 0x05, 0x02], 0, 0)
+    assert invalid_word_shift.mnemonic == "word"
+    zero = decode_one([0x1B, 0x55, 0x05, 0x40], 0, 0)
+    assert zero.mnemonic == "sraiw" and zero.operands == "x10, x10, #0"
+    rv32 = decode_block([0x7E, 0x05, 0x82, 0x80], 0, 0, 2, -1, 32)
+    rv32_ir = lift_riscv_block(rv32)
+    assert "riscv_shift32" in rv32_ir[0].effects
+    rv32_source = render_tigr_source(build_ssa(build_cfg(rv32_ir), rv32_ir))
+    assert rv32_source.complete
+    assert rv32_source.source.find("((arg_x10 & 1) << 31)") >= 0
+    lifted = lift_riscv_block(rows)
+    result = render_tigr_source(build_ssa(build_cfg(lifted), lifted))
+    assert result.complete
+    assert result.source.find("sign_extend_i32(((x10_v2 >> 31) & 1))") >= 0
 
 
 def test_word_arithmetic_does_not_inherit_a_full_width_address() -> None:
@@ -287,6 +319,7 @@ test_common_instructions()
 test_branch_and_compressed_unknown()
 test_compiler_compressed_instructions()
 test_word_arithmetic_export()
+test_immediate_shift_widths()
 test_word_arithmetic_does_not_inherit_a_full_width_address()
 test_compressed_branch_export()
 test_mixed_width_data_flow()

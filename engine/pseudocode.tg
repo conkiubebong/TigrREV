@@ -43,6 +43,30 @@ def arithmetic_operand(instruction: SsaInstruction, operand: str) -> str:
     return operand
 
 
+def riscv_shift_expression(instruction: SsaInstruction, source: str) -> str:
+    amount: int = instruction.immediate
+    wide: bool = "riscv_shift64" in instruction.effects
+    if amount == 0:
+        return source if wide else "(" + source + " & 4294967295)"
+    shift: str = str(amount)
+    if instruction.opcode == "reg.lsl":
+        if not wide:
+            return "((" + source + " & " + str(4294967295 >> amount) + ") << " + shift + ")"
+        # Form the sign bit separately so the left shift fits in signed i64.
+        low_mask: int = 9223372036854775807 >> amount
+        sign: str = "((" + source + " >> " + str(63 - amount) + ") & 1)"
+        return "((" + source + " & " + str(low_mask) + ") << " + shift + ") | (" \
+            + sign + " * " + scalar_literal(-9223372036854775807 - 1) + ")"
+    mask: int = (9223372036854775807 >> (amount - 1)) if wide else (4294967295 >> amount)
+    result: str = "((" + source + " >> " + shift + ") & " + str(mask) + ")"
+    if instruction.opcode == "reg.asr":
+        fill: int = -mask - 1 if wide else (4294967295 ^ mask)
+        sign_bit: str = "63" if wide else "31"
+        result = result + " | (((" + source + " >> " + sign_bit + ") & 1) * " \
+            + scalar_literal(fill) + ")"
+    return result
+
+
 def comparison_operands(instruction: SsaInstruction) -> list[str]:
     if instruction.opcode != "flags.compare" \
             or "unmodeled_compare_operand" in instruction.effects:
@@ -423,6 +447,9 @@ def render_instruction_with_symbols(instruction: SsaInstruction,
         return destination + " = -" + source + ";"
     if instruction.opcode == "reg.lsl" or instruction.opcode == "reg.lsr" \
             or instruction.opcode == "reg.asr":
+        if "riscv_shift32" in instruction.effects or "riscv_shift64" in instruction.effects:
+            return destination + " = " + result_expression(
+                instruction, riscv_shift_expression(instruction, source)) + ";"
         shift_name: str = ">>"
         if instruction.opcode == "reg.lsl":
             shift_name = "<<"

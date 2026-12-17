@@ -62,6 +62,21 @@ $fixtures = @(
         )
     }
     @{
+        Id = "shift"; Symbol = "rv_shift"; Count = 12; Arity = 3
+        March = "rv64gc"
+        Cases = @(
+            @{ Arguments = "0,0,0"; Result = "0" }
+            @{ Arguments = "1,0,0"; Result = "9223372034707292160" }
+            @{ Arguments = "-1,0,0"; Result = "9223372034707292160" }
+            @{ Arguments = "2,0,0"; Result = "0" }
+            @{ Arguments = "0,-9223372036854775808,0"; Result = "1" }
+            @{ Arguments = "0,2147483648,0"; Result = "1" }
+            @{ Arguments = "0,0,-9223372036854775808"; Result = "-1" }
+            @{ Arguments = "0,0,2147483648"; Result = "-1" }
+            @{ Arguments = "0,0,-9223372034707292160"; Result = "0" }
+        )
+    }
+    @{
         Id = "join"; Symbol = "rv_join"; Count = 7; Arity = 2
         Cases = @(
             @{ Arguments = "-12,-12"; Result = "-17" }

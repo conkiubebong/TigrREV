@@ -153,6 +153,9 @@ def infer_types(function: SsaFunction) -> list[TypeFact]:
                 elif "sign_extend_i32_result" in instruction.effects:
                     type_name = "i64"
                     provenance = "sign-extended 32-bit result"
+                elif "riscv_shift32" in instruction.effects:
+                    type_name = "u32"
+                    provenance = "32-bit shift result"
                 elif len(instruction.reads) > 0 and \
                         (instruction.opcode == "reg.move"
                          or instruction.opcode == "reg.add_imm"

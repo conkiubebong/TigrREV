@@ -213,8 +213,9 @@ ELF analysis selects RV32 or RV64 from the header. Raw RISC-V commands
 default to RV64. TigrIL covers compressed branches, full-width logical
 operations, stack adjustments and doubleword spills. Word arithmetic,
 including the compressed forms, truncates the result to 32 bits and
-sign-extends it to 64 bits. XOR-immediate also lifts to TigrIL. Compressed
-shifts and narrow compressed loads currently have decoder coverage only.
+sign-extends it to 64 bits. XOR-immediate and immediate shifts also lift to
+TigrIL. Shifts distinguish RV32, RV64 and RV64 word forms. Narrow compressed
+loads currently have decoder coverage only.
 
 The exported `arithmetic` function returns the same signed 64-bit value as
 the original RV64GC function on all 1,073 input pairs. The reference runner
@@ -240,8 +241,11 @@ python3 tests/fixtures/verify-compiler-arithmetic.py rv64 work/compiler-decoder/
 
 `scripts\test-riscv-reconstruction.ps1` includes a compressed conditional
 branch and checks both outcomes against the original under QEMU and the
-generated Tigr library on Linux x86-64. The word-arithmetic fixture checks
-both compressed and four-byte forms with full-width boundary inputs.
+generated Tigr library on Linux x86-64. The word-arithmetic and shift
+fixtures check both compressed and four-byte forms with full-width boundary
+inputs. The shift fixture exercises left, logical-right, and
+arithmetic-right shifts at 63 bits and their RV64 word counterparts at
+31 bits. Its nine ABI calls matched the original on QEMU.
 
 The mixed-width window also exercises reconstruction. Link
 `acceptance-riscv-runner.s` with `rv.o` and run the result with

@@ -6,13 +6,15 @@ class Instruction:
     size: int
     mnemonic: str
     operands: str
+    shift_width: int
 
     def __init__(self, address: int, size: int, mnemonic: str,
-                 operands: str) -> None:
+                 operands: str, shift_width: int = 0) -> None:
         self.address = address
         self.size = size
         self.mnemonic = mnemonic
         self.operands = operands
+        self.shift_width = shift_width
 
 
 def invalid(address: int) -> Instruction:
@@ -126,12 +128,12 @@ def decode_compressed(half: int, address: int, bits: int = 64) -> Instruction:
                                + ", " + reg_name(8 + ((half >> 2) & 7)))
     if imm6 > 0 and imm6 < bits:
         if encoding == 0x0002 and rd != 0:
-            return Instruction(address, 2, "c.slli", reg_name(rd) + ", #" + str(imm6))
+            return Instruction(address, 2, "c.slli", reg_name(rd) + ", #" + str(imm6), bits)
         shift: int = half & 0xEC03
         if shift == 0x8001 or shift == 0x8401:
             name = "c.srli" if shift == 0x8001 else "c.srai"
             return Instruction(address, 2, name, reg_name(8 + ((half >> 7) & 7))
-                               + ", #" + str(imm6))
+                               + ", #" + str(imm6), bits)
     if half == 0x8082:
         return Instruction(address, 2, "ret", "")
     if (half & 0xE003) == 0x8002:
@@ -179,6 +181,21 @@ def decode_one(data: list[int], offset: int, address: int, bits: int = 64) -> In
     if opcode == 0x13 and funct3 == 4:
         return Instruction(address, 4, "xori", reg_name(rd) + ", "
                            + reg_name(rs1) + ", #" + str(signed_bits(word >> 20, 12)))
+    if (opcode == 0x13 or (opcode == 0x1B and bits == 64)) and (funct3 == 1 or funct3 == 5):
+        word_shift: bool = opcode == 0x1B
+        shift_bits: int = 6 if bits == 64 and not word_shift else 5
+        encoded: int = word >> 20
+        upper: int = encoded >> shift_bits
+        name: str = ""
+        if upper == 0:
+            name = "slli" if funct3 == 1 else "srli"
+        elif funct3 == 5 and upper == (0x400 >> shift_bits):
+            name = "srai"
+        if name != "":
+            amount: int = encoded & ((1 << shift_bits) - 1)
+            return Instruction(address, 4, name + ("w" if word_shift else ""),
+                               reg_name(rd) + ", " + reg_name(rs1) + ", #" + str(amount),
+                               32 if word_shift else bits)
     if opcode == 0x3B and bits == 64 and funct3 == 0 and (funct7 == 0 or funct7 == 0x20):
         arithmetic: str = "subw" if funct7 == 0x20 else "addw"
         return Instruction(address, 4, arithmetic, reg_name(rd) + ", "
