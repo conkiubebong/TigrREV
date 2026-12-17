@@ -752,6 +752,57 @@ def append_dynamic_rela_table(data: list[int], info: BinaryInfo,
                                          symbol_name, addend, kind))
 
 
+def append_relr_entry(data: list[int], info: BinaryInfo, slot_address: int,
+                      result: list[RelocationInfo]) -> None:
+    if slot_address <= 0:
+        return
+    slot_offset: int = elf_virtual_to_file(data, info, slot_address, 8)
+    if slot_offset < 0:
+        return
+    addend: int = read_u64(data, slot_offset)
+    if addend < 0:
+        return
+    for existing in result:
+        if existing.slot_address == slot_address \
+                and existing.kind == "relative":
+            return
+    # RELR has no architecture-specific relocation number. Keep a stable
+    # synthetic type so callers can distinguish compressed relative entries.
+    result.append(RelocationInfo(slot_address, 0x10000, "", addend,
+                                 "relative"))
+
+
+def append_dynamic_relr_table(data: list[int], info: BinaryInfo,
+                             virtual_address: int, table_size: int,
+                             result: list[RelocationInfo]) -> None:
+    if virtual_address < 0 or table_size <= 0 or table_size % 8 != 0:
+        return
+    offset: int = elf_virtual_to_file(data, info, virtual_address,
+                                      table_size)
+    if offset < 0:
+        return
+    count: int = table_size // 8
+    if count > 1000000:
+        count = 1000000
+    base: int = 0
+    for index in range(count):
+        entry: int = read_u64(data, offset + index * 8)
+        if entry < 0:
+            continue
+        if (entry & 1) == 0:
+            append_relr_entry(data, info, entry, result)
+            base = entry + 8
+            continue
+        bitmap: int = entry
+        # DaoMai's signed integer ABI cannot represent 1<<63; the ELF reader
+        # already rejects such unsigned u64 values, so keep the bounded
+        # representable bitmap range explicit instead of overflowing.
+        for bit in range(1, 63):
+            if (bitmap & (1 << bit)) != 0:
+                append_relr_entry(data, info, base + bit * 8, result)
+        base = base + 63 * 8
+
+
 def parse_elf_dynamic_relocations(data: list[int], info: BinaryInfo) \
         -> list[RelocationInfo]:
     """Read dynamic RELA tables when an ELF has no section table."""
@@ -783,6 +834,8 @@ def parse_elf_dynamic_relocations(data: list[int], info: BinaryInfo) \
     rela_size: int = 0
     jump_rela_address: int = -1
     jump_rela_size: int = 0
+    relr_address: int = -1
+    relr_size: int = 0
     cursor: int = dynamic_offset
     limit: int = dynamic_offset + dynamic_size
     while cursor + 16 <= limit:
@@ -800,6 +853,10 @@ def parse_elf_dynamic_relocations(data: list[int], info: BinaryInfo) \
             jump_rela_address = value
         elif tag == 2:
             jump_rela_size = value
+        elif tag == 36:
+            relr_address = value
+        elif tag == 35:
+            relr_size = value
         cursor = cursor + 16
     dyn_symbols: list[SymbolInfo] = []
     parse_elf_dynamic_symbols(data, info, dyn_symbols)
@@ -808,6 +865,7 @@ def parse_elf_dynamic_relocations(data: list[int], info: BinaryInfo) \
                               dyn_symbols, result)
     append_dynamic_rela_table(data, info, jump_rela_address, jump_rela_size,
                               dyn_symbols, result)
+    append_dynamic_relr_table(data, info, relr_address, relr_size, result)
     return result
 
 

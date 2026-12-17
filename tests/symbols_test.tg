@@ -83,7 +83,7 @@ def test_truncated_symbols() -> None:
 
 def test_sectionless_elf_dynamic_symbols() -> None:
     image: list[int] = []
-    for _i in range(2048):
+    for _i in range(8192):
         image.append(0)
     image[0] = 0x7F
     image[1] = 0x45
@@ -97,8 +97,8 @@ def test_sectionless_elf_dynamic_symbols() -> None:
     # One file-backed load segment containing the dynamic tables.
     put_u32(image, 64, 1)
     put_u32(image, 64 + 4, 5)
-    put_u64(image, 64 + 32, 2048)
-    put_u64(image, 64 + 40, 2048)
+    put_u64(image, 64 + 32, 8192)
+    put_u64(image, 64 + 40, 8192)
     # PT_DYNAMIC at file/virtual address 512.
     put_u32(image, 120, 2)
     put_u64(image, 120 + 8, 512)
@@ -184,6 +184,26 @@ def test_sectionless_elf_dynamic_symbols() -> None:
     assert relocations[0].relocation_type == 1027
     assert relocations[0].kind == "relative"
     assert relocations[0].addend == 0x1020
+    # Replace the explicit table with a bounded DT_RELR direct+bitmap pair.
+    put_u64(image, dynamic + 80, 36)
+    put_u64(image, dynamic + 88, 700)
+    put_u64(image, dynamic + 96, 35)
+    put_u64(image, dynamic + 104, 16)
+    put_u64(image, dynamic + 112, 37)
+    put_u64(image, dynamic + 120, 8)
+    put_u64(image, dynamic + 128, 0)
+    put_u64(image, dynamic + 136, 0)
+    put_u64(image, 700, 0x1018)
+    put_u64(image, 708, 3)
+    put_u64(image, 0x1018, 0x1020)
+    put_u64(image, 0x1028, 0x1030)
+    relocations = parse_elf_relocations(image)
+    assert len(relocations) == 2
+    assert relocations[0].relocation_type == 0x10000
+    assert relocations[0].slot_address == 0x1018
+    assert relocations[0].addend == 0x1020
+    assert relocations[1].slot_address == 0x1028
+    assert relocations[1].addend == 0x1030
 
 
 test_elf64_symbols()

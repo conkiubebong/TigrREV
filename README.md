@@ -100,9 +100,9 @@ imported calls can retain API names.
 
 `tigrrev relocations FILE` prints ELF RELA evidence including slot address,
 relocation type, symbol name, addend, and relative/symbol classification. It
-also reads `PT_DYNAMIC` tables when section headers have been stripped, so it
-can replace a common `readelf -r`/`objdump -R` inspection step for packed ELF
-fixtures.
+also reads `PT_DYNAMIC` tables when section headers have been stripped,
+including compressed `DT_RELR` direct/bitmap entries, so it can replace a
+common `readelf -r`/`objdump -R` inspection step for packed ELF fixtures.
 
 For ELF images carrying a GNU-compatible `.eh_frame_hdr`,
 `tigrrev unwind FILE` reports bounded executable function-start evidence from

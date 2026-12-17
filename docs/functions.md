@@ -59,9 +59,9 @@ For relocation evidence, use:
 tigrrev relocations FILE
 ```
 
-The command preserves dynamic RELA entries from sectionless ELF images and
-labels `R_AARCH64_RELATIVE` addends as image-relative evidence rather than
-runtime addresses.
+The command preserves dynamic RELA and compressed `DT_RELR` entries from
+sectionless ELF images and labels relative addends as image-relative evidence
+rather than runtime addresses.
 
 `analyze` also prints inferred function ranges and their confidence. Symbol
 sizes are exact evidence. A defined symbol overrides a lower-confidence
