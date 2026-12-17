@@ -82,17 +82,17 @@ ignored by Git.
 
 Using the authorized ARM64 input with SHA-256
 `BE7BF7F56309CF6109A6574C5E5FCDC60AC5FD141B0D79771715F83016F938AC`, one
-iteration, `-Section .text`, and `-AnalysisLimit 4096` produced:
+iteration, `-IncludeCallgraph`, `-Section .text`, and
+`-AnalysisLimit 4096` produced:
 
 | Command | Average ms |
 | --- | ---: |
-| inspect | 87.026 |
-| symbols | 134.263 |
-| strings | 128.223 |
-| jni | 255.559 |
-| analyze-section | 320.817 |
+| inspect | 68.956 |
+| symbols | 150.480 |
+| strings | 158.759 |
+| jni | 276.764 |
+| callgraph | 232.190 |
+| analyze-section | 376.871 |
 
-The callgraph command is intentionally not included in this bounded baseline;
-its whole-file symbol/relocation scan has a separate cost profile. The CSV is
-local at `work\benchmarks\libmediapage-static-20261218.csv` and is ignored by
-Git.
+The CSV is local at `work\benchmarks\libmediapage-full-20261218.csv` and is
+ignored by Git.
