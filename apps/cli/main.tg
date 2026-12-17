@@ -44,6 +44,8 @@ def usage() -> None:
     print("       tigrrev symbols FILE")
     print("       tigrrev strings FILE [MIN_LENGTH]")
     print("       tigrrev disasm FILE OFFSET COUNT [ADDRESS]")
+    print("       tigrrev disasm-raw ARCH FILE ADDRESS COUNT")
+    print("       tigrrev analyze-raw ARCH FILE ADDRESS COUNT")
     print("       tigrrev disasm-thumb FILE OFFSET COUNT [ADDRESS]")
     print("       tigrrev analyze FILE OFFSET COUNT [ADDRESS]")
     print("       tigrrev analyze-thumb FILE OFFSET COUNT [ADDRESS]")
@@ -341,6 +343,128 @@ def disasm_thumb_file(path: str, offset_text: str, count_text: str,
             text = text + " " + instruction.operands
         print(text)
     return 0
+
+
+def disasm_raw_file(architecture: str, path: str, address_text: str,
+                    count_text: str) -> int:
+    """Decode a raw memory region; no ELF/PE container is required."""
+    address: int = int(address_text)
+    count: int = int(count_text)
+    if address < 0 or count <= 0:
+        print("address must be non-negative and count must be positive")
+        return 2
+    data: list[int] = fs.read_bytes(path)
+    print("raw_architecture=" + architecture + " address=" + str(address)
+          + " count=" + str(count) + " bytes=" + str(len(data)))
+    if architecture == "arm64":
+        raw_arm64 = decode_arm64_block(data, 0, address, count)
+        for instruction_arm64 in raw_arm64:
+            text_arm64: str = str(instruction_arm64.address) + ": " \
+                + instruction_arm64.mnemonic
+            if instruction_arm64.operands != "":
+                text_arm64 = text_arm64 + " " + instruction_arm64.operands
+            print(text_arm64)
+        return 0
+    elif architecture == "arm32":
+        raw_arm32 = decode_arm32_block(data, 0, address, count)
+        for instruction_arm32 in raw_arm32:
+            text_arm32: str = str(instruction_arm32.address) + ": " \
+                + instruction_arm32.mnemonic
+            if instruction_arm32.operands != "":
+                text_arm32 = text_arm32 + " " + instruction_arm32.operands
+            print(text_arm32)
+        return 0
+    elif architecture == "thumb":
+        raw_thumb = decode_thumb_block(data, 0, address, count)
+        for instruction_thumb in raw_thumb:
+            text_thumb: str = str(instruction_thumb.address) + ": " \
+                + instruction_thumb.mnemonic
+            if instruction_thumb.operands != "":
+                text_thumb = text_thumb + " " + instruction_thumb.operands
+            print(text_thumb)
+        return 0
+    elif architecture == "riscv":
+        raw_riscv = decode_riscv_block(data, 0, address, count)
+        for instruction_riscv in raw_riscv:
+            text_riscv: str = str(instruction_riscv.address) + ": " \
+                + instruction_riscv.mnemonic
+            if instruction_riscv.operands != "":
+                text_riscv = text_riscv + " " + instruction_riscv.operands
+            print(text_riscv)
+        return 0
+    elif architecture == "x86-64":
+        x86_instructions = decode_block(data, 0, address, count)
+        for x86_instruction in x86_instructions:
+            text: str = str(x86_instruction.address) + ": " \
+                + x86_instruction.mnemonic
+            if x86_instruction.operands != "":
+                text = text + " " + x86_instruction.operands
+            print(text)
+        return 0
+    else:
+        print("unsupported raw architecture=" + architecture)
+        return 2
+    return 0
+
+
+def analyze_raw_file(architecture: str, path: str, address_text: str,
+                     count_text: str) -> int:
+    """Lift a raw region into TigrIL and report evidence-based graph seeds."""
+    address: int = int(address_text)
+    count: int = int(count_text)
+    if address < 0 or count <= 0 or count > 1000000:
+        print("address/count is outside the bounded raw-analysis contract")
+        return 2
+    data: list[int] = fs.read_bytes(path)
+    if architecture == "arm64":
+        decoded_arm64 = decode_arm64_block(data, 0, address, count)
+        lifted_arm64: list[IrInstruction] = lift_arm64_block(decoded_arm64)
+        machine: str = "arm64"
+        bits: int = 64
+        print_function_seeds(lifted_arm64,
+                             BinaryInfo("RAW", bits, machine, address,
+                                        [SectionInfo(".runtime", address,
+                                                      len(data), 0,
+                                                      len(data), 0x6)]), [])
+        return 0
+    if architecture == "arm32" or architecture == "thumb":
+        if architecture == "thumb":
+            decoded_thumb = decode_thumb_block(data, 0, address, count)
+            lifted_thumb: list[IrInstruction] = lift_arm32_block(decoded_thumb)
+            print_function_seeds(lifted_thumb,
+                                 BinaryInfo("RAW", 32, "arm", address,
+                                            [SectionInfo(".runtime", address,
+                                                          len(data), 0,
+                                                          len(data), 0x6)]), [])
+        else:
+            decoded_arm32 = decode_arm32_block(data, 0, address, count)
+            lifted_arm32: list[IrInstruction] = lift_arm32_block(decoded_arm32)
+            print_function_seeds(lifted_arm32,
+                                 BinaryInfo("RAW", 32, "arm", address,
+                                            [SectionInfo(".runtime", address,
+                                                          len(data), 0,
+                                                          len(data), 0x6)]), [])
+        return 0
+    if architecture == "riscv":
+        decoded_riscv = decode_riscv_block(data, 0, address, count)
+        lifted_riscv: list[IrInstruction] = lift_riscv_block(decoded_riscv)
+        print_function_seeds(lifted_riscv,
+                             BinaryInfo("RAW", 64, "riscv", address,
+                                        [SectionInfo(".runtime", address,
+                                                      len(data), 0,
+                                                      len(data), 0x6)]), [])
+        return 0
+    if architecture == "x86-64":
+        decoded_x86 = decode_block(data, 0, address, count)
+        lifted_x86: list[IrInstruction] = lift_block(decoded_x86)
+        print_function_seeds(lifted_x86,
+                             BinaryInfo("RAW", 64, "x86-64", address,
+                                        [SectionInfo(".runtime", address,
+                                                      len(data), 0,
+                                                      len(data), 0x6)]), [])
+        return 0
+    print("unsupported raw architecture=" + architecture)
+    return 2
 
 
 def print_function_seeds(instructions: list[IrInstruction],
@@ -707,6 +831,8 @@ def main() -> None:
     if len(args) > 0 and (args[0] == "inspect" or args[0] == "symbols"
             or args[0] == "strings"
             or args[0] == "disasm" or args[0] == "analyze"
+            or args[0] == "disasm-raw"
+            or args[0] == "analyze-raw"
             or args[0] == "disasm-thumb"
             or args[0] == "analyze-thumb"
             or args[0] == "analyze-section" or args[0] == "decompile"
@@ -727,6 +853,12 @@ def main() -> None:
         sys.exit(disasm_file(args[base + 1], args[base + 2], args[base + 3], ""))
     if count == 5 and args[base] == "disasm":
         sys.exit(disasm_file(args[base + 1], args[base + 2], args[base + 3], args[base + 4]))
+    if count == 5 and args[base] == "disasm-raw":
+        sys.exit(disasm_raw_file(args[base + 1], args[base + 2],
+                                 args[base + 3], args[base + 4]))
+    if count == 5 and args[base] == "analyze-raw":
+        sys.exit(analyze_raw_file(args[base + 1], args[base + 2],
+                                  args[base + 3], args[base + 4]))
     if count == 4 and args[base] == "disasm-thumb":
         sys.exit(disasm_thumb_file(args[base + 1], args[base + 2], args[base + 3], ""))
     if count == 5 and args[base] == "disasm-thumb":

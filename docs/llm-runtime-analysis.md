@@ -39,3 +39,17 @@ tigrrev trace-compare work\trace-original.txt work\trace-rebuilt.txt
 
 The trace files may be produced by an external authorized runtime adapter. They
 are local work products and must remain under ignored paths.
+
+After a bounded capture, use the explicit raw decoder path:
+
+```text
+tigrrev disasm-raw arm64 work\runtime-code.bin BASE_ADDRESS INSTRUCTION_COUNT
+```
+
+This intentionally requires the architecture and runtime base address. It
+prevents a raw memory blob from being mistaken for a complete ELF/PE file and
+does not invent symbols or function boundaries.
+
+`analyze-raw` runs the same bounded lift, CFG seed and call-graph path over the
+raw region. It labels the input `RAW` and `.runtime`, so downstream consumers
+cannot confuse a partial runtime snapshot with a complete shared library.

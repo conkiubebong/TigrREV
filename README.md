@@ -152,6 +152,17 @@ The RE playbook set can be inspected with
 init-array, control-flow, runtime-string, syscall, validation and repackaging
 guidance without treating any heuristic as proof.
 
+Raw runtime snapshots without an executable header can be decoded with
+`tigrrev disasm-raw ARCH FILE ADDRESS COUNT`, for example
+`disasm-raw arm64 work\runtime-code.bin 1394216 64`. The address is the
+runtime virtual address of byte zero; the command does not infer a container,
+symbols or function boundaries.
+
+`analyze-raw ARCH FILE ADDRESS COUNT` additionally lifts the bounded region to
+TigrIL and reports function/range/call evidence with a synthetic `.runtime`
+section. The synthetic container is analysis metadata only; it does not make
+the snapshot a complete executable.
+
 Runtime adapters can export metadata traces under ignored local-work paths.
 Inspect one with `tigrrev runtime-show TRACE` and compare original/rebuilt
 traces with `tigrrev trace-compare ORIGINAL_TRACE REBUILT_TRACE`. The command
