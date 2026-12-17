@@ -644,7 +644,21 @@ def decode_one(data: list[int], offset: int, address: int) -> Instruction:
                            + vector_reg_name((word >> 10) & 0x1F) + ", "
                            + vector_pair_memory)
 
-    # The zero-initializing Q-register form is common in vectorized helpers.
+    # AdvSIMD modified-immediate byte broadcast (cmode=0xe). The imm8
+    # field is abcdefgh = bits[4:0] | bits[18:16] << 5.
+    vector_modified_immediate_class: int = word & 0xFF800C00
+    if (vector_modified_immediate_class == 0x4F000400 \
+            or vector_modified_immediate_class == 0x6F000400) \
+            and ((word >> 12) & 0xF) == 0xE \
+            and ((word >> 29) & 1) == 0:
+        vector_imm8: int = ((word >> 5) & 0x1F) \
+            | (((word >> 16) & 0x7) << 5)
+        return Instruction(address, 4, "movi",
+                           vector_reg_name(word & 0x1F) + ", #"
+                           + str(vector_imm8))
+
+    # MOVI Vd.2D, #0 is the zeroing form used by the fixture. Keep this
+    # explicit because its encoding has the modified-immediate op bit set.
     if (word & 0xFFFFFC00) == 0x6F00E400:
         return Instruction(address, 4, "movi",
                            vector_reg_name(word & 0x1F) + ", #0")

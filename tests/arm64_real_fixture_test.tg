@@ -575,6 +575,25 @@ def test_fixture_rev_w_register() -> None:
     assert lifted[0].reads[0] == "w9"
 
 
+def test_fixture_vector_modified_immediate() -> None:
+    data: list[int] = []
+    # movi v1.16b, #0x5c; movi v0.16b, #0x6a.
+    put_u32(data, 0x4F02E781)
+    put_u32(data, 0x4F03E540)
+    first = decode_one(data, 0, 0x14B9BC)
+    second = decode_one(data, 4, 0x14FA10)
+    assert first.mnemonic == "movi"
+    assert first.operands == "q1, #92"
+    assert second.operands == "q0, #106"
+    lifted = lift_arm64_block([first, second])
+    assert lifted[0].opcode == "reg.vector_movi"
+    assert lifted[1].opcode == "reg.vector_movi"
+    rendered: str = render_function(build_ssa(
+        build_cfg(lifted), lifted))
+    assert "vector_broadcast_byte(92)" in rendered
+    assert "vector_broadcast_byte(106)" in rendered
+
+
 test_fixture_words()
 test_fixture_pair_words()
 test_fixture_scalar_memory_and_mask()
@@ -602,4 +621,5 @@ test_fixture_vector_variable_shift()
 test_fixture_conditional_compare_register()
 test_fixture_vector_extract_and_umov()
 test_fixture_rev_w_register()
+test_fixture_vector_modified_immediate()
 print("ARM64 fixture instruction tests: ok")

@@ -73,3 +73,5 @@ The fixture-derived vector set also includes 32-bit and lane `dup`, `uxtl`,
 both source registers and fallback NZCV data.
 Byte-vector `ext` and `umov` lane extraction are preserved as vector/lane
 operations, including their byte offset and lane index.
+AdvSIMD modified-immediate byte broadcasts (`movi vN.16b, #imm8`) decode the
+architectural `abcdefgh` field directly and retain the broadcast value.

@@ -134,6 +134,13 @@ def render_instruction_with_symbols(instruction: SsaInstruction,
         return destination + " = vector_compare_less_zero(" + source + ");"
     if instruction.opcode == "reg.vector_zero":
         return destination + " = vector_zero();"
+    if instruction.opcode == "reg.vector_movi":
+        immediate_vector: str = "?"
+        for vector_immediate_effect in instruction.effects:
+            if vector_immediate_effect.startswith("immediate="):
+                immediate_vector = vector_immediate_effect[10:]
+        return destination + " = vector_broadcast_byte(" \
+            + immediate_vector + ");"
     if instruction.opcode == "reg.vector_lane_move":
         lane: str = "?"
         for lane_effect in instruction.effects:
