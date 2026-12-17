@@ -126,6 +126,24 @@ def render_instruction_with_symbols(instruction: SsaInstruction,
                 lane = lane_effect[5:]
         return destination + " = vector_lane_insert(" + source + ", " \
             + lane + ");"
+    if instruction.opcode == "reg.vector_lane_extract":
+        lane_extract: str = "?"
+        for extract_effect in instruction.effects:
+            if extract_effect.startswith("lane="):
+                lane_extract = extract_effect[5:]
+        return destination + " = vector_lane_extract(" + source + ", " \
+            + lane_extract + ");"
+    if instruction.opcode == "vector.shl":
+        shift_vector: str = "?"
+        for shift_effect in instruction.effects:
+            if shift_effect.startswith("shift="):
+                shift_vector = shift_effect[6:]
+        return destination + " = vector_shl(" + source + ", " \
+            + shift_vector + ");"
+    if instruction.opcode == "vector.add" or instruction.opcode == "vector.sub":
+        vector_rhs: str = second(instruction.reads, "unknown")
+        return destination + " = vector_" + instruction.opcode[7:] \
+            + "(" + source + ", " + vector_rhs + ");"
     if instruction.opcode == "vector.and" or instruction.opcode == "vector.orr" \
             or instruction.opcode == "vector.eor" or instruction.opcode == "vector.bsl":
         vector_right: str = second(instruction.reads, "unknown")

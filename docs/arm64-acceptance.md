@@ -66,3 +66,5 @@ Conditional compare immediate (`ccmp`/`ccmn`) retains its condition and
 fallback NZCV value, and `msr nzcv, xN` remains an explicit flag write.
 Unscaled Q-register loads/stores, Q-register pairs, and zero `movi` forms are
 also retained; unsupported SIMD arithmetic remains explicit unknown words.
+Two-lane vector `shl`/`add`/`sub` and Q-register lane extraction are retained
+as vector operations with explicit lane provenance.

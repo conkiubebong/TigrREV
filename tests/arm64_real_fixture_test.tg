@@ -443,6 +443,34 @@ def test_fixture_vector_memory_initialization() -> None:
     assert "vector_zero" in rendered
 
 
+def test_fixture_vector_arithmetic_and_lane_extract() -> None:
+    data: list[int] = []
+    # shl v1.2d, v1.2d, #1; add/sub v1/v0.2d; mov x8, v0.d[1].
+    put_u32(data, 0x4F415421)
+    put_u32(data, 0x4EE28421)
+    put_u32(data, 0x6EE18400)
+    put_u32(data, 0x4E183C08)
+    shift = decode_one(data, 0, 0x149394)
+    add = decode_one(data, 4, 0x1493A0)
+    subtract = decode_one(data, 8, 0x1493B4)
+    extract = decode_one(data, 12, 0x149404)
+    assert shift.mnemonic == "shl"
+    assert shift.operands == "q1, q1, #1"
+    assert add.operands == "q1, q1, q2"
+    assert subtract.operands == "q0, q0, q1"
+    assert extract.operands == "x8, q0, lane #1"
+    lifted = lift_arm64_block([shift, add, subtract, extract])
+    assert lifted[0].opcode == "vector.shl"
+    assert lifted[1].opcode == "vector.add"
+    assert lifted[2].opcode == "vector.sub"
+    assert lifted[3].opcode == "reg.vector_lane_extract"
+    rendered: str = render_function(build_ssa(
+        build_cfg(lifted), lifted))
+    assert "vector_shl" in rendered
+    assert "vector_add" in rendered
+    assert "vector_lane_extract" in rendered
+
+
 test_fixture_words()
 test_fixture_pair_words()
 test_fixture_scalar_memory_and_mask()
@@ -463,4 +491,5 @@ test_fixture_vector_lane_and_logic()
 test_fixture_conditional_compare()
 test_fixture_nzcv_write()
 test_fixture_vector_memory_initialization()
+test_fixture_vector_arithmetic_and_lane_extract()
 print("ARM64 fixture instruction tests: ok")

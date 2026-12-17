@@ -694,6 +694,29 @@ def decode_one(data: list[int], offset: int, address: int) -> Instruction:
                            + str((word >> 5) & 0x1F) + ", q"
                            + str((word >> 16) & 0x1F))
 
+    # Common two-lane vector arithmetic and lane extraction seen in the
+    # fixture's bigint helpers.
+    if (word & 0xFF80FC00) == 0x4F005400:
+        vector_shift: int = (((word >> 19) & 0xF) << 3) \
+            + ((word >> 16) & 0x7) - 64
+        return Instruction(address, 4, "shl",
+                           "q" + str(word & 0x1F) + ", q"
+                           + str((word >> 5) & 0x1F) + ", #"
+                           + str(vector_shift))
+    vector_arithmetic_class: int = word & 0xFFB0FC00
+    if vector_arithmetic_class == 0x4EA08400 \
+            or vector_arithmetic_class == 0x6EA08400:
+        vector_arithmetic_name: str = "add" \
+            if vector_arithmetic_class == 0x4EA08400 else "sub"
+        return Instruction(address, 4, vector_arithmetic_name,
+                           "q" + str(word & 0x1F) + ", q"
+                           + str((word >> 5) & 0x1F) + ", q"
+                           + str((word >> 16) & 0x1F))
+    if (word & 0xFFB0FC00) == 0x4E103C00:
+        return Instruction(address, 4, "mov",
+                           "x" + str(word & 0x1F) + ", q"
+                           + str((word >> 5) & 0x1F) + ", lane #1")
+
     # Register-offset byte/word/doubleword LDR/STR forms.
     vector_load_store: int = word & 0x3F000000
     if vector_load_store == 0x3D000000:
