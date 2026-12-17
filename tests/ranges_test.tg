@@ -19,8 +19,10 @@ def test_symbol_and_inferred_ranges() -> None:
     assert len(ranges) == 2
     assert ranges[0].end == 0x1020
     assert ranges[0].confidence == "high"
+    assert ranges[0].end_source == "declared-size"
     assert ranges[1].end == 0x1200
     assert ranges[1].confidence == "low"
+    assert ranges[1].end_source == "section-end"
 
 
 def test_nested_inferred_seed_is_suppressed() -> None:
@@ -52,6 +54,7 @@ def test_return_evidence_closes_unsized_range() -> None:
     assert len(ranges) == 1
     assert ranges[0].end == 0x3014
     assert ranges[0].confidence == "medium"
+    assert ranges[0].end_source == "decoded-return"
 
 
 def test_inferred_boundary_stays_inside_section() -> None:

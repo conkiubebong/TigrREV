@@ -1267,9 +1267,11 @@ def find_range(ranges: list[FunctionRange], address: int) -> FunctionRange:
         if item.start == address:
             result: FunctionRange = FunctionRange(item.start, item.end,
                                                    item.name, item.source,
-                                                   item.confidence)
+                                                  item.confidence,
+                                                  item.end_source)
             return result
-    missing: FunctionRange = FunctionRange(0, 0, "", "", "unknown")
+    missing: FunctionRange = FunctionRange(0, 0, "", "", "unknown",
+                                          "unknown")
     return missing
 
 
@@ -1543,6 +1545,7 @@ def export_tigr_index_file(path: str, output_index: str,
         print("export-tigr-index supports native machine functions only")
         return 1
     symbols: list[SymbolInfo] = parse_symbols(data)
+    unwind_starts: list[int] = []
     candidates: list[SymbolInfo] = []
     candidate_sources: list[str] = []
     candidate_confidences: list[str] = []
@@ -1662,6 +1665,20 @@ def export_tigr_index_file(path: str, output_index: str,
     if len(candidates) == 0:
         print("no exportable native function candidates")
         return 1
+    boundary_functions: list[FunctionInfo] = []
+    add_symbol_functions(boundary_functions, symbols, info.sections)
+    if info.format == "ELF":
+        add_unwind_functions(boundary_functions, unwind_starts,
+                             info.sections)
+    if len(analysis_instructions) > 0:
+        boundary_candidates: list[FunctionInfo] = discover_functions(
+            analysis_instructions, info.sections, info.entry, [],
+            unwind_starts)
+        merge_function_seeds(boundary_functions, boundary_candidates)
+        boundary_ranges: list[FunctionRange] = infer_ranges_from_instructions(
+            boundary_functions, info.sections, analysis_instructions)
+    else:
+        boundary_ranges = infer_ranges(boundary_functions, info.sections)
     manifest: str = "TigrRev export index v1\n"
     manifest = manifest + "input=" + path + "\n"
     manifest = manifest + "format=" + info.format + "\n"
@@ -1684,12 +1701,21 @@ def export_tigr_index_file(path: str, output_index: str,
         status: str = "ok" if result == 0 else "failed"
         if result != 0:
             failures = failures + 1
+        export_range: FunctionRange = find_range(boundary_ranges,
+                                                  symbol.address)
+        actual_end: int = export_range.end
+        end_source: str = export_range.end_source
+        if export_range.start == 0:
+            actual_end = 0
+            end_source = "unknown"
         manifest = manifest + "function=" + str(index) \
             + " address=" + str(symbol.address) \
             + " symbol=" + symbol.name \
             + " source=" + candidate_sources[index] \
             + " confidence=" + candidate_confidences[index] \
             + " declared_size=" + str(symbol.size) \
+            + " actual_end=" + str(actual_end) \
+            + " end_source=" + end_source \
             + " output=" + output_path \
             + " status=" + status + "\n"
         abi_start: int = -1

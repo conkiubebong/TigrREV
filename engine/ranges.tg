@@ -12,14 +12,16 @@ class FunctionRange:
     name: str
     source: str
     confidence: str
+    end_source: str
 
     def __init__(self, start: int, end: int, name: str, source: str,
-                 confidence: str) -> None:
+                 confidence: str, end_source: str) -> None:
         self.start = start
         self.end = end
         self.name = name
         self.source = source
         self.confidence = confidence
+        self.end_source = end_source
 
 
 def next_function_start(functions: list[FunctionInfo], address: int,
@@ -66,20 +68,20 @@ def infer_ranges(functions: list[FunctionInfo],
             result.append(FunctionRange(function.address,
                                          function.address + function.size,
                                          function.name, function.source,
-                                         "high"))
+                                         "high", "declared-size"))
             continue
         following: int = next_function_start(functions, function.address,
                                               sections)
         if following > function.address:
             result.append(FunctionRange(function.address, following,
                                          function.name, function.source,
-                                         "medium"))
+                                         "medium", "next-seed"))
             continue
         section_end: int = executable_end(sections, function.address)
         if section_end > function.address:
             result.append(FunctionRange(function.address, section_end,
                                          function.name, function.source,
-                                         "low"))
+                                         "low", "section-end"))
     return result
 
 
@@ -112,4 +114,5 @@ def infer_ranges_from_instructions(functions: list[FunctionInfo],
                 and return_end < function_range.end:
             function_range.end = return_end
             function_range.confidence = "medium"
+            function_range.end_source = "decoded-return"
     return result

@@ -12,6 +12,11 @@
   confidence;
 - seeds outside executable sections are discarded.
 
+Each range also records `end_source`: `declared-size`, `next-seed`,
+`section-end`, or `decoded-return`. Export indexes preserve this evidence as
+`actual_end` and `end_source`; `declared_size` remains the original symbol
+metadata and is not silently treated as proof of the recovered boundary.
+
 Unwind starts are normalized into ascending, duplicate-free order before sized
 ranges are inferred. A symbol or unwind seed in another executable section is
 never used as a boundary for the current section. The range is an analysis
