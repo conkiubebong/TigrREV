@@ -30,8 +30,8 @@ uncertainty:
   image-relative edge with medium evidence, not a recovered source-level name.
 - ARM64 register indirect calls can use a bounded backwards slice through
   `address.make`, register-immediate arithmetic, and a memory load. The
-  resulting slot is resolved only when it matches a named defined/import
-  symbol.
+  slice is bounded by the current caller's instruction start; the resulting
+  slot is resolved only when it matches a named defined/import symbol.
 - ELF RELA `.got`/`.rela.dyn` slots are also named as `import` symbols when
   the relocation's dynamic symbol is a function. A zero file entry remains a
   relocation-pending slot; runtime capture evidence is required for its actual

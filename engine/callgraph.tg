@@ -160,10 +160,11 @@ def memory_base_and_offset(slot: str) -> list[str]:
 
 
 def register_value_at(instructions: list[IrInstruction], index: int,
-                      register: str, depth: int = 0) -> int:
+                      register: str, depth: int = 0,
+                      lower_bound: int = 0) -> int:
     if depth > 8:
         return -1
-    for cursor in range(index - 1, -1, -1):
+    for cursor in range(index - 1, lower_bound - 1, -1):
         candidate: IrInstruction = instructions[cursor]
         writes: bool = False
         for written in candidate.writes:
@@ -176,13 +177,15 @@ def register_value_at(instructions: list[IrInstruction], index: int,
         if candidate.opcode == "reg.move":
             if len(candidate.reads) > 0:
                 return register_value_at(instructions, cursor,
-                                         candidate.reads[0], depth + 1)
+                                         candidate.reads[0], depth + 1,
+                                         lower_bound)
             return candidate.immediate
         if candidate.opcode == "reg.add_imm" or candidate.opcode == "reg.sub_imm":
             if len(candidate.reads) == 0:
                 return -1
             base: int = register_value_at(instructions, cursor,
-                                          candidate.reads[0], depth + 1)
+                                         candidate.reads[0], depth + 1,
+                                         lower_bound)
             if base < 0:
                 return -1
             return base + candidate.immediate \
@@ -193,7 +196,8 @@ def register_value_at(instructions: list[IrInstruction], index: int,
                 candidate.memory_reads[0])
             if len(fields) != 2:
                 return -1
-            base = register_value_at(instructions, cursor, fields[0], depth + 1)
+            base = register_value_at(instructions, cursor, fields[0],
+                                     depth + 1, lower_bound)
             if base < 0:
                 return -1
             return base + int(fields[1])
@@ -203,9 +207,10 @@ def register_value_at(instructions: list[IrInstruction], index: int,
 
 def resolved_indirect_target(instructions: list[IrInstruction], index: int,
                              symbols: list[SymbolInfo],
-                             relocations: list[RelocationInfo] = []) -> int:
+                             relocations: list[RelocationInfo] = [],
+                             lower_bound: int = 0) -> int:
     instruction: IrInstruction = instructions[index]
-    target: int = indirect_slot_target(instructions, index)
+    target: int = indirect_slot_target(instructions, index, lower_bound)
     if target < 0:
         return -1
     for symbol in symbols:
@@ -215,14 +220,27 @@ def resolved_indirect_target(instructions: list[IrInstruction], index: int,
     return relative_relocation_target(relocations, target)
 
 
-def indirect_slot_target(instructions: list[IrInstruction], index: int) -> int:
+def indirect_slot_target(instructions: list[IrInstruction], index: int,
+                         lower_bound: int = 0) -> int:
     instruction: IrInstruction = instructions[index]
     target: int = -1
     if len(instruction.memory_reads) > 0:
         target = indirect_memory_target(instruction.memory_reads[0])
     elif len(instruction.reads) > 0:
-        target = register_value_at(instructions, index, instruction.reads[0])
+        target = register_value_at(instructions, index, instruction.reads[0],
+                                   0, lower_bound)
     return target
+
+
+def instruction_start(instructions: list[IrInstruction], index: int,
+                      address: int) -> int:
+    """Find the current caller's instruction boundary for backward slicing."""
+    if address <= 0:
+        return 0
+    for cursor in range(index + 1):
+        if instructions[cursor].address == address:
+            return cursor
+    return 0
 
 
 def build_call_graph(instructions: list[IrInstruction],
@@ -234,6 +252,7 @@ def build_call_graph(instructions: list[IrInstruction],
     for index in range(len(instructions)):
         instruction: IrInstruction = instructions[index]
         caller: int = caller_for(functions, instruction.address, sections)
+        lower_bound: int = instruction_start(instructions, index, caller)
         if instruction.opcode == "control.call":
             direct_kind: str = "direct"
             direct_confidence: str = "high"
@@ -244,14 +263,16 @@ def build_call_graph(instructions: list[IrInstruction],
                      direct_confidence)
         elif instruction.opcode == "control.indirect_call":
             target: int = resolved_indirect_target(instructions, index,
-                                                   symbols, relocations)
+                                                   symbols, relocations,
+                                                   lower_bound)
             if target >= 0:
                 edge_kind: str = "indirect-import" \
                     if is_import_symbol(symbols, target) \
                     else "indirect-relocation" \
                     if relative_relocation_target(
                         relocations,
-                        indirect_slot_target(instructions, index)) >= 0 \
+                        indirect_slot_target(instructions, index,
+                                             lower_bound)) >= 0 \
                     else "indirect-resolved"
                 edge_confidence: str = "medium" \
                     if edge_kind == "indirect-relocation" else "high"
@@ -260,12 +281,14 @@ def build_call_graph(instructions: list[IrInstruction],
                 add_edge(graph, caller, 0, "indirect", "unknown")
         elif instruction.opcode == "control.indirect_jump":
             target: int = resolved_indirect_target(instructions, index,
-                                                   symbols, relocations)
+                                                   symbols, relocations,
+                                                   lower_bound)
             if target >= 0:
                 edge_kind: str = "tail-indirect-relocation" \
                     if relative_relocation_target(
                         relocations,
-                        indirect_slot_target(instructions, index)) >= 0 \
+                        indirect_slot_target(instructions, index,
+                                             lower_bound)) >= 0 \
                     else "tail-indirect-resolved"
                 edge_confidence: str = "medium" \
                     if edge_kind == "tail-indirect-relocation" else "high"

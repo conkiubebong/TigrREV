@@ -55,6 +55,23 @@ def test_caller_does_not_cross_executable_sections() -> None:
     assert graph.edges[0].caller == 0x3000
 
 
+def test_indirect_slice_does_not_cross_function_boundary() -> None:
+    setup: IrInstruction = IrInstruction(0x2000, 4, "address.make")
+    setup.writes.append("x8")
+    setup.immediate = 0x5000
+    indirect: IrInstruction = IrInstruction(0x3000, 4,
+                                             "control.indirect_call")
+    indirect.reads.append("x8")
+    previous: FunctionInfo = FunctionInfo(0x2000, "previous", "test", "high")
+    current: FunctionInfo = FunctionInfo(0x3000, "current", "test", "high")
+    target: SymbolInfo = SymbolInfo("native_api", 0x5000, 8, "func",
+                                    "global", True)
+    graph: CallGraph = build_call_graph([setup, indirect],
+                                        [previous, current], [target])
+    assert graph.edges[0].callee == 0
+    assert graph.edges[0].confidence == "unknown"
+
+
 def test_resolved_indirect_import() -> None:
     indirect: IrInstruction = IrInstruction(0x2000, 6,
                                              "control.indirect_call")
@@ -160,6 +177,7 @@ def test_malformed_indirect_memory_slot_is_unknown() -> None:
 test_call_graph()
 test_direct_target_outside_image_is_uncertain()
 test_caller_does_not_cross_executable_sections()
+test_indirect_slice_does_not_cross_function_boundary()
 test_resolved_indirect_import()
 test_resolved_arm64_register_import()
 test_resolved_got_import_has_explicit_kind()
