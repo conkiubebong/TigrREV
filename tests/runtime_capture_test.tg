@@ -1,0 +1,35 @@
+from engine.memory import MemoryRange
+from engine.runtime_capture import (contains_range, record_code_region,
+                                    record_execute, record_memory_effect,
+                                    record_return, set_image_range)
+from engine.runtime_trace import RuntimeTrace, runtime_effect_sequence
+
+
+def mapped(start: int, end: int, read: bool, write: bool, execute: bool,
+           path: str) -> MemoryRange:
+    result: MemoryRange = MemoryRange()
+    result.start = start
+    result.end = end
+    result.readable = read
+    result.writable = write
+    result.executable = execute
+    result.pathname = path
+    return result
+
+
+code: MemoryRange = mapped(0x1000, 0x2000, True, False, True, "/lib/x.so")
+data: MemoryRange = mapped(0x3000, 0x4000, True, True, False, "/lib/x.so")
+ranges: list[MemoryRange] = [code, data]
+trace: RuntimeTrace = RuntimeTrace()
+assert contains_range(ranges, 0x1100, 4, executable=True)
+assert not contains_range(ranges, 0x2100, 4, executable=True)
+assert set_image_range(trace, ranges, "/lib/x.so")
+assert trace.image_start == 0x1000
+assert trace.image_end == 0x2000
+assert record_code_region(trace, 0x1000, 0x1000)
+assert record_execute(trace, ranges, 0x1100, 0x1200)
+assert record_return(trace, ranges, 0x1100, 7)
+assert record_memory_effect(trace, ranges, "memory_write", 0x3100, 8)
+assert not record_memory_effect(trace, ranges, "memory_write", 0x2100, 8)
+assert len(runtime_effect_sequence(trace)) == 2
+print("runtime capture tests: ok")

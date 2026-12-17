@@ -9,6 +9,8 @@ from platform.android_memory import ReadResult, read_process, readable_maps
 from platform.android_registers import RegisterResult, read_thread_registers
 from engine.runtime_regions import (discover_runtime_regions,
                                     render_runtime_regions)
+from engine.runtime_capture import (record_code_region, set_image_range)
+from engine.runtime_trace import RuntimeTrace, render_runtime_trace
 
 
 def usage() -> None:
@@ -16,6 +18,7 @@ def usage() -> None:
     print("       tigrrev-memory-android capture PID ADDRESS LENGTH OUTPUT")
     print("       tigrrev-memory-android maps PID")
     print("       tigrrev-memory-android regions PID")
+    print("       tigrrev-memory-android trace-regions PID OUTPUT [PATH]")
     print("       tigrrev-memory-android regs TID")
 
 
@@ -24,7 +27,8 @@ def main() -> None:
     base: int = 1
     if len(args) > 0 and (args[0] == "read" or args[0] == "capture"
                           or args[0] == "maps"
-                          or args[0] == "regions" or args[0] == "regs"):
+                          or args[0] == "regions" or args[0] == "regs"
+                          or args[0] == "trace-regions"):
         base = 0
     if len(args) == base + 4 and args[base] == "read":
         read_result: ReadResult = read_process(int(args[base + 1]), int(args[base + 2]), int(args[base + 3]))
@@ -82,6 +86,25 @@ def main() -> None:
         lines = render_runtime_regions("android", pid, regions)
         for line in lines:
             print(line)
+        return
+    if (len(args) == base + 3 or len(args) == base + 4) \
+            and args[base] == "trace-regions":
+        pid_trace: int = int(args[base + 1])
+        output_trace: str = args[base + 2]
+        path_trace: str = args[base + 3] if len(args) == base + 4 else ""
+        if not is_export_path_allowed(output_trace):
+            print("refusing trace outside ignored work path: " + output_trace)
+            sys.exit(2)
+        trace: RuntimeTrace = RuntimeTrace()
+        maps_trace = readable_maps(pid_trace)
+        set_image_range(trace, maps_trace, path_trace)
+        for item in maps_trace:
+            if item.executable:
+                record_code_region(trace, item.start, item.end - item.start,
+                                   0, item.pathname)
+        fs.write_text(output_trace, render_runtime_trace(trace))
+        print("trace=" + output_trace + " regions="
+              + str(len(trace.observations)))
         return
     usage()
     sys.exit(2)

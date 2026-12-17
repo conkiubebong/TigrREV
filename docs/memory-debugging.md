@@ -110,6 +110,12 @@ for a later authorized runtime unpacking trace. Each command requires an
 explicit PID/TID, address, and length where applicable; none performs a
 system-wide memory scan.
 
+They additionally support `trace-regions PID OUTPUT [PATH]`. This writes a
+local ignored metadata trace containing executable map regions and, when `PATH`
+is provided, the proven file-backed image span. It does not claim that a region
+executed and does not include memory bytes; a debugger or instrumentation
+adapter must append call, return, and memory-effect events.
+
 For an explicitly authorized target, `capture PID ADDRESS LENGTH OUTPUT` adds
 one bounded byte snapshot. The output must be under an ignored local-work path
 or an explicitly external absolute path, and the complete mapped range is

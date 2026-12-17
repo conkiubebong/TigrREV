@@ -1,0 +1,92 @@
+"""Bounds and provenance helpers for authorized runtime trace adapters.
+
+Adapters are expected to obtain ranges from the platform debugger or maps
+reader before recording events. This module never reads process bytes and does
+not make an unmapped address look valid.
+"""
+
+from engine.memory import MemoryRange
+from engine.runtime_trace import RuntimeTrace, add_observation
+
+
+def contains_range(ranges: list[MemoryRange], address: int, size: int,
+                   readable: bool = False, writable: bool = False,
+                   executable: bool = False) -> bool:
+    if address < 0 or size <= 0:
+        return False
+    end: int = address + size
+    if end <= address:
+        return False
+    for item in ranges:
+        if address >= item.start and end <= item.end \
+                and (not readable or item.readable) \
+                and (not writable or item.writable) \
+                and (not executable or item.executable):
+            return True
+    return False
+
+
+def set_image_range(trace: RuntimeTrace, ranges: list[MemoryRange],
+                    pathname: str = "") -> bool:
+    """Set a proven image span from file-backed executable map ranges."""
+    start: int = 0
+    end: int = 0
+    for item in ranges:
+        if not item.executable or item.end <= item.start:
+            continue
+        if pathname != "" and item.pathname != pathname:
+            continue
+        if pathname == "" and item.pathname == "":
+            continue
+        if start == 0 or item.start < start:
+            start = item.start
+        if item.end > end:
+            end = item.end
+    if start == 0 or end <= start:
+        return False
+    trace.image_start = start
+    trace.image_end = end
+    return True
+
+
+def record_code_region(trace: RuntimeTrace, start: int, size: int,
+                       thread: int = 0, note: str = "") -> bool:
+    if start <= 0 or size <= 0:
+        return False
+    add_observation(trace, "code_region", start, 0, size, thread,
+                    "observed-map", note)
+    return True
+
+
+def record_execute(trace: RuntimeTrace, ranges: list[MemoryRange],
+                   address: int, target: int, thread: int = 0) -> bool:
+    if not contains_range(ranges, address, 1, executable=True):
+        return False
+    if target <= 0:
+        return False
+    add_observation(trace, "execute", address, target, 0, thread,
+                    "observed", "bounded executable transfer")
+    return True
+
+
+def record_return(trace: RuntimeTrace, ranges: list[MemoryRange],
+                  address: int, value: int, thread: int = 0) -> bool:
+    if not contains_range(ranges, address, 1, executable=True):
+        return False
+    add_observation(trace, "return", address, value, 0, thread,
+                    "observed", "return value")
+    return True
+
+
+def record_memory_effect(trace: RuntimeTrace, ranges: list[MemoryRange],
+                         kind: str, address: int, size: int,
+                         thread: int = 0) -> bool:
+    if kind != "memory_read" and kind != "memory_write":
+        return False
+    if size <= 0 or size > 16777216:
+        return False
+    if not contains_range(ranges, address, size, readable=True):
+        return False
+    add_observation(trace, kind, address, 0, size, thread,
+                    "observed", "bounded memory effect")
+    return True

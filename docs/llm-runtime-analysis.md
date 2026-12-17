@@ -53,6 +53,13 @@ tigrrev trace-compare work\trace-original.txt work\trace-rebuilt.txt
 The trace files may be produced by an external authorized runtime adapter. They
 are local work products and must remain under ignored paths.
 
+`engine/runtime_capture.tg` is the shared adapter contract. A platform adapter
+must establish executable/readable/writable ranges from an authorized maps or
+debugger source before recording an event. Out-of-range transfers and memory
+effects are rejected; `set_image_range` records only a file-backed executable
+image span. The module does not read process bytes or claim that a map alone
+proves execution.
+
 After a bounded capture, use the explicit raw decoder path:
 
 ```text
