@@ -123,6 +123,26 @@ def test_register_data_and_indirect_control() -> None:
     assert lifted[4].opcode == "control.indirect_jump"
 
 
+def test_rex_registers() -> None:
+    code: list[int] = [
+        0x41, 0x57,
+        0x4D, 0x89, 0xC8,
+        0x4D, 0x31, 0xE0,
+        0x4D, 0x39, 0xD8,
+        0x49, 0xFF, 0xD2,
+    ]
+    instructions = decode_block(code, 0, 0x7100, 5)
+    assert instructions[0].operands == "r15"
+    assert instructions[1].operands == "r8, r9"
+    assert instructions[2].operands == "r8, r12"
+    assert instructions[3].operands == "r8, r11"
+    assert instructions[4].operands == "r10"
+    lifted = lift_block(instructions)
+    assert lifted[1].writes[0] == "r8"
+    assert lifted[1].reads[0] == "r9"
+    assert lifted[4].reads[0] == "r10"
+
+
 test_prologue()
 test_unknown_and_truncated()
 test_memory_operands()
@@ -132,4 +152,5 @@ test_common_modrm_and_register_stack_ops()
 test_all_common_jcc_forms()
 test_compare_and_test_operands()
 test_register_data_and_indirect_control()
+test_rex_registers()
 print("x86-64 tests: ok")

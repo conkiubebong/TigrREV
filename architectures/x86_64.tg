@@ -64,6 +64,15 @@ def register64(index: int) -> str:
     return "r" + str(index)
 
 
+def register64_extended(index: int) -> str:
+    names: list[str] = ["rax", "rcx", "rdx", "rbx", "rsp", "rbp",
+                        "rsi", "rdi", "r8", "r9", "r10", "r11",
+                        "r12", "r13", "r14", "r15"]
+    if index >= 0 and index < len(names):
+        return names[index]
+    return "r" + str(index)
+
+
 def jcc_name(code: int) -> str:
     names: list[str] = ["o", "no", "b", "ae", "e", "ne", "be", "a",
                         "s", "ns", "p", "np", "l", "ge", "le", "g"]
@@ -74,6 +83,60 @@ def decode_one(data: list[int], offset: int, address: int) -> Instruction:
     op: int = byte_at(data, offset)
     if op < 0:
         return invalid(address)
+    if op >= 0x40 and op <= 0x4F:
+        rex_w: bool = (op & 0x08) != 0
+        rex_r: int = 8 if (op & 0x04) != 0 else 0
+        rex_b: int = 8 if (op & 0x01) != 0 else 0
+        rex_op: int = byte_at(data, offset + 1)
+        if rex_op < 0:
+            return invalid(address)
+        if not rex_w and rex_op >= 0x50 and rex_op <= 0x5F:
+            if rex_op <= 0x57:
+                return Instruction(address, 2, "push",
+                                   register64_extended((rex_op - 0x50) + rex_b))
+            return Instruction(address, 2, "pop",
+                               register64_extended((rex_op - 0x58) + rex_b))
+        if rex_w and rex_op >= 0xB8 and rex_op <= 0xBF:
+            value_rex: int = u64(data, offset + 2)
+            if value_rex < 0:
+                return invalid(address)
+            destination_rex: str = register64_extended(
+                (rex_op - 0xB8) + rex_b)
+            return Instruction(address, 10, "mov",
+                               destination_rex + ", " + str(value_rex))
+        if rex_w and (rex_op == 0x89 or rex_op == 0x8B
+                or rex_op == 0x31 or rex_op == 0x39 or rex_op == 0x3B):
+            rex_modrm: int = byte_at(data, offset + 2)
+            if rex_modrm < 0:
+                return invalid(address)
+            if ((rex_modrm >> 6) & 0x3) == 3:
+                rex_rm: str = register64_extended((rex_modrm & 0x7) + rex_b)
+                rex_reg: str = register64_extended(
+                    ((rex_modrm >> 3) & 0x7) + rex_r)
+                if rex_op == 0x8B:
+                    return Instruction(address, 3, "mov",
+                                       rex_reg + ", " + rex_rm)
+                if rex_op == 0x89:
+                    return Instruction(address, 3, "mov",
+                                       rex_rm + ", " + rex_reg)
+                if rex_op == 0x31:
+                    return Instruction(address, 3, "xor",
+                                       rex_rm + ", " + rex_reg)
+                if rex_op == 0x39:
+                    return Instruction(address, 3, "cmp",
+                                       rex_rm + ", " + rex_reg)
+                return Instruction(address, 3, "cmp",
+                                   rex_reg + ", " + rex_rm)
+        if rex_w and rex_op == 0xFF:
+            rex_indirect: int = byte_at(data, offset + 2)
+            if rex_indirect >= 0 and ((rex_indirect >> 6) & 0x3) == 3:
+                rex_operation: int = (rex_indirect >> 3) & 0x7
+                rex_target: str = register64_extended(
+                    (rex_indirect & 0x7) + rex_b)
+                if rex_operation == 2:
+                    return Instruction(address, 3, "call_indirect", rex_target)
+                if rex_operation == 4:
+                    return Instruction(address, 3, "jmp_indirect", rex_target)
     if op == 0x90:
         return Instruction(address, 1, "nop", "")
     if op == 0x55:
