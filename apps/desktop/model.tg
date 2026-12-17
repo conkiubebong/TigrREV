@@ -14,6 +14,7 @@ from engine.ssa import SsaFunction, build_ssa
 from engine.session import build_analysis_session
 from engine.symbols import (SymbolInfo, parse_dex_method_names,
                             parse_elf_relocations, parse_symbols)
+from engine.unwind import parse_eh_frame_hdr
 from engine.strings import extract_strings
 from engine.xrefs import XrefInfo, build_xrefs
 from engine.runtime_trace import (parse_runtime_trace, render_runtime_trace,
@@ -186,6 +187,9 @@ def snapshot_from_file(path: str, requested_address: int = 0,
         if len(result.strings_lines) >= 64:
             break
     symbols: list[SymbolInfo] = parse_symbols(data)
+    # The desktop explorer only needs a bounded seed preview. The CLI unwind
+    # command retains the full table for evidence and counting.
+    unwind_starts: list[int] = parse_eh_frame_hdr(data, info, 64)
     load_runtime_graph_evidence(result, runtime_trace_path,
                                 runtime_maps_path, info.sections, symbols)
     relocations = parse_elf_relocations(data)
@@ -211,6 +215,17 @@ def snapshot_from_file(path: str, requested_address: int = 0,
             result.function_addresses.append(symbol.address)
         if len(result.function_lines) >= 64:
             break
+    if len(result.function_lines) == 0 and info.format == "ELF":
+        unwind_limit: int = 64 if len(unwind_starts) > 64 \
+            else len(unwind_starts)
+        for unwind_index in range(unwind_limit):
+            unwind_address: int = unwind_starts[unwind_index]
+            result.function_lines.append("unwind_" + str(unwind_address)
+                                         + "  @" + str(unwind_address))
+            result.function_addresses.append(unwind_address)
+            if requested_address == unwind_address and selected_address == 0:
+                selected_address = unwind_address
+                selected_name = "unwind_" + str(unwind_address)
     if info.format == "DEX" and selected_address == 0:
         for symbol in symbols:
             requested_match: bool = requested_address != 0 \
@@ -358,7 +373,7 @@ def snapshot_from_file(path: str, requested_address: int = 0,
                 decoded_arm64)
             graph = build_cfg(lifted_arm64)
             session = build_analysis_session(lifted_arm64, info, symbols, 0,
-                                             relocations)
+                                             relocations, unwind_starts)
             arm64_xrefs: list[XrefInfo] = build_xrefs(lifted_arm64)
             for xref in arm64_xrefs:
                 result.xref_lines.append(str(xref.source) + " -> "
@@ -383,7 +398,7 @@ def snapshot_from_file(path: str, requested_address: int = 0,
                 decoded_arm32)
             graph = build_cfg(lifted_arm32)
             session = build_analysis_session(lifted_arm32, info, symbols, 0,
-                                             relocations)
+                                             relocations, unwind_starts)
             arm32_xrefs: list[XrefInfo] = build_xrefs(lifted_arm32)
             for xref in arm32_xrefs:
                 result.xref_lines.append(str(xref.source) + " -> "
@@ -405,7 +420,7 @@ def snapshot_from_file(path: str, requested_address: int = 0,
                 decoded_riscv)
             graph = build_cfg(lifted_riscv)
             session = build_analysis_session(lifted_riscv, info, symbols, 0,
-                                             relocations)
+                                             relocations, unwind_starts)
             riscv_xrefs: list[XrefInfo] = build_xrefs(lifted_riscv)
             for xref in riscv_xrefs:
                 result.xref_lines.append(str(xref.source) + " -> "
@@ -426,7 +441,7 @@ def snapshot_from_file(path: str, requested_address: int = 0,
             lifted_x86: list[IrInstruction] = lift_block(decoded_x86)
             graph = build_cfg(lifted_x86)
             session = build_analysis_session(lifted_x86, info, symbols, 0,
-                                             relocations)
+                                             relocations, unwind_starts)
             x86_xrefs: list[XrefInfo] = build_xrefs(lifted_x86)
             for xref in x86_xrefs:
                 result.xref_lines.append(str(xref.source) + " -> "

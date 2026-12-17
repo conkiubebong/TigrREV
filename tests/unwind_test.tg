@@ -31,6 +31,9 @@ def test_common_absolute_table_encoding() -> None:
     assert len(starts) == 2
     assert starts[0] == 0x2000
     assert starts[1] == 0x2040
+    limited: list[int] = parse_eh_frame_hdr(data, info, 1)
+    assert len(limited) == 1
+    assert limited[0] == 0x2000
 
 
 test_common_absolute_table_encoding()

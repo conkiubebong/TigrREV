@@ -73,7 +73,8 @@ def decode_pointer(data: list[int], offset: int, encoding: int,
     return value, consumed
 
 
-def parse_eh_frame_hdr(data: list[int], info: BinaryInfo) -> list[int]:
+def parse_eh_frame_hdr(data: list[int], info: BinaryInfo,
+                       max_starts: int = 0) -> list[int]:
     """Return executable FDE initial locations from common header encodings."""
     if info.format != "ELF" or info.bits != 64 and info.bits != 32:
         return []
@@ -140,4 +141,6 @@ def parse_eh_frame_hdr(data: list[int], info: BinaryInfo) -> list[int]:
                         break
                 if not duplicate:
                     result.append(initial)
+                    if max_starts > 0 and len(result) >= max_starts:
+                        return result
     return result
