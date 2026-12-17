@@ -9,7 +9,8 @@ uncertainty:
 - `blr`/indirect calls create an edge whose callee is `0` and whose kind is
   `indirect`, rather than inventing a target;
 - caller selection uses the nearest discovered function start at or before the
-  call site;
+  call site within the same executable section, and respects a known function
+  size;
 - CLI and desktop output annotate resolved direct targets with their symbol
   name when the function table contains one, including bounded AArch64 and
   x86-64 PLT mappings;

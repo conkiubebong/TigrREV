@@ -45,11 +45,32 @@ def add_edge(graph: CallGraph, caller: int, callee: int, kind: str,
     graph.edges.append(CallEdge(caller, callee, kind, confidence))
 
 
-def caller_for(functions: list[FunctionInfo], address: int) -> int:
+def same_executable_section(sections: list[SectionInfo], left: int,
+                            right: int) -> bool:
+    if len(sections) == 0:
+        return True
+    for section in sections:
+        executable: bool = (section.flags & 0x4) != 0 \
+            or (section.flags & 0x20000000) != 0
+        if not executable or section.size <= 0:
+            continue
+        start: int = section.address
+        end: int = start + section.size
+        if left >= start and left < end and right >= start and right < end:
+            return True
+    return False
+
+
+def caller_for(functions: list[FunctionInfo], address: int,
+               sections: list[SectionInfo] = []) -> int:
     selected: int = 0
     selected_address: int = -1
     for function in functions:
-        if function.address <= address and function.address > selected_address:
+        if function.address <= address and function.address > selected_address \
+                and same_executable_section(sections, function.address,
+                                             address) \
+                and (function.size <= 0
+                     or address < function.address + function.size):
             selected = function.address
             selected_address = function.address
     return selected
@@ -212,7 +233,7 @@ def build_call_graph(instructions: list[IrInstruction],
     graph: CallGraph = CallGraph(functions)
     for index in range(len(instructions)):
         instruction: IrInstruction = instructions[index]
-        caller: int = caller_for(functions, instruction.address)
+        caller: int = caller_for(functions, instruction.address, sections)
         if instruction.opcode == "control.call":
             direct_kind: str = "direct"
             direct_confidence: str = "high"
