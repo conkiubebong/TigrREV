@@ -4,6 +4,7 @@ from engine.pseudocode import render_instruction_with_symbols, safe_function_nam
 from engine.ssa import SsaFunction
 from engine.structured import render_structured_function_named_symbols
 from engine.symbols import SymbolInfo
+from engine.import_prototypes import prototype_for
 
 
 class TigrSourceResult:
@@ -96,7 +97,7 @@ def tigr_line(text: str) -> str:
         return normalized[:phi_marker] + " = undef"
     if normalized.startswith("    block_"):
         return "    # " + normalized.strip()
-    if normalized.startswith("call ") and normalized.endswith("()"):
+    if normalized.startswith("call "):
         return normalized[5:]
     if normalized.strip() == "return":
         return "    return"
@@ -368,9 +369,24 @@ def render_tigr_source_named_symbols(function: SsaFunction, name: str,
                 known = True
         if known:
             continue
+        prototype = prototype_for(call_stub)
+        stub_arguments: str = ""
+        if prototype.name != "":
+            for argument_index in range(len(prototype.arguments)):
+                if stub_arguments != "":
+                    stub_arguments = stub_arguments + ", "
+                stub_arguments = stub_arguments + "arg" \
+                    + str(argument_index) + ": int"
+        stub_return: str = "int"
+        if prototype.return_type == "void":
+            stub_return = "None"
         lines.insert(len(lines) - 1, "")
-        lines.insert(len(lines) - 1, "def " + call_stub + "() -> int:")
-        lines.insert(len(lines) - 1, "    return 0")
+        lines.insert(len(lines) - 1, "def " + call_stub + "("
+                     + stub_arguments + ") -> " + stub_return + ":")
+        if stub_return == "None":
+            lines.insert(len(lines) - 1, "    pass")
+        else:
+            lines.insert(len(lines) - 1, "    return 0")
         add_warning(result, "external call stub requires a target runtime adapter")
     for block in function.blocks:
         for instruction in block.instructions:

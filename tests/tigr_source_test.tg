@@ -1,7 +1,9 @@
 """Tigr source candidate emission tests."""
 
 from engine.ssa import SsaBlock, SsaFunction, SsaInstruction
+from engine.symbols import SymbolInfo
 from engine.tigr_source import (normalize_value, render_tigr_source,
+                                 render_tigr_source_named_symbols,
                                  structured_tigr_lines, tigr_line,
                                  TigrSourceResult)
 
@@ -91,6 +93,21 @@ def test_external_call_gets_explicit_stub() -> None:
     assert output.source.find("external call stub") >= 0
 
 
+def test_known_call_stub_preserves_prototype_arity() -> None:
+    function: SsaFunction = SsaFunction(0x5100)
+    block = SsaBlock(0x5100)
+    call = SsaInstruction(0x5100, "control.call")
+    call.target = 0x6100
+    call.call_arguments.append("arg_rdi")
+    block.instructions.append(call)
+    function.blocks.append(block)
+    symbols: list[SymbolInfo] = [SymbolInfo("strlen", 0x6100, 0, "import",
+                                            "global", False)]
+    output = render_tigr_source_named_symbols(function, "caller", symbols)
+    assert output.source.find("def strlen(arg0: int) -> int:") >= 0
+    assert output.source.find("strlen(arg_rdi)") >= 0
+
+
 def test_structured_branch_is_tigr_control_flow() -> None:
     function: SsaFunction = SsaFunction(0x4000)
     header = SsaBlock(0x4000)
@@ -121,5 +138,6 @@ test_control_warning()
 test_immediate_normalization()
 test_abi_arguments_in_signature()
 test_external_call_gets_explicit_stub()
+test_known_call_stub_preserves_prototype_arity()
 test_structured_branch_is_tigr_control_flow()
 print("Tigr source tests: ok")
