@@ -1,7 +1,10 @@
 """AArch64 to TigrIL lifting tests."""
 
 from architectures.arm64 import decode_block
-from engine.ir import IrInstruction, lift_arm64_block
+from engine.ir import IrInstruction, lift_arm64_block, lift_arm64_instruction
+from architectures.arm64 import Instruction
+from engine.cfg import build_cfg
+from engine.ssa import build_ssa
 
 
 def test_arm64_lift() -> None:
@@ -25,5 +28,34 @@ def test_arm64_lift() -> None:
     assert lifted[4].reads[0] == "x0"
 
 
+def test_arm64_memory_writeback() -> None:
+    pre: IrInstruction = lift_arm64_instruction(
+        Instruction(0x2000, 4, "ldr", "x0, [x1, #8]!"))
+    assert pre.opcode == "memory.load"
+    assert "x1" in pre.reads
+    assert "x1" in pre.writes
+    assert "writeback=pre" in pre.effects
+
+    post: IrInstruction = lift_arm64_instruction(
+        Instruction(0x2004, 4, "str", "w2, [sp], #4"))
+    assert post.opcode == "memory.store"
+    assert post.memory_writes[0] == "stack"
+    assert "sp" in post.reads
+    assert "sp" in post.writes
+    assert "writeback=4" in post.effects
+
+    post_ssa: IrInstruction = lift_arm64_instruction(
+        Instruction(0x2004, 4, "str", "w2, [sp], #4"))
+    follow: IrInstruction = IrInstruction(0x2008, 4, "reg.add_imm")
+    follow.reads.append("sp")
+    follow.writes.append("x3")
+    follow.immediate = 1
+    ssa_instructions: list[IrInstruction] = [post_ssa, follow]
+    ssa_graph = build_cfg(ssa_instructions)
+    function = build_ssa(ssa_graph, ssa_instructions)
+    assert function.blocks[0].instructions[1].reads[0] == "sp#1"
+
+
 test_arm64_lift()
+test_arm64_memory_writeback()
 print("arm64 TigrIL tests: ok")

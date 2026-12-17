@@ -136,6 +136,29 @@ def memory_slot(text: str) -> str:
     return "memory"
 
 
+def memory_base_register(text: str) -> str:
+    """Return the base register from an AArch64 memory operand."""
+    start: int = text.find("[")
+    end: int = text.find("]", start)
+    if start < 0 or end <= start:
+        return ""
+    body: str = text[start + 1:end].strip()
+    comma: int = body.find(",")
+    if comma >= 0:
+        body = body[:comma].strip()
+    return body if is_register(body) else ""
+
+
+def add_arm64_memory_base(ir: IrInstruction, text: str) -> None:
+    """Preserve the address dependency and writeback state of a load/store."""
+    base: str = memory_base_register(text)
+    if base != "":
+        ir.reads.append(base)
+    if text.endswith("!"):
+        ir.writes.append(base)
+        ir.effects.append("writeback=pre")
+
+
 def lift_instruction(instruction: Instruction) -> IrInstruction:
     ir: IrInstruction = IrInstruction(instruction.address, instruction.size, "unknown")
     parts: list[str] = operand_parts(instruction.operands)
@@ -743,10 +766,15 @@ def lift_arm64_instruction(instruction: Arm64Instruction) -> IrInstruction:
             ir.effects.append("width=128")
         else:
             ir.effects.append("width=64")
-        if len(parts) == 2:
+        if len(parts) >= 2:
             ir.memory_writes.append(memory_slot(parts[1]))
             if is_register(parts[0]):
                 ir.reads.append(parts[0])
+            add_arm64_memory_base(ir, parts[1])
+            if len(parts) >= 3:
+                if is_register(memory_base_register(parts[1])):
+                    ir.writes.append(memory_base_register(parts[1]))
+                ir.effects.append("writeback=" + parts[2].replace("#", ""))
     elif instruction.mnemonic == "ldr" or instruction.mnemonic == "ldrb" \
             or instruction.mnemonic == "ldrh" \
             or instruction.mnemonic == "ldrsw" \
@@ -782,10 +810,15 @@ def lift_arm64_instruction(instruction: Arm64Instruction) -> IrInstruction:
             ir.effects.append("width=128")
         else:
             ir.effects.append("width=64")
-        if len(parts) == 2:
+        if len(parts) >= 2:
             ir.memory_reads.append(memory_slot(parts[1]))
             if is_register(parts[0]):
                 ir.writes.append(parts[0])
+            add_arm64_memory_base(ir, parts[1])
+            if len(parts) >= 3:
+                if is_register(memory_base_register(parts[1])):
+                    ir.writes.append(memory_base_register(parts[1]))
+                ir.effects.append("writeback=" + parts[2].replace("#", ""))
     elif instruction.mnemonic == "add" or instruction.mnemonic == "sub" \
             or instruction.mnemonic == "adds" or instruction.mnemonic == "subs":
         if len(parts) >= 3:
