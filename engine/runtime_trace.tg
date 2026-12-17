@@ -99,6 +99,27 @@ def runtime_call_sequence(trace: RuntimeTrace) -> list[str]:
     return result
 
 
+def is_behavior_effect(kind: str) -> bool:
+    return kind == "return" or kind == "memory_read" \
+        or kind == "memory_write" or kind == "error"
+
+
+def runtime_effect_sequence(trace: RuntimeTrace) -> list[str]:
+    """Return ordered semantic effects without including raw memory data."""
+    result: list[str] = []
+    for observation in trace.observations:
+        if not is_behavior_effect(observation.kind):
+            continue
+        result.append(observation.kind + "@"
+                     + str(normalized_trace_address(trace,
+                                                     observation.address))
+                     + "="
+                     + str(normalized_trace_address(trace,
+                                                     observation.target))
+                     + ":" + str(observation.size))
+    return result
+
+
 def trace_field(line: str, key: str) -> str:
     marker: str = key + "="
     start: int = line.find(marker)

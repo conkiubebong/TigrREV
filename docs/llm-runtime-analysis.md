@@ -36,6 +36,13 @@ addresses inside that explicitly declared image range to relative offsets.
 Targets outside the range remain absolute and must match independently; the
 normalization never turns an unknown external call into an internal one.
 
+For a stronger harness signal, adapters may emit `return`, `memory_read`,
+`memory_write`, and `error` events. TigrRev compares their order and metadata
+keys (address, target/result, and size) and reports missing or unexpected
+effects. These are still observations, not a proof of equivalence: the test
+corpus must cover representative inputs and the adapter must define how it
+encodes return values and error codes.
+
 The CLI exposes this contract without reading raw binary data:
 
 ```text

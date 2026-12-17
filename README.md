@@ -200,6 +200,9 @@ returns non-zero on missing, unexpected or reordered call/execute events.
 Trace files may declare `trace_image_start` and `trace_image_end`; addresses
 inside that proven image range are compared as image-relative offsets, which
 avoids false mismatches from ASLR while leaving external targets absolute.
+Behavioral events `return`, `memory_read`, `memory_write`, and `error` are also
+compared by ordered metadata keys (address, result/target, and size); raw
+memory contents are never stored by this trace contract.
 
 For the limited signed-64-bit ABI, `tigrrev package-candidate CANDIDATE
 FUNCTION ARITY PROJECT_DIR` creates a scratch `--lib` project. The helper

@@ -188,7 +188,9 @@ def trace_compare(original_path: str, rebuilt_path: str) -> int:
     comparison = compare_runtime_calls(original, rebuilt)
     print(render_trace_comparison(comparison))
     return 0 if comparison.exact_sequence \
-        and comparison.same_edge_set else 1
+        and comparison.same_edge_set \
+        and comparison.exact_effect_sequence \
+        and comparison.same_effect_set else 1
 
 
 def run_plugin_file(path: str, name: str) -> int:

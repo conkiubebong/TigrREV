@@ -1,20 +1,28 @@
 """Conservative comparison of metadata-only call traces."""
 
 from engine.runtime_trace import (RuntimeTrace, runtime_call_sequence,
-                                  runtime_edge_keys)
+                                  runtime_edge_keys, runtime_effect_sequence)
 
 
 class TraceComparison:
     exact_sequence: bool
     same_edge_set: bool
+    exact_effect_sequence: bool
+    same_effect_set: bool
     missing: list[str]
     unexpected: list[str]
+    missing_effects: list[str]
+    unexpected_effects: list[str]
 
     def __init__(self) -> None:
         self.exact_sequence = True
         self.same_edge_set = True
+        self.exact_effect_sequence = True
+        self.same_effect_set = True
         self.missing = []
         self.unexpected = []
+        self.missing_effects = []
+        self.unexpected_effects = []
 
 
 def contains(values: list[str], value: str) -> bool:
@@ -45,6 +53,22 @@ def compare_runtime_calls(original: RuntimeTrace,
         if not contains(expected_edges, edge):
             result.unexpected.append(edge)
             result.same_edge_set = False
+    expected_effects: list[str] = runtime_effect_sequence(original)
+    actual_effects: list[str] = runtime_effect_sequence(rebuilt)
+    if len(expected_effects) != len(actual_effects):
+        result.exact_effect_sequence = False
+    else:
+        for index in range(len(expected_effects)):
+            if expected_effects[index] != actual_effects[index]:
+                result.exact_effect_sequence = False
+    for effect in expected_effects:
+        if not contains(actual_effects, effect):
+            result.missing_effects.append(effect)
+            result.same_effect_set = False
+    for effect in actual_effects:
+        if not contains(expected_effects, effect):
+            result.unexpected_effects.append(effect)
+            result.same_effect_set = False
     return result
 
 
@@ -52,11 +76,19 @@ def render_trace_comparison(comparison: TraceComparison) -> str:
     lines: list[str] = [
         "exact_sequence=" + str(comparison.exact_sequence),
         "same_edge_set=" + str(comparison.same_edge_set),
+        "exact_effect_sequence=" + str(comparison.exact_effect_sequence),
+        "same_effect_set=" + str(comparison.same_effect_set),
         "missing=" + str(len(comparison.missing)),
         "unexpected=" + str(len(comparison.unexpected)),
+        "missing_effects=" + str(len(comparison.missing_effects)),
+        "unexpected_effects=" + str(len(comparison.unexpected_effects)),
     ]
     for edge in comparison.missing:
         lines.append("missing_edge=" + edge)
     for edge in comparison.unexpected:
         lines.append("unexpected_edge=" + edge)
+    for effect in comparison.missing_effects:
+        lines.append("missing_effect=" + effect)
+    for effect in comparison.unexpected_effects:
+        lines.append("unexpected_effect=" + effect)
     return "\n".join(lines)
