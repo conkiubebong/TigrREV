@@ -375,6 +375,18 @@ cross-builds the main CLI for Linux, Android, and macOS x64/ARM64, plus the
 WASM decoder/decompiler tests. The filesystem CLI is intentionally not built
 for `wasm32`; it requires the host APIs of `tigr_web`.
 
+## DaoMaiUI MCP debug check
+
+DaoMaiUI's updated inspector path is validated separately from the production
+desktop build:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/test-daomaiui-debug.ps1
+```
+
+See [docs/daomaiui-mcp-workflow.md](docs/daomaiui-mcp-workflow.md) for the
+read-only snapshot contract and compiler capability check.
+
 ## Repository layout
 
 ```text

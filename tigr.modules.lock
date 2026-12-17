@@ -16,3 +16,15 @@ name = "tigr_win32"
 version = "v0.2.2"
 url = "https://api.github.com/repos/conkiubebong/tigr_win32/releases/assets/891949349"
 sha256 = "3958d8ccfc85dd873a00739b181b994d79a30f38ffdfd718f8fd3e9dd5245c7c"
+
+[[package]]
+name = "tigr_net"
+version = "v0.3.2"
+url = "https://api.github.com/repos/conkiubebong/tigr_net/releases/assets/888427708"
+sha256 = "3224c43c94927d421ee85f3c4798b8b611601afa9c925f4ba2d3940accaa9749"
+
+[[package]]
+name = "tigr_json"
+version = "v0.4.3"
+url = "https://api.github.com/repos/conkiubebong/tigr_json/releases/assets/892099583"
+sha256 = "cfef108566cb93c646c9a66b35aa1e7c37ad87d130064a1b1a1c39764c81c203"

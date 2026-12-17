@@ -1,0 +1,27 @@
+"""Headless test for DaoMaiUI v0.3.7's read-only snapshot contract."""
+
+from daomaiui.core.context import Ui
+from daomaiui.core.types import UiInput
+from daomaiui.debug.snapshot import dui_debug_snapshot
+from apps.desktop.shell import ShellState, shell_frame
+
+
+ui = Ui()
+ui.inspect = True
+inp = UiInput()
+inp.screen_w = 1280
+inp.screen_h = 800
+state = ShellState()
+state.tab_paths = ["snapshot-fixture.so"]
+state.cfg_lines = ["block_4096 -> 4120"]
+state.call_lines = ["4096 -> 8192 [direct confidence=high]"]
+state.memory_lines = ["Live process: not attached"]
+ui.begin_frame(inp)
+shell_frame(ui, state)
+ui.end_frame()
+snapshot = dui_debug_snapshot(ui)
+assert snapshot.find('"widgets"') >= 0
+assert snapshot.find('"texts"') >= 0
+assert snapshot.find("Function Explorer") >= 0
+assert len(ui.draw.cmds) > 0
+print("TigrRev DaoMaiUI snapshot smoke: ok")

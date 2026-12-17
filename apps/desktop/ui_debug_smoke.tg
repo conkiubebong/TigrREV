@@ -1,0 +1,52 @@
+"""Bounded DaoMaiUI inspector harness.
+
+This is deliberately separate from the production desktop entry point. It
+renders the real TigrRev shell and exposes the opt-in read-only inspector for
+a bounded number of frames.
+"""
+
+from daomaiui.core.context import Ui
+from daomaiui.core.types import UiInput
+from daomaiui.debug.server import UiDebugServer
+from apps.desktop.shell import ShellState, shell_frame
+
+
+_PORT = 18765
+_FRAMES = 1000000
+
+ui = Ui()
+inp = UiInput()
+inp.screen_w = 1280
+inp.screen_h = 800
+state = ShellState()
+state.tab_paths = ["debug-fixture.so", "second.so"]
+state.active_tab = 0
+state.cfg_lines = [
+    "block_4096 -> 4120, 4140",
+    "block_4120 -> 4140",
+    "block_4140 -> (return/indirect)",
+]
+state.call_lines = [
+    "4096 -> 8192 [direct confidence=high]",
+    "8192 -> unknown [indirect confidence=unknown]",
+]
+state.memory_lines = [
+    "Live process: not attached",
+    "image .text @4096 size=256 file=512",
+]
+
+debug = UiDebugServer(_PORT, "tigrrev-test")
+assert debug.ok
+print("TigrRev DaoMaiUI debug port=" + str(debug.port))
+
+i = 0
+while i < _FRAMES:
+    ui.begin_frame(inp)
+    shell_frame(ui, state)
+    ui.end_frame()
+    debug.poll(ui)
+    inp.frame_done()
+    i += 1
+
+debug.close()
+print("TigrRev DaoMaiUI debug smoke: ok")
