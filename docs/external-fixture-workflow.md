@@ -6,7 +6,11 @@ other supported native input:
 ```powershell
 .\scripts\analyze-external-fixture.ps1 `
   -InputPath E:\REA_APP\workspace\comv\libnzxkjmfw.so `
-  -Symbol JNI_OnLoad
+  -Symbol JNI_OnLoad `
+  -ObjdumpArchitecture arm64 `
+  -ObjdumpFileOffset 1394216 `
+  -ObjdumpAddress 1394216 `
+  -ObjdumpInstructionCount 49
 ```
 
 The script records the input SHA-256, resolves the named defined function,
@@ -19,7 +23,11 @@ source and the optional candidate binary are ignored by Git.
 The script also writes a text manifest beside the generated files by default;
 use `-ManifestPath` to choose another local-work destination. The manifest
 records the input hash, selected symbol, command exit codes, warnings and
-build status, but never embeds the input or candidate binary.
+build status, but never embeds the input or candidate binary. When the optional
+objdump parameters are supplied, the workflow invokes strict comparison and
+records its output and exit code in the manifest. All four parameters are
+required together so the workflow never guesses a runtime/file-address
+mapping.
 
 This is a local acceptance workflow, not a repository test fixture. It is
 intended for authorized analysis and compiler/code-generation validation.
@@ -37,3 +45,8 @@ comment. A 49-instruction ARM64 window at file offset/address `1394216`
 matched WSL GNU `objdump` boundaries, mnemonics and system-register operands.
 Generated source, candidate executable and comparison logs remain under the
 ignored `work\external\` directory.
+
+The strict workflow run on 2026-12-18 also recorded `objdump_exit=0` for the
+49-instruction ARM64 window. The generated candidate remains explicitly
+incomplete: memory operations and post-call memory effects require a target
+runtime adapter, and unstructured control flow remains an evidence comment.

@@ -3,7 +3,12 @@ param(
     [string]$InputPath,
     [string]$Symbol = "JNI_OnLoad",
     [switch]$SkipBuild,
-    [string]$ManifestPath = ""
+    [string]$ManifestPath = "",
+    [ValidateSet("arm32", "arm32-thumb", "arm64", "riscv", "x86-64")]
+    [string]$ObjdumpArchitecture = "",
+    [int64]$ObjdumpFileOffset = -1,
+    [int64]$ObjdumpAddress = -1,
+    [int]$ObjdumpInstructionCount = 0
 )
 
 $repoRoot = Split-Path -Parent $PSScriptRoot
@@ -30,6 +35,17 @@ $manifestLines = @(
     "skills_evidence=$skillsEvidencePath",
     "skip_build=$SkipBuild"
 )
+if ($ObjdumpArchitecture -ne "" -or $ObjdumpFileOffset -ge 0 `
+        -or $ObjdumpAddress -ge 0 -or $ObjdumpInstructionCount -gt 0) {
+    if ($ObjdumpArchitecture -eq "" -or $ObjdumpFileOffset -lt 0 `
+            -or $ObjdumpAddress -lt 0 -or $ObjdumpInstructionCount -lt 1) {
+        throw "objdump acceptance requires architecture, file offset, address and instruction count"
+    }
+    $manifestLines += "objdump_architecture=$ObjdumpArchitecture"
+    $manifestLines += "objdump_file_offset=$ObjdumpFileOffset"
+    $manifestLines += "objdump_address=$ObjdumpAddress"
+    $manifestLines += "objdump_instruction_count=$ObjdumpInstructionCount"
+}
 Set-Content -LiteralPath $ManifestPath -Value $manifestLines -Encoding utf8
 
 Push-Location $repoRoot
@@ -67,6 +83,23 @@ try {
         exit $decompileExit
     }
     Write-Host ("source=" + $sourcePath)
+
+    if ($ObjdumpArchitecture -ne "") {
+        $objdumpOutput = & (Join-Path $repoRoot "scripts\compare-objdump.ps1") `
+            -InputPath $resolvedInput -FileOffset $ObjdumpFileOffset `
+            -Address $ObjdumpAddress `
+            -InstructionCount $ObjdumpInstructionCount `
+            -Architecture $ObjdumpArchitecture -StrictCount 2>&1
+        $objdumpExit = $LASTEXITCODE
+        $objdumpOutput | ForEach-Object { Write-Host $_ }
+        Add-Content -LiteralPath $ManifestPath -Value "objdump_exit=$objdumpExit"
+        $objdumpOutput | ForEach-Object {
+            Add-Content -LiteralPath $ManifestPath -Value ("objdump=" + $_)
+        }
+        if ($objdumpExit -ne 0) {
+            exit $objdumpExit
+        }
+    }
 
     if (-not $SkipBuild) {
         $buildOutput = & daomai build --strict $sourcePath --path $repoRoot `
