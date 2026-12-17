@@ -302,6 +302,24 @@ def test_fixture_signed_bitfield_aliases() -> None:
     assert "bit_insert" in rendered
 
 
+def test_fixture_scalar_fmov() -> None:
+    data: list[int] = []
+    put_u32(data, 0x9E670060)
+    put_u32(data, 0x9E66000F)
+    to_fp = decode_one(data, 0, 0x155600)
+    from_fp = decode_one(data, 4, 0x155604)
+    assert to_fp.mnemonic == "fmov"
+    assert to_fp.operands == "d0, x3"
+    assert from_fp.operands == "x15, d0"
+    lifted = lift_arm64_block([to_fp, from_fp])
+    assert lifted[0].opcode == "reg.fmove"
+    assert lifted[0].writes[0] == "d0"
+    assert lifted[1].reads[0] == "d0"
+    rendered: str = render_function(build_ssa(
+        build_cfg(lifted), lifted))
+    assert "float_bits_move" in rendered
+
+
 test_fixture_words()
 test_fixture_pair_words()
 test_fixture_scalar_memory_and_mask()
@@ -314,4 +332,5 @@ test_fixture_bit_manipulation_aliases()
 test_fixture_load_store_forms()
 test_fixture_carry_and_cmn()
 test_fixture_signed_bitfield_aliases()
+test_fixture_scalar_fmov()
 print("ARM64 fixture instruction tests: ok")

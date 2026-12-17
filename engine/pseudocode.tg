@@ -113,6 +113,8 @@ def render_instruction_with_symbols(instruction: SsaInstruction,
         if len(instruction.reads) == 0:
             return destination + " = " + str(instruction.immediate) + ";"
         return destination + " = " + source + ";"
+    if instruction.opcode == "reg.fmove":
+        return destination + " = float_bits_move(" + source + ");"
     if instruction.opcode == "system.call":
         return "system_call();"
     if instruction.opcode == "reg.move_wide":

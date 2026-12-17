@@ -417,6 +417,17 @@ def decode_one(data: list[int], offset: int, address: int) -> Instruction:
             + reg_name_width((word >> 16) & 0x1F, select_is64) + ", "
             + condition_name((word >> 12) & 0xF))
 
+    # Scalar FMOV transfers between a general-purpose X register and a
+    # double-precision D register. Keep the register class explicit; this is
+    # not treated as an integer move by later type recovery.
+    fmov_to_fp: int = word & 0xFFFFFC00
+    if fmov_to_fp == 0x9E670000:
+        return Instruction(address, 4, "fmov",
+            "d" + str(word & 0x1F) + ", x" + str((word >> 5) & 0x1F))
+    if fmov_to_fp == 0x9E660000:
+        return Instruction(address, 4, "fmov",
+            "x" + str(word & 0x1F) + ", d" + str((word >> 5) & 0x1F))
+
     # Common integer cast/bit-manipulation aliases found in optimized code.
     if (word & 0x7FE0FC00) == 0x13407C00:
         return Instruction(address, 4, "sxtw",

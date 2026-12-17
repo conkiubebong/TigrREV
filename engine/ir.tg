@@ -87,6 +87,11 @@ def is_register(text: str) -> bool:
         number_q: int = int(text[1:])
         if number_q >= 0 and number_q <= 31:
             return True
+    if len(text) >= 2 and text[0] == "d" \
+            and decimal_register_suffix(text[1:]):
+        number_d: int = int(text[1:])
+        if number_d >= 0 and number_d <= 31:
+            return True
     if len(text) >= 2 and text[0] == "r" \
             and decimal_register_suffix(text[1:]):
         number_r: int = int(text[1:])
@@ -261,6 +266,13 @@ def lift_arm64_instruction(instruction: Arm64Instruction) -> IrInstruction:
             ir.memory_writes.append(memory_slot(parts[2]))
             if is_register(parts[0]):
                 ir.reads.append(parts[0])
+            if is_register(parts[1]):
+                ir.reads.append(parts[1])
+    elif instruction.mnemonic == "fmov":
+        ir.opcode = "reg.fmove"
+        if len(parts) == 2:
+            if is_register(parts[0]):
+                ir.writes.append(parts[0])
             if is_register(parts[1]):
                 ir.reads.append(parts[1])
     elif instruction.mnemonic == "ldp":
