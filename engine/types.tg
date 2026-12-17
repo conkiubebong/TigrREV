@@ -43,6 +43,37 @@ def known_type(facts: list[TypeFact], value: str) -> str:
     return "unknown"
 
 
+def memory_base_register(slot: str) -> str:
+    bracket: int = slot.find("[")
+    if bracket < 0:
+        return ""
+    start: int = bracket + 1
+    end: int = slot.find("]", start)
+    if end < 0:
+        end = len(slot)
+    token: str = slot[start:end]
+    comma: int = token.find(",")
+    if comma >= 0:
+        token = token[:comma]
+    plus: int = token.find("+")
+    if plus >= 0:
+        token = token[:plus]
+    return token.strip()
+
+
+def is_memory_address_value(instruction: SsaInstruction, value: str) -> bool:
+    base: str = base_register(value)
+    if base.startswith("arg_"):
+        base = base[4:]
+    for slot in instruction.memory_reads:
+        if memory_base_register(slot) == base:
+            return True
+    for slot in instruction.memory_writes:
+        if memory_base_register(slot) == base:
+            return True
+    return False
+
+
 def instruction_type(instruction: SsaInstruction, value: str) -> str:
     register: str = base_register(value)
     if register == "rsp" or register == "rbp" or register == "rip" \
@@ -68,12 +99,22 @@ def instruction_type(instruction: SsaInstruction, value: str) -> str:
     if instruction.opcode == "memory.load":
         return "unknown"
     if instruction.opcode == "control.call":
-        return "unknown"
+        return "i64"
     return "u64"
 
 
 def infer_types(function: SsaFunction) -> list[TypeFact]:
     facts: list[TypeFact] = []
+    # Establish address evidence before propagating writes. This lets a call
+    # result or an ABI argument become a pointer even when the memory use is
+    # several instructions after its definition.
+    for address_block in function.blocks:
+        for address_instruction in address_block.instructions:
+            for address_value in address_instruction.reads:
+                if is_memory_address_value(address_instruction,
+                                           address_value):
+                    add_fact(facts, address_value, "ptr", "high",
+                             "memory address base")
     for block in function.blocks:
         for phi in block.phis:
             kind: str = "unknown"
@@ -125,5 +166,8 @@ def infer_types(function: SsaFunction) -> list[TypeFact]:
                         type_name = memory_type
                         provenance = "memory data-flow"
                 confidence: str = "high" if type_name != "unknown" else "low"
+                if instruction.opcode == "control.call":
+                    confidence = "medium"
+                    provenance = "call return ABI"
                 add_fact(facts, value, type_name, confidence, provenance)
     return facts

@@ -23,5 +23,33 @@ def test_types() -> None:
     assert find(facts, "eax#1").type_name == "u32"
 
 
+def test_memory_base_argument_is_pointer() -> None:
+    load: IrInstruction = IrInstruction(0x2000, 4, "memory.load")
+    load.reads.append("x0")
+    load.writes.append("x1")
+    load.memory_reads.append("memory[x0]")
+    instructions: list[IrInstruction] = []
+    instructions.append(load)
+    function = build_ssa(build_cfg(instructions), instructions)
+    facts: list[TypeFact] = infer_types(function)
+    assert find(facts, "arg_x0").type_name == "ptr"
+
+
+def test_call_result_used_as_memory_base_is_pointer() -> None:
+    call: IrInstruction = IrInstruction(0x3000, 4, "control.call")
+    load: IrInstruction = IrInstruction(0x3004, 4, "memory.load")
+    load.reads.append("rax")
+    load.writes.append("rcx")
+    load.memory_reads.append("memory[rax]")
+    instructions: list[IrInstruction] = []
+    instructions.append(call)
+    instructions.append(load)
+    function = build_ssa(build_cfg(instructions), instructions)
+    facts: list[TypeFact] = infer_types(function)
+    assert find(facts, "rax#1").type_name == "ptr"
+
+
 test_types()
+test_memory_base_argument_is_pointer()
+test_call_result_used_as_memory_base_is_pointer()
 print("type recovery tests: ok")
