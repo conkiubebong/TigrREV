@@ -5,12 +5,10 @@ import fs
 from engine.export_policy import is_export_path_allowed
 from engine.memory import normalize_cli_argument, render_memory_ranges
 from engine.memory import render_memory_read, render_register_read
-from engine.runtime_capture import (record_code_digest, record_code_region)
+from engine.runtime_capture import (is_executable_capture,
+                                    record_code_digest, record_code_region)
 from engine.runtime_trace import RuntimeTrace, render_runtime_trace
-from engine.memory import MemoryRange
-from platform.windows_memory import (ReadResult, executable_process_range,
-                                     read_process, readable_maps, OpenProcess,
-                                     CloseHandle)
+from platform.windows_memory import (ReadResult, read_process, readable_maps)
 from platform.windows_memory import RegisterResult, read_thread_registers
 
 
@@ -27,16 +25,6 @@ def usage() -> None:
     print("       tigrrev-memory-windows watch-code PID ADDRESS LENGTH SAMPLES INTERVAL_US OUTPUT")
     print("       tigrrev-memory-windows regions PID")
     print("       tigrrev-memory-windows regs TID")
-
-
-def executable_ranges(address: int, length: int) -> list[MemoryRange]:
-    item: MemoryRange = MemoryRange()
-    item.start = address
-    item.end = address + length
-    item.readable = True
-    item.executable = True
-    item.pathname = "<VirtualQueryEx>"
-    return [item]
 
 
 def main() -> None:
@@ -92,13 +80,11 @@ def main() -> None:
                 or (trace_code != "" and not is_export_path_allowed(trace_code)):
             print("refusing capture outside ignored work path")
             sys.exit(2)
-        process_code: int = int(OpenProcess(u32(0x10 + 0x400), i32(0),
-                                            u32(pid_code)))
-        if process_code == 0 or not executable_process_range(
-                process_code, address_code, length_code):
+        ranges_code = readable_maps(pid_code)
+        if not is_executable_capture(ranges_code, address_code,
+                                      length_code):
             print("refusing capture outside executable VirtualQueryEx range")
             sys.exit(1)
-        CloseHandle(process_code)
         result_code: ReadResult = read_process(pid_code, address_code,
                                                length_code)
         if not result_code.ok:
@@ -107,9 +93,8 @@ def main() -> None:
         fs.write_bytes(output_code, result_code.data)
         if trace_code != "":
             trace_capture: RuntimeTrace = RuntimeTrace()
-            ranges_capture = executable_ranges(address_code, length_code)
             record_code_region(trace_capture, address_code, length_code)
-            if not record_code_digest(trace_capture, ranges_capture,
+            if not record_code_digest(trace_capture, ranges_code,
                                       address_code, result_code.data):
                 print("code capture digest rejected")
                 sys.exit(1)
@@ -125,16 +110,13 @@ def main() -> None:
         if not is_export_path_allowed(output_digest):
             print("refusing trace outside ignored work path: " + output_digest)
             sys.exit(2)
-        process_digest: int = int(OpenProcess(u32(0x10 + 0x400), i32(0),
-                                              u32(pid_digest)))
-        if process_digest == 0 or not executable_process_range(
-                process_digest, address_digest, length_digest):
+        ranges_digest = readable_maps(pid_digest)
+        if not is_executable_capture(ranges_digest, address_digest,
+                                      length_digest):
             print("code digest rejected: range is not executable")
             sys.exit(1)
-        CloseHandle(process_digest)
         result_digest: ReadResult = read_process(pid_digest, address_digest,
                                                  length_digest)
-        ranges_digest = executable_ranges(address_digest, length_digest)
         trace_digest: RuntimeTrace = RuntimeTrace()
         if not result_digest.ok or not record_code_digest(
                 trace_digest, ranges_digest, address_digest,
@@ -157,18 +139,13 @@ def main() -> None:
                 or not is_export_path_allowed(output_watch):
             print("watch arguments outside bounded contract")
             sys.exit(2)
-        ranges_watch = executable_ranges(address_watch, length_watch)
         trace_watch: RuntimeTrace = RuntimeTrace()
         previous_digest: int = -1
         changed_watch: int = 0
         for sample_watch in range(samples_watch):
-            process_watch: int = int(OpenProcess(u32(0x10 + 0x400), i32(0),
-                                                  u32(pid_watch)))
-            valid_watch: bool = process_watch != 0 \
-                and executable_process_range(process_watch, address_watch,
-                                              length_watch)
-            if process_watch != 0:
-                CloseHandle(process_watch)
+            ranges_watch = readable_maps(pid_watch)
+            valid_watch: bool = is_executable_capture(
+                ranges_watch, address_watch, length_watch)
             result_watch: ReadResult = read_process(pid_watch, address_watch,
                                                     length_watch)
             if not valid_watch or not result_watch.ok \

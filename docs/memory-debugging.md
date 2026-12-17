@@ -85,6 +85,12 @@ so PC memory capture can use the same range guards as Linux and Android. The
 enumerator never reads region bytes and stops on malformed/non-progressing
 query results or its explicit range bound.
 
+Windows `capture-code`, `code-digest`, and `watch-code` pass the live
+`VirtualQueryEx` range list into the trace capture contract. A trace digest is
+therefore accepted only when the requested bytes are inside a currently
+committed readable/executable mapping; the CLI no longer substitutes the
+requested interval as synthetic proof of executability.
+
 The Linux reader is in `platform/linux_memory.tg` and first verifies that the
 requested range is wholly contained in a readable `/proc/<pid>/maps` entry,
 then uses one explicit `process_vm_readv` request. If that syscall is denied,
