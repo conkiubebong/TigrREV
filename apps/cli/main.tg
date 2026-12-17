@@ -34,6 +34,7 @@ from engine.abi_signature import infer_abi_signature, render_abi_signature
 from engine.memory import parse_maps
 from engine.indirect_flow import (detect_indirect_flow,
                                   annotate_static_targets,
+                                  annotate_slot_symbols,
                                   render_indirect_flow)
 from engine.runtime_relocations import annotate_runtime_targets
 from engine.ssa import SsaFunction, build_ssa
@@ -581,6 +582,7 @@ def dispatch_file(path: str, offset_text: str, count_text: str,
           + " instructions=" + str(len(instructions)))
     evidence = detect_indirect_flow(instructions)
     annotate_static_targets(data, info.sections, evidence)
+    annotate_slot_symbols(parse_symbols(data), evidence)
     print(render_indirect_flow(evidence))
     return 0
 
@@ -625,6 +627,7 @@ def dispatch_runtime_file(image_path: str, capture_path: str,
         print("unsupported image machine=" + info.machine)
         return 2
     evidence = detect_indirect_flow(instructions)
+    annotate_slot_symbols(parse_symbols(image_data), evidence)
     ranges = parse_maps(fs.read_text(maps_path))
     annotate_runtime_targets(capture, capture_address, pointer_size,
                              info.sections, ranges, evidence)

@@ -481,6 +481,52 @@ def parse_elf_plt_symbols(data: list[int], symbols: list[SymbolInfo]) -> None:
             symbols.append(candidate)
 
 
+def parse_elf_got_symbols(data: list[int], symbols: list[SymbolInfo]) -> None:
+    """Map ELF RELA data relocations to function names at GOT slots."""
+    info: BinaryInfo = inspect_bytes(data)
+    if info.format != "ELF" or info.bits != 64 \
+            or (info.machine != "arm64" and info.machine != "x86-64"):
+        return
+    sections: list[ElfSection] = elf_sections(data, info)
+    if len(sections) != len(info.sections):
+        return
+    dynsym_index: int = -1
+    relocation_indices: list[int] = []
+    for i in range(len(info.sections)):
+        section_name: str = info.sections[i].name
+        if section_name == ".dynsym":
+            dynsym_index = i
+        elif section_name == ".rela.dyn" or section_name == ".rela.plt":
+            relocation_indices.append(i)
+    if dynsym_index < 0 or len(relocation_indices) == 0:
+        return
+    dyn_symbols: list[SymbolInfo] = []
+    parse_symbol_section(data, info, sections, dynsym_index, dyn_symbols)
+    for relocation_index in relocation_indices:
+        rela: ElfSection = sections[relocation_index]
+        if rela.entry_size < 24 or rela.size < rela.entry_size \
+                or rela.offset + rela.size > len(data):
+            continue
+        relocation_count: int = rela.size // rela.entry_size
+        if relocation_count > 1000000:
+            continue
+        for i in range(relocation_count):
+            relocation: int = rela.offset + i * rela.entry_size
+            slot_address: int = read_u64(data, relocation)
+            symbol_index: int = read_u32(data, relocation + 12)
+            if slot_address <= 0 or symbol_index < 0 \
+                    or symbol_index >= len(dyn_symbols):
+                continue
+            imported: SymbolInfo = dyn_symbols[symbol_index]
+            if imported.name == "" or imported.kind != "func":
+                continue
+            candidate: SymbolInfo = SymbolInfo(
+                imported.name, slot_address, 8, "import",
+                imported.binding, False)
+            if not duplicate_symbol(symbols, candidate):
+                symbols.append(candidate)
+
+
 def parse_dex_symbols(data: list[int], symbols: list[SymbolInfo]) -> None:
     """Read bounded DEX method definitions and their code offsets."""
     info: BinaryInfo = inspect_bytes(data)
@@ -605,4 +651,5 @@ def parse_symbols(data: list[int]) -> list[SymbolInfo]:
     for i in range(len(sections)):
         parse_symbol_section(data, info, sections, i, result)
     parse_elf_plt_symbols(data, result)
+    parse_elf_got_symbols(data, result)
     return result

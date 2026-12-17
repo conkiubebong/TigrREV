@@ -7,6 +7,7 @@ pretending to recover the dispatcher target without backing bytes.
 
 from engine.ir import IrInstruction
 from engine.binary import SectionInfo
+from engine.symbols import SymbolInfo
 
 
 class IndirectFlowEvidence:
@@ -17,6 +18,7 @@ class IndirectFlowEvidence:
     static_target: int
     runtime_target: int
     runtime_static_target: int
+    slot_symbol: str
     pattern: str
     confidence: str
     provenance: str
@@ -29,6 +31,7 @@ class IndirectFlowEvidence:
         self.static_target = -1
         self.runtime_target = -1
         self.runtime_static_target = -1
+        self.slot_symbol = ""
         self.pattern = "register-indirect"
         self.confidence = "unknown"
         self.provenance = "indirect branch preserved"
@@ -169,6 +172,22 @@ def annotate_static_targets(data: list[int], sections: list[SectionInfo],
                 item.static_target = value
 
 
+def annotate_slot_symbols(symbols: list[SymbolInfo],
+                          evidence: list[IndirectFlowEvidence]) -> None:
+    """Name a GOT/PLT slot only when the symbol table names that exact slot."""
+    for item in evidence:
+        if item.table_address < 0:
+            continue
+        for symbol in symbols:
+            if symbol.address == item.table_address \
+                    and symbol.name != "" \
+                    and (symbol.kind == "import" or symbol.defined):
+                item.slot_symbol = symbol.name
+                item.confidence = "high"
+                item.provenance = "named relocation slot -> " + symbol.name
+                break
+
+
 def render_indirect_flow(evidence: list[IndirectFlowEvidence]) -> str:
     lines: list[str] = ["indirect_dispatches=" + str(len(evidence))]
     for item in evidence:
@@ -181,6 +200,8 @@ def render_indirect_flow(evidence: list[IndirectFlowEvidence]) -> str:
             + " confidence=" + item.confidence \
             + " table=" + str(item.table_address) \
             + " target=" + target_text \
+            + " slot_symbol=" + (item.slot_symbol
+                                  if item.slot_symbol != "" else "unknown") \
             + " runtime_target=" + str(item.runtime_target) \
             + " runtime_static=" + str(item.runtime_static_target) \
             + " provenance=" + item.provenance

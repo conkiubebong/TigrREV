@@ -2,10 +2,12 @@
 
 from engine.indirect_flow import (detect_indirect_flow,
                                   annotate_static_targets,
+                                  annotate_slot_symbols,
                                   render_indirect_flow)
 from engine.binary import SectionInfo
 from engine.memory import MemoryRange
 from engine.runtime_relocations import annotate_runtime_targets
+from engine.symbols import SymbolInfo
 from engine.ir import IrInstruction
 
 
@@ -56,6 +58,11 @@ def test_static_pointer_is_evidence_only() -> None:
     zero_data: list[int] = [0, 0, 0, 0, 0, 0, 0, 0]
     annotate_static_targets(zero_data, sections, evidence)
     assert render_indirect_flow(evidence).find("target=unknown") >= 0
+    symbols: list[SymbolInfo] = [SymbolInfo("native_entry", 0x5008, 8,
+                                            "import", "global", False)]
+    annotate_slot_symbols(symbols, evidence)
+    assert evidence[0].slot_symbol == "native_entry"
+    assert render_indirect_flow(evidence).find("slot_symbol=native_entry") >= 0
 
 
 def test_runtime_pointer_maps_back_to_image() -> None:

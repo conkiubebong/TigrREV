@@ -22,6 +22,14 @@ uncertainty:
   `address.make`, register-immediate arithmetic, and a memory load. The
   resulting slot is resolved only when it matches a named defined/import
   symbol.
+- ELF RELA `.got`/`.rela.dyn` slots are also named as `import` symbols when
+  the relocation's dynamic symbol is a function. A zero file entry remains a
+  relocation-pending slot; runtime capture evidence is required for its actual
+  pointer value.
+- The dispatch evidence renderer reports `slot_symbol` separately from the
+  runtime pointer. A named import identifies the call contract, but does not
+  claim that the external library's runtime address is inside the analyzed
+  image.
 
 Vtable discovery and general pointer/data-flow based indirect-call recovery
 remain later evidence passes.
