@@ -931,6 +931,45 @@ def test_fixture_vector_lane_loads() -> None:
     assert "vector_load_lane" in rendered
 
 
+def test_fixture_exclusive_atomics() -> None:
+    data: list[int] = []
+    # ldaxr/stlxr and ldxr/stxr from the external Android fixture.
+    put_u32(data, 0x885FFC40)
+    put_u32(data, 0x880FFC41)
+    put_u32(data, 0xC85F7C40)
+    put_u32(data, 0xC80F7C31)
+    acquire_load = decode_one(data, 0, 0xBAA1FC)
+    release_store = decode_one(data, 4, 0xBAA208)
+    plain_load = decode_one(data, 8, 0xBAA79C)
+    plain_store = decode_one(data, 12, 0xBAA884)
+    assert acquire_load.mnemonic == "ldaxr"
+    assert acquire_load.operands == "w0, [x2]"
+    assert release_store.mnemonic == "stlxr"
+    assert release_store.operands == "w15, w1, [x2]"
+    assert plain_load.mnemonic == "ldxr"
+    assert plain_load.operands == "x0, [x2]"
+    assert plain_store.mnemonic == "stxr"
+    assert plain_store.operands == "w15, x17, [x1]"
+    lifted = lift_arm64_block([
+        acquire_load, release_store, plain_load, plain_store])
+    assert lifted[0].opcode == "memory.exclusive_load"
+    assert "acquire" in lifted[0].effects
+    assert "width=32" in lifted[0].effects
+    assert lifted[1].opcode == "memory.exclusive_store"
+    assert "release" in lifted[1].effects
+    assert "width=32" in lifted[1].effects
+    assert lifted[2].opcode == "memory.exclusive_load"
+    assert "width=64" in lifted[2].effects
+    assert lifted[3].opcode == "memory.exclusive_store"
+    assert "width=64" in lifted[3].effects
+    rendered: str = render_function(build_ssa(
+        build_cfg(lifted), lifted))
+    assert "exclusive_load_u32_acquire" in rendered
+    assert "exclusive_store_u32_release" in rendered
+    assert "exclusive_load_u64" in rendered
+    assert "exclusive_store_u64" in rendered
+
+
 test_fixture_words()
 test_fixture_pair_words()
 test_fixture_scalar_memory_and_mask()
@@ -970,4 +1009,5 @@ test_fixture_scalar_aliases_and_vector_bif()
 test_fixture_signed_divide_and_bit_reverse()
 test_fixture_vector_high_half_and_pairwise_ops()
 test_fixture_vector_lane_loads()
+test_fixture_exclusive_atomics()
 print("ARM64 fixture instruction tests: ok")

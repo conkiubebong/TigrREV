@@ -440,6 +440,30 @@ def render_instruction_with_symbols(instruction: SsaInstruction,
         return "stack_leave();"
     if instruction.opcode == "memory.store":
         return memory_name + "[" + memory_write + "] = " + source + ";"
+    if instruction.opcode == "memory.exclusive_load":
+        exclusive_load_name: str = "exclusive_load_u32"
+        exclusive_load_acquire: bool = False
+        for exclusive_load_effect in instruction.effects:
+            if exclusive_load_effect == "width=64":
+                exclusive_load_name = "exclusive_load_u64"
+            elif exclusive_load_effect == "acquire":
+                exclusive_load_acquire = True
+        if exclusive_load_acquire:
+            exclusive_load_name = exclusive_load_name + "_acquire"
+        return destination + " = " + exclusive_load_name + "(" \
+            + memory_read + ");"
+    if instruction.opcode == "memory.exclusive_store":
+        exclusive_store_name: str = "exclusive_store_u32"
+        exclusive_store_release: bool = False
+        for exclusive_store_effect in instruction.effects:
+            if exclusive_store_effect == "width=64":
+                exclusive_store_name = "exclusive_store_u64"
+            elif exclusive_store_effect == "release":
+                exclusive_store_release = True
+        if exclusive_store_release:
+            exclusive_store_name = exclusive_store_name + "_release"
+        return destination + " = " + exclusive_store_name + "(" \
+            + memory_write + ", " + source + ");"
     if instruction.opcode == "memory.atomic_load":
         atomic_load_name: str = "atomic_load_u8_acquire"
         for atomic_load_effect in instruction.effects:

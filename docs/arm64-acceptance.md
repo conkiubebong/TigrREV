@@ -104,3 +104,6 @@ reversal (`rev64`), high-half interleave (`zip2`), and pairwise addition
 Single-lane `ld1` loads retain the vector lane, element width, and base
 address as a bounded `vector.ld1_lane` operation; scalar vector loads are not
 classified as lane loads.
+Exclusive `ldxr`/`ldaxr` and `stxr`/`stlxr` primitives retain the exclusive
+transaction, acquire/release ordering, transfer width, and store-status
+register so lock-free Android code is not reduced to ordinary loads/stores.

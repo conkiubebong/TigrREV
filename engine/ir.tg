@@ -510,6 +510,32 @@ def lift_arm64_instruction(instruction: Arm64Instruction) -> IrInstruction:
             ir.reads.append(parts[0])
         if len(parts) >= 2:
             ir.memory_writes.append(memory_slot(parts[1]))
+    elif instruction.mnemonic == "ldxr" or instruction.mnemonic == "ldaxr":
+        ir.opcode = "memory.exclusive_load"
+        ir.effects.append("read_memory")
+        ir.effects.append("exclusive")
+        if instruction.mnemonic == "ldaxr":
+            ir.effects.append("acquire")
+        if len(parts) >= 1 and is_register(parts[0]):
+            ir.writes.append(parts[0])
+            ir.effects.append("width=32" if parts[0].startswith("w")
+                              else "width=64")
+        if len(parts) >= 2:
+            ir.memory_reads.append(memory_slot(parts[1]))
+    elif instruction.mnemonic == "stxr" or instruction.mnemonic == "stlxr":
+        ir.opcode = "memory.exclusive_store"
+        ir.effects.append("write_memory")
+        ir.effects.append("exclusive")
+        if instruction.mnemonic == "stlxr":
+            ir.effects.append("release")
+        if len(parts) >= 1 and is_register(parts[0]):
+            ir.writes.append(parts[0])
+        if len(parts) >= 2 and is_register(parts[1]):
+            ir.reads.append(parts[1])
+            ir.effects.append("width=32" if parts[1].startswith("w")
+                              else "width=64")
+        if len(parts) >= 3:
+            ir.memory_writes.append(memory_slot(parts[2]))
     elif instruction.mnemonic == "ldar":
         ir.opcode = "memory.atomic_load"
         ir.effects.append("read_memory")
