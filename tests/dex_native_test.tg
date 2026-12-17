@@ -1,0 +1,41 @@
+from engine.dex_native import read_dex_native_declarations
+from tests.fixtures.dex_native_fixture import native_dex_fixture, put_word
+
+
+def test_native_declarations_and_signatures() -> None:
+    data = native_dex_fixture()
+    result = read_dex_native_declarations(data)
+    assert result.status == "ok"
+    assert len(result.declarations) == 2
+    first = result.declarations[0]
+    assert first.owner == "LExample;" and first.name == "call"
+    assert first.signature == "(I)I" and first.is_static
+    second = result.declarations[1]
+    assert second.name == "call" and second.signature == "(J)I"
+    assert not second.is_static
+
+    # ACC_NATIVE with nonzero code_off is contradictory.
+    data[273] = 1
+    contradictory = read_dex_native_declarations(data)
+    assert contradictory.status == "invalid_native_declaration"
+    assert len(contradictory.declarations) == 0
+
+    # ULEB at the end of the declared DEX data cannot consume trailing bytes.
+    data[273] = 0
+    put_word(data, 104, 25)
+    truncated = read_dex_native_declarations(data)
+    assert truncated.status == "invalid_class_data"
+    assert len(truncated.declarations) == 0
+
+    # A declared list of 65,536 fields exceeds the shared record budget.
+    put_word(data, 104, 264)
+    data[264] = 0x80
+    data[265] = 0x80
+    data[266] = 0x04
+    bounded = read_dex_native_declarations(data)
+    assert bounded.status == "record_budget"
+    assert len(bounded.declarations) == 0
+
+
+test_native_declarations_and_signatures()
+print("DEX native declaration tests: ok")

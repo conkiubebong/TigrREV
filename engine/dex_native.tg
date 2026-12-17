@@ -1,0 +1,239 @@
+"""Read native method declarations without resolving JNI bindings."""
+
+from engine.binary import BinaryInfo, inspect_dex, read_u16, read_u32
+
+
+class DexCursor:
+    offset: int
+    limit: int
+
+    def __init__(self, offset: int, limit: int) -> None:
+        self.offset = offset
+        self.limit = limit
+
+    def uleb32(self, data: list[int]) -> int:
+        value: int = 0
+        for index in range(5):
+            if self.offset >= self.limit:
+                return -1
+            byte: int = data[self.offset]
+            self.offset = self.offset + 1
+            if index == 4 and byte > 15:
+                return -1
+            value = value | ((byte & 127) << (index * 7))
+            if byte < 128:
+                return value
+        return -1
+
+
+class DexNativeDeclaration:
+    method_index: int
+    owner: str
+    name: str
+    signature: str
+    is_static: bool
+
+    def __init__(self, method_index: int, owner: str, name: str,
+                 signature: str, is_static: bool) -> None:
+        self.method_index = method_index
+        self.owner = owner
+        self.name = name
+        self.signature = signature
+        self.is_static = is_static
+
+
+class DexNativeInventory:
+    status: str
+    declarations: list[DexNativeDeclaration]
+
+    def __init__(self, status: str) -> None:
+        self.status = status
+        self.declarations = []
+
+
+def render_dex_native_declaration(method: DexNativeDeclaration) -> str:
+    return "owner=" + method.owner + " name=" + method.name + " signature=" \
+        + method.signature + " dispatch=" + ("static" if method.is_static else "instance")
+
+
+class DexTables:
+    strings: int
+    string_count: int
+    types: int
+    type_count: int
+    methods: int
+    method_count: int
+    proto: int
+    proto_count: int
+    data_start: int
+    data_end: int
+
+    def __init__(self, data: list[int]) -> None:
+        self.strings = read_u32(data, 60)
+        self.string_count = read_u32(data, 56)
+        self.types = read_u32(data, 68)
+        self.type_count = read_u32(data, 64)
+        self.methods = read_u32(data, 92)
+        self.method_count = read_u32(data, 88)
+        self.proto = read_u32(data, 76)
+        self.proto_count = read_u32(data, 72)
+        self.data_start = read_u32(data, 108)
+        self.data_end = self.data_start + read_u32(data, 104)
+
+
+def dex_ascii_token(data: list[int], tables: DexTables, index: int) -> str:
+    if index < 0 or index >= tables.string_count:
+        return ""
+    offset: int = read_u32(data, tables.strings + index * 4)
+    if offset < tables.data_start or offset >= tables.data_end:
+        return ""
+    cursor: DexCursor = DexCursor(offset, tables.data_end)
+    length: int = cursor.uleb32(data)
+    if length <= 0 or length > 512 or length >= tables.data_end - cursor.offset:
+        return ""
+    token: str = ""
+    allowed: str = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_$/;[-"
+    for index_byte in range(length):
+        byte: int = data[cursor.offset + index_byte]
+        if byte < 33 or byte > 126:
+            return ""
+        character: str = chr(byte)
+        if character not in allowed:
+            return ""
+        token = token + character
+    return token if data[cursor.offset + length] == 0 else ""
+
+
+def dex_descriptor(data: list[int], tables: DexTables, index: int) -> str:
+    if index < 0 or index >= tables.type_count:
+        return ""
+    descriptor: str = dex_ascii_token(data, tables, read_u32(data, tables.types + index * 4))
+    prefix: int = 0
+    while prefix < len(descriptor) and descriptor[prefix] == "[":
+        prefix = prefix + 1
+    if prefix > 255 or prefix == len(descriptor):
+        return ""
+    base: str = descriptor[prefix:]
+    if len(base) == 1 and base in "ZBSCIJFD":
+        return descriptor
+    if base == "V" and prefix == 0:
+        return descriptor
+    if len(base) < 3 or not base.startswith("L") or not base.endswith(";"):
+        return ""
+    for character in base[1:-1]:
+        if character == "[" or character == ";":
+            return ""
+    return descriptor
+
+
+def dex_native_signature(data: list[int], tables: DexTables, index: int) -> str:
+    if index < 0 or index >= tables.proto_count:
+        return ""
+    entry: int = tables.proto + index * 12
+    returns: str = dex_descriptor(data, tables, read_u32(data, entry + 4))
+    if returns == "":
+        return ""
+    parameters: int = read_u32(data, entry + 8)
+    if parameters == 0:
+        return "()" + returns
+    if parameters < tables.data_start or parameters > tables.data_end - 4 \
+            or parameters % 4 != 0:
+        return ""
+    count: int = read_u32(data, parameters)
+    if count > 255 or count * 2 > tables.data_end - parameters - 4:
+        return ""
+    signature: str = "("
+    for param in range(count):
+        descriptor: str = dex_descriptor(data, tables,
+            read_u16(data, parameters + 4 + param * 2))
+        if descriptor == "" or descriptor == "V" or len(signature) + len(descriptor) > 4096:
+            return ""
+        signature = signature + descriptor
+    return signature + ")" + returns
+
+
+def read_dex_native_declarations(data: list[int]) -> DexNativeInventory:
+    info: BinaryInfo = inspect_dex(data)
+    result: DexNativeInventory = DexNativeInventory("invalid_dex")
+    if info.format != "DEX":
+        return result
+    tables: DexTables = DexTables(data)
+    classes: int = read_u32(data, 100)
+    class_count: int = read_u32(data, 96)
+    remaining: int = 65536
+    seen: dict[str, int] = {}
+    result.status = "ok"
+    for index in range(class_count):
+        remaining = remaining - 1
+        if remaining < 0:
+            result.status = "record_budget"
+            return result
+        class_def: int = classes + index * 32
+        class_type: int = read_u32(data, class_def)
+        offset: int = read_u32(data, class_def + 24)
+        if offset == 0:
+            continue
+        if tables.data_start < 112 or offset < tables.data_start or offset >= tables.data_end \
+                or class_type >= tables.type_count:
+            result.status = "invalid_class_data"
+            return result
+        cursor: DexCursor = DexCursor(offset, tables.data_end)
+        static_fields: int = cursor.uleb32(data)
+        instance_fields: int = cursor.uleb32(data)
+        direct_methods: int = cursor.uleb32(data)
+        virtual_methods: int = cursor.uleb32(data)
+        if static_fields < 0 or instance_fields < 0 or direct_methods < 0 \
+                or virtual_methods < 0:
+            result.status = "invalid_class_data"
+            return result
+        remaining = remaining - static_fields - instance_fields \
+            - direct_methods - virtual_methods
+        if remaining < 0:
+            result.status = "record_budget"
+            return result
+        for field in range(static_fields + instance_fields):
+            field_delta: int = cursor.uleb32(data)
+            field_flags: int = cursor.uleb32(data)
+            if field_delta < 0 or field_flags < 0:
+                result.status = "invalid_class_data"
+                return result
+        for method_list in range(2):
+            count: int = direct_methods if method_list == 0 else virtual_methods
+            method_index: int = 0
+            for method in range(count):
+                delta: int = cursor.uleb32(data)
+                flags: int = cursor.uleb32(data)
+                code: int = cursor.uleb32(data)
+                if delta < 0 or flags < 0 or code < 0 or (method > 0 and delta == 0):
+                    result.status = "invalid_class_data"
+                    return result
+                method_index = method_index + delta
+                if method_index >= tables.method_count:
+                    result.status = "invalid_method_index"
+                    return result
+                if (flags & 0x100) == 0:
+                    continue
+                entry: int = tables.methods + method_index * 8
+                if code != 0 or (flags & 0x400) != 0 \
+                        or read_u16(data, entry) != class_type:
+                    result.status = "invalid_native_declaration"
+                    return result
+                owner: str = dex_descriptor(data, tables, class_type)
+                name: str = dex_ascii_token(data, tables, read_u32(data, entry + 4))
+                signature: str = dex_native_signature(data, tables, read_u16(data, entry + 2))
+                if not owner.startswith("L") or not owner.endswith(";") \
+                        or name == "" or "/" in name or ";" in name \
+                        or "[" in name or signature == "":
+                    result.status = "partial_names"
+                    continue
+                key: str = str(method_index)
+                if key in seen:
+                    result.status = "duplicate_native_declaration"
+                    return result
+                if len(result.declarations) >= 1024:
+                    result.status = "declaration_budget"
+                    return result
+                seen[key] = 1
+                result.declarations.append(DexNativeDeclaration(
+                    method_index, owner, name, signature, (flags & 8) != 0))
+    return result

@@ -16,7 +16,11 @@ member bodies.
 
 `tigrrev-apk analyze FILE.apk` emits `TIGRSTUDIO_APK_GRAPH/1`. It reads
 bounded DEX and ELF member bodies in memory. DEX output reports header
-status. ELF output reports the header class and machine, the ABI directory
+status and native declarations from the class-data method lists, including
+class descriptor, name, prototype, and static or instance dispatch. The
+analysis recognizes `ACC_NATIVE` with no DEX code body and keeps malformed
+and partial scans explicit. [AOSP DEX format](https://source.android.com/docs/core/runtime/dex-format?authuser=84)
+ELF output reports the header class and machine, the ABI directory
 match and `DT_NEEDED` dependency edges. A unique, same-ABI member path
 matching a dependency basename is labeled `package_candidate`. Missing
 or duplicated paths remain explicit. These edges describe package evidence,
@@ -33,11 +37,14 @@ On Windows, build and run the source-backed inventory smoke test:
 .\scripts\test-apk-inventory.ps1
 .\out\tigrrev-apk.exe inspect work\app.apk
 .\out\tigrrev-apk.exe analyze work\app.apk
+.\out\tigrrev.exe dex-native work\classes.dex
 ```
 
 Add `-IncludeElfFixture` to the smoke test to assemble and link source-backed
 AArch64 libraries in WSL. It checks the DEX header path, a same-ABI
-candidate edge, an unresolved dependency and an ABI mismatch.
+candidate edge, an unresolved dependency and an ABI mismatch. The ordinary
+smoke test also checks two overloaded DEX native declarations with distinct
+prototypes.
 
 The optional CLI uses the existing sibling checkouts `tigr_zip`,
 `tigr_deflate`, `tigr_checksums` and `tigr_bytesutil`. Pass `-ModuleRoot`
@@ -48,8 +55,8 @@ reports ownership diagnostics under DaoMai's strict mode.
 
 ## Dependency and runtime evidence
 
-Binary XML, APK signature verification, DEX native declaration modeling
-and JNI registration edges remain open. Keep declared JNI interfaces
+Binary XML, APK signature verification and JNI registration edges remain
+open. DEX declarations describe interfaces. Keep declared JNI interfaces
 separate from observed registration and unresolved graph edges visible
 when the corresponding file or runtime evidence is absent.
 DEX declarations can refer to definitions in other files or in

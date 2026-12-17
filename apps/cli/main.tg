@@ -25,6 +25,8 @@ from engine.pseudocode import render_function_typed_named_symbols
 from engine.structured import render_structured_function_named_symbols
 from engine.tigr_source import render_tigr_source_named_symbols
 from engine.dex_decompiler import render_dex_method
+from engine.dex_native import (DexNativeInventory, read_dex_native_declarations,
+                               render_dex_native_declaration)
 from engine.wasm_decompiler import render_wasm_method
 from engine.re_knowledge import (render_re_skills, selected_re_skills,
                                   recommend_re_skills)
@@ -68,6 +70,7 @@ def usage() -> None:
     print("       tigrrev symbols FILE")
     print("       tigrrev relocations FILE")
     print("       tigrrev jni FILE")
+    print("       tigrrev dex-native FILE")
     print("       tigrrev unwind FILE")
     print("       tigrrev strings FILE [MIN_LENGTH]")
     print("       tigrrev disasm FILE OFFSET COUNT [ADDRESS]")
@@ -388,6 +391,16 @@ def relocations_file(path: str) -> int:
               + " addend=" + str(relocation.addend)
               + " kind=" + relocation.kind)
     return 0
+
+
+def dex_native_file(path: str) -> int:
+    data: list[int] = fs.read_bytes(path)
+    inventory: DexNativeInventory = read_dex_native_declarations(data)
+    print("dex_native status=" + inventory.status
+          + " declarations=" + str(len(inventory.declarations)))
+    for method in inventory.declarations:
+        print("declaration=native " + render_dex_native_declaration(method))
+    return 0 if inventory.status == "ok" else 1
 
 
 def jni_file(path: str) -> int:
@@ -1799,7 +1812,7 @@ def main() -> None:
     base: int = 1
     if len(args) > 0 and (args[0] == "inspect" or args[0] == "symbols"
             or args[0] == "relocations"
-            or args[0] == "jni"
+            or args[0] == "jni" or args[0] == "dex-native"
             or args[0] == "unwind"
             or args[0] == "strings"
             or args[0] == "disasm" or args[0] == "analyze"
@@ -1838,6 +1851,8 @@ def main() -> None:
         sys.exit(relocations_file(args[base + 1]))
     if count == 2 and args[base] == "jni":
         sys.exit(jni_file(args[base + 1]))
+    if count == 2 and args[base] == "dex-native":
+        sys.exit(dex_native_file(args[base + 1]))
     if count == 2 and args[base] == "unwind":
         sys.exit(unwind_file(args[base + 1]))
     if count == 2 and args[base] == "strings":

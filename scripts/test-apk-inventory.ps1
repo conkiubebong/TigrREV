@@ -8,11 +8,18 @@ Add-Type -AssemblyName System.IO.Compression
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 
 function Write-ApkEntries {
-    param([string]$Path, [string[]]$Names)
+    param([string]$Path, [string[]]$Names, [string]$DexPath)
     $archive = [System.IO.Compression.ZipFile]::Open(
         $Path, [System.IO.Compression.ZipArchiveMode]::Create)
     try {
-        foreach ($name in $Names) { $null = $archive.CreateEntry($name) }
+        foreach ($name in $Names) {
+            if ($name -ceq "classes.dex" -and $DexPath) {
+                $null = [System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile(
+                    $archive, $DexPath, $name)
+            } else {
+                $null = $archive.CreateEntry($name)
+            }
+        }
     } finally {
         $archive.Dispose()
     }
@@ -33,6 +40,12 @@ try {
     $cli = Join-Path $repoRoot "out/tigrrev-apk.exe"
     & daomai build --release apps/cli/apk_inspect.tg @modulePaths -o $cli
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    $dexWriter = Join-Path $work "write-fixture.exe"
+    $dexPath = Join-Path $work "native-fixture.dex"
+    & daomai build --strict --path . tests/fixtures/write_dex_native_fixture.tg -o $dexWriter
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    & $dexWriter $dexPath
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
     $apk = Join-Path $work "inventory.apk"
     Write-ApkEntries $apk @(
@@ -42,7 +55,7 @@ try {
         "lib/armeabi-v7a/libmain.so", "lib/../libbad.so",
         "lib/arm64-v8a/nested/libbad.so", "assets/table.bin",
         "res/raw/data.bin", "resources.arsc"
-    )
+    ) $dexPath
     $before = (Get-FileHash -LiteralPath $apk).Hash
     $output = @(& $cli inspect $apk)
     if ($LASTEXITCODE -ne 0) { throw "APK inventory failed" }
@@ -71,9 +84,12 @@ try {
     }
     $graph = @(& $cli analyze $apk)
     if ($LASTEXITCODE -ne 0 -or $graph -cnotcontains "TIGRSTUDIO_APK_GRAPH/1" -or
-            $graph -cnotcontains "content=dex path=classes.dex status=invalid_dex" -or
+            $graph -cnotcontains "content=dex path=classes2.dex status=invalid_dex" -or
+            $graph -cnotcontains "dex_native path=classes.dex status=ok declarations=2" -or
+            $graph -cnotcontains "declaration=native path=classes.dex owner=LExample; name=call signature=(I)I dispatch=static" -or
+            $graph -cnotcontains "declaration=native path=classes.dex owner=LExample; name=call signature=(J)I dispatch=instance" -or
             $graph -cnotcontains "content_attempts=6 content_skipped=0") {
-        throw "APK analysis failed to classify invalid member headers"
+        throw "APK analysis failed to classify headers and native declarations"
     }
     $largeApk = Join-Path $work "large-member.apk"
     $largeZip = [System.IO.Compression.ZipFile]::Open(
@@ -124,22 +140,8 @@ try {
             $nativeApk, [System.IO.Compression.ZipArchiveMode]::Create)
         try {
             $null = $zip.CreateEntry("AndroidManifest.xml")
-            # Header-only DEX fixture. The analyzer does not assert VM validity.
-            [byte[]]$header = New-Object byte[] 112
-            [byte[]]$magic = @(0x64, 0x65, 0x78, 0x0A, 0x30, 0x33, 0x35, 0)
-            [Array]::Copy($magic, $header, $magic.Length)
-            $header[32] = 112
-            $header[36] = 112
-            $header[40] = 0x78
-            $header[41] = 0x56
-            $header[42] = 0x34
-            $header[43] = 0x12
-            $dexStream = $zip.CreateEntry("classes.dex").Open()
-            try {
-                $dexStream.Write($header, 0, $header.Length)
-            } finally {
-                $dexStream.Dispose()
-            }
+            $null = [System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile(
+                $zip, $dexPath, "classes.dex")
             $null = [System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile(
                 $zip, (Join-Path $work "libmain.so"), "lib/arm64-v8a/libmain.so")
             $null = [System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile(
