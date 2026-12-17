@@ -75,6 +75,13 @@ def c_string(text: str) -> int:
     return result
 
 
+def maps_buffer_complete(total: int, capacity: int) -> bool:
+    """Return false when the bounded procfs read may have been truncated."""
+    if total < 0 or capacity <= 1:
+        return False
+    return total < capacity - 1
+
+
 def readable_maps(pid: int) -> list[MemoryRange]:
     """Read /proc maps through bounded libc I/O; procfs has no file size."""
     if pid <= 0:
@@ -84,10 +91,12 @@ def readable_maps(pid: int) -> list[MemoryRange]:
     if fd < i32(0):
         free(path)
         return []
-    buffer: int = calloc(1, 131072)
+    maps_capacity: int = 4 * 1024 * 1024
+    buffer: int = calloc(1, maps_capacity)
     total: int = 0
-    while total < 131071:
-        count: int = read_file(fd, buffer + total, 131071 - total)
+    while total < maps_capacity - 1:
+        count: int = read_file(fd, buffer + total,
+                               maps_capacity - 1 - total)
         if count <= 0:
             break
         total += count
@@ -97,6 +106,8 @@ def readable_maps(pid: int) -> list[MemoryRange]:
     for index in range(total):
         chars.append(chr(mem.read_u8(buffer + index)))
     free(buffer)
+    if not maps_buffer_complete(total, maps_capacity):
+        return []
     return parse_maps("".join(chars))
 
 

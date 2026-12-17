@@ -65,6 +65,9 @@ Relevant TigrRev files:
 - `scripts/test.ps1`: cross-compiles Android executable and compile-only tests.
 - `scripts/package-tigr-candidate.ps1`: packages only the currently supported
   library target unless a future toolchain adds Android library output.
+- `scripts/verify-shared-library-abi.ps1`: host-side `ET_DYN`, machine, export,
+  hash and manifest verification for Linux artifacts and NDK-produced Android
+  shims.
 - `docs/repackaging.md`: ABI and equivalence limitations.
 
 `E:\github\tigr-anything` contains adapters, modules, tests, examples, and
@@ -113,6 +116,12 @@ executable exists; a real run reports the exact missing clang path and the
 accepted override parameters. This
 wrapper packages C ABI source only; it does not translate Tigr source and it
 does not establish behavioral equivalence to the original library.
+
+After a real NDK build, run the shared-library verifier with the matching
+Android target. This checks the artifact's ELF type, machine and declared
+exports on the host. It intentionally records `verification=static-host-only`;
+an authorized device/emulator `dlopen` and call harness remains a separate
+acceptance gate.
 
 For arm64, the NDK's direct-Clang pattern is equivalent to:
 

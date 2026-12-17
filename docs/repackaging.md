@@ -20,7 +20,9 @@ requested candidate function name with that integer ABI. It is useful for
 proving packaging and call boundaries, not for pretending that arbitrary
 JNI/native signatures are equivalent.
 
-The DaoMai toolchain currently reports that shared libraries are unsupported
+The packaging helper now rejects output paths outside ignored local-work
+directories and runs `verify-shared-library-abi.ps1` after the compiler. The
+DaoMai toolchain currently reports that shared libraries are unsupported
 for `android-arm64`; the helper therefore defaults to `linux-x64`. Android
 candidate source can still be compiled as an executable, or packaged later
 when the toolchain gains Android shared-library support.
@@ -77,6 +79,21 @@ and writes a sidecar `<output>.manifest.txt`. This proves artifact identity
 and format. `-RequireTrace` makes omission of the original/rebuilt trace a
 hard failure; matching metadata still does not prove source-level or semantic
 equivalence.
+
+For an independent post-build ABI check, run:
+
+```powershell
+.\scripts\verify-shared-library-abi.ps1 `
+  -ArtifactPath work\identity.so `
+  -Target linux-x64 `
+  -ExpectedExport identity,tigr_i64_contract,tigr_i64_call_0
+```
+
+The verifier requires a non-empty `ET_DYN` artifact, checks the expected ELF
+machine with WSL `readelf`, verifies each requested export with `nm -D`,
+records the SHA-256 and writes a local `*.abi-manifest.txt`. For
+`android-arm64` or `android-armv7`, this is host-side ELF/export evidence only;
+it does not prove that Android `dlopen`, JNI loading, or runtime calls work.
 
 Add `-RunAbiSmoke` to the validator to run the WSL export/callback check in the
 same workflow. Supply `-AbiArguments "41" -ExpectedValue 42` for the

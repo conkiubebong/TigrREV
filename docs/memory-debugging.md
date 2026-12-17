@@ -119,6 +119,11 @@ same bounded `/proc/<pid>/mem` fallback. An unavailable map or denied fallback
 remains an explicit read error. Android policy still controls whether either
 authorized path is permitted.
 
+The Android `/proc/<pid>/maps` reader uses a 4 MiB bounded buffer and fails
+closed if the read reaches its limit. It never parses a silently truncated map
+list, because a missing later executable mapping could otherwise turn a valid
+RAM read into a false permission failure or unsafe provenance decision.
+
 The target-specific CLI entry points expose the same read-only operations:
 `apps/cli/windows_memory.tg` supports `read`, `capture`, `capture-code`,
 `code-digest`, `watch-code`, and `regs`, while

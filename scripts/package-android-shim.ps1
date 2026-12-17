@@ -10,6 +10,7 @@ param(
     [string[]]$IncludePath = @(),
     [string[]]$LibraryPath = @(),
     [string[]]$Libraries = @(),
+    [string[]]$ExpectedExport = @(),
     [switch]$DryRun
 )
 
@@ -70,5 +71,17 @@ if ($DryRun) {
     exit 0
 }
 & $clang @arguments
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+if ($ExpectedExport.Count -gt 0) {
+    & (Join-Path $repoRoot "scripts\verify-shared-library-abi.ps1") `
+        -ArtifactPath $OutputPath `
+        -Target $(if ($Abi -eq "arm64-v8a") { "android-arm64" } else { "android-armv7" }) `
+        -ExpectedExport $ExpectedExport
+} else {
+    & (Join-Path $repoRoot "scripts\verify-shared-library-abi.ps1") `
+        -ArtifactPath $OutputPath `
+        -Target $(if ($Abi -eq "arm64-v8a") { "android-arm64" } else { "android-armv7" }) `
+        -ExpectedExport @()
+}
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 Write-Host "android shim packaging: ok"
