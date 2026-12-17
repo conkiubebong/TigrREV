@@ -197,3 +197,23 @@ record per line. The reader accepts up to 128 records and 16 KiB. A matched
 edge links evidence supplied by the trace producer to the inspected APK.
 The hash checks artifact identity. Trust in the observed registration
 depends on the trace producer.
+
+### Export the package relationships as a diagram
+
+`graph-dot` emits a Graphviz DOT graph on standard output. Pass the same
+optional trace to include observed JNI registrations:
+
+```powershell
+$graph = & .\out\tigrrev-apk.exe graph-dot work\RUN\rebuilt\fixture.apk work\RUN\rebuilt\apk-jni.trace
+if ($LASTEXITCODE -ne 0) { throw 'APK graph export failed' }
+[IO.File]::WriteAllLines((Join-Path $PWD 'work/apk-jni.dot'), [string[]]$graph)
+dot -Tsvg work\apk-jni.dot -o work\apk-jni.svg
+```
+
+The diagram follows DEX declarations to callbacks, their containing
+libraries and `DT_NEEDED` dependencies. Dashed edges mark package candidates
+or unresolved relationships, and a solid `JNI_REGISTER` edge marks a matched
+trace observation. Library dependencies describe package relationships.
+Individual native calls require call-site evidence. Omitting the trace
+produces the static package and JNI symbol graph. The DOT export shares the
+analyzer's member budgets and reports skipped or ambiguous entries.

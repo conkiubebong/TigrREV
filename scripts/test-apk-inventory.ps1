@@ -253,6 +253,45 @@ try {
         }
         Write-Host "APK JNI trace join: ok (digest binding, DEX signatures, executable RVA and ABI)"
 
+        $dot = @(& $cli graph-dot $nativeApk $tracePath)
+        if ($LASTEXITCODE -ne 0 -or $dot[0] -cne 'digraph apk {' -or $dot[-1] -cne '}' -or
+                $dot -match '^TIGRSTUDIO_APK_GRAPH/1$') {
+            throw 'APK DOT output did not produce a standalone graph'
+        }
+        $nodes = @{}
+        $nodeLabels = @{
+            dex = 'classes.dex'
+            method = 'DEX native\nowner=LExample;\ncall (I)I\nclasses.dex'
+            callback = "Native callback\nlib/arm64-v8a/libmain.so\nRVA $rva"
+            main = 'lib/arm64-v8a/libmain.so'
+            support = 'lib/arm64-v8a/libsupport.so'
+        }
+        foreach ($node in $nodeLabels.Keys) {
+            $label = [Regex]::Escape($nodeLabels[$node])
+            $rows = @($dot -cmatch "^  n[0-9]+ \[shape=box, label=""$label""\];$")
+            if ($rows.Count -ne 1 -or $rows[0] -cnotmatch '^  (n[0-9]+) ') {
+                throw "DOT must contain one node for $node"
+            }
+            $nodes[$node] = $Matches[1]
+        }
+        foreach ($edge in @(
+                "  $($nodes.dex) -> $($nodes.method) [label=""declares""];",
+                "  $($nodes.method) -> $($nodes.callback) [label=""JNI_REGISTER\ntrace_matched""];",
+                "  $($nodes.callback) -> $($nodes.main) [label=""in library""];",
+                "  $($nodes.main) -> $($nodes.support) [label=""DT_NEEDED\npackage_candidate"", style=dashed];")) {
+            if ($dot -cnotcontains $edge) { throw "missing DOT graph edge: $edge" }
+        }
+        $staticDot = @(& $cli graph-dot $nativeApk)
+        if ($LASTEXITCODE -ne 0 -or $staticDot -match 'JNI_REGISTER' -or
+                @($staticDot -cmatch 'label="JNI_SYMBOL\\npackage_candidate"').Count -ne 2) {
+            throw 'APK DOT static export did not preserve the two JNI name candidates'
+        }
+        $wrongDot = @(& $cli graph-dot $apk $tracePath)
+        if ($LASTEXITCODE -ne 1 -or $wrongDot -cmatch '^digraph ') {
+            throw 'APK DOT output accepted a trace from another APK'
+        }
+        Write-Host 'APK DOT graph: ok (DEX declaration, JNI callback, ELF ownership and dependency)'
+
         $sectionlessApk = Join-Path $work "native-sectionless.apk"
         $zip = [System.IO.Compression.ZipFile]::Open(
             $sectionlessApk, [System.IO.Compression.ZipArchiveMode]::Create)

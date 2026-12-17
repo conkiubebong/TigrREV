@@ -1,0 +1,72 @@
+"""Graphviz output for APK package and JNI evidence."""
+
+
+def dot_label(value: str) -> str:
+    return "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"") \
+        .replace("\r", "\\r").replace("\n", "\\n").replace("\t", " ") + "\""
+
+
+class ApkGraphOutput:
+    dot: bool
+    nodes: dict[str, int]
+    edges: dict[str, bool]
+
+    def __init__(self, dot: bool) -> None:
+        self.dot = dot
+        self.nodes = {}
+        self.edges = {}
+
+    def start(self, digest: str) -> None:
+        if not self.dot:
+            print("TIGRSTUDIO_APK_GRAPH/1")
+            if digest != "":
+                print("runtime_trace apk_sha256=" + digest)
+            return
+        print("digraph apk {")
+        print("  graph [rankdir=LR];")
+        print("  node [shape=box, fontname=\"sans-serif\"];")
+        print("  edge [fontname=\"sans-serif\"];")
+        if digest != "":
+            print("  graph [tooltip=" + dot_label("APK SHA-256 " + digest) + "];")
+
+    def finish(self) -> None:
+        if self.dot:
+            print("}")
+
+    def say(self, line: str) -> None:
+        if not self.dot:
+            print(line)
+
+    def node(self, kind: str, label: str) -> int:
+        if not self.dot:
+            return -1
+        key: str = kind + ":" + label
+        if key in self.nodes:
+            return self.nodes[key]
+        index: int = len(self.nodes)
+        self.nodes[key] = index
+        title: str = label if kind == "DEX" or kind == "ELF" else kind + "\n" + label
+        shape: str = "note" if kind == "Unresolved" else "box"
+        print("  n" + str(index) + " [shape=" + shape + ", label=" + dot_label(title) + "];")
+        return index
+
+    def link(self, origin: int, target: int, relation: str, status: str = "") -> None:
+        if not self.dot:
+            return
+        key: str = str(origin) + ":" + str(target) + ":" + relation + ":" + status
+        if key in self.edges:
+            return
+        self.edges[key] = True
+        title: str = relation if status == "" else relation + "\n" + status
+        style: str = ", style=dashed" if status != "" and status != "trace_matched" else ""
+        print("  n" + str(origin) + " -> n" + str(target) + " [label=" + dot_label(title) + style + "];")
+
+    def declaration(self, method: str, path: str) -> int:
+        lines: str = method.replace(" name=", "\n").replace(" signature=", " ")
+        return self.node("DEX native", lines + "\n" + path)
+
+    def unresolved(self, origin: int, relation: str, status: str, detail: str = "") -> None:
+        if self.dot:
+            label: str = status if detail == "" else detail + "\n" + status
+            target: int = self.node("Unresolved", relation + "\n" + label)
+            self.link(origin, target, relation, status)
