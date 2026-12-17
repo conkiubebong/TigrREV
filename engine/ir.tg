@@ -686,12 +686,15 @@ def lift_arm64_instruction(instruction: Arm64Instruction) -> IrInstruction:
         if len(parts) >= 2:
             ir.memory_writes.append(memory_slot(parts[1]))
     elif instruction.mnemonic == "str" or instruction.mnemonic == "strb" \
-            or instruction.mnemonic == "strh":
+            or instruction.mnemonic == "strh" \
+            or instruction.mnemonic == "stur" \
+            or instruction.mnemonic == "sturb" \
+            or instruction.mnemonic == "sturh":
         ir.opcode = "memory.store"
         ir.effects.append("write_memory")
-        if instruction.mnemonic == "strb":
+        if instruction.mnemonic == "strb" or instruction.mnemonic == "sturb":
             ir.effects.append("width=8")
-        elif instruction.mnemonic == "strh":
+        elif instruction.mnemonic == "strh" or instruction.mnemonic == "sturh":
             ir.effects.append("width=16")
         elif len(parts) >= 1 and parts[0].startswith("w"):
             ir.effects.append("width=32")
@@ -708,20 +711,28 @@ def lift_arm64_instruction(instruction: Arm64Instruction) -> IrInstruction:
             or instruction.mnemonic == "ldrsw" \
             or instruction.mnemonic == "ldrsb" \
             or instruction.mnemonic == "ldrsh" \
+            or instruction.mnemonic == "ldur" \
+            or instruction.mnemonic == "ldurb" \
+            or instruction.mnemonic == "ldurh" \
+            or instruction.mnemonic == "ldursw" \
+            or instruction.mnemonic == "ldursb" \
             or instruction.mnemonic == "ldursh":
         ir.opcode = "memory.load"
         ir.effects.append("read_memory")
-        if instruction.mnemonic == "ldrb" or instruction.mnemonic == "ldrsb":
+        if instruction.mnemonic == "ldrb" or instruction.mnemonic == "ldrsb" \
+                or instruction.mnemonic == "ldurb" \
+                or instruction.mnemonic == "ldursb":
             ir.effects.append("width=8")
             if instruction.mnemonic == "ldrsb":
                 ir.effects.append("sign_extend")
         elif instruction.mnemonic == "ldrh" or instruction.mnemonic == "ldrsh" \
+                or instruction.mnemonic == "ldurh" \
                 or instruction.mnemonic == "ldursh":
             ir.effects.append("width=16")
             if instruction.mnemonic == "ldrsh" \
                     or instruction.mnemonic == "ldursh":
                 ir.effects.append("sign_extend")
-        elif instruction.mnemonic == "ldrsw":
+        elif instruction.mnemonic == "ldrsw" or instruction.mnemonic == "ldursw":
             ir.effects.append("width=32")
             ir.effects.append("sign_extend")
         elif len(parts) >= 1 and parts[0].startswith("w"):

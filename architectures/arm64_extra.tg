@@ -42,3 +42,33 @@ def ldursh_operands(word: int) -> str:
     suffix: str = ", #" + str(immediate) if immediate != 0 \
         else ""
     return target + ", [" + base + suffix + "]"
+
+
+def unscaled_scalar_mnemonic(word: int) -> str:
+    size: int = (word >> 30) & 0x3
+    opcode: int = (word >> 22) & 0x3
+    if opcode == 0:
+        return "sturb" if size == 0 else "sturh" if size == 1 else "stur"
+    if opcode == 1:
+        return "ldurb" if size == 0 else "ldurh" if size == 1 else "ldur"
+    if opcode == 2 and size == 1:
+        return "ldursh"
+    if opcode == 2 and size == 2:
+        return "ldursw"
+    if opcode == 3:
+        return "ldursb" if size == 0 else "ldursh" if size == 1 else "ldur"
+    return "word"
+
+
+def unscaled_scalar_operands(word: int) -> str:
+    size: int = (word >> 30) & 0x3
+    opcode: int = (word >> 22) & 0x3
+    immediate: int = (word >> 12) & 0x1FF
+    if (immediate & 0x100) != 0:
+        immediate = immediate - 512
+    target: int = word & 0x1F
+    target_is64: bool = size == 3 or opcode == 2
+    target_prefix: str = "x" if target_is64 else "w"
+    base: str = "x" + str((word >> 5) & 0x1F)
+    suffix: str = ", #" + str(immediate) if immediate != 0 else ""
+    return target_prefix + str(target) + ", [" + base + suffix + "]"

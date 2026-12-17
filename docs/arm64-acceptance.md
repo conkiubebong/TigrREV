@@ -130,3 +130,7 @@ across-vector signed extrema (`smaxv`/`sminv`), and vector register compare
 equal (`cmeq`) with their source/destination register classes.
 The unscaled signed-halfword load `ldursh` is also decoded explicitly and
 retains its 16-bit sign-extension effect instead of becoming an unknown word.
+Scalar unscaled byte/halfword/word/doubleword transfers (`ldurb`, `ldurh`,
+`ldursb`, `ldursh`, `ldursw`, `ldur`, `sturb`, `sturh`, and `stur`) preserve
+their addressing form. Atomic `swpal` is excluded from that family and keeps
+its atomic semantics.

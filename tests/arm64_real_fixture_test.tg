@@ -28,7 +28,7 @@ def test_fixture_words() -> None:
     third = decode_one(data, 8, 0x153D90)
     fourth = decode_one(data, 12, 0x153D94)
     fifth = decode_one(data, 16, 0x153D98)
-    assert first.mnemonic == "strb"
+    assert first.mnemonic == "sturb"
     assert "w8" in first.operands
     assert second.mnemonic == "lsr"
     assert second.operands == "w17, w10, #24"
@@ -47,6 +47,22 @@ def test_fixture_words() -> None:
     assert lifted[3].writes[0] == "w10"
     rendered: str = render_function(build_ssa(build_cfg(lifted), lifted))
     assert " >> 24;" in rendered
+
+
+def test_fixture_unscaled_memory() -> None:
+    data: list[int] = []
+    # stur x8, [x29, #-8] and stur x9, [x29, #-16] from JNI_OnLoad.
+    put_u32(data, 0xF81F83A8)
+    put_u32(data, 0xF81F03A9)
+    first = decode_one(data, 0, 0x154648)
+    second = decode_one(data, 4, 0x15464C)
+    assert first.mnemonic == "stur"
+    assert first.operands == "x8, [x29, #-8]"
+    assert second.mnemonic == "stur"
+    assert second.operands == "x9, [x29, #-16]"
+    lifted = lift_arm64_block([first, second])
+    assert lifted[0].opcode == "memory.store"
+    assert "width=64" in lifted[0].effects
 
 
 def test_fixture_pair_words() -> None:
@@ -243,9 +259,9 @@ def test_fixture_load_store_forms() -> None:
     ldurb = decode_one(data, 8, 0x155308)
     ldrsb = decode_one(data, 12, 0x15530C)
     strh = decode_one(data, 16, 0x155310)
-    assert ldur.mnemonic == "ldr"
-    assert stur.mnemonic == "str"
-    assert ldurb.mnemonic == "ldrb"
+    assert ldur.mnemonic == "ldur"
+    assert stur.mnemonic == "stur"
+    assert ldurb.mnemonic == "ldurb"
     assert ldrsb.mnemonic == "ldrsb"
     assert strh.mnemonic == "strh"
     lifted = lift_arm64_block([ldur, stur, ldurb, ldrsb, strh])
@@ -1234,6 +1250,7 @@ def test_fixture_vector_minmax_widen_and_accumulate() -> None:
 
 
 test_fixture_words()
+test_fixture_unscaled_memory()
 test_fixture_pair_words()
 test_fixture_scalar_memory_and_mask()
 test_fixture_memory_widths()

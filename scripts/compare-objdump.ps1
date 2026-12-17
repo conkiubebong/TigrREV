@@ -56,6 +56,37 @@ try {
     if ($LASTEXITCODE -ne 0) {
         exit $LASTEXITCODE
     }
+    $tigrRows = @()
+    foreach ($line in (Get-Content -LiteralPath $tigrOutput)) {
+        if ($line -match '^\s*(\d+):\s+(\S+)') {
+            $tigrRows += [pscustomobject]@{
+                Address = [int64]$matches[1]
+                Mnemonic = $matches[2].ToLowerInvariant()
+            }
+        }
+    }
+    $objdumpRows = @()
+    foreach ($line in (Get-Content -LiteralPath $objdumpOutput)) {
+        if ($line -match '^\s*([0-9a-fA-F]+):\s+[0-9a-fA-F]+\s+(\S+)') {
+            $objdumpRows += [pscustomobject]@{
+                Address = [Convert]::ToInt64($matches[1], 16)
+                Mnemonic = $matches[2].ToLowerInvariant()
+            }
+        }
+    }
+    if ($tigrRows.Count -ne $objdumpRows.Count) {
+        throw ("instruction count mismatch: tigrrev=" + $tigrRows.Count + " objdump=" + $objdumpRows.Count)
+    }
+    for ($index = 0; $index -lt $tigrRows.Count; $index++) {
+        if ($tigrRows[$index].Address -ne $objdumpRows[$index].Address) {
+            throw ("address mismatch at index " + $index + ": tigrrev=" + $tigrRows[$index].Address + " objdump=" + $objdumpRows[$index].Address)
+        }
+        if ($tigrRows[$index].Mnemonic -ne $objdumpRows[$index].Mnemonic) {
+            throw ("mnemonic mismatch at address " + $tigrRows[$index].Address + ": tigrrev=" + $tigrRows[$index].Mnemonic + " objdump=" + $objdumpRows[$index].Mnemonic)
+        }
+    }
+    Write-Host ("instructions=" + $tigrRows.Count)
+    Write-Host "boundaries and mnemonics: match"
     Write-Host ("tigrrev=" + $tigrOutput)
     Write-Host ("objdump=" + $objdumpOutput)
     Write-Host "comparison artifacts are local under work\external"
