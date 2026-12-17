@@ -106,7 +106,7 @@ common `readelf -r`/`objdump -R` inspection step for packed ELF fixtures.
 
 `tigrrev jni FILE` reports conservative JNI evidence for ELF64 AArch64 files:
 `JNI_OnLoad`, direct `RegisterNatives` references, bounded native-method
-tables, and low-confidence indirect load/`blr` dispatches inside
+tables, and low-confidence indirect load/`blr` dispatches with observed slots inside
 `JNI_OnLoad`. The latter is generic dispatch evidence and is not proof of a
 specific JNI API.
 

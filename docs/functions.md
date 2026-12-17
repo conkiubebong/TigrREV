@@ -71,7 +71,7 @@ tigrrev jni FILE
 
 The command reports `JNI_OnLoad`, direct `RegisterNatives` evidence, bounded
 `JNINativeMethod` name/signature/function triples, and low-confidence adjacent
-load/`blr` dispatches inside `JNI_OnLoad`. An indirect dispatch is not labeled
+load/`blr` dispatches inside `JNI_OnLoad` with the observed load slot. An indirect dispatch is not labeled
 as `RegisterNatives` without symbol, ABI, or runtime evidence.
 
 `analyze` also prints inferred function ranges and their confidence. Symbol

@@ -45,12 +45,14 @@ class JniNativeMethodEvidence:
 class JniIndirectCallSite:
     address: int
     load_operands: str
+    slot: int
     confidence: str
 
     def __init__(self, address: int, load_operands: str,
-                 confidence: str) -> None:
+                 slot: int, confidence: str) -> None:
         self.address = address
         self.load_operands = load_operands
+        self.slot = slot
         self.confidence = confidence
 
 
@@ -118,7 +120,24 @@ def add_indirect_call_site(result: list[JniIndirectCallSite],
             return
     result.append(JniIndirectCallSite(candidate.address,
                                       candidate.load_operands,
+                                      candidate.slot,
                                       candidate.confidence))
+
+
+def indirect_load_slot(operands: str) -> int:
+    marker: int = operands.find("#")
+    if marker < 0:
+        return 0
+    end: int = operands.find("]", marker)
+    if end <= marker + 1:
+        return -1
+    digits: str = operands[marker + 1:end]
+    value: int = 0
+    for character in digits:
+        if character < "0" or character > "9":
+            return -1
+        value = value * 10 + (ord(character) - ord("0"))
+    return value
 
 
 def method_pointer(data: list[int], info: BinaryInfo, address: int) -> int:
@@ -264,7 +283,8 @@ def scan_jni_indirect_calls(data: list[int], info: BinaryInfo,
                 if instruction.mnemonic == "blr" \
                         and previous_mnemonic == "ldr":
                     add_indirect_call_site(result, JniIndirectCallSite(
-                        instruction.address, previous_operands, "low"))
+                        instruction.address, previous_operands,
+                        indirect_load_slot(previous_operands), "low"))
                 previous_mnemonic = instruction.mnemonic
                 previous_operands = instruction.operands
             break
@@ -329,6 +349,7 @@ def render_jni_evidence(result: JniEvidence) -> str:
         lines.append("jni_indirect_call=address:" +
                      str(indirect_call.address)
                      + " load:" + indirect_call.load_operands
+                     + " slot:" + str(indirect_call.slot)
                      + " confidence:" + indirect_call.confidence)
     lines.append("native_methods=" + str(len(result.native_methods)))
     for method in result.native_methods:
