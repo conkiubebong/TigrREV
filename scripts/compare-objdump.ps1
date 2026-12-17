@@ -133,7 +133,8 @@ try {
             $arm32ObjdumpMnemonic = $objdumpRows[$index].Mnemonic
             $arm32ConditionalBase = @("b", "bl", "blx", "bx", "cmp", "mov", "ldr", "str", "add", "sub")
             foreach ($base in $arm32ConditionalBase) {
-                if ($arm32TigrMnemonic -eq $base -and $arm32ObjdumpMnemonic -match ("^" + $base + "(eq|ne|cs|cc|mi|pl|vs|vc|hi|ls|ge|lt|gt|le|al)?$")) {
+                $conditionPattern = "(eq|ne|cs|cc|mi|pl|vs|vc|hi|ls|ge|lt|gt|le|al)"
+                if (($arm32TigrMnemonic -eq $base -or $arm32TigrMnemonic -match ("^" + $base + "\." + $conditionPattern + "$")) -and $arm32ObjdumpMnemonic -match ("^" + $base + $conditionPattern + "?$")) {
                     $aliasMatch = $true
                 }
             }
