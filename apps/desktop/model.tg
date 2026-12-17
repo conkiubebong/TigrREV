@@ -2,7 +2,7 @@
 
 import fs
 from engine.binary import BinaryInfo, inspect_bytes
-from engine.callgraph import build_call_graph
+from engine.callgraph import build_call_graph, callee_label
 from engine.cfg import build_cfg
 from engine.functions import FunctionInfo, add_symbol_functions, discover_functions
 from engine.ir import IrInstruction, lift_arm64_block, lift_block
@@ -162,7 +162,8 @@ def snapshot_from_file(path: str, requested_address: int = 0) -> AnalysisSnapsho
             result.cfg_lines.append("block_" + str(block.start) + " -> "
                                     + successors)
         for edge in call_graph.edges:
-            callee: str = "unknown" if edge.callee == 0 else str(edge.callee)
+            callee: str = "unknown" if edge.callee == 0 else str(edge.callee) \
+                + " (" + callee_label(functions, edge.callee) + ")"
             result.call_lines.append(str(edge.caller) + " -> " + callee
                                      + " [" + edge.kind + "]")
         rendered: str = render_function_typed_named_symbols(function_ssa,

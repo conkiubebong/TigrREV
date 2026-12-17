@@ -52,6 +52,13 @@ def caller_for(functions: list[FunctionInfo], address: int) -> int:
     return selected
 
 
+def callee_label(functions: list[FunctionInfo], address: int) -> str:
+    for function in functions:
+        if function.address == address and function.name != "":
+            return function.name
+    return str(address)
+
+
 def build_call_graph(instructions: list[IrInstruction],
                     functions: list[FunctionInfo]) -> CallGraph:
     graph: CallGraph = CallGraph(functions)

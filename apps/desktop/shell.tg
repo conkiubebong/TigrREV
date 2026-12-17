@@ -116,6 +116,9 @@ def call_graph(ui: Ui, lines: list[str]) -> None:
             if target_end < 0:
                 target_end = len(line)
             target_text: str = line[arrow + 4:target_end]
+            label_separator: int = target_text.find(" (")
+            if label_separator >= 0:
+                target_text = target_text[:label_separator]
             if target_text != "unknown":
                 target: int = int(target_text)
                 if not cfg_has(node_ids, target) and len(node_ids) < 12:
@@ -134,6 +137,9 @@ def call_graph(ui: Ui, lines: list[str]) -> None:
         if target_end < 0:
             target_end = len(line)
         target_text = line[arrow + 4:target_end]
+        label_separator = target_text.find(" (")
+        if label_separator >= 0:
+            target_text = target_text[:label_separator]
         if target_text == "unknown":
             continue
         target = int(target_text)

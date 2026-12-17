@@ -3,7 +3,7 @@
 import sys
 import fs
 from engine.binary import BinaryInfo, inspect_bytes
-from engine.callgraph import build_call_graph
+from engine.callgraph import build_call_graph, callee_label
 from engine.diff import BinaryDiff, diff_bytes
 from sdk.plugin import PluginOutput, plugin_descriptors, run_plugin
 from engine.project import ProjectState, parse_project, serialize_project
@@ -226,7 +226,8 @@ def print_function_seeds(instructions: list[IrInstruction],
     graph = build_call_graph(instructions, functions)
     print("calls=" + str(len(graph.edges)))
     for edge in graph.edges:
-        callee: str = "unknown" if edge.callee == 0 else str(edge.callee)
+        callee: str = "unknown" if edge.callee == 0 else str(edge.callee) \
+            + " (" + callee_label(functions, edge.callee) + ")"
         print("call=" + str(edge.caller) + "->" + callee
               + " kind=" + edge.kind + " confidence=" + edge.confidence)
 
