@@ -65,6 +65,15 @@ addresses and labels; an external target remains `unknown` with reduced
 confidence. The join does not infer a target from a missing map or from a
 load-bias guess.
 
+The CLI form is:
+
+```text
+tigrrev runtime-join IMAGE TRACE MAPS
+```
+
+This is a metadata join only. It does not execute the image, read new process
+memory, or claim that every static function was reached.
+
 `engine/runtime_capture.tg` is the shared adapter contract. A platform adapter
 must establish executable/readable/writable ranges from an authorized maps or
 debugger source before recording an event. Out-of-range transfers and memory

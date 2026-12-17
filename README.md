@@ -210,6 +210,11 @@ MAX_STEPS`. Android ARM64 exposes the analogous bionic command through
 `tigrrev-memory-android`. Both require ptrace permission, bounded executable
 maps, and an explicit step limit; they are not system-wide tracers.
 
+After saving a trace and the target maps listing, use
+`tigrrev runtime-join IMAGE TRACE MAPS` to map observed calls back to static
+ELF sections and symbols. Internal pairs receive static labels; external or
+unmapped targets remain explicit unknowns.
+
 For the limited signed-64-bit ABI, `tigrrev package-candidate CANDIDATE
 FUNCTION ARITY PROJECT_DIR` creates a scratch `--lib` project. The helper
 `scripts\package-tigr-candidate.ps1` then builds the selected native target.

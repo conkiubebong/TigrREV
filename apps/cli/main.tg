@@ -26,6 +26,8 @@ from engine.dex_decompiler import render_dex_method
 from engine.wasm_decompiler import render_wasm_method
 from engine.re_knowledge import render_re_skills, selected_re_skills
 from engine.runtime_trace import parse_runtime_trace, render_runtime_trace
+from engine.runtime_graph import (join_runtime_calls,
+                                  render_runtime_call_matches)
 from engine.trace_compare import compare_runtime_calls, render_trace_comparison
 from engine.library_pack import (render_library_bridge,
                                   render_library_manifest,
@@ -82,6 +84,7 @@ def usage() -> None:
     print("       tigrrev re-skills [RUNTIME_TRACE] [UNKNOWN_CODE]")
     print("       tigrrev runtime-show TRACE")
     print("       tigrrev trace-compare ORIGINAL_TRACE REBUILT_TRACE")
+    print("       tigrrev runtime-join IMAGE TRACE MAPS")
     print("       tigrrev version")
 
 
@@ -191,6 +194,23 @@ def trace_compare(original_path: str, rebuilt_path: str) -> int:
         and comparison.same_edge_set \
         and comparison.exact_effect_sequence \
         and comparison.same_effect_set else 1
+
+
+def runtime_join_file(image_path: str, trace_path: str,
+                      maps_path: str) -> int:
+    data: list[int] = fs.read_bytes(image_path)
+    info: BinaryInfo = inspect_bytes(data)
+    if info.format == "unknown":
+        print("format=unknown")
+        return 1
+    trace = parse_runtime_trace(fs.read_text(trace_path))
+    ranges = parse_maps(fs.read_text(maps_path))
+    symbols: list[SymbolInfo] = parse_symbols(data)
+    matches = join_runtime_calls(trace, info.sections, ranges, [], symbols)
+    print("image=" + image_path + " trace=" + trace_path
+          + " maps=" + maps_path)
+    print(render_runtime_call_matches(matches))
+    return 0
 
 
 def run_plugin_file(path: str, name: str) -> int:
@@ -1098,7 +1118,8 @@ def main() -> None:
             or args[0] == "analyze-section" or args[0] == "decompile"
             or args[0] == "decompile-thumb"
             or args[0] == "decompile-name" or args[0] == "re-skills"
-            or args[0] == "runtime-show" or args[0] == "trace-compare"):
+            or args[0] == "runtime-show" or args[0] == "trace-compare"
+            or args[0] == "runtime-join"):
         base = 0
     count: int = len(args) - base
     if count == 2 and args[base] == "inspect":
@@ -1217,6 +1238,9 @@ def main() -> None:
         sys.exit(runtime_show(args[base + 1]))
     if count == 3 and args[base] == "trace-compare":
         sys.exit(trace_compare(args[base + 1], args[base + 2]))
+    if count == 4 and args[base] == "runtime-join":
+        sys.exit(runtime_join_file(args[base + 1], args[base + 2],
+                                   args[base + 3]))
     if count == 1 and args[base] == "version":
         sys.exit(print_version())
     usage()
