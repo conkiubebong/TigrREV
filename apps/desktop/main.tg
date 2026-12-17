@@ -152,6 +152,13 @@ else:
         if state.action == "analyze" and binary_path != "":
             apply_snapshot(load_snapshot(binary_path))
             state.status = "Analysis refreshed (read-only)"
+        if state.action == "memory":
+            if live_pid > 0 or live_tid > 0:
+                append_live_memory(live_pid, live_tid, live_address,
+                                   live_length)
+                state.status = "Live memory/registers refreshed (read-only)"
+            else:
+                state.status = "No live PID/TID configured"
         if state.action == "export" and state.tigr_source != "":
             output_path: str = dialog.save_file(
                 title="Export Tigr reconstruction",

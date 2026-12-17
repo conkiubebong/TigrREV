@@ -159,6 +159,8 @@ arguments remain available for scripted workflows. `Export pseudocode` saves
 the current native SSA reconstruction candidate as Tigr source through the
 same native save dialog and keeps semantic warnings explicit. `Analyze`
 refreshes the current read-only snapshot after changing the selected input.
+`Refresh memory` repeats the bounded process-memory/register read when
+`--pid`, `--tid`, `--address`, and `--length` were supplied at launch.
 
 Target-specific process inspection CLIs are in `apps/cli/`. Build the matching
 entry point for `windows-x64`, `linux-x64`, or `android-arm64`; commands are

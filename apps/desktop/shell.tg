@@ -183,6 +183,9 @@ def shell_frame(ui: Ui, state: ShellState) -> int:
     if ui.button("Analyze"):
         state.action = "analyze"
         state.status = "Analysis requested"
+    if ui.button("Refresh memory"):
+        state.action = "memory"
+        state.status = "Live memory refresh requested"
     if ui.button("Export pseudocode"):
         state.action = "export"
         if state.tigr_source == "":
