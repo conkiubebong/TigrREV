@@ -113,12 +113,10 @@ def trace_calls(thread_id: int, ranges: list[MemoryRange],
                 break
             data: list[int] = code_bytes(thread_id, rip, 15)
             instruction = decode_one(data, 0, rip)
-            if instruction.mnemonic == "call":
-                target: int = direct_call_target(instruction.operands)
-                if target > 0:
-                    add_observation(result.trace, "call", rip, target, 0,
-                                    thread_id, "observed",
-                                    "ptrace single-step direct call")
+            is_call: bool = instruction.mnemonic == "call" \
+                or instruction.mnemonic == "call_indirect"
+            direct_target: int = direct_call_target(instruction.operands) \
+                if instruction.mnemonic == "call" else -1
             stepped: int = ptrace(u64(PTRACE_SINGLESTEP), i32(thread_id),
                                   0, 0)
             if stepped != 0:
@@ -128,6 +126,13 @@ def trace_calls(thread_id: int, ranges: list[MemoryRange],
             if waited != i32(thread_id):
                 result.error = int(mem.read_i32(errno_location()))
                 break
+            if is_call:
+                next_rip: int = read_regs(thread_id, regs)
+                target: int = direct_target if direct_target > 0 else next_rip
+                if target > 0:
+                    add_observation(result.trace, "call", rip, target, 0,
+                                    thread_id, "observed",
+                                    "ptrace single-step call target")
             result.steps = result.steps + 1
     ptrace(u64(PTRACE_DETACH), i32(thread_id), 0, 0)
     free(regs)

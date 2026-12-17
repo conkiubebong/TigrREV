@@ -76,6 +76,23 @@ def direct_call_target(operands: str) -> int:
         return -1
 
 
+def register_number(operand: str) -> int:
+    if len(operand) < 2 or not operand.startswith("x"):
+        return -1
+    try:
+        value: int = int(operand[1:])
+        return value if value >= 0 and value < 31 else -1
+    except:
+        return -1
+
+
+def register_value(regs: int, operand: str) -> int:
+    number: int = register_number(operand)
+    if number < 0:
+        return -1
+    return int(mem.read_u64(regs + number * 8))
+
+
 def trace_calls_arm64(thread_id: int, ranges: list[MemoryRange],
                       max_steps: int) -> TraceResult:
     result: TraceResult = TraceResult()
@@ -106,12 +123,13 @@ def trace_calls_arm64(thread_id: int, ranges: list[MemoryRange],
             data: list[int] = [(word & 255), ((word >> 8) & 255),
                                ((word >> 16) & 255), ((word >> 24) & 255)]
             instruction = decode_one(data, 0, pc)
-            if instruction.mnemonic == "bl":
-                target: int = direct_call_target(instruction.operands)
-                if target > 0:
-                    add_observation(result.trace, "call", pc, target, 0,
-                                    thread_id, "observed",
-                                    "ptrace single-step direct bl")
+            is_call: bool = instruction.mnemonic == "bl" \
+                or instruction.mnemonic == "blr"
+            direct_target: int = direct_call_target(instruction.operands) \
+                if instruction.mnemonic == "bl" else -1
+            register_target: int = register_value(regs,
+                                                   instruction.operands) \
+                if instruction.mnemonic == "blr" else -1
             if ptrace(u64(PTRACE_SINGLESTEP), i32(thread_id), 0, 0) != 0:
                 result.error = int(mem.read_i32(errno_location()))
                 break
@@ -119,6 +137,20 @@ def trace_calls_arm64(thread_id: int, ranges: list[MemoryRange],
             if waited != i32(thread_id):
                 result.error = int(mem.read_i32(errno_location()))
                 break
+            next_pc: int = read_pc(thread_id, regs, iov)
+            if is_call:
+                target: int = direct_target \
+                    if direct_target > 0 else register_target
+                if target <= 0:
+                    target = next_pc
+                if target > 0:
+                    add_observation(result.trace, "call", pc, target, 0,
+                                    thread_id, "observed",
+                                    "ptrace single-step call target")
+            if instruction.mnemonic == "ret":
+                return_value: int = int(mem.read_u64(regs))
+                add_observation(result.trace, "return", pc, return_value, 0,
+                                thread_id, "observed", "x0 return value")
             result.steps = result.steps + 1
     ptrace(u64(PTRACE_DETACH), i32(thread_id), 0, 0)
     free(iov)
