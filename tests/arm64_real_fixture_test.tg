@@ -106,6 +106,25 @@ def test_fixture_memory_widths() -> None:
     assert "memory_i32" in rendered
 
 
+def test_fixture_vector_and_zero_registers() -> None:
+    data: list[int] = []
+    # ldr q0, [x1], str q0, [x0], and stp xzr, xzr, [x1].
+    put_u32(data, 0x3DC00020)
+    put_u32(data, 0x3D800000)
+    put_u32(data, 0xA9007C3F)
+    load_vector = decode_one(data, 0, 0x155000)
+    store_vector = decode_one(data, 4, 0x155004)
+    zero_pair = decode_one(data, 8, 0x155008)
+    assert load_vector.mnemonic == "ldr"
+    assert load_vector.operands == "q0, [x1]"
+    assert store_vector.operands == "q0, [x0]"
+    assert "xzr" in zero_pair.operands
+    lifted = lift_arm64_block([load_vector, store_vector, zero_pair])
+    assert lifted[0].writes[0] == "q0"
+    assert lifted[1].reads[0] == "q0"
+    assert lifted[2].reads[0] == "zero"
+
+
 def test_fixture_rotate_alias() -> None:
     data: list[int] = []
     put_u32(data, 0x13984318)
@@ -150,6 +169,7 @@ test_fixture_words()
 test_fixture_pair_words()
 test_fixture_scalar_memory_and_mask()
 test_fixture_memory_widths()
+test_fixture_vector_and_zero_registers()
 test_fixture_rotate_alias()
 test_fixture_condition_and_multiply()
 print("ARM64 fixture instruction tests: ok")

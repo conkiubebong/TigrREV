@@ -38,4 +38,6 @@ immediates, register-offset byte loads/stores, and `ror` aliases are also
 covered by the fixture regression test. The same test covers conditional
 `cset`, flag-setting `subs`, and `madd` so their data-flow effects are retained
 in TigrIL. Byte/halfword operations and `ldrsw` retain their width and
-sign-extension effects through TigrIL into pseudocode.
+sign-extension effects through TigrIL into pseudocode. Common SIMD `qN`
+loads/stores are retained as vector registers, and `xzr/wzr` operands are
+normalized to the semantic zero value rather than a mutable register.

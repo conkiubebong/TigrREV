@@ -66,7 +66,7 @@ def decimal_register_suffix(text: str) -> bool:
 
 
 def is_register(text: str) -> bool:
-    if text == "sp":
+    if text == "sp" or text == "xzr" or text == "wzr":
         return True
     if len(text) >= 2 and text[0] == "x" \
             and decimal_register_suffix(text[1:]):
@@ -82,6 +82,11 @@ def is_register(text: str) -> bool:
             number_w: int = int(number_text_w)
             if number_w >= 0 and number_w <= 31:
                 return True
+    if len(text) >= 2 and text[0] == "q" \
+            and decimal_register_suffix(text[1:]):
+        number_q: int = int(text[1:])
+        if number_q >= 0 and number_q <= 31:
+            return True
     if len(text) >= 2 and text[0] == "r" \
             and decimal_register_suffix(text[1:]):
         number_r: int = int(text[1:])
@@ -441,6 +446,18 @@ def lift_arm64_instruction(instruction: Arm64Instruction) -> IrInstruction:
     elif instruction.mnemonic == "word":
         ir.opcode = "data.word"
         ir.immediate = int(instruction.operands)
+    normalized_reads: list[str] = []
+    for read in ir.reads:
+        if read == "xzr" or read == "wzr":
+            normalized_reads.append("zero")
+        else:
+            normalized_reads.append(read)
+    normalized_writes: list[str] = []
+    for write in ir.writes:
+        if write != "xzr" and write != "wzr":
+            normalized_writes.append(write)
+    ir.reads = normalized_reads
+    ir.writes = normalized_writes
     return ir
 
 

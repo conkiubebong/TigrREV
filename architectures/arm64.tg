@@ -40,14 +40,22 @@ def signed_bits(value: int, bits: int) -> int:
 def reg_name(number: int, sp_allowed: bool = False) -> str:
     if number == 31 and sp_allowed:
         return "sp"
+    if number == 31:
+        return "xzr"
     return "x" + str(number)
 
 
 def reg_name_width(number: int, is64: bool, sp_allowed: bool = False) -> str:
     if number == 31 and sp_allowed:
         return "sp"
+    if number == 31:
+        return "xzr" if is64 else "wzr"
     prefix: str = "x" if is64 else "w"
     return prefix + str(number)
+
+
+def vector_reg_name(number: int) -> str:
+    return "q" + str(number)
 
 
 def memory(base: str, displacement: int, writeback: str = "") -> str:
@@ -421,6 +429,18 @@ def decode_one(data: list[int], offset: int, address: int) -> Instruction:
         destination_mrs: int = word & 0x1F
         return Instruction(address, 4, "mrs",
                            reg_name(destination_mrs) + ", system")
+
+    # Register-offset byte/word/doubleword LDR/STR forms.
+    vector_load_store: int = word & 0x3F000000
+    if vector_load_store == 0x3D000000:
+        vector_load: bool = (word & 0x00400000) != 0
+        vector_immediate: int = ((word >> 10) & 0xFFF) << 4
+        vector_base: str = reg_name((word >> 5) & 0x1F, True)
+        vector_memory: str = memory(vector_base, vector_immediate)
+        vector_mnemonic: str = "ldr" if vector_load else "str"
+        return Instruction(address, 4, vector_mnemonic,
+                           vector_reg_name(word & 0x1F) + ", "
+                           + vector_memory)
 
     # Register-offset byte/word/doubleword LDR/STR forms.
     register_load_store: int = word & 0x3F600C00
