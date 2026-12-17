@@ -306,6 +306,12 @@ def decode_one_core(data: list[int], offset: int, address: int) -> Instruction:
             return Instruction(address, 4, mnemonic_add,
                 reg_name_width(source_add, is64_add, True) + ", #"
                 + str(immediate12))
+        if not is_sub_immediate and not sets_flags_immediate \
+                and immediate12 == 0 \
+                and (source_add == 31 or destination_add == 31):
+            return Instruction(address, 4, "mov",
+                reg_name_width(destination_add, is64_add, True) + ", "
+                + reg_name_width(source_add, is64_add, True))
         return Instruction(address, 4, mnemonic_add,
             reg_name_width(destination_add, is64_add, True) + ", "
             + reg_name_width(source_add, is64_add, True) + ", "

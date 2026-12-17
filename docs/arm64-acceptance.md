@@ -139,4 +139,5 @@ the 128-bit Q-register form.
 The observed LSE atomic-add forms `ldadd` and `ldaddal` are lifted as atomic
 read-modify-write operations with their respective ordering effects.
 Register flag arithmetic (`adds`/`subs`) retains its NZCV-producing semantics;
-logical-immediate `tst`, `lsl` bitfield aliases, and `bti j` are also covered.
+logical-immediate `tst`, `lsl` bitfield aliases, `bti j`, and the `add ...,
+sp, #0` to `mov ..., sp` alias are also covered.

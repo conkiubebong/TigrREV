@@ -214,6 +214,15 @@ def test_fixture_aliases_and_bti() -> None:
     assert bti.operands == "j"
 
 
+def test_fixture_add_sp_zero_alias() -> None:
+    data: list[int] = []
+    # mov x29, sp, encoded as add x29, sp, #0.
+    put_u32(data, 0x910003FD)
+    decoded = decode_one(data, 0, 0x2E6448)
+    assert decoded.mnemonic == "mov"
+    assert decoded.operands == "x29, sp"
+
+
 def test_fixture_select_high_multiply_and_bic() -> None:
     data: list[int] = []
     # csel x17,x4,x17,eq; mul x15,x11,x11; umulh x5,x11,x11;
@@ -1357,6 +1366,7 @@ test_fixture_rotate_alias()
 test_fixture_condition_and_multiply()
 test_fixture_register_flag_arithmetic()
 test_fixture_aliases_and_bti()
+test_fixture_add_sp_zero_alias()
 test_fixture_select_high_multiply_and_bic()
 test_fixture_bit_manipulation_aliases()
 test_fixture_load_store_forms()
