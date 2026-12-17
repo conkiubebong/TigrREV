@@ -14,10 +14,11 @@ scripts\package-tigr-candidate.ps1 \
 
 The generated scratch project contains `tigr.toml`, `port.tg` and
 `bridge.tg`; it is never created in the repository root. The current ABI is
-`tigrrev-i64/1`: one exported callback, zero to four signed integer arguments,
-and one signed integer result. It is useful for proving the packaging and
-call-boundary workflow, not for pretending that arbitrary JNI/native
-signatures are equivalent.
+`tigrrev-i64/1`: zero to four signed integer arguments and one signed integer
+result. The bridge exports the contract callbacks and also exports the
+requested candidate function name with that integer ABI. It is useful for
+proving packaging and call boundaries, not for pretending that arbitrary
+JNI/native signatures are equivalent.
 
 The DaoMai toolchain currently reports that shared libraries are unsupported
 for `android-arm64`; the helper therefore defaults to `linux-x64`. Android

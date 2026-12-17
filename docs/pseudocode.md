@@ -2,7 +2,8 @@
 
 `engine/pseudocode.tg` renders the current SSA subset into readable C-like
 text. When symbol metadata is available, the function header preserves a
-sanitized symbol name (for example `void JNI_OnLoad()`); otherwise it uses a
+sanitized symbol name (for example `int JNI_OnLoad(void* vm, void* reserved)`);
+known JNI entry points retain their ABI arity; otherwise it uses a
 deterministic generated name. The body intentionally uses generated names and
 explicit markers such as
 `compare_not_equal`, `stack_push`, and `unknown` when the decoded evidence is
