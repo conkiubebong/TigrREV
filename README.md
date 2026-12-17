@@ -74,6 +74,8 @@ Thumb windows can also use the shared analysis/decompiler path with
 `tigrrev decompile-thumb FILE ADDRESS [OUTPUT]`. These commands feed the
 same CFG, SSA, pseudocode, and Tigr-source exporter used for A32; the mode is
 still explicit and does not silently reinterpret an ARM binary.
+`decompile-name` additionally treats bit zero on an ARM function symbol as
+the Thumb mode marker and normalizes it only for range/file-offset arithmetic.
 
 `tigrrev analyze FILE OFFSET COUNT [ADDRESS]` lifts the selected instruction
 window and reports deterministic function seeds from the entry point and

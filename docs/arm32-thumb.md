@@ -24,6 +24,10 @@ For the same mode, use `analyze-thumb` to build function seeds and
 output argument to `decompile-thumb` follows the same ignored-work export
 policy as `export-tigr`.
 
+`decompile-name` can select this mode automatically when an ARM function
+symbol has bit zero set. The marker is removed only in the local analysis
+index; symbol names and source provenance remain unchanged.
+
 The explicit command is intentional: an ELF/PE ARM image identifies the CPU,
 but does not reliably identify the instruction mode for every function. The
 caller should select Thumb from symbol metadata, a function address bit, or

@@ -406,6 +406,13 @@ def find_range(ranges: list[FunctionRange], address: int) -> FunctionRange:
     return missing
 
 
+def normalize_thumb_symbols(symbols: list[SymbolInfo]) -> None:
+    """Remove ARM's Thumb mode marker for range/file-offset arithmetic."""
+    for symbol in symbols:
+        if symbol.kind == "func" and (symbol.address & 1) != 0:
+            symbol.address = symbol.address - 1
+
+
 def merge_function_seeds(functions: list[FunctionInfo],
                          candidates: list[FunctionInfo]) -> None:
     for candidate in candidates:
@@ -431,6 +438,8 @@ def decompile_file(path: str, address_text: str,
         print("export-tigr currently supports native machine functions only")
         return 1
     symbols: list[SymbolInfo] = parse_symbols(data)
+    if info.machine == "arm" and thumb_mode:
+        normalize_thumb_symbols(symbols)
     if info.format == "DEX":
         method_names: list[str] = parse_dex_method_names(data)
         for symbol in symbols:
@@ -603,7 +612,10 @@ def decompile_name_file(path: str, name: str,
     symbols: list[SymbolInfo] = parse_symbols(data)
     for symbol in symbols:
         if symbol.name == name and symbol.defined and symbol.kind == "func":
-            return decompile_file(path, str(symbol.address), output_path)
+            thumb_mode: bool = info.machine == "arm" \
+                and (symbol.address & 1) != 0
+            return decompile_file(path, str(symbol.address), output_path,
+                                  thumb_mode)
     print("function symbol not found=" + name)
     return 1
 
