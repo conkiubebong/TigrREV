@@ -297,6 +297,26 @@ def seed_entry_arguments(state: RegisterState) -> None:
     registers: list[str] = argument_registers()
     for register in registers:
         set_value(state, register, argument_value(register))
+    # The incoming stack pointer is an implicit ABI value, not a missing input.
+    # Keep it symbolic so prologues do not turn every stack-relative operation
+    # into an unrelated undef; the generated candidate still needs a target
+    # runtime adapter to give this value concrete meaning.
+    set_value(state, "sp", "stack_entry")
+    set_value(state, "rsp", "stack_entry")
+    set_value(state, "rbp", "frame_entry")
+    set_value(state, "rip", "return_link")
+    set_value(state, "x29", "frame_entry")
+    set_value(state, "x30", "return_link")
+    # Callee-saved registers are also live inputs at a function boundary. They
+    # are intentionally distinct symbolic values so a save/restore sequence
+    # does not manufacture an SSA undef before the first assignment.
+    for index in range(19, 29):
+        set_value(state, "x" + str(index), "entry_x" + str(index))
+    set_value(state, "rbx", "entry_rbx")
+    set_value(state, "r12", "entry_r12")
+    set_value(state, "r13", "entry_r13")
+    set_value(state, "r14", "entry_r14")
+    set_value(state, "r15", "entry_r15")
 
 
 def source_index_at(instructions: list[IrInstruction], address: int) -> int:

@@ -27,6 +27,19 @@ def test_sysv_argument_seed() -> None:
     assert function.blocks[0].instructions[0].reads[0] == "arg_rdi"
 
 
+def test_implicit_entry_machine_state_seed() -> None:
+    read: IrInstruction = IrInstruction(0x3000, 4, "stack.save")
+    read.reads.append("sp")
+    read.reads.append("x19")
+    instructions: list[IrInstruction] = [read]
+    graph = build_cfg(instructions)
+    function: SsaFunction = build_ssa(graph, instructions)
+    values: list[str] = function.blocks[0].instructions[0].reads
+    assert values[0] == "stack_entry"
+    assert values[1] == "entry_x19"
+
+
 test_arm64_argument_seed()
 test_sysv_argument_seed()
+test_implicit_entry_machine_state_seed()
 print("ABI SSA tests: ok")
