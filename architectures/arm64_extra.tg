@@ -1,0 +1,33 @@
+"""Small ARM64 decoder extensions kept out of the bootstrap decoder frame."""
+
+
+def vector_scalar_name(number: int, size: int) -> str:
+    suffix: str = "b"
+    if size == 1:
+        suffix = "h"
+    elif size == 2:
+        suffix = "s"
+    elif size == 3:
+        suffix = "d"
+    return suffix + str(number)
+
+
+def smull_operands(word: int) -> str:
+    return "x" + str(word & 0x1F) + ", w" \
+        + str((word >> 5) & 0x1F) + ", w" \
+        + str((word >> 16) & 0x1F)
+
+
+def across_mnemonic(word: int) -> str:
+    return "smaxv" if (word & 0xFFB1FC00) == 0x4EB0A800 else "sminv"
+
+
+def across_operands(word: int) -> str:
+    return vector_scalar_name(word & 0x1F, (word >> 22) & 0x3) \
+        + ", q" + str((word >> 5) & 0x1F)
+
+
+def cmeq_operands(word: int) -> str:
+    return "q" + str(word & 0x1F) + ", q" \
+        + str((word >> 5) & 0x1F) + ", q" \
+        + str((word >> 16) & 0x1F)

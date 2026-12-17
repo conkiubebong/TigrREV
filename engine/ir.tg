@@ -567,7 +567,9 @@ def lift_arm64_instruction(instruction: Arm64Instruction) -> IrInstruction:
     elif instruction.mnemonic == "mla" or instruction.mnemonic == "uaddw" \
             or instruction.mnemonic == "smin" or instruction.mnemonic == "smax" \
             or instruction.mnemonic == "cmge" or instruction.mnemonic == "addv" \
-            or instruction.mnemonic == "shll" or instruction.mnemonic == "usra":
+            or instruction.mnemonic == "shll" or instruction.mnemonic == "usra" \
+            or instruction.mnemonic == "smaxv" or instruction.mnemonic == "sminv" \
+            or instruction.mnemonic == "cmeq":
         ir.opcode = "vector." + instruction.mnemonic
         if len(parts) >= 1 and is_register(parts[0]):
             ir.writes.append(parts[0])
@@ -821,7 +823,8 @@ def lift_arm64_instruction(instruction: Arm64Instruction) -> IrInstruction:
     elif instruction.mnemonic == "mul" or instruction.mnemonic == "umulh" \
             or instruction.mnemonic == "smulh" \
             or instruction.mnemonic == "umaddl" or instruction.mnemonic == "umull" \
-            or instruction.mnemonic == "smaddl" or instruction.mnemonic == "udiv" \
+            or instruction.mnemonic == "smull" or instruction.mnemonic == "smaddl" \
+            or instruction.mnemonic == "udiv" \
             or instruction.mnemonic == "sdiv":
         ir.opcode = "reg." + instruction.mnemonic
         for index in range(len(parts)):

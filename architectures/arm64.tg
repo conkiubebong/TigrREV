@@ -1,5 +1,8 @@
 """Bounded AArch64 decoder for common Android/ELF function instructions."""
 
+from architectures.arm64_extra import (across_mnemonic, across_operands,
+                                        cmeq_operands, smull_operands)
+
 
 class Instruction:
     address: int
@@ -223,11 +226,10 @@ def condition_name(condition: int) -> str:
     return "cond" + str(condition)
 
 
-def decode_one(data: list[int], offset: int, address: int) -> Instruction:
+def decode_one_core(data: list[int], offset: int, address: int) -> Instruction:
     word: int = u32(data, offset)
     if word < 0:
         return invalid(address)
-
     if word == 0xD503201F:
         return Instruction(address, 4, "nop", "")
     if word == 0xD503245F:
@@ -1206,6 +1208,12 @@ def decode_one(data: list[int], offset: int, address: int) -> Instruction:
                            "x" + str(word & 0x1F) + ", q"
                            + str((word >> 5) & 0x1F) + ", lane #1")
 
+    # Across-vector signed extrema. The element size is carried in the
+    # AdvSIMD operation field and determines the scalar destination class.
+
+    # AdvSIMD vector compare-equal (register form), retaining the vector
+    # domain and the element-width bits in the rendered Q operands.
+
     # Acquire/release byte atomics used by lock-free initialization paths.
     # Keep the ordering in the mnemonic so later lifting cannot silently
     # reduce these operations to ordinary byte loads/stores.
@@ -1395,6 +1403,21 @@ def decode_one(data: list[int], offset: int, address: int) -> Instruction:
         return Instruction(address, 4, mnemonic_pair, operand_pair)
 
     return Instruction(address, 4, "word", str(word))
+
+
+def decode_one(data: list[int], offset: int, address: int) -> Instruction:
+    word: int = u32(data, offset)
+    if word < 0:
+        return invalid(address)
+    if (word & 0xFFE0FC00) == 0x9B207C00:
+        return Instruction(address, 4, "smull", smull_operands(word))
+    if (word & 0xFFB1FC00) == 0x4EB0A800 \
+            or (word & 0xFFB1FC00) == 0x4EB1A800:
+        return Instruction(address, 4, across_mnemonic(word),
+                           across_operands(word))
+    if (word & 0x9F20FC00) == 0x0E208C00:
+        return Instruction(address, 4, "cmeq", cmeq_operands(word))
+    return decode_one_core(data, offset, address)
 
 
 def decode_block(data: list[int], offset: int, address: int,

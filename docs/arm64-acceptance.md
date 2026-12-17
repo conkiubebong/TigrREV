@@ -125,3 +125,6 @@ The fixture's AdvSIMD arithmetic set also retains signed min/max, multiply-add,
 unsigned widening add, shift-left-long, shift-right-accumulate, compare-against
 zero, and add-across forms (`smin`, `smax`, `mla`, `uaddw`, `shll`, `usra`,
 `cmge`, and `addv`) as explicit vector IR and pseudocode operations.
+The next fixture-derived set retains scalar signed-long multiply (`smull`),
+across-vector signed extrema (`smaxv`/`sminv`), and vector register compare
+equal (`cmeq`) with their source/destination register classes.

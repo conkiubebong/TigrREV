@@ -968,6 +968,38 @@ def test_fixture_vector_structure_loads() -> None:
     assert "vector_load_replicated" in rendered
 
 
+def test_fixture_vector_extrema_compare_and_signed_long_multiply() -> None:
+    data: list[int] = []
+    # smull, smaxv, sminv, and cmeq from the external Android fixture.
+    put_u32(data, 0x9B287E89)
+    put_u32(data, 0x4EB0A841)
+    put_u32(data, 0x4EB1A800)
+    put_u32(data, 0x6EE18C01)
+    signed_long = decode_one(data, 0, 0xAD8770)
+    maximum = decode_one(data, 4, 0xB0E4C0)
+    minimum = decode_one(data, 8, 0xB0E4C4)
+    compare_equal = decode_one(data, 12, 0x248CD4)
+    assert signed_long.mnemonic == "smull"
+    assert signed_long.operands == "x9, w20, w8"
+    assert maximum.mnemonic == "smaxv"
+    assert maximum.operands == "s1, q2"
+    assert minimum.mnemonic == "sminv"
+    assert minimum.operands == "s0, q0"
+    assert compare_equal.mnemonic == "cmeq"
+    assert compare_equal.operands == "q1, q0, q1"
+    lifted = lift_arm64_block([
+        signed_long, maximum, minimum, compare_equal])
+    assert lifted[0].opcode == "reg.smull"
+    assert lifted[1].opcode == "vector.smaxv"
+    assert lifted[2].opcode == "vector.sminv"
+    assert lifted[3].opcode == "vector.cmeq"
+    rendered: str = render_function(build_ssa(
+        build_cfg(lifted), lifted))
+    assert "smull" in rendered
+    assert "vector_smaxv" in rendered
+    assert "vector_compare_equal" in rendered
+
+
 def test_fixture_exclusive_atomics() -> None:
     data: list[int] = []
     # ldaxr/stlxr and ldxr/stxr from the external Android fixture.
@@ -1228,6 +1260,7 @@ test_fixture_signed_divide_and_bit_reverse()
 test_fixture_vector_high_half_and_pairwise_ops()
 test_fixture_vector_lane_loads()
 test_fixture_vector_structure_loads()
+test_fixture_vector_extrema_compare_and_signed_long_multiply()
 test_fixture_exclusive_atomics()
 test_fixture_compare_exchange_and_swap()
 test_fixture_scalar_floating_point()
