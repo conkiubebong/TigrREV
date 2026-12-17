@@ -39,8 +39,12 @@ def test_control_warning() -> None:
 def test_immediate_normalization() -> None:
     assert normalize_value("[sp, #-8]") == "[sp, -8]"
     assert normalize_value("x0#3") == "x0_v3"
-    assert tigr_line("x0 = memory[x1, #8];") == "x0 = memory_read(0)"
-    assert tigr_line("memory[stack+8] = x0;") == "memory_write(0, x0)"
+    assert tigr_line("x0 = memory[x1, #8];") \
+        == "x0 = memory_read_slot(\"x1, 8\")"
+    assert tigr_line("memory[stack+8] = x0;") \
+        == "memory_write_slot(\"stack+8\", x0)"
+    assert tigr_line("x0 = memory[memory[x19, 40]];") \
+        == "x0 = memory_read_slot(\"memory[x19, 40]\")"
     assert tigr_line("x0 = x1 /* memory evidence */;") == "x0 = x1"
 
 

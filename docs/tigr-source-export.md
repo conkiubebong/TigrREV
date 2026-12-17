@@ -27,6 +27,12 @@ calls, so the generated file remains syntactically compilable. These stubs do
 not reproduce the target process; the corresponding warnings remain evidence
 that a real runtime adapter is required for behavioral equivalence.
 
+Stack-relative and register-derived memory slots are preserved as string
+evidence through `memory_read_slot("...")` and
+`memory_write_slot("...", value)` instead of being collapsed to address `0`.
+These helpers are still stubs until a runtime adapter supplies the corresponding
+address/value semantics.
+
 Proven entry arguments such as `arg_x0` and `arg_rdi` are emitted as typed
 parameters in the generated function signature. Their names are ABI evidence,
 not recovered source-level names.

@@ -40,6 +40,18 @@ def normalize_value(text: str) -> str:
     return result
 
 
+def last_closing_bracket(text: str, start: int) -> int:
+    result: int = -1
+    cursor: int = start
+    while cursor < len(text):
+        found: int = text.find("]", cursor)
+        if found < 0:
+            break
+        result = found
+        cursor = found + 1
+    return result
+
+
 def tigr_line(text: str) -> str:
     normalized: str = normalize_value(text)
     normalized = normalized.replace(";", "")
@@ -50,9 +62,18 @@ def tigr_line(text: str) -> str:
     if memory_marker >= 0:
         equals: int = normalized.find(" = ")
         if equals > 0 and normalized[equals + 3:].startswith("memory["):
-            return normalized[:equals] + " = memory_read(0)"
+            rhs: str = normalized[equals + 3:]
+            rhs_end: int = last_closing_bracket(rhs, 0)
+            if rhs_end > 7:
+                slot_rhs: str = rhs[7:rhs_end]
+                return normalized[:equals] \
+                    + " = memory_read_slot(\"" + slot_rhs + "\")"
         if normalized.startswith("memory[") and equals > 0:
-            return "memory_write(0, " + normalized[equals + 3:] + ")"
+            slot_end: int = last_closing_bracket(normalized, 0)
+            if slot_end > 7:
+                slot_write: str = normalized[7:slot_end]
+                return "memory_write_slot(\"" + slot_write + "\", " \
+                    + normalized[equals + 3:] + ")"
     if normalized.startswith("    block_"):
         return "    # " + normalized.strip()
     if normalized.startswith("call ") and normalized.endswith("()"):
@@ -171,6 +192,12 @@ def render_tigr_source_named_symbols(function: SsaFunction, name: str,
         "    return 0",
         "",
         "def memory_write(address: int, value: int) -> None:",
+        "    pass",
+        "",
+        "def memory_read_slot(slot: str) -> int:",
+        "    return 0",
+        "",
+        "def memory_write_slot(slot: str, value: int) -> None:",
         "    pass",
         "",
         "def system_register() -> int:",
