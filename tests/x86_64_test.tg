@@ -55,9 +55,27 @@ def test_indirect_iat_call() -> None:
     assert decoded.operands == "[rip+4102]"
 
 
+def test_common_modrm_and_register_stack_ops() -> None:
+    code: list[int] = [
+        0x53,
+        0x48, 0x8B, 0x4D, 0xF8,
+        0x48, 0x89, 0x55, 0xF0,
+        0x48, 0x8D, 0x45, 0xE8,
+        0x5B,
+    ]
+    instructions = decode_block(code, 0, 0x3000, 5)
+    assert instructions[0].operands == "rbx"
+    assert instructions[1].operands == "rcx, [rbp-8]"
+    assert instructions[2].operands == "[rbp-16], rdx"
+    assert instructions[3].mnemonic == "lea"
+    assert instructions[3].operands == "rax, [rbp-24]"
+    assert instructions[4].operands == "rbx"
+
+
 test_prologue()
 test_unknown_and_truncated()
 test_memory_operands()
 test_truncated_memory()
 test_indirect_iat_call()
+test_common_modrm_and_register_stack_ops()
 print("x86-64 tests: ok")

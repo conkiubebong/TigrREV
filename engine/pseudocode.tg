@@ -114,6 +114,9 @@ def render_instruction_with_symbols(instruction: SsaInstruction,
     if instruction.opcode == "reg.tst":
         return "test(" + source + ", " + second(instruction.reads, "unknown") + ");"
     if instruction.opcode == "address.make":
+        for effect_address in instruction.effects:
+            if effect_address.startswith("address_of="):
+                return destination + " = &" + effect_address[11:] + ";"
         return destination + " = address(" + str(instruction.immediate) + ");"
     if instruction.opcode == "reg.add_imm":
         return destination + " = " + source + " + " + str(instruction.immediate) + ";"

@@ -23,5 +23,13 @@ def test_lift() -> None:
     assert indirect[0].memory_reads[0] == "memory[rip+4102]"
 
 
+def test_lea_address_semantics() -> None:
+    code: list[int] = [0x48, 0x8D, 0x45, 0xF8]
+    lifted = lift_block(decode_block(code, 0, 0x2000, 1))
+    assert lifted[0].opcode == "address.make"
+    assert "address_of=stack-8" in lifted[0].effects
+
+
 test_lift()
+test_lea_address_semantics()
 print("TigrIL tests: ok")

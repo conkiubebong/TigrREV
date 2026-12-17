@@ -160,6 +160,13 @@ def lift_instruction(instruction: Instruction) -> IrInstruction:
                     ir.immediate = int(parts[1])
             if ir.opcode == "memory.store" and is_register(parts[1]):
                 ir.reads.append(parts[1])
+    elif instruction.mnemonic == "lea":
+        ir.opcode = "address.make"
+        if len(parts) == 2:
+            if is_register(parts[0]):
+                ir.writes.append(parts[0])
+            if "[" in parts[1]:
+                ir.effects.append("address_of=" + memory_slot(parts[1]))
     elif instruction.mnemonic == "add" or instruction.mnemonic == "sub" \
             or instruction.mnemonic == "adds" or instruction.mnemonic == "subs":
         ir.opcode = "reg.add_imm" if instruction.mnemonic == "add" else "reg.sub_imm"

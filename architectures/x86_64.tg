@@ -56,6 +56,12 @@ def memory_operand(base: str, displacement: int) -> str:
     return "[" + base + "+" + str(displacement) + "]"
 
 
+def register64(index: int) -> str:
+    names: list[str] = ["rax", "rcx", "rdx", "rbx", "rsp", "rbp",
+                        "rsi", "rdi"]
+    if index >= 0 and index < len(names):
+        return names[index]
+    return "r" + str(index)
 def decode_one(data: list[int], offset: int, address: int) -> Instruction:
     op: int = byte_at(data, offset)
     if op < 0:
@@ -72,6 +78,10 @@ def decode_one(data: list[int], offset: int, address: int) -> Instruction:
         return Instruction(address, 1, "leave", "")
     if op == 0xCC:
         return Instruction(address, 1, "int3", "")
+    if op >= 0x50 and op <= 0x57:
+        return Instruction(address, 1, "push", register64(op - 0x50))
+    if op >= 0x58 and op <= 0x5F:
+        return Instruction(address, 1, "pop", register64(op - 0x58))
     if op == 0x31 and byte_at(data, offset + 1) == 0xC0:
         return Instruction(address, 2, "xor", "eax, eax")
     if op == 0xB8:
@@ -152,6 +162,43 @@ def decode_one(data: list[int], offset: int, address: int) -> Instruction:
             if value64 < 0:
                 return invalid(address)
             return Instruction(address, 10, "mov", "rax, " + str(value64))
+        # Common frame-relative ModR/M forms emitted by native compilers.
+        if op2 == 0x8B or op2 == 0x89 or op2 == 0x8D:
+            modrm: int = byte_at(data, offset + 2)
+            if modrm < 0:
+                return invalid(address)
+            mode: int = (modrm >> 6) & 0x3
+            register_field: int = (modrm >> 3) & 0x7
+            base_field: int = modrm & 0x7
+            register_name: str = register64(register_field)
+            if mode == 1 and base_field == 5:
+                displacement_frame: int = byte_at(data, offset + 3)
+                if displacement_frame < 0:
+                    return invalid(address)
+                signed_frame: int = signed8(displacement_frame)
+                memory_frame: str = memory_operand("rbp", signed_frame)
+                if op2 == 0x8B:
+                    return Instruction(address, 4, "mov",
+                                       register_name + ", " + memory_frame)
+                if op2 == 0x89:
+                    return Instruction(address, 4, "mov",
+                                       memory_frame + ", " + register_name)
+                return Instruction(address, 4, "lea",
+                                   register_name + ", " + memory_frame)
+            if mode == 0 and base_field == 5:
+                displacement_rip: int = u32(data, offset + 3)
+                if displacement_rip < 0:
+                    return invalid(address)
+                target_rip: int = address + 7 + signed32(displacement_rip)
+                memory_rip: str = memory_operand("rip", target_rip)
+                if op2 == 0x8B:
+                    return Instruction(address, 7, "mov",
+                                       register_name + ", " + memory_rip)
+                if op2 == 0x89:
+                    return Instruction(address, 7, "mov",
+                                       memory_rip + ", " + register_name)
+                return Instruction(address, 7, "lea",
+                                   register_name + ", " + memory_rip)
     return Instruction(address, 1, "db", str(op))
 
 
