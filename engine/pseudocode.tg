@@ -151,6 +151,13 @@ def render_instruction_with_symbols(instruction: SsaInstruction,
                 immediate_vector = vector_immediate_effect[10:]
         return destination + " = vector_broadcast_byte(" \
             + immediate_vector + ");"
+    if instruction.opcode == "reg.vector_mvni":
+        immediate_mvni: str = "?"
+        for mvni_effect in instruction.effects:
+            if mvni_effect.startswith("immediate="):
+                immediate_mvni = mvni_effect[10:]
+        return destination + " = vector_broadcast_not(" \
+            + immediate_mvni + ");"
     if instruction.opcode == "reg.vector_lane_move":
         lane: str = "?"
         for lane_effect in instruction.effects:
@@ -197,13 +204,17 @@ def render_instruction_with_symbols(instruction: SsaInstruction,
         return destination + " = vector_extract_bytes(" + source + ", " \
             + second(instruction.reads, "unknown") + ", " + offset_ext + ");"
     if instruction.opcode == "vector.and" or instruction.opcode == "vector.orr" \
-            or instruction.opcode == "vector.eor" or instruction.opcode == "vector.bsl":
+            or instruction.opcode == "vector.eor" or instruction.opcode == "vector.bsl" \
+            or instruction.opcode == "vector.bif":
         vector_right: str = second(instruction.reads, "unknown")
         vector_operation: str = instruction.opcode[7:]
         return destination + " = vector_" + vector_operation + "(" \
             + source + ", " + vector_right + ");"
     if instruction.opcode == "vector.bit":
         return destination + " = vector_bit(" + source + ", " \
+            + second(instruction.reads, "unknown") + ");"
+    if instruction.opcode == "vector.bif":
+        return destination + " = vector_bif(" + source + ", " \
             + second(instruction.reads, "unknown") + ");"
     if instruction.opcode == "vector.cmhi":
         return destination + " = vector_compare_high(" + source + ", " \
@@ -237,7 +248,8 @@ def render_instruction_with_symbols(instruction: SsaInstruction,
     if instruction.opcode == "reg.csel" or instruction.opcode == "reg.csinc" \
             or instruction.opcode == "reg.csinv" \
             or instruction.opcode == "reg.csneg" \
-            or instruction.opcode == "reg.cinc":
+            or instruction.opcode == "reg.cinc" \
+            or instruction.opcode == "reg.cneg":
         alternate: str = second(instruction.reads, "unknown")
         if instruction.opcode == "reg.csinc" or instruction.opcode == "reg.cinc":
             alternate = "(" + alternate + " + 1)"
@@ -245,8 +257,12 @@ def render_instruction_with_symbols(instruction: SsaInstruction,
             alternate = "(~" + alternate + ")"
         elif instruction.opcode == "reg.csneg":
             alternate = "(-" + alternate + ")"
+        elif instruction.opcode == "reg.cneg":
+            alternate = "(-" + source + ")"
         return destination + " = select(" + instruction.condition + ", " \
             + source + ", " + alternate + ");"
+    if instruction.opcode == "reg.csetm":
+        return destination + " = condition_mask(" + instruction.condition + ");"
     if instruction.opcode == "reg.sxtw":
         return destination + " = sign_extend_i32(" + source + ");"
     if instruction.opcode == "reg.clz":
@@ -331,6 +347,20 @@ def render_instruction_with_symbols(instruction: SsaInstruction,
         return destination + " = umaddl(" + source + ", " \
             + second(instruction.reads, "unknown") + ", " \
             + accumulator_long + ");"
+    if instruction.opcode == "reg.smaddl" or instruction.opcode == "reg.umull" \
+            or instruction.opcode == "reg.udiv":
+        if instruction.opcode == "reg.udiv":
+            return destination + " = unsigned_divide(" + source + ", " \
+                + second(instruction.reads, "unknown") + ");"
+        if instruction.opcode == "reg.umull":
+            return destination + " = umull(" + source + ", " \
+                + second(instruction.reads, "unknown") + ");"
+        return destination + " = smaddl(" + source + ", " \
+            + second(instruction.reads, "unknown") + ", " \
+            + (instruction.reads[2] if len(instruction.reads) >= 3
+               else "unknown") + ");"
+    if instruction.opcode == "reg.ngc":
+        return destination + " = negate_with_carry(" + source + ");"
     if instruction.opcode == "reg.add_reg" or instruction.opcode == "reg.sub_reg":
         operation: str = "+" if instruction.opcode == "reg.add_reg" else "-"
         right: str = second(instruction.reads, "unknown")

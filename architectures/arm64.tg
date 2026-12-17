@@ -327,6 +327,11 @@ def decode_one(data: list[int], offset: int, address: int) -> Instruction:
             move_text = move_text + ", lsl #" + str(move_shift)
         return Instruction(address, 4, move_kind, move_text)
 
+    if (word & 0xFFE0FC00) == 0xDA000000:
+        return Instruction(address, 4, "ngc",
+                           reg_name(word & 0x1F) + ", "
+                           + reg_name((word >> 16) & 0x1F))
+
     # ADD/SUB with carry, including the flag-setting variants.
     carry_class: int = word & 0x1FE0FC00
     if carry_class == 0x1A000000 or carry_class == 0x3A000000 \
@@ -504,13 +509,37 @@ def decode_one(data: list[int], offset: int, address: int) -> Instruction:
         select_operation: int = (word >> 10) & 0x3
         select_first: int = (word >> 5) & 0x1F
         select_second: int = (word >> 16) & 0x1F
+        select_invert: bool = (word & 0x40000000) != 0
+        if select_invert and select_operation == 0 \
+                and select_first == 31 and select_second == 31:
+            return Instruction(address, 4, "csetm",
+                reg_name_width(word & 0x1F, select_is64) + ", "
+                + condition_name(((word >> 12) & 0xF) ^ 1))
+        if select_invert and select_operation == 1 \
+                and select_first == select_second:
+            return Instruction(address, 4, "cneg",
+                reg_name_width(word & 0x1F, select_is64) + ", "
+                + reg_name_width(select_first, select_is64) + ", "
+                + condition_name(((word >> 12) & 0xF) ^ 1))
+        if select_operation == 2 and select_first == 31 \
+                and select_second == 31:
+            return Instruction(address, 4, "csetm",
+                reg_name_width(word & 0x1F, select_is64) + ", "
+                + condition_name(((word >> 12) & 0xF) ^ 1))
+        if select_operation == 3 and select_first == select_second:
+            return Instruction(address, 4, "cneg",
+                reg_name_width(word & 0x1F, select_is64) + ", "
+                + reg_name_width(select_first, select_is64) + ", "
+                + condition_name(((word >> 12) & 0xF) ^ 1))
         if select_operation == 1 and select_first == select_second:
             return Instruction(address, 4, "cinc",
                 reg_name_width(word & 0x1F, select_is64) + ", "
                 + reg_name_width(select_first, select_is64) + ", "
                 + condition_name(((word >> 12) & 0xF) ^ 1))
         select_name: str = "csel"
-        if select_operation == 1:
+        if select_invert:
+            select_name = "csinv" if select_operation == 0 else "csneg"
+        elif select_operation == 1:
             select_name = "csinc"
         elif select_operation == 2:
             select_name = "csinv"
@@ -552,8 +581,19 @@ def decode_one(data: list[int], offset: int, address: int) -> Instruction:
 
     # Unsigned multiply-add long: two W operands, a 64-bit accumulator, and
     # a 64-bit result.
+    if (word & 0xFFE0FC00) == 0x9BA07C00:
+        return Instruction(address, 4, "umull",
+                           "x" + str(word & 0x1F) + ", w"
+                           + str((word >> 5) & 0x1F) + ", w"
+                           + str((word >> 16) & 0x1F))
     if (word & 0xFFE00000) == 0x9BA00000:
         return Instruction(address, 4, "umaddl",
+                           "x" + str(word & 0x1F) + ", w"
+                           + str((word >> 5) & 0x1F) + ", w"
+                           + str((word >> 16) & 0x1F) + ", x"
+                           + str((word >> 10) & 0x1F))
+    if (word & 0xFFE00000) == 0x9B200000:
+        return Instruction(address, 4, "smaddl",
                            "x" + str(word & 0x1F) + ", w"
                            + str((word >> 5) & 0x1F) + ", w"
                            + str((word >> 16) & 0x1F) + ", x"
@@ -565,6 +605,15 @@ def decode_one(data: list[int], offset: int, address: int) -> Instruction:
                            "x" + str(word & 0x1F) + ", x"
                            + str((word >> 5) & 0x1F) + ", x"
                            + str((word >> 16) & 0x1F))
+
+    if (word & 0x1FE0FC00) == 0x1AC00800:
+        return Instruction(address, 4, "udiv",
+                           reg_name_width(word & 0x1F,
+                                          (word & 0x80000000) != 0) + ", "
+                           + reg_name_width((word >> 5) & 0x1F,
+                                            (word & 0x80000000) != 0) + ", "
+                           + reg_name_width((word >> 16) & 0x1F,
+                                            (word & 0x80000000) != 0))
 
     # UMULH uses the high-product variant of the integer multiply encoding.
     multiply_high_class: int = word & 0x1F800000
@@ -728,7 +777,6 @@ def decode_one(data: list[int], offset: int, address: int) -> Instruction:
         return Instruction(address, 4, "movi",
                            vector_reg_name(word & 0x1F) + ", #"
                            + str(vector_imm8))
-
     # MOVI Vd.2D, #0 is the zeroing form used by the fixture. Keep this
     # explicit because its encoding has the modified-immediate op bit set.
     if (word & 0xFFFFFC00) == 0x6F00E400:
@@ -827,6 +875,11 @@ def decode_one(data: list[int], offset: int, address: int) -> Instruction:
                            "q" + str(word & 0x1F) + ", q"
                            + str((word >> 5) & 0x1F) + ", q"
                            + str((word >> 16) & 0x1F))
+    if (word & 0xFFE0FC00) == 0x6EE01C00:
+        return Instruction(address, 4, "bif",
+                           "q" + str(word & 0x1F) + ", q"
+                           + str((word >> 5) & 0x1F) + ", q"
+                           + str((word >> 16) & 0x1F))
     if (word & 0xFF60FC00) == 0x6E601C00:
         return Instruction(address, 4, "bsl",
                            "q" + str(word & 0x1F) + ", q"
@@ -857,13 +910,24 @@ def decode_one(data: list[int], offset: int, address: int) -> Instruction:
     # Unsigned right shift by an immediate. The encoded immh:immb field is
     # the complement of the architectural shift amount for this form.
     if (word & 0xFF800400) == 0x6F000400 \
-            and ((word >> 12) & 0xF) == 0:
+            and ((word >> 12) & 0xF) == 0 \
+            and ((word >> 16) & 0xF) >= 8:
         encoded_shift: int = (((word >> 19) & 0xF) << 3) \
             + ((word >> 16) & 0x7)
         return Instruction(address, 4, "ushr",
                            "q" + str(word & 0x1F) + ", q"
                            + str((word >> 5) & 0x1F) + ", #"
                            + str(128 - encoded_shift))
+    # MVNI shares the modified-immediate class with USHR; decode the
+    # architectural shift form first, then retain the immediate alias.
+    if vector_modified_immediate_class == 0x6F000400 \
+            and ((word >> 12) & 0xF) == 0 \
+            and ((word >> 29) & 1) != 0:
+        vector_mvn_imm8: int = ((word >> 5) & 0x1F) \
+            | (((word >> 16) & 0x7) << 5)
+        return Instruction(address, 4, "mvni",
+                           vector_reg_name(word & 0x1F) + ", #"
+                           + str(vector_mvn_imm8))
     # ZIP1 interleaves the low halves of two same-width vectors.
     if (word & 0xFF20FC00) == 0x4E003800:
         return Instruction(address, 4, "zip1",
@@ -884,9 +948,14 @@ def decode_one(data: list[int], offset: int, address: int) -> Instruction:
                            "q" + str(word & 0x1F) + ", q"
                            + str((word >> 5) & 0x1F) + ", q"
                            + str((word >> 16) & 0x1F))
-    vector_bit_class: int = word & 0xFFB0FC00
-    if vector_bit_class == 0x2EA01C00 \
-            or vector_bit_class == 0x6EA01C00:
+    if (word & 0xFFE0FC00) == 0x6EE01C00:
+        return Instruction(address, 4, "bif",
+                           "q" + str(word & 0x1F) + ", q"
+                           + str((word >> 5) & 0x1F) + ", q"
+                           + str((word >> 16) & 0x1F))
+    vector_bit_class: int = word & 0xFF60FC00
+    if vector_bit_class == 0x2E201C00 \
+            or vector_bit_class == 0x6E201C00:
         return Instruction(address, 4, "bit",
                            "q" + str(word & 0x1F) + ", q"
                            + str((word >> 5) & 0x1F) + ", q"

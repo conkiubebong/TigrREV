@@ -90,3 +90,8 @@ ordering in TigrIL and pseudocode instead of being treated as ordinary loads
 and stores.
 The word and doubleword `ldar`/`stlr` forms retain their transfer width and
 ordering as well.
+The scalar arithmetic aliases `smaddl`, `umull`, `udiv`, and `ngc`, together
+with conditional `cneg`/`csetm`, are preserved with explicit operand flow.
+Vector `bif` and modified-immediate `mvni` are also lifted; the decoder keeps
+the overlapping `mvni`/`ushr` encoding classes ordered by their architectural
+`immh` range so a right shift is not misclassified as an immediate mask.

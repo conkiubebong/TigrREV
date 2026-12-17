@@ -348,6 +348,12 @@ def lift_arm64_instruction(instruction: Arm64Instruction) -> IrInstruction:
             ir.effects.append("vector_zero")
         if len(parts) >= 1 and is_register(parts[0]):
             ir.writes.append(parts[0])
+    elif instruction.mnemonic == "mvni":
+        ir.opcode = "reg.vector_mvni"
+        if len(parts) >= 2 and parts[1].startswith("#"):
+            ir.effects.append("immediate=" + parts[1][1:])
+        if len(parts) >= 1 and is_register(parts[0]):
+            ir.writes.append(parts[0])
     elif instruction.mnemonic == "mov" and len(parts) == 3 \
             and parts[2].startswith("lane #"):
         ir.opcode = "reg.vector_lane_extract" \
@@ -419,7 +425,8 @@ def lift_arm64_instruction(instruction: Arm64Instruction) -> IrInstruction:
         if is_register(parts[1]):
             ir.reads.append(parts[1])
     elif (instruction.mnemonic == "and" or instruction.mnemonic == "orr" \
-            or instruction.mnemonic == "eor" or instruction.mnemonic == "bsl") \
+            or instruction.mnemonic == "eor" or instruction.mnemonic == "bsl" \
+            or instruction.mnemonic == "bif") \
             and len(parts) > 0 and parts[0].startswith("q"):
         ir.opcode = "vector." + instruction.mnemonic
         for index in range(len(parts)):
@@ -629,7 +636,8 @@ def lift_arm64_instruction(instruction: Arm64Instruction) -> IrInstruction:
             ir.condition = parts[1]
     elif instruction.mnemonic == "mul" or instruction.mnemonic == "umulh" \
             or instruction.mnemonic == "smulh" \
-            or instruction.mnemonic == "umaddl":
+            or instruction.mnemonic == "umaddl" or instruction.mnemonic == "umull" \
+            or instruction.mnemonic == "smaddl" or instruction.mnemonic == "udiv":
         ir.opcode = "reg." + instruction.mnemonic
         for index in range(len(parts)):
             if is_register(parts[index]):
@@ -703,15 +711,19 @@ def lift_arm64_instruction(instruction: Arm64Instruction) -> IrInstruction:
                 ir.immediate = int(parts[1][1:])
     elif instruction.mnemonic == "csel" or instruction.mnemonic == "csinc" \
             or instruction.mnemonic == "csinv" \
-            or instruction.mnemonic == "csneg" or instruction.mnemonic == "cinc":
+            or instruction.mnemonic == "csneg" or instruction.mnemonic == "cinc" \
+            or instruction.mnemonic == "cneg" or instruction.mnemonic == "csetm":
         ir.opcode = "reg." + instruction.mnemonic
         if len(parts) >= 1 and is_register(parts[0]):
             ir.writes.append(parts[0])
         for index in range(1, min(3, len(parts))):
             if is_register(parts[index]):
                 ir.reads.append(parts[index])
-        if instruction.mnemonic == "cinc" and len(parts) >= 3:
+        if (instruction.mnemonic == "cinc" or instruction.mnemonic == "cneg") \
+                and len(parts) >= 3:
             ir.condition = parts[2]
+        elif instruction.mnemonic == "csetm" and len(parts) >= 2:
+            ir.condition = parts[1]
         elif len(parts) >= 4:
             ir.condition = parts[3]
     elif instruction.mnemonic == "and" or instruction.mnemonic == "bic" \
@@ -742,6 +754,12 @@ def lift_arm64_instruction(instruction: Arm64Instruction) -> IrInstruction:
         ir.effects.append("reads_carry")
         if instruction.mnemonic == "adcs" or instruction.mnemonic == "sbcs":
             ir.effects.append("sets_flags")
+    elif instruction.mnemonic == "ngc":
+        ir.opcode = "reg.ngc"
+        if len(parts) >= 1 and is_register(parts[0]):
+            ir.writes.append(parts[0])
+        if len(parts) >= 2 and is_register(parts[1]):
+            ir.reads.append(parts[1])
     elif instruction.mnemonic == "cmp" or instruction.mnemonic == "cmn":
         ir.opcode = "flags.compare"
         if instruction.mnemonic == "cmn":

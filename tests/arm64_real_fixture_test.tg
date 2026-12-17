@@ -793,6 +793,63 @@ def test_fixture_signed_bitfield_aliases() -> None:
     assert "bit_insert" in rendered
 
 
+def test_fixture_scalar_aliases_and_vector_bif() -> None:
+    data: list[int] = []
+    # smaddl, umull, udiv, ngc, cneg, csetm, bif, and mvni.
+    put_u32(data, 0x9B2802A8)
+    put_u32(data, 0x9BA87D28)
+    put_u32(data, 0x9AD30A93)
+    put_u32(data, 0xDA1F03F1)
+    put_u32(data, 0x5A89552B)
+    put_u32(data, 0xDA9F03EC)
+    put_u32(data, 0x6EE01C62)
+    put_u32(data, 0x6F020406)
+    smaddl = decode_one(data, 0, 0x246F28)
+    umull = decode_one(data, 4, 0x156608)
+    divide = decode_one(data, 8, 0x3F2F14)
+    negate_carry = decode_one(data, 12, 0xB45374)
+    conditional_negate = decode_one(data, 16, 0x14A67C)
+    conditional_mask = decode_one(data, 20, 0x148778)
+    bit_insert = decode_one(data, 24, 0x2F2C24)
+    not_immediate = decode_one(data, 28, 0x1FED40)
+    assert smaddl.mnemonic == "smaddl"
+    assert smaddl.operands == "x8, w21, w8, x0"
+    assert umull.mnemonic == "umull"
+    assert umull.operands == "x8, w9, w8"
+    assert divide.mnemonic == "udiv"
+    assert divide.operands == "x19, x20, x19"
+    assert negate_carry.mnemonic == "ngc"
+    assert negate_carry.operands == "x17, xzr"
+    assert conditional_negate.mnemonic == "cneg"
+    assert conditional_negate.operands == "w11, w9, mi"
+    assert conditional_mask.mnemonic == "csetm"
+    assert conditional_mask.operands == "x12, ne"
+    assert bit_insert.mnemonic == "bif"
+    assert bit_insert.operands == "q2, q3, q0"
+    assert not_immediate.mnemonic == "mvni"
+    assert not_immediate.operands == "q6, #64"
+    lifted = lift_arm64_block([
+        smaddl, umull, divide, negate_carry, conditional_negate,
+        conditional_mask, bit_insert, not_immediate])
+    assert lifted[0].opcode == "reg.smaddl"
+    assert lifted[1].opcode == "reg.umull"
+    assert lifted[2].opcode == "reg.udiv"
+    assert lifted[3].opcode == "reg.ngc"
+    assert lifted[4].opcode == "reg.cneg"
+    assert lifted[5].opcode == "reg.csetm"
+    assert lifted[6].opcode == "vector.bif"
+    assert lifted[7].opcode == "reg.vector_mvni"
+    rendered: str = render_function(build_ssa(
+        build_cfg(lifted), lifted))
+    assert "smaddl" in rendered
+    assert "umull" in rendered
+    assert "unsigned_divide" in rendered
+    assert "negate_with_carry" in rendered
+    assert "condition_mask" in rendered
+    assert "vector_bif" in rendered
+    assert "vector_broadcast_not" in rendered
+
+
 test_fixture_words()
 test_fixture_pair_words()
 test_fixture_scalar_memory_and_mask()
@@ -828,4 +885,5 @@ test_fixture_acquire_release_byte_atomics()
 test_fixture_acquire_release_word_atomics()
 test_fixture_integer_high_products_and_vector_masks()
 test_fixture_signed_bitfield_aliases()
+test_fixture_scalar_aliases_and_vector_bif()
 print("ARM64 fixture instruction tests: ok")
