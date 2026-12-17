@@ -1,0 +1,148 @@
+"""Add section metadata to the dependency-free DaoMai x86-64 replay fixture."""
+
+import fs
+import sys
+from engine.binary import read_u16, read_u32
+from engine.elf_dependencies import (ElfDynamicSegment, ElfLoadWindow, elf_load_window, elf_value,
+                                     read_elf_dynamic_segment)
+from engine.export_policy import is_export_path_allowed
+
+
+def append_word(data: list[int], value: int, width: int) -> None:
+    for index in range(width):
+        data.append((value >> (8 * index)) & 255)
+
+
+def append_section(data: list[int], name: int, kind: int, flags: int, address: int,
+                   offset: int, size: int, link: int, info: int, align: int, entry: int) -> None:
+    append_word(data, name, 4)
+    append_word(data, kind, 4)
+    append_word(data, flags, 8)
+    append_word(data, address, 8)
+    append_word(data, offset, 8)
+    append_word(data, size, 8)
+    append_word(data, link, 4)
+    append_word(data, info, 4)
+    append_word(data, align, 8)
+    append_word(data, entry, 8)
+
+
+def mapped(data: list[int], dynamic: ElfDynamicSegment, address: int, size: int) -> int:
+    window: ElfLoadWindow = elf_load_window(data, dynamic.phoff, dynamic.stride, dynamic.count,
+                                           True, address, size)
+    return window.offset
+
+
+def add_fixture_sections(data: list[int]) -> str:
+    if len(data) < 64 or read_u32(data, 0) != 0x464C457F \
+            or data[4] != 2 or data[5] != 1 or data[6] != 1 \
+            or read_u16(data, 16) != 3 or read_u16(data, 18) != 62 \
+            or elf_value(data, 40, True) != 0 or read_u32(data, 58) != 0 or read_u16(data, 62) != 0:
+        return "expected a sectionless little-endian x86-64 shared library"
+    dynamic: ElfDynamicSegment = read_elf_dynamic_segment(data, True)
+    if dynamic.status != "ok" or dynamic.size % 16 != 0 or dynamic.size > 4096:
+        return "unsupported fixture PT_DYNAMIC"
+    tags: dict[int, int] = {}
+    allowed_tags: list[int] = [4, 5, 6, 7, 8, 9, 10, 11, 12, 13]
+    tag: int = -1
+    for record in range(dynamic.size // 16):
+        offset: int = dynamic.offset + record * 16
+        tag = elf_value(data, offset, True)
+        if tag == 0:
+            break
+        if tag not in allowed_tags or tag in tags:
+            return "unsupported fixture dynamic tag"
+        tags[tag] = elf_value(data, offset + 8, True)
+    if len(tags) != 10 or tag != 0 or tags[8] != 0 or tags[9] != 24 or tags[11] != 24 \
+            or tags[10] <= 0 or tags[10] > 4096:
+        return "fixture requires SysV symbols and no dynamic relocations"
+
+    dynamic_address: int = -1
+    rx_start: int = -1
+    rx_size: int = 0
+    for index in range(dynamic.count):
+        header: int = dynamic.phoff + dynamic.stride * index
+        kind: int = read_u32(data, header)
+        flags: int = read_u32(data, header + 4)
+        if kind == 2 and flags == 6:
+            dynamic_address = elf_value(data, header + 16, True)
+        if kind == 1 and flags == 5:
+            if rx_start >= 0 or elf_value(data, header + 8, True) != 0 \
+                    or elf_value(data, header + 16, True) != 0:
+                return "unsupported fixture executable segment"
+            rx_start = dynamic.phoff + dynamic.stride * dynamic.count
+            rx_size = elf_value(data, header + 32, True)
+    if dynamic_address < 0 or mapped(data, dynamic, dynamic_address, dynamic.size) != dynamic.offset:
+        return "fixture dynamic section does not match PT_DYNAMIC"
+
+    str_offset: int = mapped(data, dynamic, tags[5], tags[10])
+    hash_offset: int = mapped(data, dynamic, tags[4], 8)
+    if str_offset < 0 or hash_offset < 0:
+        return "fixture tables are outside the file-backed load segments"
+    buckets: int = read_u32(data, hash_offset)
+    symbols: int = read_u32(data, hash_offset + 4)
+    if buckets <= 0 or symbols <= 1 or buckets > 1024 or symbols > 1024:
+        return "unsupported fixture SysV hash size"
+    hash_size: int = (2 + buckets + symbols) * 4
+    sym_offset: int = mapped(data, dynamic, tags[6], symbols * 24)
+    text_start: int = tags[7]  # Zero-length DT_RELA marks the end of the tables.
+    if mapped(data, dynamic, tags[4], hash_size) < 0 or sym_offset < 0 \
+            or rx_start < 0 or rx_size > len(data) or str_offset < rx_start \
+            or str_offset + tags[10] > sym_offset or sym_offset + symbols * 24 > hash_offset \
+            or hash_offset + hash_size > text_start or text_start < 0 or text_start >= rx_size \
+            or tags[12] < text_start or tags[12] >= rx_size \
+            or tags[13] < text_start or tags[13] >= rx_size:
+        return "unsupported fixture section layout"
+    for index in range(1, symbols):
+        symbol: int = sym_offset + index * 24
+        address: int = elf_value(data, symbol + 8, True)
+        size: int = elf_value(data, symbol + 16, True)
+        if read_u16(data, symbol + 6) != 1 or data[symbol + 4] != 18 \
+                or address < text_start or address >= rx_size or size < 0 or size > rx_size - address:
+            return "fixture symbol is not a defined global text function"
+
+    # Only the ELF header's section directory fields and the appended bytes change.
+    names: str = "\0.text\0.dynstr\0.dynsym\0.hash\0.dynamic\0.shstrtab\0"
+    names_offset: int = len(data)
+    for character in names:
+        data.append(ord(character))
+    while len(data) % 8 != 0:
+        data.append(0)
+    section_offset: int = len(data)
+    for index in range(8):
+        data[40 + index] = (section_offset >> (index * 8)) & 255
+    data[58] = 64
+    data[60] = 7
+    data[62] = 6
+    for index in range(64):
+        data.append(0)
+    append_section(data, 1, 1, 6, text_start, text_start, rx_size - text_start, 0, 0, 1, 0)
+    append_section(data, 7, 3, 2, tags[5], str_offset, tags[10], 0, 0, 1, 0)
+    append_section(data, 15, 11, 2, tags[6], sym_offset, symbols * 24, 2, 1, 8, 24)
+    append_section(data, 23, 5, 2, tags[4], hash_offset, hash_size, 3, 0, 4, 4)
+    append_section(data, 29, 6, 3, dynamic_address, dynamic.offset, dynamic.size, 2, 0, 8, 16)
+    append_section(data, 38, 3, 0, 0, names_offset, len(names), 0, 0, 1, 0)
+    return ""
+
+
+def main() -> int:
+    args: list[str] = sys.argv
+    count: int = len(args)
+    if count < 2 or count > 3:
+        print("usage: package_art_fixture INPUT OUTPUT")
+        return 1
+    source: str = args[count - 2]
+    target: str = args[count - 1]
+    if source == target or not is_export_path_allowed(target):
+        print("output must be a separate file under an ignored work path")
+        return 1
+    data: list[int] = fs.read_bytes(source)
+    error: str = add_fixture_sections(data)
+    if error != "":
+        print(error)
+        return 1
+    fs.write_bytes(target, data)
+    return 0
+
+
+sys.exit(main())

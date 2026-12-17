@@ -117,11 +117,39 @@ and records the actual registration status. `dladdr` and SHA-256 check
 which helper supplied the function. The gate compares the ordered
 registration and call observations. [JNI registration contract](https://docs.oracle.com/en/java/javase/25/docs/specs/jni/functions.html#registernatives)
 
-The evidence covers a Linux JVM, six explicit cases (including both signed
-overflow directions), and a 64-bit corpus checked against Java subtraction.
+The evidence covers six explicit cases (including both signed overflow
+directions) and a 64-bit corpus checked against Java subtraction.
 The corpus combines 49 pairs from seven boundary values and 1,024
 pseudorandom pairs from seed 12345. The x86-64 register SUB candidate uses
 modular subtraction for the value result. Flags are outside this fixture.
-The common bridge stays in C. Android ART, APK installation, and
-application-specific behavior still need their own replay. Both traces
-and binaries remain in `work/jni-runtime-replay/`.
+The common bridge stays in C. Both traces and binaries remain in
+`work/jni-runtime-replay/`.
+
+### Android ART x86-64
+
+Pass an explicit ADB serial for an x86-64 emulator or authorized device,
+and supply the WSL paths for the Android NDK and D8:
+
+```powershell
+.\scripts\test-jni-runtime-replay.ps1 -AndroidSerial emulator-5582 `
+    -WslNdkRoot /path/to/android-sdk/ndk/VERSION `
+    -WslD8 /path/to/android-sdk/build-tools/VERSION/d8
+```
+
+D8 compiles the Java fixture to DEX. The NDK builds the reference helper and
+the common JNI bridge against the Android ABI. The installed DaoMai emits a
+sectionless `linux-x64` shared library for the dependency-free Tigr candidate.
+Android 15 rejected that raw ELF because `e_shentsize` was zero. The Tigr
+fixture packager adds the missing section metadata for this specific layout
+and rejects libraries with dependencies or dynamic relocations. The gate
+compares the input and output bytes and permits changes only to the ELF
+section directory fields and newly appended bytes.
+
+The gate passed on Android 15 (API 35), ART 2.1.0, emulator x86-64, with
+NDK 30.0.16138531 and Build Tools 36.0.0. It runs the DEX with `dalvikvm64`
+as the ADB shell user and checks that each library loaded from its expected
+path and reported its expected SHA-256. The two registrations, six explicit
+calls and 1,073 corpus pairs passed on both variants. The run records the
+ABI, API, build fingerprint and ART version alongside the traces. Android
+app installation and lifecycle, ARM64, and general Android `.so` emission
+remain separate verification targets.

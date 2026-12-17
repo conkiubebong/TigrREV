@@ -1,7 +1,8 @@
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.Paths;
 import java.security.MessageDigest;
-import java.util.HexFormat;
+import java.util.Locale;
 import java.util.Random;
 
 public final class Example {
@@ -13,7 +14,7 @@ public final class Example {
         if (actual != expected) {
             throw new AssertionError(signature + " expected " + expected + " but got " + actual);
         }
-        System.out.printf("call signature=%s left=%d right=%d result=%d%n",
+        System.out.printf(Locale.ROOT, "call signature=%s left=%d right=%d result=%d%n",
                           signature, left, right, actual);
     }
 
@@ -38,16 +39,18 @@ public final class Example {
         Random random = new Random(seed);
         for (int i = 0; i < randomPairs; i++)
             verifyLongPair(random.nextLong(), random.nextLong());
-        System.out.printf("corpus signature=(JJ)J seed=%d edge_pairs=%d random_pairs=%d%n",
+        System.out.printf(Locale.ROOT, "corpus signature=(JJ)J seed=%d edge_pairs=%d random_pairs=%d%n",
                           seed, edges.length * edges.length, randomPairs);
     }
 
     public static void main(String[] args) throws Exception {
-        Path bridge = Path.of(args[0]).toRealPath();
+        Path bridge = Paths.get(args[0]).toRealPath();
         Path implementation = bridge.resolveSibling("libjni-logic.so");
-        String digest = HexFormat.of().formatHex(
-            MessageDigest.getInstance("SHA-256").digest(Files.readAllBytes(implementation)));
-        System.out.println("fixture=TIGRSTUDIO_JNI_REPLAY/1 runtime=openjdk-linux-x64");
+        byte[] hash = MessageDigest.getInstance("SHA-256").digest(Files.readAllBytes(implementation));
+        StringBuilder digest = new StringBuilder();
+        for (byte value : hash)
+            digest.append(String.format(Locale.ROOT, "%02x", value & 255));
+        System.out.println("fixture=TIGRSTUDIO_JNI_REPLAY/1 vm=" + System.getProperty("java.vm.name"));
         System.out.println("implementation_sha256=" + digest);
         System.load(bridge.toString());
         Example instance = new Example();
