@@ -30,9 +30,13 @@ class RuntimeObservation:
 
 class RuntimeTrace:
     observations: list[RuntimeObservation]
+    image_start: int
+    image_end: int
 
     def __init__(self) -> None:
         self.observations = []
+        self.image_start = 0
+        self.image_end = 0
 
 
 def add_observation(trace: RuntimeTrace, kind: str, address: int,
@@ -50,6 +54,19 @@ def contains_edge(edges: list[str], edge: str) -> bool:
     return False
 
 
+def normalized_trace_address(trace: RuntimeTrace, address: int) -> int:
+    """Normalize only addresses proven to be inside the captured image."""
+    if trace.image_start <= 0:
+        return address
+    if trace.image_end > trace.image_start:
+        if address >= trace.image_start and address < trace.image_end:
+            return address - trace.image_start
+        return address
+    if address >= trace.image_start:
+        return address - trace.image_start
+    return address
+
+
 def runtime_edge_keys(trace: RuntimeTrace) -> list[str]:
     """Return stable, deduplicated edges without embedding raw bytes."""
     result: list[str] = []
@@ -58,8 +75,10 @@ def runtime_edge_keys(trace: RuntimeTrace) -> list[str]:
             continue
         if observation.address <= 0 or observation.target <= 0:
             continue
-        key: str = str(observation.address) + "->" \
-            + str(observation.target) + ":" + observation.kind
+        key: str = str(normalized_trace_address(trace, observation.address)) \
+            + "->" \
+            + str(normalized_trace_address(trace, observation.target)) \
+            + ":" + observation.kind
         if not contains_edge(result, key):
             result.append(key)
     return result
@@ -73,8 +92,10 @@ def runtime_call_sequence(trace: RuntimeTrace) -> list[str]:
             continue
         if observation.address <= 0 or observation.target <= 0:
             continue
-        result.append(str(observation.address) + "->"
-                     + str(observation.target) + ":" + observation.kind)
+        result.append(str(normalized_trace_address(trace, observation.address))
+                     + "->"
+                     + str(normalized_trace_address(trace, observation.target))
+                     + ":" + observation.kind)
     return result
 
 
@@ -95,6 +116,18 @@ def parse_runtime_trace(text: str) -> RuntimeTrace:
     trace: RuntimeTrace = RuntimeTrace()
     lines: list[str] = text.split("\n")
     for line in lines:
+        if line.startswith("trace_image_start="):
+            try:
+                trace.image_start = int(trace_field(line, "trace_image_start"))
+            except:
+                trace.image_start = 0
+            continue
+        if line.startswith("trace_image_end="):
+            try:
+                trace.image_end = int(trace_field(line, "trace_image_end"))
+            except:
+                trace.image_end = 0
+            continue
         if not line.startswith("event="):
             continue
         kind: str = trace_field(line, "kind")
@@ -132,8 +165,12 @@ def runtime_code_regions(trace: RuntimeTrace) -> list[RuntimeObservation]:
 
 
 def render_runtime_trace(trace: RuntimeTrace) -> str:
-    lines: list[str] = ["runtime_observations="
-                        + str(len(trace.observations))]
+    lines: list[str] = []
+    if trace.image_start > 0:
+        lines.append("trace_image_start=" + str(trace.image_start))
+    if trace.image_end > 0:
+        lines.append("trace_image_end=" + str(trace.image_end))
+    lines.append("runtime_observations=" + str(len(trace.observations)))
     for observation in trace.observations:
         line: str = "event=" + str(observation.sequence) \
             + " kind=" + observation.kind \

@@ -42,7 +42,36 @@ def test_runtime_trace_round_trip() -> None:
     assert len(parsed.observations) == 2
 
 
+def test_trace_compare_normalizes_proven_image_addresses() -> None:
+    original: RuntimeTrace = RuntimeTrace()
+    rebuilt: RuntimeTrace = RuntimeTrace()
+    original.image_start = 0x100000
+    original.image_end = 0x110000
+    rebuilt.image_start = 0x700000
+    rebuilt.image_end = 0x710000
+    add_observation(original, "call", 0x101000, 0x102000)
+    add_observation(rebuilt, "call", 0x701000, 0x702000)
+    comparison = compare_runtime_calls(original, rebuilt)
+    assert comparison.exact_sequence
+    assert comparison.same_edge_set
+
+
+def test_trace_compare_keeps_external_addresses_absolute() -> None:
+    original: RuntimeTrace = RuntimeTrace()
+    rebuilt: RuntimeTrace = RuntimeTrace()
+    original.image_start = 0x100000
+    original.image_end = 0x110000
+    rebuilt.image_start = 0x700000
+    rebuilt.image_end = 0x710000
+    add_observation(original, "call", 0x101000, 0x900000)
+    add_observation(rebuilt, "call", 0x701000, 0xA00000)
+    comparison = compare_runtime_calls(original, rebuilt)
+    assert not comparison.exact_sequence
+
+
 test_trace_compare_reports_call_differences()
 test_trace_compare_accepts_identical_call_edges()
 test_runtime_trace_round_trip()
+test_trace_compare_normalizes_proven_image_addresses()
+test_trace_compare_keeps_external_addresses_absolute()
 print("trace comparison tests: ok")

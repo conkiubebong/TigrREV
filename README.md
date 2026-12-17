@@ -197,6 +197,9 @@ Runtime adapters can export metadata traces under ignored local-work paths.
 Inspect one with `tigrrev runtime-show TRACE` and compare original/rebuilt
 traces with `tigrrev trace-compare ORIGINAL_TRACE REBUILT_TRACE`. The command
 returns non-zero on missing, unexpected or reordered call/execute events.
+Trace files may declare `trace_image_start` and `trace_image_end`; addresses
+inside that proven image range are compared as image-relative offsets, which
+avoids false mismatches from ASLR while leaving external targets absolute.
 
 For the limited signed-64-bit ABI, `tigrrev package-candidate CANDIDATE
 FUNCTION ARITY PROJECT_DIR` creates a scratch `--lib` project. The helper

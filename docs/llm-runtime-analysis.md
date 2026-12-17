@@ -30,6 +30,12 @@ exact sequence and edge set are useful acceptance signals, but they are not a
 mathematical proof of equivalence: the harness must also compare return values,
 memory effects, errors and representative inputs.
 
+When comparing two load instances, a metadata trace may include
+`trace_image_start` and `trace_image_end`. TigrRev then normalizes only
+addresses inside that explicitly declared image range to relative offsets.
+Targets outside the range remain absolute and must match independently; the
+normalization never turns an unknown external call into an internal one.
+
 The CLI exposes this contract without reading raw binary data:
 
 ```text
