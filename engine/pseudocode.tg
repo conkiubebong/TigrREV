@@ -618,6 +618,13 @@ def render_instruction_with_symbols(instruction: SsaInstruction,
     if instruction.opcode == "control.call":
         return "call " + callee_name(symbols, instruction.target) + "();"
     if instruction.opcode == "control.indirect_call":
+        if instruction.indirect_target >= 0:
+            for symbol in symbols:
+                if symbol.address == instruction.indirect_target \
+                        and symbol.name != "" \
+                        and (symbol.defined or symbol.kind == "import"):
+                    return "call " + safe_function_name(symbol.name) \
+                        + "(); /* indirect via resolved slot */"
         if len(instruction.memory_reads) > 0:
             indirect_target: int = indirect_memory_target(
                 instruction.memory_reads[0])

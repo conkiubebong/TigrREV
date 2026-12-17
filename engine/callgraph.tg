@@ -154,11 +154,7 @@ def register_value_at(instructions: list[IrInstruction], index: int,
 def resolved_indirect_target(instructions: list[IrInstruction], index: int,
                              symbols: list[SymbolInfo]) -> int:
     instruction: IrInstruction = instructions[index]
-    target: int = -1
-    if len(instruction.memory_reads) > 0:
-        target = indirect_memory_target(instruction.memory_reads[0])
-    elif len(instruction.reads) > 0:
-        target = register_value_at(instructions, index, instruction.reads[0])
+    target: int = indirect_slot_target(instructions, index)
     if target < 0:
         return -1
     for symbol in symbols:
@@ -166,6 +162,16 @@ def resolved_indirect_target(instructions: list[IrInstruction], index: int,
                 and (symbol.defined or symbol.kind == "import"):
             return target
     return -1
+
+
+def indirect_slot_target(instructions: list[IrInstruction], index: int) -> int:
+    instruction: IrInstruction = instructions[index]
+    target: int = -1
+    if len(instruction.memory_reads) > 0:
+        target = indirect_memory_target(instruction.memory_reads[0])
+    elif len(instruction.reads) > 0:
+        target = register_value_at(instructions, index, instruction.reads[0])
+    return target
 
 
 def build_call_graph(instructions: list[IrInstruction],

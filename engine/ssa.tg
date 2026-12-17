@@ -3,6 +3,7 @@
 from engine.cfg import BasicBlock, ControlFlowGraph, block_index
 from engine.abi import argument_registers, argument_value
 from engine.ir import IrInstruction
+from engine.callgraph import indirect_slot_target
 
 
 class PhiNode:
@@ -28,6 +29,7 @@ class SsaInstruction:
     condition: str
     immediate: int
     target: int
+    indirect_target: int
 
     def __init__(self, address: int, opcode: str) -> None:
         self.address = address
@@ -41,6 +43,7 @@ class SsaInstruction:
         self.condition = ""
         self.immediate = 0
         self.target = 0
+        self.indirect_target = -1
 
 
 class SsaBlock:
@@ -289,6 +292,13 @@ def seed_entry_arguments(state: RegisterState) -> None:
         set_value(state, register, argument_value(register))
 
 
+def source_index_at(instructions: list[IrInstruction], address: int) -> int:
+    for index in range(len(instructions)):
+        if instructions[index].address == address:
+            return index
+    return -1
+
+
 def incoming_memory(graph: ControlFlowGraph, block: BasicBlock,
                     outputs: list[MemoryState]) -> MemoryState:
     result: MemoryState = MemoryState()
@@ -358,6 +368,11 @@ def build_ssa(graph: ControlFlowGraph, instructions: list[IrInstruction]) -> Ssa
             ssa_instruction.condition = instruction.condition
             ssa_instruction.immediate = instruction.immediate
             ssa_instruction.target = instruction.target
+            if instruction.opcode == "control.indirect_call":
+                source_index: int = source_index_at(instructions, address)
+                if source_index >= 0:
+                    ssa_instruction.indirect_target = \
+                        indirect_slot_target(instructions, source_index)
             ssa_block.instructions.append(ssa_instruction)
         outputs[block_index_value] = state
         memory_outputs[block_index_value] = memory_state

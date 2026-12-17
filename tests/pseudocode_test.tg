@@ -50,6 +50,29 @@ def test_named_callee() -> None:
     assert named.find("call known_api();") >= 0
 
 
+def test_named_arm64_got_callee() -> None:
+    page: IrInstruction = IrInstruction(0x4000, 4, "address.make")
+    page.writes.append("x8")
+    page.immediate = 0x6000
+    load: IrInstruction = IrInstruction(0x4004, 4, "memory.load")
+    load.writes.append("x8")
+    load.memory_reads.append("memory[x8]")
+    call: IrInstruction = IrInstruction(0x4008, 4,
+                                         "control.indirect_call")
+    call.reads.append("x8")
+    instructions: list[IrInstruction] = []
+    instructions.append(page)
+    instructions.append(load)
+    instructions.append(call)
+    graph = build_cfg(instructions)
+    function: SsaFunction = build_ssa(graph, instructions)
+    symbols: list[SymbolInfo] = [SymbolInfo("atoi", 0x6000, 8, "import",
+                                            "global", False)]
+    text: str = render_function_typed_named_symbols(function, "caller",
+                                                     symbols)
+    assert text.find("call atoi(); /* indirect via resolved slot */") >= 0
+
+
 def test_comparison_condition_rendering() -> None:
     comparison = SsaInstruction(0x3000, "flags.compare")
     comparison.reads.append("eax#1")
@@ -111,6 +134,7 @@ test_structured_diamond_and_loop()
 
 
 test_named_callee()
+test_named_arm64_got_callee()
 test_comparison_condition_rendering()
 
 
