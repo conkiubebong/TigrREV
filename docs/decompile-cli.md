@@ -28,3 +28,29 @@ present.
 
 The output is semantic pseudocode, not a claim that original names, comments,
 macros, templates, or source structure were recovered.
+
+## Batch export index
+
+For a bounded batch of defined native function symbols, use:
+
+```text
+tigrrev export-tigr-index FILE OUTPUT_INDEX [MAX_FUNCTIONS]
+```
+
+The default limit is 256 functions and the accepted range is 1--2048. For
+each selected function the CLI writes a candidate beside the index using the
+names `<OUTPUT_INDEX>.0.tg`, `<OUTPUT_INDEX>.1.tg`, and so on. The index is a
+plain text manifest containing the input format, machine, address, symbol,
+candidate path, and per-function status. Duplicate symbols at the same
+address are emitted once. A failed function does not stop later functions;
+the command returns a non-zero status and records the failure in the index.
+
+Example:
+
+```text
+tigrrev export-tigr-index E:/authorized/lib.so work/lib-export/index.txt 32
+```
+
+The parent directory must already exist. Relative index paths are subject to
+the same ignored-work policy as single-function export, so generated source
+and the manifest remain local artifacts and are not repository content.

@@ -3,7 +3,7 @@ param(
     [string]$InputPath,
     [int]$Iterations = 3,
     [string]$Section = "",
-    [int]$AnalysisLimit = 0,
+    [long]$AnalysisLimit = 0,
     [switch]$IncludeCallgraph,
     [string]$OutputPath = ""
 )
@@ -11,6 +11,9 @@ param(
 $ErrorActionPreference = "Stop"
 if ($Iterations -lt 1 -or $Iterations -gt 100) {
     throw "Iterations must be between 1 and 100"
+}
+if ($AnalysisLimit -lt 0 -or $AnalysisLimit -gt 67108864) {
+    throw "AnalysisLimit must be between 0 and 67108864 bytes (64 MiB)"
 }
 
 $repoRoot = Split-Path -Parent $PSScriptRoot

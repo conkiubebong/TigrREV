@@ -10,6 +10,10 @@ try {
     if ($LASTEXITCODE -ne 0) {
         exit 1
     }
+    & powershell -NoProfile -ExecutionPolicy Bypass -File tests\benchmark_validation.ps1
+    if ($LASTEXITCODE -ne 0) {
+        exit 1
+    }
     $skipped = @(
         "linux_memory_test.tg",
         "linux_register_compile_test.tg",

@@ -21,6 +21,11 @@ average, and maximum wall-clock milliseconds. Results default to
 ignored by Git; the report includes the input SHA-256 so results are not
 mistakenly compared across different binaries.
 
+`-AnalysisLimit` accepts `0` (use the command default) through `67108864`
+bytes (64 MiB). Negative values and larger values are rejected before the
+input is resolved or the CLI is launched, so a benchmark cannot silently use a
+different scan bound.
+
 The harness is intentionally a baseline rather than a performance claim.
 Compare reports only when Tigr compiler/runtime, target, build mode, input
 hash, iteration count, and analysis limit are recorded. UI responsiveness is

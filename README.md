@@ -21,6 +21,10 @@ The current repository extends this foundation with TigrIL, CFG/SSA,
 semantic decompilers, call graphs, plugins, project state, memory/register
 readers, binary diffing, and a native desktop UI.
 
+For the responsible `.so`/Android analysis loop, including evidence-first
+limits, WSL `objdump`, NDK/Clang packaging, and the local artifact boundary,
+see [`docs/responsible-re-pipeline.md`](docs/responsible-re-pipeline.md).
+
 ## Current status
 
 V0.1 has a working `tigrrev inspect FILE` command. It safely identifies

@@ -89,6 +89,7 @@ def usage() -> None:
     print("       tigrrev decompile-thumb FILE ADDRESS [OUTPUT]")
     print("       tigrrev decompile-name FILE SYMBOL [OUTPUT]")
     print("       tigrrev export-tigr FILE ADDRESS OUTPUT")
+    print("       tigrrev export-tigr-index FILE OUTPUT_INDEX [MAX_FUNCTIONS]")
     print("       tigrrev diff LEFT RIGHT")
     print("       tigrrev plugins")
     print("       tigrrev plugin FILE NAME")
@@ -1451,6 +1452,85 @@ def decompile_name_file(path: str, name: str,
     return 1
 
 
+def export_tigr_index_file(path: str, output_index: str,
+                           max_functions_text: str = "") -> int:
+    """Export a bounded set of defined native symbols and a text index.
+
+    Each candidate is written beside the requested index as
+    ``<index>.<ordinal>.tg``.  This deliberately avoids directory creation
+    and keeps the batch operation within the same export-path policy as the
+    single-function commands.
+    """
+    if not is_export_path_allowed(output_index):
+        print("refusing export outside ignored work path: " + output_index)
+        return 2
+    max_functions: int = 256
+    if max_functions_text != "":
+        max_functions = parse_decimal(max_functions_text)
+        if max_functions < 0:
+            print("max functions must be an integer")
+            return 2
+    if max_functions <= 0 or max_functions > 2048:
+        print("max functions must be between 1 and 2048")
+        return 2
+    data: list[int] = fs.read_bytes(path)
+    info: BinaryInfo = inspect_bytes(data)
+    if info.format == "unknown":
+        print("format=unknown")
+        return 1
+    if info.format == "DEX" or info.format == "WASM":
+        print("export-tigr-index supports native machine functions only")
+        return 1
+    symbols: list[SymbolInfo] = parse_symbols(data)
+    candidates: list[SymbolInfo] = []
+    seen_addresses: list[int] = []
+    for symbol in symbols:
+        if not symbol.defined or symbol.kind != "func":
+            continue
+        already_seen: bool = False
+        for address in seen_addresses:
+            if address == symbol.address:
+                already_seen = True
+                break
+        if already_seen:
+            continue
+        seen_addresses.append(symbol.address)
+        candidates.append(symbol)
+        if len(candidates) >= max_functions:
+            break
+    if len(candidates) == 0:
+        print("no defined native function symbols")
+        return 1
+    manifest: str = "TigrRev export index v1\n"
+    manifest = manifest + "input=" + path + "\n"
+    manifest = manifest + "format=" + info.format + "\n"
+    manifest = manifest + "machine=" + info.machine + "\n"
+    manifest = manifest + "requested=" + str(len(candidates)) + "\n"
+    manifest = manifest + "max_functions=" + str(max_functions) + "\n"
+    manifest = manifest + "\n"
+    fs.write_text(output_index, manifest)
+    failures: int = 0
+    for index in range(len(candidates)):
+        symbol: SymbolInfo = candidates[index]
+        output_path: str = output_index + "." + str(index) + ".tg"
+        thumb_mode: bool = info.machine == "arm" \
+            and (symbol.address & 1) != 0
+        result: int = decompile_file(path, str(symbol.address), output_path,
+                                     thumb_mode)
+        status: str = "ok" if result == 0 else "failed"
+        if result != 0:
+            failures = failures + 1
+        manifest = manifest + "function=" + str(index) \
+            + " address=" + str(symbol.address) \
+            + " symbol=" + symbol.name \
+            + " output=" + output_path \
+            + " status=" + status + "\n"
+        fs.write_text(output_index, manifest)
+    print("index=" + output_index + " functions=" + str(len(candidates))
+          + " failures=" + str(failures))
+    return 1 if failures > 0 else 0
+
+
 def main() -> None:
     args: list[str] = sys.argv
     normalized_args: list[str] = []
@@ -1479,7 +1559,8 @@ def main() -> None:
             or args[0] == "analyze-thumb"
             or args[0] == "analyze-section" or args[0] == "decompile"
             or args[0] == "decompile-thumb"
-            or args[0] == "decompile-name" or args[0] == "re-skills"
+            or args[0] == "decompile-name"
+            or args[0] == "export-tigr-index" or args[0] == "re-skills"
             or args[0] == "runtime-show" or args[0] == "trace-compare"
             or args[0] == "validate-reconstruction"
             or args[0] == "runtime-join" or args[0] == "callgraph"):
@@ -1588,6 +1669,11 @@ def main() -> None:
     if count == 4 and args[base] == "decompile-name":
         sys.exit(decompile_name_file(args[base + 1], args[base + 2],
                                      args[base + 3]))
+    if count == 3 and args[base] == "export-tigr-index":
+        sys.exit(export_tigr_index_file(args[base + 1], args[base + 2]))
+    if count == 4 and args[base] == "export-tigr-index":
+        sys.exit(export_tigr_index_file(args[base + 1], args[base + 2],
+                                        args[base + 3]))
     if count == 3 and args[base] == "diff":
         sys.exit(diff_file(args[base + 1], args[base + 2]))
     if count == 1 and args[base] == "plugins":
