@@ -30,4 +30,17 @@ if ($manifest -notmatch "abi_address=.*status=ok") {
 if (-not (Test-Path -LiteralPath ($index + ".0.tg"))) {
     throw "bounded candidate was not written"
 }
+
+$wrappedIndex = Join-Path $outputDir "wrapped-index.txt"
+& powershell -NoProfile -ExecutionPolicy Bypass -File `
+    (Join-Path $repoRoot "scripts\export-tigr-index.ps1") `
+    -InputPath $cli -OutputIndex $wrappedIndex -MaxFunctions 1 -MaxBytes 4096
+if ($LASTEXITCODE -ne 0) {
+    throw "hashing export wrapper failed"
+}
+$expectedHash = (Get-FileHash -LiteralPath $cli -Algorithm SHA256).Hash
+$wrappedManifest = Get-Content -LiteralPath $wrappedIndex -Raw
+if ($wrappedManifest -notmatch ("input_sha256=" + $expectedHash)) {
+    throw "wrapper omitted input SHA-256"
+}
 Write-Host "export index validation tests: ok"
