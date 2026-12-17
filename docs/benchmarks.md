@@ -58,3 +58,22 @@ identify the authorized local inputs; the CSV files remain under ignored
 
 These measurements are evidence for the bounded workflow, not a cross-machine
 performance guarantee.
+
+## 2026-12-18 ARM64 external baseline
+
+Using DaoMai `0.2.29`, the authorized `libnzxkjmfw.so` input was benchmarked
+with two iterations, `-IncludeCallgraph`, `-Section .text`, and an
+`-AnalysisLimit` of `4096` bytes. Its SHA-256 is
+`AD10EA46930FA48E19DCF55E90F4980B8DDB98EF2137B03FC72CA5B1CAE04541`.
+
+| Command | Average ms | Min–max ms |
+| --- | ---: | ---: |
+| inspect | 65.389 | 56.282–74.497 |
+| symbols | 71.193 | 61.777–80.608 |
+| strings | 152.363 | 137.989–166.738 |
+| jni | 76.664 | 75.926–77.402 |
+| callgraph | 86.383 | 83.698–89.068 |
+| analyze-section | 774.869 | 772.782–776.956 |
+
+The CSV remains local at `work\benchmarks\libnzxkjmfw-20261218.csv` and is
+ignored by Git.
