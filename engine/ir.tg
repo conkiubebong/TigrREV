@@ -392,6 +392,32 @@ def lift_arm64_instruction(instruction: Arm64Instruction) -> IrInstruction:
                     ir.writes.append(parts[index])
                 else:
                     ir.reads.append(parts[index])
+    elif instruction.mnemonic == "extr":
+        ir.opcode = "reg.extr"
+        if len(parts) >= 3 and is_register(parts[0]):
+            ir.writes.append(parts[0])
+        for index in range(1, min(3, len(parts))):
+            if is_register(parts[index]):
+                ir.reads.append(parts[index])
+        if len(parts) >= 4:
+            ir.immediate = int(parts[3].replace("#", ""))
+    elif instruction.mnemonic == "ubfx":
+        ir.opcode = "reg.ubfx"
+        if len(parts) >= 2 and is_register(parts[0]):
+            ir.writes.append(parts[0])
+        if len(parts) >= 2 and is_register(parts[1]):
+            ir.reads.append(parts[1])
+        if len(parts) >= 3:
+            ir.effects.append("lsb=" + parts[2].replace("#", ""))
+        if len(parts) >= 4:
+            ir.effects.append("width=" + parts[3].replace("#", ""))
+    elif instruction.mnemonic == "sxtw" or instruction.mnemonic == "clz" \
+            or instruction.mnemonic == "rev":
+        ir.opcode = "reg." + instruction.mnemonic
+        if len(parts) >= 1 and is_register(parts[0]):
+            ir.writes.append(parts[0])
+        if len(parts) >= 2 and is_register(parts[1]):
+            ir.reads.append(parts[1])
     elif instruction.mnemonic == "madd" or instruction.mnemonic == "msub":
         ir.opcode = "reg." + instruction.mnemonic
         for index in range(len(parts)):
@@ -410,14 +436,16 @@ def lift_arm64_instruction(instruction: Arm64Instruction) -> IrInstruction:
                 ir.immediate = int(parts[1][1:])
     elif instruction.mnemonic == "csel" or instruction.mnemonic == "csinc" \
             or instruction.mnemonic == "csinv" \
-            or instruction.mnemonic == "csneg":
+            or instruction.mnemonic == "csneg" or instruction.mnemonic == "cinc":
         ir.opcode = "reg." + instruction.mnemonic
         if len(parts) >= 1 and is_register(parts[0]):
             ir.writes.append(parts[0])
         for index in range(1, min(3, len(parts))):
             if is_register(parts[index]):
                 ir.reads.append(parts[index])
-        if len(parts) >= 4:
+        if instruction.mnemonic == "cinc" and len(parts) >= 3:
+            ir.condition = parts[2]
+        elif len(parts) >= 4:
             ir.condition = parts[3]
     elif instruction.mnemonic == "and" or instruction.mnemonic == "bic" \
             or instruction.mnemonic == "orr" \

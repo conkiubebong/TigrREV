@@ -377,6 +377,13 @@ def decode_one(data: list[int], offset: int, address: int) -> Instruction:
     if conditional_select_encoding == 0x1A800000:
         select_is64: bool = (word & 0x80000000) != 0
         select_operation: int = (word >> 10) & 0x3
+        select_first: int = (word >> 5) & 0x1F
+        select_second: int = (word >> 16) & 0x1F
+        if select_operation == 1 and select_first == select_second:
+            return Instruction(address, 4, "cinc",
+                reg_name_width(word & 0x1F, select_is64) + ", "
+                + reg_name_width(select_first, select_is64) + ", "
+                + condition_name(((word >> 12) & 0xF) ^ 1))
         select_name: str = "csel"
         if select_operation == 1:
             select_name = "csinc"
@@ -389,6 +396,22 @@ def decode_one(data: list[int], offset: int, address: int) -> Instruction:
             + reg_name_width((word >> 5) & 0x1F, select_is64) + ", "
             + reg_name_width((word >> 16) & 0x1F, select_is64) + ", "
             + condition_name((word >> 12) & 0xF))
+
+    # Common integer cast/bit-manipulation aliases found in optimized code.
+    if (word & 0x7FE0FC00) == 0x13407C00:
+        return Instruction(address, 4, "sxtw",
+            reg_name_width(word & 0x1F, True) + ", "
+            + reg_name_width((word >> 5) & 0x1F, False))
+    if (word & 0x7FE0FC00) == 0x5AC01000:
+        clz_is64: bool = (word & 0x80000000) != 0
+        return Instruction(address, 4, "clz",
+            reg_name_width(word & 0x1F, clz_is64) + ", "
+            + reg_name_width((word >> 5) & 0x1F, clz_is64))
+    if (word & 0x7FE0FC00) == 0x5AC00C00:
+        rev_is64: bool = (word & 0x80000000) != 0
+        return Instruction(address, 4, "rev",
+            reg_name_width(word & 0x1F, rev_is64) + ", "
+            + reg_name_width((word >> 5) & 0x1F, rev_is64))
 
     # UMULH uses the high-product variant of the integer multiply encoding.
     multiply_high_class: int = word & 0x1F800000
@@ -423,9 +446,17 @@ def decode_one(data: list[int], offset: int, address: int) -> Instruction:
     if bitfield_class == 0x13800000:
         rotate_alias: int = (word >> 10) & 0x3F
         rotate_is64: bool = (word & 0x80000000) != 0
-        return Instruction(address, 4, "ror",
+        extr_first: int = (word >> 5) & 0x1F
+        extr_second: int = (word >> 16) & 0x1F
+        if extr_first == extr_second:
+            return Instruction(address, 4, "ror",
+                reg_name_width(word & 0x1F, rotate_is64) + ", "
+                + reg_name_width(extr_first, rotate_is64) + ", #"
+                + str(rotate_alias))
+        return Instruction(address, 4, "extr",
             reg_name_width(word & 0x1F, rotate_is64) + ", "
-            + reg_name_width((word >> 5) & 0x1F, rotate_is64) + ", #"
+            + reg_name_width(extr_first, rotate_is64) + ", "
+            + reg_name_width(extr_second, rotate_is64) + ", #"
             + str(rotate_alias))
     if bitfield_class == 0x13000000:
         bitfield_is64: bool = (word & 0x80000000) != 0
@@ -437,6 +468,12 @@ def decode_one(data: list[int], offset: int, address: int) -> Instruction:
                 reg_name_width(word & 0x1F, bitfield_is64) + ", "
                 + reg_name_width((word >> 5) & 0x1F, bitfield_is64)
                 + ", #" + str(rotate))
+        if rotate <= mask:
+            return Instruction(address, 4, "ubfx",
+                reg_name_width(word & 0x1F, bitfield_is64) + ", "
+                + reg_name_width((word >> 5) & 0x1F, bitfield_is64)
+                + ", #" + str(rotate) + ", #"
+                + str(mask - rotate + 1))
         return Instruction(address, 4, "ubfm",
             reg_name_width(word & 0x1F, bitfield_is64) + ", "
             + reg_name_width((word >> 5) & 0x1F, bitfield_is64)

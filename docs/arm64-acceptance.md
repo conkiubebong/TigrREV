@@ -43,4 +43,6 @@ loads/stores are retained as vector registers, and `xzr/wzr` operands are
 normalized to the semantic zero value rather than a mutable register. The
 fixture-derived scalar set also covers conditional select (`csel`/`csinc`
 family), `mul`, `umulh`, and inverted logical operations such as `bics`; their
-operands remain explicit in TigrIL and pseudocode.
+operands remain explicit in TigrIL and pseudocode. Bit-manipulation aliases
+`extr`, `sxtw`, `ubfx`, `clz`, `rev`, and `cinc` are also covered by the
+regression fixture.

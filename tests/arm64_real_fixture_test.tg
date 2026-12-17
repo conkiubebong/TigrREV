@@ -199,6 +199,38 @@ def test_fixture_select_high_multiply_and_bic() -> None:
     assert "~(" in rendered
 
 
+def test_fixture_bit_manipulation_aliases() -> None:
+    data: list[int] = []
+    # extr, sxtw, ubfx, clz, rev, and conditional increment.
+    put_u32(data, 0x93CFD0AF)
+    put_u32(data, 0x93407C09)
+    put_u32(data, 0xD370CD62)
+    put_u32(data, 0xDAC01129)
+    put_u32(data, 0xDAC00D08)
+    put_u32(data, 0x9A8B357C)
+    extr = decode_one(data, 0, 0x155200)
+    sxtw = decode_one(data, 4, 0x155204)
+    ubfx = decode_one(data, 8, 0x155208)
+    clz = decode_one(data, 12, 0x15520C)
+    rev = decode_one(data, 16, 0x155210)
+    cinc = decode_one(data, 20, 0x155214)
+    assert extr.mnemonic == "extr"
+    assert extr.operands == "x15, x5, x15, #52"
+    assert sxtw.operands == "x9, w0"
+    assert ubfx.operands == "x2, x11, #48, #4"
+    assert clz.operands == "x9, x9"
+    assert rev.operands == "x8, x8"
+    assert cinc.operands == "x28, x11, cs"
+    lifted = lift_arm64_block([extr, sxtw, ubfx, clz, rev, cinc])
+    assert lifted[0].opcode == "reg.extr"
+    assert lifted[1].opcode == "reg.sxtw"
+    assert lifted[2].opcode == "reg.ubfx"
+    assert lifted[3].opcode == "reg.clz"
+    assert lifted[4].opcode == "reg.rev"
+    assert lifted[5].opcode == "reg.cinc"
+    assert lifted[5].condition == "cs"
+
+
 test_fixture_words()
 test_fixture_pair_words()
 test_fixture_scalar_memory_and_mask()
@@ -207,4 +239,5 @@ test_fixture_vector_and_zero_registers()
 test_fixture_rotate_alias()
 test_fixture_condition_and_multiply()
 test_fixture_select_high_multiply_and_bic()
+test_fixture_bit_manipulation_aliases()
 print("ARM64 fixture instruction tests: ok")

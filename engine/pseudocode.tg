@@ -129,9 +129,10 @@ def render_instruction_with_symbols(instruction: SsaInstruction,
         return destination + " = condition(" + instruction.condition + ");"
     if instruction.opcode == "reg.csel" or instruction.opcode == "reg.csinc" \
             or instruction.opcode == "reg.csinv" \
-            or instruction.opcode == "reg.csneg":
+            or instruction.opcode == "reg.csneg" \
+            or instruction.opcode == "reg.cinc":
         alternate: str = second(instruction.reads, "unknown")
-        if instruction.opcode == "reg.csinc":
+        if instruction.opcode == "reg.csinc" or instruction.opcode == "reg.cinc":
             alternate = "(" + alternate + " + 1)"
         elif instruction.opcode == "reg.csinv":
             alternate = "(~" + alternate + ")"
@@ -139,6 +140,26 @@ def render_instruction_with_symbols(instruction: SsaInstruction,
             alternate = "(-" + alternate + ")"
         return destination + " = select(" + instruction.condition + ", " \
             + source + ", " + alternate + ");"
+    if instruction.opcode == "reg.sxtw":
+        return destination + " = sign_extend_i32(" + source + ");"
+    if instruction.opcode == "reg.clz":
+        return destination + " = count_leading_zeroes(" + source + ");"
+    if instruction.opcode == "reg.rev":
+        return destination + " = byte_reverse(" + source + ");"
+    if instruction.opcode == "reg.extr":
+        return destination + " = extract(" + source + ", " \
+            + second(instruction.reads, "unknown") + ", " \
+            + str(instruction.immediate) + ");"
+    if instruction.opcode == "reg.ubfx":
+        lsb: str = "0"
+        width: str = "0"
+        for effect_ubfx in instruction.effects:
+            if effect_ubfx.startswith("lsb="):
+                lsb = effect_ubfx[4:]
+            elif effect_ubfx.startswith("width="):
+                width = effect_ubfx[6:]
+        return destination + " = bit_extract(" + source + ", " + lsb \
+            + ", " + width + ");"
     if instruction.opcode == "reg.mul" or instruction.opcode == "reg.umulh":
         right_multiply: str = second(instruction.reads, "unknown")
         operation_multiply: str = "*" if instruction.opcode == "reg.mul" \
