@@ -1,6 +1,6 @@
 """Evidence grading tests for original/rebuilt comparisons."""
 
-from engine.binary import BinaryInfo
+from engine.binary import BinaryInfo, SectionInfo
 from engine.diff import BinaryDiff
 from engine.reconstruction_validation import ReconstructionValidation
 from engine.runtime_trace import RuntimeTrace, add_observation
@@ -32,6 +32,33 @@ def test_matching_runtime_evidence_can_pass() -> None:
     assert result.passed
 
 
+def test_runtime_sites_are_joined_to_executable_sections() -> None:
+    left: BinaryInfo = BinaryInfo(
+        "ELF", 64, "arm64", 0,
+        [SectionInfo(".text", 0, 0x100, 0, 0, 0x4)])
+    right: BinaryInfo = BinaryInfo(
+        "ELF", 64, "arm64", 0,
+        [SectionInfo(".text", 0, 0x100, 0, 0, 0x4)])
+    static_diff: BinaryDiff = BinaryDiff(left, right)
+    original: RuntimeTrace = RuntimeTrace()
+    rebuilt: RuntimeTrace = RuntimeTrace()
+    original.image_start = 0x7000
+    original.image_end = 0x8000
+    rebuilt.image_start = 0x9000
+    rebuilt.image_end = 0xA000
+    add_observation(original, "call", 0x7010, 0xA000)
+    add_observation(rebuilt, "call", 0x9010, 0xB000)
+    result: ReconstructionValidation = ReconstructionValidation(
+        static_diff, original, rebuilt)
+    assert result.original_mapping_checked
+    assert result.rebuilt_mapping_checked
+    assert result.original_mapped_sites == 1
+    assert result.rebuilt_mapped_sites == 1
+    assert result.original_unmapped_sites == 0
+    assert result.rebuilt_unmapped_sites == 0
+
+
 test_empty_runtime_evidence_does_not_pass()
 test_matching_runtime_evidence_can_pass()
+test_runtime_sites_are_joined_to_executable_sections()
 print("reconstruction validation tests: ok")

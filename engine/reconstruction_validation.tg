@@ -1,7 +1,8 @@
 """Evidence grading for an original/rebuilt native-image comparison."""
 
+from engine.binary import BinaryInfo
 from engine.diff import BinaryDiff, diff_bytes
-from engine.runtime_trace import RuntimeTrace
+from engine.runtime_trace import (RuntimeTrace, normalized_trace_address)
 from engine.trace_compare import TraceComparison, compare_runtime_calls
 
 
@@ -14,6 +15,12 @@ class ReconstructionValidation:
     original_events: int
     rebuilt_events: int
     runtime_evidence: bool
+    original_mapping_checked: bool
+    rebuilt_mapping_checked: bool
+    original_mapped_sites: int
+    rebuilt_mapped_sites: int
+    original_unmapped_sites: int
+    rebuilt_unmapped_sites: int
     trace: TraceComparison
     passed: bool
 
@@ -35,6 +42,16 @@ class ReconstructionValidation:
         self.rebuilt_events = len(rebuilt.observations)
         self.runtime_evidence = self.original_events > 0 \
             and self.rebuilt_events > 0
+        self.original_mapping_checked = original.image_end \
+            > original.image_start and original.image_start > 0
+        self.rebuilt_mapping_checked = rebuilt.image_end \
+            > rebuilt.image_start and rebuilt.image_start > 0
+        self.original_mapped_sites = 0
+        self.rebuilt_mapped_sites = 0
+        self.original_unmapped_sites = 0
+        self.rebuilt_unmapped_sites = 0
+        self._count_mapped_sites(original, static_diff.left, True)
+        self._count_mapped_sites(rebuilt, static_diff.right, False)
         self.trace = compare_runtime_calls(original, rebuilt)
         self.passed = self.static_format_match \
             and self.static_machine_match \
@@ -48,6 +65,40 @@ class ReconstructionValidation:
             and self.trace.same_register_set \
             and self.trace.exact_code_digest_sequence \
             and self.trace.same_code_digest_set
+
+    def _count_mapped_sites(self, trace: RuntimeTrace,
+                            info: BinaryInfo, original_side: bool) -> None:
+        """Count runtime sites that fall inside executable static sections."""
+        checked: bool = trace.image_end > trace.image_start \
+            and trace.image_start > 0
+        if not checked:
+            return
+        for observation in trace.observations:
+            if observation.kind != "call" \
+                    and observation.kind != "execute":
+                continue
+            address: int = normalized_trace_address(trace,
+                                                    observation.address)
+            mapped: bool = False
+            for section in info.sections:
+                if section.flags & 0x4 != 0 \
+                        and address >= section.address \
+                        and address < section.address + section.size:
+                    mapped = True
+                    break
+            if original_side:
+                if mapped:
+                    self.original_mapped_sites = \
+                        self.original_mapped_sites + 1
+                else:
+                    self.original_unmapped_sites = \
+                        self.original_unmapped_sites + 1
+            else:
+                if mapped:
+                    self.rebuilt_mapped_sites = self.rebuilt_mapped_sites + 1
+                else:
+                    self.rebuilt_unmapped_sites = \
+                        self.rebuilt_unmapped_sites + 1
 
 
 def validate_reconstruction(original_data: list[int], rebuilt_data: list[int],
@@ -69,6 +120,12 @@ def render_reconstruction_validation(result: ReconstructionValidation) -> str:
         "original_events=" + str(result.original_events),
         "rebuilt_events=" + str(result.rebuilt_events),
         "runtime_evidence=" + str(result.runtime_evidence),
+        "original_mapping_checked=" + str(result.original_mapping_checked),
+        "rebuilt_mapping_checked=" + str(result.rebuilt_mapping_checked),
+        "original_mapped_sites=" + str(result.original_mapped_sites),
+        "rebuilt_mapped_sites=" + str(result.rebuilt_mapped_sites),
+        "original_unmapped_sites=" + str(result.original_unmapped_sites),
+        "rebuilt_unmapped_sites=" + str(result.rebuilt_unmapped_sites),
         "trace_exact_sequence=" + str(result.trace.exact_sequence),
         "trace_same_edge_set=" + str(result.trace.same_edge_set),
         "trace_exact_effect_sequence="

@@ -23,6 +23,9 @@ metadata-only runtime traces. It refuses to pass with empty runtime evidence
 and requires matching format/architecture/word size plus exact call, effect,
 register, and code-digest sequences/sets. This is a reproducibility grade, not
 a claim that source names or comments were recovered.
+When traces carry proven image bounds, it also reports how many observed
+call/execute sites map into executable static sections; unmapped sites remain
+explicit evidence for runtime-generated or not-yet-reconstructed code.
 
 `tigrrev diff LEFT RIGHT` complements the session with section fingerprints.
 This is important for stripped ELF/PE inputs where named-symbol diff has little

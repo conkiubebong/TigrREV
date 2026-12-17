@@ -238,6 +238,9 @@ REBUILT_TRACE`. It requires known matching format/architecture/word size and
 non-empty runtime evidence, then requires exact call, effect, register, and
 code-digest comparisons. Static section changes are reported separately and
 are expected when a candidate is relinked at a different layout.
+When trace image bounds are present, the report also counts call/execute sites
+that map into executable static sections versus sites still outside the static
+image (for example JIT or late-unpacked code).
 Adapters can record `decrypt_write` only for a bounded writable or executable
 destination; `trace-compare` treats its size/address as a behavioral effect.
 Authorized adapters may also record bounded `code_digest` observations for
