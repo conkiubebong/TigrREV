@@ -103,6 +103,24 @@ def re_skills() -> list[ReSkill]:
         "retain command, tool version, stderr and artifact digest beside each claim",
         "reproducible command plus bounded output and failure status",
         "a tool warning or failed command cannot be promoted to a fact"))
+    result.append(ReSkill(
+        "anti-debug-surface",
+        "ptrace, prctl, sigaction, signal traps, or timing reads near a verdict",
+        "map each observation to its call site and classify it as environment, tracer, or control-flow evidence",
+        "syscall/wrapper name, ABI registers, return value, signal path and timestamp",
+        "record the detector without bypassing or weakening the protection"))
+    result.append(ReSkill(
+        "procfs-mapping-integrity",
+        "fstat/readlinkat/statx, memfd, deleted mappings, or repeated /proc reads",
+        "compare mapping pathname, device, inode, mode and backing-file identity across static and runtime views",
+        "mapping address, permissions, fd metadata, pathname and digest when available",
+        "a memfd or deleted mapping is a clue, not proof of tampering without corroborating behavior"))
+    result.append(ReSkill(
+        "environment-path-differential",
+        "raw syscall, libc wrapper, vDSO, property area, file and hardware paths observe the same fact",
+        "keep each observation path separate and compare results before assigning a verdict dependency",
+        "path kind, syscall number or symbol, input, result, permission error and execution context",
+        "do not collapse different observation paths into one generalized device claim"))
     return result
 
 

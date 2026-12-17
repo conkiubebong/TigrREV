@@ -49,3 +49,10 @@ JNI/init-array verdict path, and `lazy-runtime-string-lifecycle` requires
 observations of indexed decryptor calls and output lifetime. Neither skill
 permits replacing missing evidence with a guessed bypass or a fabricated
 string table.
+
+It also records three environment-observation playbooks: `anti-debug-surface`
+for ptrace/signal/timing evidence, `procfs-mapping-integrity` for fd and
+mapping metadata, and `environment-path-differential` for keeping raw syscall,
+wrapper, vDSO, file and hardware observations separate. These playbooks guide
+measurement and attribution; they do not instruct the analyst to bypass a
+protection or modify the target environment.
