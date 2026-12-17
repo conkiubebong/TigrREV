@@ -1505,6 +1505,7 @@ def export_tigr_index_file(path: str, output_index: str,
     symbols: list[SymbolInfo] = parse_symbols(data)
     candidates: list[SymbolInfo] = []
     candidate_sources: list[str] = []
+    candidate_confidences: list[str] = []
     analysis_instructions: list[IrInstruction] = []
     seen_addresses: list[int] = []
     for symbol in symbols:
@@ -1520,6 +1521,7 @@ def export_tigr_index_file(path: str, output_index: str,
         seen_addresses.append(symbol.address)
         candidates.append(symbol)
         candidate_sources.append("symbol")
+        candidate_confidences.append("high")
         if len(candidates) >= max_functions:
             break
     if len(candidates) < max_functions and info.format == "ELF":
@@ -1541,6 +1543,7 @@ def export_tigr_index_file(path: str, output_index: str,
                                          unwind_start, 0, "func", "unwind",
                                          True))
             candidate_sources.append("unwind")
+            candidate_confidences.append("medium")
     if len(candidates) < max_functions and max_bytes > 0 \
             and info.format != "DEX" and info.format != "WASM":
         instructions: list[IrInstruction] = []
@@ -1615,6 +1618,7 @@ def export_tigr_index_file(path: str, output_index: str,
                                          discovered_function.size, "func",
                                          "analysis", True))
             candidate_sources.append("callgraph-seed")
+            candidate_confidences.append(discovered_function.confidence)
     if len(candidates) == 0:
         print("no exportable native function candidates")
         return 1
@@ -1644,6 +1648,8 @@ def export_tigr_index_file(path: str, output_index: str,
             + " address=" + str(symbol.address) \
             + " symbol=" + symbol.name \
             + " source=" + candidate_sources[index] \
+            + " confidence=" + candidate_confidences[index] \
+            + " declared_size=" + str(symbol.size) \
             + " output=" + output_path \
             + " status=" + status + "\n"
         abi_start: int = -1

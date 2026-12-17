@@ -24,6 +24,9 @@ if ($manifest -notmatch "analysis_bytes=4096") {
 if ($manifest -notmatch "source=callgraph-seed") {
     throw "manifest omitted analysis seed provenance"
 }
+if ($manifest -notmatch "confidence=.*declared_size=") {
+    throw "manifest omitted boundary confidence"
+}
 if ($manifest -notmatch "abi_address=.*status=ok") {
     throw "manifest omitted ABI evidence"
 }
