@@ -19,6 +19,11 @@ Use the mode-explicit CLI command:
 tigrrev disasm-thumb FILE OFFSET COUNT [ADDRESS]
 ```
 
+For the same mode, use `analyze-thumb` to build function seeds and
+`decompile-thumb` to run the shared CFG/SSA/pseudocode pipeline. The optional
+output argument to `decompile-thumb` follows the same ignored-work export
+policy as `export-tigr`.
+
 The explicit command is intentional: an ELF/PE ARM image identifies the CPU,
 but does not reliably identify the instruction mode for every function. The
 caller should select Thumb from symbol metadata, a function address bit, or

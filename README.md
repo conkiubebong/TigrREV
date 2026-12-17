@@ -69,6 +69,12 @@ is explicit because an ARM binary does not reliably encode the instruction
 mode for every function in its file header. NEON remains an explicit future
 decoder scope.
 
+Thumb windows can also use the shared analysis/decompiler path with
+`tigrrev analyze-thumb FILE OFFSET COUNT [ADDRESS]` and
+`tigrrev decompile-thumb FILE ADDRESS [OUTPUT]`. These commands feed the
+same CFG, SSA, pseudocode, and Tigr-source exporter used for A32; the mode is
+still explicit and does not silently reinterpret an ARM binary.
+
 `tigrrev analyze FILE OFFSET COUNT [ADDRESS]` lifts the selected instruction
 window and reports deterministic function seeds from the entry point and
 direct calls that land in executable sections. The native TigrIL path covers
