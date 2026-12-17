@@ -21,3 +21,17 @@ build status, but never embeds the input or candidate binary.
 
 This is a local acceptance workflow, not a repository test fixture. It is
 intended for authorized analysis and compiler/code-generation validation.
+
+## Latest local evidence
+
+On 2026-12-17, the supplied `libnzxkjmfw.so` was processed without copying it
+into the repository. SHA-256 was
+`AD10EA46930FA48E19DCF55E90F4980B8DDB98EF2137B03FC72CA5B1CAE04541`.
+`JNI_OnLoad` was recovered at `[1394216, 1394412)` with high boundary
+confidence; the generated Tigr candidate compiled successfully. The result
+remains explicitly incomplete because memory operations require a target
+runtime adapter and one unstructured-control-flow segment remains an evidence
+comment. A 49-instruction ARM64 window at file offset/address `1394216`
+matched WSL GNU `objdump` boundaries, mnemonics and system-register operands.
+Generated source, candidate executable and comparison logs remain under the
+ignored `work\external\` directory.
