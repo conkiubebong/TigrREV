@@ -9,8 +9,8 @@ def fork() -> i32:
     pass
 
 
-@extern("C", dll="libc.so.6", name="sleep")
-def sleep_seconds(seconds: u32) -> u32:
+@extern("C", dll="libc.so.6", name="getpid")
+def get_pid() -> i32:
     pass
 
 
@@ -21,6 +21,11 @@ def wait_process(process: i32, status: int, options: i32) -> i32:
 
 @extern("C", dll="libc.so.6", name="_exit")
 def exit_process(status: i32) -> None:
+    pass
+
+
+@extern("C", dll="libc.so.6", name="kill")
+def kill_process(process: i32, signal: i32) -> i32:
     pass
 
 
@@ -37,18 +42,25 @@ def free(address: int) -> None:
 def main() -> None:
     child: i32 = fork()
     if child == i32(0):
-        sleep_seconds(u32(2))
+        counter: int = 0
+        while counter < 1000000000:
+            get_pid()
+            counter = counter + 1
         exit_process(i32(0))
     assert child > i32(0)
     ranges = readable_maps(int(child))
-    result = trace_calls(int(child), ranges, 24)
+    result = trace_calls(int(child), ranges, 500)
+    print("linux trace runtime tests: observed_calls="
+          + str(len(result.trace.observations)) + " steps="
+          + str(result.steps))
+    assert result.ok
+    assert result.steps > 0
+    assert len(result.trace.observations) > 0
+    kill_process(child, i32(9))
     status: int = calloc(1, 4)
     waited: i32 = wait_process(child, status, i32(0))
     free(status)
     assert waited == child
-    assert result.ok
-    assert result.steps > 0
-    print("linux trace runtime tests: ok")
 
 
 main()
