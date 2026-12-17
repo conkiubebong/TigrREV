@@ -1248,7 +1248,8 @@ def merge_function_seeds(functions: list[FunctionInfo],
 
 
 def decompile_file(path: str, address_text: str,
-                   output_path: str = "", thumb_mode: bool = False) -> int:
+                   output_path: str = "", thumb_mode: bool = False,
+                   analysis_limit: int = 0) -> int:
     address: int = int(address_text)
     if thumb_mode and (address & 1) != 0:
         address = address - 1
@@ -1373,6 +1374,12 @@ def decompile_file(path: str, address_text: str,
         offset = section_file_offset(info, selected.start)
         byte_size = selected.end - selected.start
     byte_size = selected.end - selected.start
+    if analysis_limit > 0 and byte_size > analysis_limit:
+        byte_size = analysis_limit
+        selected.end = selected.start + byte_size
+    if byte_size <= 0:
+        print("function has no bounded readable range")
+        return 1
     if info.machine == "arm64":
         count_arm64: int = byte_size // 4
         decoded_arm64 = decode_arm64_block(data, offset, selected.start,
@@ -1415,6 +1422,10 @@ def decompile_file(path: str, address_text: str,
         return 1
     final_selected: FunctionRange = find_range(final_session.ranges, address)
     if final_selected.start == address:
+        if analysis_limit > 0 \
+                and final_selected.end > final_selected.start + analysis_limit:
+            final_selected.end = final_selected.start + analysis_limit
+            final_selected.confidence = "low"
         selected = final_selected
     print("function=" + selected.name + " start=" + str(selected.start)
           + " end=" + str(selected.end) + " confidence="
@@ -1582,6 +1593,13 @@ def export_tigr_index_file(path: str, output_index: str,
             if info.machine == "x86-64" \
                     and discovered_function.source == "prologue":
                 continue
+            decoded_start: bool = False
+            for instruction in instructions:
+                if instruction.address == discovered_function.address:
+                    decoded_start = True
+                    break
+            if not decoded_start:
+                continue
             already_seen: bool = False
             for address in seen_addresses:
                 if address == discovered_function.address:
@@ -1613,8 +1631,10 @@ def export_tigr_index_file(path: str, output_index: str,
         output_path: str = output_index + "." + str(index) + ".tg"
         thumb_mode: bool = info.machine == "arm" \
             and (symbol.address & 1) != 0
+        candidate_limit: int = max_bytes \
+            if candidate_sources[index] == "callgraph-seed" else 0
         result: int = decompile_file(path, str(symbol.address), output_path,
-                                     thumb_mode)
+                                     thumb_mode, candidate_limit)
         status: str = "ok" if result == 0 else "failed"
         if result != 0:
             failures = failures + 1
