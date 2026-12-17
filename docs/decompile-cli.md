@@ -34,7 +34,7 @@ macros, templates, or source structure were recovered.
 For a bounded batch of native function candidates, use:
 
 ```text
-tigrrev export-tigr-index FILE OUTPUT_INDEX [MAX_FUNCTIONS]
+tigrrev export-tigr-index FILE OUTPUT_INDEX [MAX_FUNCTIONS] [MAX_BYTES]
 ```
 
 The default limit is 256 functions and the accepted range is 1--2048. Defined
@@ -45,8 +45,11 @@ candidate beside the index using the names `<OUTPUT_INDEX>.0.tg`,
 `<OUTPUT_INDEX>.1.tg`, and so on. The index is a plain text manifest
 containing the input format, machine, address, symbol, evidence source,
 candidate path, and per-function status. Duplicate addresses are emitted
-once. A failed function does not stop later functions; the command returns a
-non-zero status and records the failure in the index.
+once. Passing `MAX_BYTES` (1--67108864) enables bounded instruction lifting
+over executable sections; direct-call and prologue seeds discovered there are
+added as `source=callgraph-seed` after metadata candidates. Omitting it keeps
+the operation metadata-only. A failed function does not stop later functions;
+the command returns a non-zero status and records the failure in the index.
 
 Example:
 

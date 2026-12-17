@@ -53,4 +53,6 @@ manifest maps each address and symbol to its candidate file and records the
 evidence source. It is an evidence index, not a claim that all functions were
 recovered or that the generated candidates are behaviorally equivalent. The
 default batch limit is 256 functions (maximum 2048), and output stays beside
-the caller-provided index path.
+the caller-provided index path. Passing a bounded `MAX_BYTES` argument enables
+additional direct-call/prologue seeds from decoded executable sections; the
+manifest labels these `source=callgraph-seed` and records the byte budget.

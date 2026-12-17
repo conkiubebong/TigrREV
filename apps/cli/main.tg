@@ -89,7 +89,7 @@ def usage() -> None:
     print("       tigrrev decompile-thumb FILE ADDRESS [OUTPUT]")
     print("       tigrrev decompile-name FILE SYMBOL [OUTPUT]")
     print("       tigrrev export-tigr FILE ADDRESS OUTPUT")
-    print("       tigrrev export-tigr-index FILE OUTPUT_INDEX [MAX_FUNCTIONS]")
+    print("       tigrrev export-tigr-index FILE OUTPUT_INDEX [MAX_FUNCTIONS] [MAX_BYTES]")
     print("       tigrrev diff LEFT RIGHT")
     print("       tigrrev plugins")
     print("       tigrrev plugin FILE NAME")
@@ -1453,8 +1453,9 @@ def decompile_name_file(path: str, name: str,
 
 
 def export_tigr_index_file(path: str, output_index: str,
-                           max_functions_text: str = "") -> int:
-    """Export a bounded set of defined native symbols and a text index.
+                           max_functions_text: str = "",
+                           max_bytes_text: str = "") -> int:
+    """Export bounded native candidates and a provenance text index.
 
     Each candidate is written beside the requested index as
     ``<index>.<ordinal>.tg``.  This deliberately avoids directory creation
@@ -1472,6 +1473,15 @@ def export_tigr_index_file(path: str, output_index: str,
             return 2
     if max_functions <= 0 or max_functions > 2048:
         print("max functions must be between 1 and 2048")
+        return 2
+    max_bytes: int = 0
+    if max_bytes_text != "":
+        max_bytes = parse_decimal(max_bytes_text)
+        if max_bytes < 0:
+            print("max bytes must be an integer")
+            return 2
+    if max_bytes > 64 * 1024 * 1024:
+        print("max bytes exceeds 64 MiB safety limit")
         return 2
     data: list[int] = fs.read_bytes(path)
     info: BinaryInfo = inspect_bytes(data)
@@ -1519,8 +1529,74 @@ def export_tigr_index_file(path: str, output_index: str,
                                          unwind_start, 0, "func", "unwind",
                                          True))
             candidate_sources.append("unwind")
+    if len(candidates) < max_functions and max_bytes > 0 \
+            and info.format != "DEX" and info.format != "WASM":
+        instructions: list[IrInstruction] = []
+        scanned_sections: list[SectionInfo] = []
+        consumed: int = 0
+        for section in info.sections:
+            if not is_executable(section) or section.file_size <= 0:
+                continue
+            if consumed >= max_bytes:
+                break
+            selected_size: int = section.file_size
+            remaining: int = max_bytes - consumed
+            if selected_size > remaining:
+                selected_size = remaining
+            unit: int = 1
+            if info.machine == "arm64" or info.machine == "arm":
+                unit = 4
+            elif info.machine == "riscv":
+                unit = 2
+            count: int = selected_size // unit
+            if count <= 0:
+                continue
+            used: int = count * unit
+            section_data: list[int] = data[section.file_offset:
+                                             section.file_offset + used]
+            scanned_sections.append(SectionInfo(section.name,
+                                                section.address, used, 0,
+                                                used, section.flags))
+            lifted: list[IrInstruction] = []
+            if info.machine == "arm64":
+                lifted = lift_arm64_block(decode_arm64_block(
+                    section_data, 0, section.address, count))
+            elif info.machine == "arm":
+                lifted = lift_arm32_block(decode_arm32_block(
+                    section_data, 0, section.address, count))
+            elif info.machine == "riscv":
+                lifted = lift_riscv_block(decode_riscv_block(
+                    section_data, 0, section.address, count))
+            elif info.machine == "x86-64":
+                lifted = lift_block(decode_block(section_data, 0,
+                                                 section.address, used))
+            else:
+                lifted = []
+            instructions.extend(lifted)
+            consumed = consumed + used
+        discovered: list[FunctionInfo] = discover_functions(
+            instructions, scanned_sections, info.entry, [], [])
+        for discovered_function in discovered:
+            if len(candidates) >= max_functions:
+                break
+            if info.machine == "x86-64" \
+                    and discovered_function.source == "prologue":
+                continue
+            already_seen: bool = False
+            for address in seen_addresses:
+                if address == discovered_function.address:
+                    already_seen = True
+                    break
+            if already_seen:
+                continue
+            seen_addresses.append(discovered_function.address)
+            candidates.append(SymbolInfo(discovered_function.name,
+                                         discovered_function.address,
+                                         discovered_function.size, "func",
+                                         "analysis", True))
+            candidate_sources.append("callgraph-seed")
     if len(candidates) == 0:
-        print("no defined native function symbols")
+        print("no exportable native function candidates")
         return 1
     manifest: str = "TigrRev export index v1\n"
     manifest = manifest + "input=" + path + "\n"
@@ -1528,6 +1604,7 @@ def export_tigr_index_file(path: str, output_index: str,
     manifest = manifest + "machine=" + info.machine + "\n"
     manifest = manifest + "requested=" + str(len(candidates)) + "\n"
     manifest = manifest + "max_functions=" + str(max_functions) + "\n"
+    manifest = manifest + "analysis_bytes=" + str(max_bytes) + "\n"
     manifest = manifest + "\n"
     fs.write_text(output_index, manifest)
     failures: int = 0
@@ -1696,6 +1773,9 @@ def main() -> None:
     if count == 4 and args[base] == "export-tigr-index":
         sys.exit(export_tigr_index_file(args[base + 1], args[base + 2],
                                         args[base + 3]))
+    if count == 5 and args[base] == "export-tigr-index":
+        sys.exit(export_tigr_index_file(args[base + 1], args[base + 2],
+                                        args[base + 3], args[base + 4]))
     if count == 3 and args[base] == "diff":
         sys.exit(diff_file(args[base + 1], args[base + 2]))
     if count == 1 and args[base] == "plugins":
