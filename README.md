@@ -110,6 +110,9 @@ The Windows desktop can attach read-only to an authorized process with
 `--pid`, `--tid`, `--address`, and `--length`; its Memory / Registers panel
 reports the bounded result or the native error.
 
+The desktop analysis snapshot also exposes a bounded Strings panel sourced
+from the same engine extractor as the CLI.
+
 `tigrrev diff LEFT RIGHT` compares defined named ELF symbols and reports
 added, removed, changed, and unchanged address/size records deterministically.
 

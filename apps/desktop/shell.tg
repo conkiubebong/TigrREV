@@ -10,6 +10,7 @@ class ShellState:
     status: str
     machine: str
     section_lines: list[str]
+    strings_lines: list[str]
     function_lines: list[str]
     function_addresses: list[int]
     assembly_lines: list[str]
@@ -26,6 +27,7 @@ class ShellState:
         self.status = "Ready — analysis is read-only"
         self.machine = "unknown"
         self.section_lines = []
+        self.strings_lines = []
         self.function_lines = []
         self.function_addresses = []
         self.assembly_lines = []
@@ -224,6 +226,12 @@ def shell_frame(ui: Ui, state: ShellState) -> int:
         call_lines.append("No call edges")
     shell_panel(ui, "Call Graph", call_lines)
     shell_panel(ui, "Sections", section_lines)
+    strings_lines: list[str] = []
+    for line in state.strings_lines:
+        strings_lines.append(line)
+    if len(strings_lines) == 0:
+        strings_lines.append("No printable strings")
+    shell_panel(ui, "Strings", strings_lines)
     memory_lines: list[str] = []
     for line in state.memory_lines:
         memory_lines.append(line)
@@ -233,6 +241,6 @@ def shell_frame(ui: Ui, state: ShellState) -> int:
     ui.end_row()
     cfg_graph(ui, cfg_lines)
     call_graph(ui, call_lines)
-    ui.label("Tab: Assembly | Pseudocode | Hex | CFG | Call Graph")
+    ui.label("Tab: Assembly | Pseudocode | Hex | Strings | CFG | Call Graph")
     ui.label("Status: " + state.status)
     return selected_address

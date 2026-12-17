@@ -74,6 +74,7 @@ else:
         state.file_name = value.file_name
         state.machine = value.machine
         state.section_lines = value.section_lines
+        state.strings_lines = value.strings_lines
         state.function_lines = value.function_lines
         state.function_addresses = value.function_addresses
         state.assembly_lines = value.assembly_lines
