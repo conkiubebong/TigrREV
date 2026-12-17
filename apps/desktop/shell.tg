@@ -242,6 +242,12 @@ def shell_frame(ui: Ui, state: ShellState) -> int:
         section_lines.append(line)
     if len(section_lines) == 0:
         section_lines = ["No section metadata"]
+    abi_lines: list[str] = []
+    for line in state.abi_lines:
+        abi_lines.append(line)
+    if len(abi_lines) == 0:
+        abi_lines.append("No ABI evidence")
+    shell_panel(ui, "ABI Evidence", abi_lines)
     ui.begin_row()
     ui.label("[Function Explorer]")
     selected_address: int = 0
@@ -265,12 +271,6 @@ def shell_frame(ui: Ui, state: ShellState) -> int:
     if len(pseudocode_lines) == 0:
         pseudocode_lines.append("No semantic pseudocode")
     shell_panel(ui, "Pseudocode", pseudocode_lines)
-    abi_lines: list[str] = []
-    for line in state.abi_lines:
-        abi_lines.append(line)
-    if len(abi_lines) == 0:
-        abi_lines.append("No ABI evidence")
-    shell_panel(ui, "ABI Evidence", abi_lines)
     hex_lines: list[str] = []
     for line in state.hex_lines:
         hex_lines.append(line)
