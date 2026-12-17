@@ -1,5 +1,6 @@
 param(
-    [switch]$IncludeTargetSpecific
+    [switch]$IncludeTargetSpecific,
+    [switch]$RunLinuxTarget
 )
 
 $repoRoot = Split-Path -Parent $PSScriptRoot
@@ -42,6 +43,14 @@ try {
     if ($LASTEXITCODE -ne 0) { $failed = $true }
     & daomai build --release main.tg --path . -o out\tigrrev.exe
     if ($LASTEXITCODE -ne 0) { $failed = $true }
+    if ($IncludeTargetSpecific -and $RunLinuxTarget) {
+        $drive = $repoRoot.Substring(0, 1).ToLower()
+        $wslRoot = "/mnt/" + $drive + $repoRoot.Substring(2).Replace("\", "/")
+        & wsl bash -lc ($wslRoot + "/out/target-linux_memory_test")
+        if ($LASTEXITCODE -ne 0) { $failed = $true }
+        & wsl bash -lc ($wslRoot + "/out/target-linux_register_compile_test")
+        if ($LASTEXITCODE -ne 0) { $failed = $true }
+    }
     if ($failed) {
         exit 1
     }
