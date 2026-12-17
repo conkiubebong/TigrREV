@@ -14,8 +14,11 @@ try {
         "linux_memory_test.tg",
         "linux_register_compile_test.tg",
         "linux_register_runtime_test.tg",
+        "linux_trace_compile_test.tg",
+        "linux_trace_runtime_test.tg",
         "android_memory_compile_test.tg",
-        "android_register_compile_test.tg"
+        "android_register_compile_test.tg",
+        "android_trace_compile_test.tg"
     )
     $crossTargets = @{
         "linux_memory_test.tg" = "linux"
