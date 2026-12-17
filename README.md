@@ -98,6 +98,12 @@ and defined state. PE imports are retained as non-code IAT symbols, while ELF
 64-bit AArch64 and x86-64 `.rela.plt` entries are mapped to `.plt` slots so
 imported calls can retain API names.
 
+`tigrrev relocations FILE` prints ELF RELA evidence including slot address,
+relocation type, symbol name, addend, and relative/symbol classification. It
+also reads `PT_DYNAMIC` tables when section headers have been stripped, so it
+can replace a common `readelf -r`/`objdump -R` inspection step for packed ELF
+fixtures.
+
 For ELF images carrying a GNU-compatible `.eh_frame_hdr`,
 `tigrrev unwind FILE` reports bounded executable function-start evidence from
 the unwind table. These are medium-confidence boundaries, not source-level

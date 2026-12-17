@@ -62,6 +62,7 @@ from architectures.wasm import decode_block as decode_wasm_block
 def usage() -> None:
     print("usage: tigrrev inspect FILE")
     print("       tigrrev symbols FILE")
+    print("       tigrrev relocations FILE")
     print("       tigrrev unwind FILE")
     print("       tigrrev strings FILE [MIN_LENGTH]")
     print("       tigrrev disasm FILE OFFSET COUNT [ADDRESS]")
@@ -323,6 +324,23 @@ def symbols_file(path: str) -> int:
               + " size=" + str(symbol.size) + " kind=" + symbol.kind
               + " binding=" + symbol.binding
               + " defined=" + str(symbol.defined))
+    return 0
+
+
+def relocations_file(path: str) -> int:
+    data: list[int] = fs.read_bytes(path)
+    info: BinaryInfo = inspect_bytes(data)
+    if info.format != "ELF":
+        print("format=" + info.format)
+        return 1
+    relocations: list[RelocationInfo] = parse_elf_relocations(data)
+    print("relocations=" + str(len(relocations)))
+    for relocation in relocations:
+        print("relocation=slot:" + str(relocation.slot_address)
+              + " type=" + str(relocation.relocation_type)
+              + " symbol=" + relocation.symbol_name
+              + " addend=" + str(relocation.addend)
+              + " kind=" + relocation.kind)
     return 0
 
 
@@ -1288,6 +1306,7 @@ def main() -> None:
     args = normalized_args
     base: int = 1
     if len(args) > 0 and (args[0] == "inspect" or args[0] == "symbols"
+            or args[0] == "relocations"
             or args[0] == "unwind"
             or args[0] == "strings"
             or args[0] == "disasm" or args[0] == "analyze"
@@ -1316,6 +1335,8 @@ def main() -> None:
         sys.exit(inspect_file(args[base + 1]))
     if count == 2 and args[base] == "symbols":
         sys.exit(symbols_file(args[base + 1]))
+    if count == 2 and args[base] == "relocations":
+        sys.exit(relocations_file(args[base + 1]))
     if count == 2 and args[base] == "unwind":
         sys.exit(unwind_file(args[base + 1]))
     if count == 2 and args[base] == "strings":
