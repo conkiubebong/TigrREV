@@ -136,3 +136,5 @@ their addressing form. Atomic `swpal` is excluded from that family and keeps
 its atomic semantics.
 Vector unscaled transfers retain the `ldur`/`stur` mnemonic as well, including
 the 128-bit Q-register form.
+The observed LSE atomic-add forms `ldadd` and `ldaddal` are lifted as atomic
+read-modify-write operations with their respective ordering effects.

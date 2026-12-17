@@ -108,3 +108,21 @@ def move_wide_operands(word: int) -> str:
     if shift != 0:
         text = text + ", lsl #" + str(shift)
     return text
+
+
+def udf_immediate(word: int) -> int:
+    return (word >> 5) & 0xFFFF
+
+
+def atomic_add_operands(word: int) -> str:
+    is64: bool = (word & 0x40000000) != 0
+    source: int = (word >> 16) & 0x1F
+    destination: int = word & 0x1F
+    base: int = (word >> 5) & 0x1F
+    prefix: str = "x" if is64 else "w"
+    return prefix + str(destination) + ", " + prefix + str(source) \
+        + ", [x" + str(base) + "]"
+
+
+def atomic_add_mnemonic(word: int) -> str:
+    return "ldaddal" if (word & 0x00C00000) == 0x00C00000 else "ldadd"

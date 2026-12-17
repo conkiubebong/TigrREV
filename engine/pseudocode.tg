@@ -563,6 +563,22 @@ def render_instruction_with_symbols(instruction: SsaInstruction,
         swap_name: str = "atomic_swap_u64_acquire_release"
         return destination + " = " + swap_name + "(" + memory_write \
             + ", " + second(instruction.reads, "unknown") + ");"
+    if instruction.opcode == "memory.atomic_rmw":
+        atomic_add_name: str = "atomic_add_u32"
+        atomic_add_width64: bool = False
+        atomic_add_ordered: bool = False
+        for atomic_add_effect in instruction.effects:
+            if atomic_add_effect == "width=64":
+                atomic_add_width64 = True
+            elif atomic_add_effect == "acquire":
+                atomic_add_ordered = True
+        if atomic_add_width64:
+            atomic_add_name = "atomic_add_u64"
+        if atomic_add_ordered:
+            atomic_add_name = atomic_add_name + "_acquire_release"
+        return destination + " = " + atomic_add_name + "(" \
+            + memory_write + ", " \
+            + second(instruction.reads, "unknown") + ");"
     if instruction.opcode == "memory.atomic_load":
         atomic_load_name: str = "atomic_load_u8_acquire"
         for atomic_load_effect in instruction.effects:

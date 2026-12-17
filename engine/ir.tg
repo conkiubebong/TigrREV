@@ -665,6 +665,24 @@ def lift_arm64_instruction(instruction: Arm64Instruction) -> IrInstruction:
         if len(parts) >= 3:
             ir.memory_reads.append(memory_slot(parts[2]))
             ir.memory_writes.append(memory_slot(parts[2]))
+    elif instruction.mnemonic == "ldadd" or instruction.mnemonic == "ldaddal":
+        ir.opcode = "memory.atomic_rmw"
+        ir.effects.append("read_memory")
+        ir.effects.append("write_memory")
+        ir.effects.append("exclusive")
+        if instruction.mnemonic == "ldaddal":
+            ir.effects.append("acquire")
+            ir.effects.append("release")
+        if len(parts) >= 1 and is_register(parts[0]):
+            ir.writes.append(parts[0])
+            ir.reads.append(parts[0])
+            ir.effects.append("width=32" if parts[0].startswith("w")
+                              else "width=64")
+        if len(parts) >= 2 and is_register(parts[1]):
+            ir.reads.append(parts[1])
+        if len(parts) >= 3:
+            ir.memory_reads.append(memory_slot(parts[2]))
+            ir.memory_writes.append(memory_slot(parts[2]))
     elif instruction.mnemonic == "ldar":
         ir.opcode = "memory.atomic_load"
         ir.effects.append("read_memory")

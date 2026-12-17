@@ -2,8 +2,11 @@
 
 from architectures.arm64_extra import (across_mnemonic, across_operands,
                                         cmeq_operands, smull_operands,
+                                        atomic_add_operands,
+                                        atomic_add_mnemonic,
                                         move_wide_mnemonic, move_wide_operands,
                                         mrs_system_name,
+                                        udf_immediate,
                                         unscaled_scalar_mnemonic,
                                         unscaled_scalar_operands)
 
@@ -1395,6 +1398,14 @@ def decode_one(data: list[int], offset: int, address: int) -> Instruction:
     word: int = u32(data, offset)
     if word < 0:
         return invalid(address)
+    if (word & 0xFFE0FC00) == 0xB8200000 \
+            or (word & 0xFFE0FC00) == 0xF8200000 \
+            or (word & 0xFFE0FC00) == 0xB8E00000 \
+            or (word & 0xFFE0FC00) == 0xF8E00000:
+        return Instruction(address, 4, atomic_add_mnemonic(word),
+                           atomic_add_operands(word))
+    if (word & 0xFFE0001F) == 0:
+        return Instruction(address, 4, "udf", "#" + str(udf_immediate(word)))
     if (word & 0x7F800000) == 0x12800000 \
             or (word & 0x7F800000) == 0x52800000 \
             or (word & 0x7F800000) == 0x72800000:
@@ -1413,7 +1424,11 @@ def decode_one(data: list[int], offset: int, address: int) -> Instruction:
     if (word & 0x9F20FC00) == 0x0E208C00:
         return Instruction(address, 4, "cmeq", cmeq_operands(word))
     if (word & 0x3F000000) == 0x38000000 and (word & 0xC00) == 0 \
-            and (word & 0xFFE0FC00) != 0xF8E08000:
+            and (word & 0xFFE0FC00) != 0xF8E08000 \
+            and (word & 0xFFE0FC00) != 0xB8200000 \
+            and (word & 0xFFE0FC00) != 0xF8200000 \
+            and (word & 0xFFE0FC00) != 0xB8E00000 \
+            and (word & 0xFFE0FC00) != 0xF8E00000:
         return Instruction(address, 4, unscaled_scalar_mnemonic(word),
                            unscaled_scalar_operands(word))
     return decode_one_core(data, offset, address)
