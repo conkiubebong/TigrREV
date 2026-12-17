@@ -69,7 +69,9 @@ is `tests/windows_register_test.tg`.
 
 The Linux reader is in `platform/linux_memory.tg` and first verifies that the
 requested range is wholly contained in a readable `/proc/<pid>/maps` entry,
-then uses one explicit `process_vm_readv` request. Procfs maps are read through
+then uses one explicit `process_vm_readv` request. If that syscall is denied,
+the backend retries the same bounded read through `/proc/<pid>/mem` after an
+explicit seek; both paths remain PID-scoped and report partial reads. Procfs maps are read through
 bounded native `open`/`read`/`close` calls because procfs does not expose a
 regular file size; native `calloc`/`free` buffers are used for ELF FFI calls.
 `platform/linux_registers.tg` attaches only to the
@@ -87,7 +89,10 @@ process and must be verified on an Android target, not inferred from a Linux
 host build.
 
 The Android reader applies the same preflight map check before calling
-`process_vm_readv`; an unavailable or denied map is an explicit read error.
+`process_vm_readv`; if the syscall is unavailable or denied, it attempts the
+same bounded `/proc/<pid>/mem` fallback. An unavailable map or denied fallback
+remains an explicit read error. Android policy still controls whether either
+authorized path is permitted.
 
 The target-specific CLI entry points expose the same read-only operations:
 `apps/cli/windows_memory.tg` supports `read` and `regs`, while
