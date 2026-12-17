@@ -60,6 +60,16 @@ def segment_memory_operand(segment: str, displacement: int) -> str:
     return "[" + segment + "+" + str(displacement) + "]"
 
 
+def scaled_memory_operand(base: str, index: str, scale: int,
+                          displacement: int = 0) -> str:
+    text: str = "[" + base + "+" + index + "*" + str(scale)
+    if displacement > 0:
+        text = text + "+" + str(displacement)
+    elif displacement < 0:
+        text = text + "-" + str(-displacement)
+    return text + "]"
+
+
 def register64(index: int) -> str:
     names: list[str] = ["rax", "rcx", "rdx", "rbx", "rsp", "rbp",
                         "rsi", "rdi"]
@@ -84,6 +94,17 @@ def register32_extended(index: int) -> str:
     if index >= 0 and index < len(names):
         return names[index]
     return "r" + str(index) + "d"
+
+
+def register8(index: int) -> str:
+    names: list[str] = ["al", "cl", "dl", "bl", "ah", "ch", "dh", "bh"]
+    if index >= 0 and index < len(names):
+        return names[index]
+    return "byte" + str(index)
+
+
+def vector_register(index: int) -> str:
+    return "xmm" + str(index)
 
 
 def jcc_name(code: int) -> str:
@@ -125,6 +146,48 @@ def decode_one(data: list[int], offset: int, address: int) -> Instruction:
                 (rex_op - 0xB8) + rex_b)
             return Instruction(address, 6, "mov",
                                destination_rex32 + ", " + str(value_rex32))
+        if rex_w and (rex_op == 0x8B or rex_op == 0x89
+                or rex_op == 0x8D):
+            rex_stack_modrm: int = byte_at(data, offset + 2)
+            rex_stack_mode: int = (rex_stack_modrm >> 6) & 0x3
+            rex_stack_reg: str = register64_extended(
+                ((rex_stack_modrm >> 3) & 0x7) + rex_r)
+            rex_stack_sib: int = byte_at(data, offset + 3) if \
+                (rex_stack_modrm & 0x7) == 4 else -1
+            if rex_stack_mode == 1 and rex_stack_sib == 0x24:
+                rex_stack_disp8: int = byte_at(data, offset + 4)
+                if rex_stack_disp8 < 0:
+                    return invalid(address)
+                rex_stack_memory8: str = memory_operand(
+                    "rsp", signed8(rex_stack_disp8))
+                if rex_op == 0x8B:
+                    return Instruction(address, 5, "mov",
+                                       rex_stack_reg + ", "
+                                       + rex_stack_memory8)
+                if rex_op == 0x89:
+                    return Instruction(address, 5, "mov",
+                                       rex_stack_memory8 + ", "
+                                       + rex_stack_reg)
+                return Instruction(address, 5, "lea",
+                                   rex_stack_reg + ", "
+                                   + rex_stack_memory8)
+            if rex_stack_mode == 2 and rex_stack_sib == 0x24:
+                rex_stack_disp32: int = u32(data, offset + 4)
+                if rex_stack_disp32 < 0:
+                    return invalid(address)
+                rex_stack_memory32: str = memory_operand(
+                    "rsp", signed32(rex_stack_disp32))
+                if rex_op == 0x8B:
+                    return Instruction(address, 8, "mov",
+                                       rex_stack_reg + ", "
+                                       + rex_stack_memory32)
+                if rex_op == 0x89:
+                    return Instruction(address, 8, "mov",
+                                       rex_stack_memory32 + ", "
+                                       + rex_stack_reg)
+                return Instruction(address, 8, "lea",
+                                   rex_stack_reg + ", "
+                                   + rex_stack_memory32)
         if rex_w and (rex_op == 0x89 or rex_op == 0x8B
                 or rex_op == 0x31 or rex_op == 0x39 or rex_op == 0x3B):
             rex_modrm: int = byte_at(data, offset + 2)
@@ -170,11 +233,16 @@ def decode_one(data: list[int], offset: int, address: int) -> Instruction:
         return Instruction(address, 1, "leave", "")
     if op == 0xCC:
         return Instruction(address, 1, "int3", "")
+    if op == 0xF3 and byte_at(data, offset + 1) == 0x0F \
+            and byte_at(data, offset + 2) == 0x1E \
+            and byte_at(data, offset + 3) == 0xFA:
+        return Instruction(address, 4, "endbr64", "")
     if op == 0x64 and byte_at(data, offset + 1) == 0x48:
         segment_op: int = byte_at(data, offset + 2)
         segment_modrm: int = byte_at(data, offset + 3)
         segment_sib: int = byte_at(data, offset + 4)
-        if segment_op == 0x8B and segment_modrm == 0x34 \
+        if segment_op == 0x8B \
+                and (segment_modrm & 0xC7) == 0x04 \
                 and segment_sib == 0x25:
             segment_offset: int = u32(data, offset + 5)
             if segment_offset < 0:
@@ -183,6 +251,37 @@ def decode_one(data: list[int], offset: int, address: int) -> Instruction:
                                register64((segment_modrm >> 3) & 0x7)
                                + ", "
                                + segment_memory_operand("fs", segment_offset))
+    if op == 0x8D:
+        rip_modrm: int = byte_at(data, offset + 1)
+        if rip_modrm >= 0 and ((rip_modrm >> 6) & 0x3) == 0 \
+                and (rip_modrm & 0x7) == 5:
+            rip_displacement: int = u32(data, offset + 2)
+            if rip_displacement < 0:
+                return invalid(address)
+            rip_target: int = address + 6 + signed32(rip_displacement)
+            return Instruction(address, 6, "lea",
+                               register32_extended((rip_modrm >> 3) & 0x7)
+                               + ", " + memory_operand("rip", rip_target))
+    if op == 0x84:
+        byte_test_modrm: int = byte_at(data, offset + 1)
+        if byte_test_modrm >= 0 and ((byte_test_modrm >> 6) & 0x3) == 3:
+            return Instruction(address, 2, "test",
+                               register8(byte_test_modrm & 0x7) + ", "
+                               + register8((byte_test_modrm >> 3) & 0x7))
+    if op == 0x8B:
+        indexed_modrm: int = byte_at(data, offset + 1)
+        indexed_mode: int = (indexed_modrm >> 6) & 0x3
+        indexed_sib: int = byte_at(data, offset + 2) if \
+            (indexed_modrm & 0x7) == 4 else -1
+        if indexed_mode == 0 and indexed_sib >= 0 \
+                and (indexed_sib & 0x7) != 5:
+            indexed_scale: int = 1 << ((indexed_sib >> 6) & 0x3)
+            indexed_index: str = register64((indexed_sib >> 3) & 0x7)
+            indexed_base: str = register64(indexed_sib & 0x7)
+            return Instruction(address, 3, "mov",
+                register32_extended((indexed_modrm >> 3) & 0x7) + ", "
+                + scaled_memory_operand(indexed_base, indexed_index,
+                                         indexed_scale))
     if op >= 0x50 and op <= 0x57:
         return Instruction(address, 1, "push", register64(op - 0x50))
     if op >= 0x58 and op <= 0x5F:
@@ -230,6 +329,34 @@ def decode_one(data: list[int], offset: int, address: int) -> Instruction:
         return Instruction(address, 2, jcc_name(op - 0x70), str(target8))
     if op == 0x0F:
         branch: int = byte_at(data, offset + 1)
+        if branch == 0x28 or branch == 0x29:
+            simd_modrm: int = byte_at(data, offset + 2)
+            simd_mode: int = (simd_modrm >> 6) & 0x3
+            simd_reg: str = vector_register((simd_modrm >> 3) & 0x7)
+            simd_sib: int = byte_at(data, offset + 3) if \
+                (simd_modrm & 0x7) == 4 else -1
+            if simd_mode == 1 and simd_sib == 0x24:
+                simd_disp8: int = byte_at(data, offset + 4)
+                if simd_disp8 < 0:
+                    return invalid(address)
+                simd_memory8: str = memory_operand(
+                    "rsp", signed8(simd_disp8))
+                if branch == 0x28:
+                    return Instruction(address, 5, "movaps",
+                                       simd_reg + ", " + simd_memory8)
+                return Instruction(address, 5, "movaps",
+                                   simd_memory8 + ", " + simd_reg)
+            if simd_mode == 2 and simd_sib == 0x24:
+                simd_disp32: int = u32(data, offset + 4)
+                if simd_disp32 < 0:
+                    return invalid(address)
+                simd_memory32: str = memory_operand(
+                    "rsp", signed32(simd_disp32))
+                if branch == 0x28:
+                    return Instruction(address, 8, "movaps",
+                                       simd_reg + ", " + simd_memory32)
+                return Instruction(address, 8, "movaps",
+                                   simd_memory32 + ", " + simd_reg)
         if branch >= 0x80 and branch <= 0x8F:
             displacement2: int = u32(data, offset + 2)
             if displacement2 < 0:
