@@ -12,6 +12,8 @@ from engine.wasm_decompiler import render_wasm_method
 from engine.wasm_functions import WasmFunction, parse_wasm_functions
 from engine.ssa import SsaFunction, build_ssa
 from engine.session import build_analysis_session
+from engine.abi_signature import (apply_known_abi_contract,
+                                  infer_abi_signature, render_abi_signature)
 from engine.symbols import (RelocationInfo, SymbolInfo, parse_dex_method_names,
                             parse_elf_relocations, parse_symbols)
 from engine.jni_evidence import analyze_jni_evidence, render_jni_evidence
@@ -422,6 +424,10 @@ def snapshot_from_file(path: str, requested_address: int = 0,
     if file_offset >= 0 and selected_size > 0 \
             and (info.machine == "arm64" or info.machine == "x86-64"
                  or info.machine == "arm" or info.machine == "riscv"):
+        abi_architecture: str = info.machine
+        if info.machine == "arm":
+            abi_architecture = "arm32"
+        abi_signature = infer_abi_signature([], abi_architecture)
         hex_count: int = selected_size
         if hex_count > 64:
             hex_count = 64
@@ -446,6 +452,8 @@ def snapshot_from_file(path: str, requested_address: int = 0,
                                                selected_size // 4)
             lifted_arm64: list[IrInstruction] = lift_arm64_block(
                 decoded_arm64)
+            abi_signature = infer_abi_signature(lifted_arm64,
+                                                abi_architecture)
             graph = build_cfg(lifted_arm64)
             session = build_analysis_session(lifted_arm64, info,
                                              analysis_symbols, 0,
@@ -473,6 +481,8 @@ def snapshot_from_file(path: str, requested_address: int = 0,
                                                    decode_address, arm_count)
             lifted_arm32: list[IrInstruction] = lift_arm32_block(
                 decoded_arm32)
+            abi_signature = infer_abi_signature(lifted_arm32,
+                                                abi_architecture)
             graph = build_cfg(lifted_arm32)
             session = build_analysis_session(lifted_arm32, info,
                                              analysis_symbols, 0,
@@ -497,6 +507,8 @@ def snapshot_from_file(path: str, requested_address: int = 0,
                                                decode_address, riscv_count)
             lifted_riscv: list[IrInstruction] = lift_riscv_block(
                 decoded_riscv)
+            abi_signature = infer_abi_signature(lifted_riscv,
+                                                abi_architecture)
             graph = build_cfg(lifted_riscv)
             session = build_analysis_session(lifted_riscv, info,
                                              analysis_symbols, 0,
@@ -520,6 +532,8 @@ def snapshot_from_file(path: str, requested_address: int = 0,
                                                            selected_address,
                                                            selected_size)
             lifted_x86: list[IrInstruction] = lift_block(decoded_x86)
+            abi_signature = infer_abi_signature(lifted_x86,
+                                                abi_architecture)
             graph = build_cfg(lifted_x86)
             session = build_analysis_session(lifted_x86, info,
                                              analysis_symbols, 0,
@@ -563,13 +577,17 @@ def snapshot_from_file(path: str, requested_address: int = 0,
         result.tigr_source = tigr_result.source
         result.tigr_complete = tigr_result.complete
         result.pseudocode_lines.append("Function: " + selected_name)
+        apply_known_abi_contract(abi_signature, selected_name)
+        abi_text: str = render_abi_signature(abi_signature).replace(
+            "\n", "; ")
+        result.pseudocode_lines.append("ABI evidence: " + abi_text)
         rendered_lines: list[str] = rendered.split("\n")
         for line in rendered_lines:
             result.pseudocode_lines.append(line)
         if len(result.assembly_lines) > 40:
             result.assembly_lines = result.assembly_lines[:40]
-        if len(result.pseudocode_lines) > 40:
-            result.pseudocode_lines = result.pseudocode_lines[:40]
+        if len(result.pseudocode_lines) > 48:
+            result.pseudocode_lines = result.pseudocode_lines[:48]
         if len(result.cfg_lines) > 40:
             result.cfg_lines = result.cfg_lines[:40]
         if len(result.call_lines) > 40:

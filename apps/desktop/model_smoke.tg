@@ -45,6 +45,8 @@ assert has_line(snapshot.strings_lines, "JNI_OnUnload")
 assert has_line(snapshot.import_lines, "__cxa_finalize")
 assert has_line(snapshot.export_lines, "JNI_OnLoad")
 assert has_line(snapshot.pseudocode_lines, "Function: JNI_OnLoad")
+assert has_line(snapshot.pseudocode_lines, "ABI evidence: architecture=arm64")
+assert has_line(snapshot.pseudocode_lines, "JNI entry-point ABI contract")
 assert has_line(snapshot.pseudocode_lines,
                 "int JNI_OnLoad(void* vm, void* reserved)")
 assert has_line(snapshot.pseudocode_lines, "type x29")
