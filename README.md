@@ -178,6 +178,12 @@ For an executable container, `tigrrev dispatch FILE OFFSET COUNT [ADDRESS]`
 selects the architecture from the header and analyzes the selected file
 region without extracting or modifying the input.
 
+For an authorized runtime capture, `tigrrev dispatch-runtime IMAGE CAPTURE
+CAPTURE_ADDRESS MAPS OFFSET COUNT [ADDRESS]` joins the original image's
+sections, local capture and saved maps listing. It resolves a pointer only
+when the captured bytes and file-backed mapping support it; missing
+relocations remain explicit `unknown` results.
+
 `decompile-raw ARCH FILE ADDRESS COUNT OUTPUT` emits a bounded Tigr
 reconstruction candidate from that runtime region. It is rejected unless the
 output is in an ignored local-work path or an explicitly external absolute

@@ -1,0 +1,67 @@
+"""Map runtime-loaded pointers back to file-backed image addresses."""
+
+from engine.binary import SectionInfo
+from engine.indirect_flow import IndirectFlowEvidence
+from engine.memory import MemoryRange
+
+
+def file_offset_for_runtime(ranges: list[MemoryRange], address: int) -> int:
+    for item in ranges:
+        if address >= item.start and address < item.end:
+            return item.file_offset + address - item.start
+    return -1
+
+
+def static_address_for_file_offset(sections: list[SectionInfo],
+                                   file_offset: int) -> int:
+    for section in sections:
+        if file_offset < section.file_offset \
+                or file_offset >= section.file_offset + section.file_size:
+            continue
+        return section.address + file_offset - section.file_offset
+    return -1
+
+
+def static_address_for_runtime(sections: list[SectionInfo],
+                               ranges: list[MemoryRange], address: int) -> int:
+    file_offset: int = file_offset_for_runtime(ranges, address)
+    if file_offset < 0:
+        return -1
+    return static_address_for_file_offset(sections, file_offset)
+
+
+def read_pointer(data: list[int], offset: int, pointer_size: int) -> int:
+    if pointer_size != 4 and pointer_size != 8:
+        return -1
+    if offset < 0 or offset + pointer_size > len(data):
+        return -1
+    value: int = 0
+    for index in range(pointer_size):
+        value = value | (data[offset + index] << (index * 8))
+    return value
+
+
+def annotate_runtime_targets(data: list[int], capture_address: int,
+                             pointer_size: int, sections: list[SectionInfo],
+                             ranges: list[MemoryRange],
+                             evidence: list[IndirectFlowEvidence]) -> None:
+    """Resolve only pointers present in the supplied authorized capture."""
+    for item in evidence:
+        if item.table_address < capture_address:
+            continue
+        table_offset: int = item.table_address - capture_address
+        if table_offset < 0 or table_offset >= len(data):
+            continue
+        target: int = read_pointer(data, table_offset, pointer_size)
+        if target <= 0:
+            continue
+        item.runtime_target = target
+        item.runtime_static_target = static_address_for_runtime(
+            sections, ranges, target)
+        if item.runtime_static_target >= 0:
+            item.static_target = item.runtime_static_target
+            item.confidence = "high"
+            item.provenance = "runtime table pointer -> file-backed image"
+        else:
+            item.confidence = "medium"
+            item.provenance = "runtime table pointer; target image unknown"

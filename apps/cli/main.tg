@@ -31,9 +31,11 @@ from engine.library_pack import (render_library_bridge,
                                   render_library_manifest,
                                   validate_library_contract)
 from engine.abi_signature import infer_abi_signature, render_abi_signature
+from engine.memory import parse_maps
 from engine.indirect_flow import (detect_indirect_flow,
                                   annotate_static_targets,
                                   render_indirect_flow)
+from engine.runtime_relocations import annotate_runtime_targets
 from engine.ssa import SsaFunction, build_ssa
 from engine.symbols import (SymbolInfo, parse_dex_method_names, parse_symbols)
 from engine.strings import extract_strings
@@ -56,6 +58,7 @@ def usage() -> None:
     print("       tigrrev abi-raw ARCH FILE ADDRESS COUNT")
     print("       tigrrev dispatch-raw ARCH FILE ADDRESS COUNT")
     print("       tigrrev dispatch FILE OFFSET COUNT [ADDRESS]")
+    print("       tigrrev dispatch-runtime IMAGE CAPTURE CAPTURE_ADDRESS MAPS OFFSET COUNT [ADDRESS]")
     print("       tigrrev decompile-raw ARCH FILE ADDRESS COUNT OUTPUT")
     print("       tigrrev package-candidate CANDIDATE FUNCTION ARITY PROJECT_DIR")
     print("       tigrrev disasm-thumb FILE OFFSET COUNT [ADDRESS]")
@@ -582,6 +585,56 @@ def dispatch_file(path: str, offset_text: str, count_text: str,
     return 0
 
 
+def dispatch_runtime_file(image_path: str, capture_path: str,
+                          capture_address_text: str, maps_path: str,
+                          offset_text: str, count_text: str,
+                          address_text: str = "") -> int:
+    """Resolve indirect pointers from a bounded runtime capture and maps."""
+    capture_address: int = int(capture_address_text)
+    offset: int = int(offset_text)
+    count: int = int(count_text)
+    if capture_address < 0 or offset < 0 or count <= 0 \
+            or count > 1000000:
+        print("capture address/offset/count is outside the bounded contract")
+        return 2
+    image_data: list[int] = fs.read_bytes(image_path)
+    info: BinaryInfo = inspect_bytes(image_data)
+    if info.format == "unknown":
+        print("image format=unknown")
+        return 1
+    capture: list[int] = fs.read_bytes(capture_path)
+    address: int = capture_address + offset \
+        if address_text == "" else int(address_text)
+    if info.machine == "arm64":
+        instructions = lift_arm64_block(
+            decode_arm64_block(capture, offset, address, count))
+        pointer_size: int = 8
+    elif info.machine == "arm":
+        instructions = lift_arm32_block(
+            decode_arm32_block(capture, offset, address, count))
+        pointer_size = 4
+    elif info.machine == "riscv":
+        instructions = lift_riscv_block(
+            decode_riscv_block(capture, offset, address, count))
+        pointer_size = 8
+    elif info.machine == "x86-64":
+        instructions = lift_block(decode_block(capture, offset, address,
+                                               count))
+        pointer_size = 8
+    else:
+        print("unsupported image machine=" + info.machine)
+        return 2
+    evidence = detect_indirect_flow(instructions)
+    ranges = parse_maps(fs.read_text(maps_path))
+    annotate_runtime_targets(capture, capture_address, pointer_size,
+                             info.sections, ranges, evidence)
+    print("image=" + image_path + " capture=" + capture_path
+          + " machine=" + info.machine + " capture_address="
+          + str(capture_address) + " maps=" + str(len(ranges)))
+    print(render_indirect_flow(evidence))
+    return 0
+
+
 def export_raw_tigr_instructions(instructions: list[IrInstruction],
                                   address: int, output_path: str) -> int:
     if not is_export_path_allowed(output_path):
@@ -1026,6 +1079,7 @@ def main() -> None:
             or args[0] == "abi-raw"
             or args[0] == "dispatch-raw"
             or args[0] == "dispatch"
+            or args[0] == "dispatch-runtime"
             or args[0] == "package-candidate"
             or args[0] == "decompile-raw"
             or args[0] == "disasm-thumb"
@@ -1066,6 +1120,15 @@ def main() -> None:
     if count == 5 and args[base] == "dispatch":
         sys.exit(dispatch_file(args[base + 1], args[base + 2],
                                args[base + 3], args[base + 4]))
+    if count == 7 and args[base] == "dispatch-runtime":
+        sys.exit(dispatch_runtime_file(args[base + 1], args[base + 2],
+                                       args[base + 3], args[base + 4],
+                                       args[base + 5], args[base + 6]))
+    if count == 8 and args[base] == "dispatch-runtime":
+        sys.exit(dispatch_runtime_file(args[base + 1], args[base + 2],
+                                       args[base + 3], args[base + 4],
+                                       args[base + 5], args[base + 6],
+                                       args[base + 7]))
     if count == 6 and args[base] == "decompile-raw":
         sys.exit(decompile_raw_file(args[base + 1], args[base + 2],
                                     args[base + 3], args[base + 4],

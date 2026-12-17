@@ -116,6 +116,12 @@ or an explicitly external absolute path, and the complete mapped range is
 validated before reading. A capture is evidence for a later decoder pass, not
 proof that the region is safe or semantically equivalent to the original file.
 
+The core CLI can join such a capture with the original image and a saved maps
+listing using `dispatch-runtime`. The join maps runtime pointers through the
+captured address range and file-backed map offsets. It does not infer a target
+when the pointer is outside the capture, the mapping is anonymous, or the
+image section cannot be matched.
+
 The DaoMaiUI workspace now exposes a `Memory / Registers` panel. It shows
 verified file-backed image ranges immediately and explicitly reports when no
 live process is attached; live reads remain delegated to the platform readers

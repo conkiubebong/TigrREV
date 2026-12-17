@@ -4,6 +4,8 @@ from engine.indirect_flow import (detect_indirect_flow,
                                   annotate_static_targets,
                                   render_indirect_flow)
 from engine.binary import SectionInfo
+from engine.memory import MemoryRange
+from engine.runtime_relocations import annotate_runtime_targets
 from engine.ir import IrInstruction
 
 
@@ -54,6 +56,33 @@ def test_static_pointer_is_evidence_only() -> None:
     zero_data: list[int] = [0, 0, 0, 0, 0, 0, 0, 0]
     annotate_static_targets(zero_data, sections, evidence)
     assert render_indirect_flow(evidence).find("target=unknown") >= 0
+
+
+def test_runtime_pointer_maps_back_to_image() -> None:
+    adrp: IrInstruction = IrInstruction(0x7000, 4, "address.make")
+    adrp.writes.append("x8")
+    adrp.immediate = 0x9000
+    load: IrInstruction = IrInstruction(0x7004, 4, "memory.load")
+    load.writes.append("x8")
+    load.memory_reads.append("memory[x8]")
+    branch: IrInstruction = IrInstruction(0x7008,
+                                           4, "control.indirect_call")
+    branch.reads.append("x8")
+    evidence = detect_indirect_flow([adrp, load, branch])
+    capture: list[int] = [0x20, 0x10, 0, 0, 0, 0, 0, 0]
+    ranges: list[MemoryRange] = []
+    code_range: MemoryRange = MemoryRange()
+    code_range.start = 0x100000
+    code_range.end = 0x101000
+    code_range.file_offset = 0
+    code_range.pathname = "lib.so"
+    ranges.append(code_range)
+    sections: list[SectionInfo] = [SectionInfo(".text", 0x2000, 0x1000,
+                                               0, 0x1000, 6)]
+    annotate_runtime_targets(capture, 0x9000, 8, sections, ranges, evidence)
+    assert evidence[0].runtime_target == 0x1020
+    assert evidence[0].runtime_static_target == 0x2020
+    assert evidence[0].confidence == "high"
 
 
 test_arm64_dispatch_chain()

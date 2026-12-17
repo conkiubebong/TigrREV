@@ -15,6 +15,8 @@ class IndirectFlowEvidence:
     register: str
     table_address: int
     static_target: int
+    runtime_target: int
+    runtime_static_target: int
     pattern: str
     confidence: str
     provenance: str
@@ -25,6 +27,8 @@ class IndirectFlowEvidence:
         self.register = register
         self.table_address = -1
         self.static_target = -1
+        self.runtime_target = -1
+        self.runtime_static_target = -1
         self.pattern = "register-indirect"
         self.confidence = "unknown"
         self.provenance = "indirect branch preserved"
@@ -177,6 +181,8 @@ def render_indirect_flow(evidence: list[IndirectFlowEvidence]) -> str:
             + " confidence=" + item.confidence \
             + " table=" + str(item.table_address) \
             + " target=" + target_text \
+            + " runtime_target=" + str(item.runtime_target) \
+            + " runtime_static=" + str(item.runtime_static_target) \
             + " provenance=" + item.provenance
         lines.append(line)
     return "\n".join(lines)

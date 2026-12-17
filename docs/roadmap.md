@@ -54,6 +54,9 @@ evidence-driven quality on real, authorized binaries:
     addresses without inventing dispatcher targets.
 11. Run the same indirect-flow evidence pass directly against bounded native
     executable regions selected by file offset and virtual address.
+12. Join authorized runtime captures with maps and original image sections so
+    relocated pointers can be mapped back to static functions without
+    guessing through anonymous or missing regions.
 
 Acceptance commands:
 
