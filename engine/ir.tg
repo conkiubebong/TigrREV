@@ -1387,8 +1387,9 @@ def lift_riscv_instruction(instruction: RiscvInstruction) -> IrInstruction:
             ir.condition = "ne"
         else:
             ir.opcode = "control.branch_condition"
-            ir.condition = "lt" if instruction.mnemonic == "blt" else "ge"
+            ir.condition = "l" if instruction.mnemonic == "blt" else "ge"
         ir.effects.append("branch")
+        ir.effects.append("compare_registers")
         if len(parts) == 3:
             if is_register(parts[0]):
                 ir.reads.append(parts[0])

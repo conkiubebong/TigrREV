@@ -53,11 +53,13 @@ class SsaInstruction:
 
 class SsaBlock:
     start: int
+    predecessors: list[int]
     phis: list[PhiNode]
     instructions: list[SsaInstruction]
 
     def __init__(self, start: int) -> None:
         self.start = start
+        self.predecessors = []
         self.phis = []
         self.instructions = []
 
@@ -382,6 +384,8 @@ def build_ssa(graph: ControlFlowGraph, instructions: list[IrInstruction]) -> Ssa
     for block_index_value in range(len(graph.blocks)):
         block: BasicBlock = graph.blocks[block_index_value]
         ssa_block: SsaBlock = SsaBlock(block.start)
+        for predecessor in block.predecessors:
+            ssa_block.predecessors.append(predecessor)
         state: RegisterState = incoming_state(graph, block, outputs, counters, ssa_block)
         if block.start == graph.entry and len(block.predecessors) == 0:
             seed_entry_arguments(state, function.architecture)
@@ -390,7 +394,10 @@ def build_ssa(graph: ControlFlowGraph, instructions: list[IrInstruction]) -> Ssa
             instruction: SourceInfo = source_at(instructions, address)
             ssa_instruction: SsaInstruction = SsaInstruction(address, instruction.opcode)
             for register in instruction.reads:
-                ssa_instruction.reads.append(value_of(state, register))
+                if function.architecture == "riscv" and register == "x0":
+                    ssa_instruction.reads.append("0")
+                else:
+                    ssa_instruction.reads.append(value_of(state, register))
             for register in instruction.writes:
                 value: str = next_version(register, counters)
                 ssa_instruction.writes.append(value)

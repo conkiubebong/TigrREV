@@ -1,6 +1,7 @@
 """Conservative structured rendering for simple CFG diamonds and loops."""
 
-from engine.pseudocode import (comparison_operands, comparison_operator, first,
+from engine.pseudocode import (comparison_operands, comparison_operator,
+                               direct_branch_condition, first,
                                infer_types, render_branch_with_comparison,
                                render_instruction_with_symbols,
                                c_function_header)
@@ -63,6 +64,9 @@ def render_body(block: SsaBlock, lines: list[str], symbols: list[SymbolInfo],
 
 def condition_text(instruction: SsaInstruction,
                    comparison: list[str]) -> str:
+    direct: str = direct_branch_condition(instruction)
+    if direct != "":
+        return direct
     if len(comparison) == 2:
         operator: str = comparison_operator(instruction.condition)
         if operator != "":
@@ -188,6 +192,23 @@ def render_structured_function_named_symbols(function: SsaFunction, name: str,
                 # Diamond: both arms jump to the same join block.
                 fallthrough_last: SsaInstruction = last_instruction(fallthrough)
                 target_last: SsaInstruction = last_instruction(target_block)
+                direct_condition: str = direct_branch_condition(last)
+                if target_index == index + 2 and direct_condition != "" \
+                        and fallthrough_last.opcode == "control.return" \
+                        and target_last.opcode == "control.return" \
+                        and len(fallthrough.predecessors) == 1 \
+                        and fallthrough.predecessors[0] == block.start \
+                        and len(target_block.predecessors) == 1 \
+                        and target_block.predecessors[0] == block.start:
+                    lines.append("    /* structured branch from CFG evidence */")
+                    render_body(block, lines, symbols, True)
+                    lines.append("    if (" + direct_condition + ") {")
+                    render_body(target_block, lines, symbols, False)
+                    lines.append("    } else {")
+                    render_body(fallthrough, lines, symbols, False)
+                    lines.append("    }")
+                    index = target_index + 1
+                    continue
                 if fallthrough_last.opcode == "control.jump" \
                         and target_last.opcode == "control.jump" \
                         and fallthrough_last.target == target_last.target:

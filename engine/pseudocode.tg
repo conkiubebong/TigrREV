@@ -53,6 +53,15 @@ def comparison_operator(condition: str) -> str:
     return ""
 
 
+def direct_branch_condition(instruction: SsaInstruction) -> str:
+    if "compare_registers" not in instruction.effects or len(instruction.reads) != 2:
+        return ""
+    operator: str = comparison_operator(instruction.condition)
+    if operator == "":
+        return ""
+    return instruction.reads[0] + " " + operator + " " + instruction.reads[1]
+
+
 def render_branch_with_comparison(instruction: SsaInstruction,
                                   left: str, right: str) -> str:
     condition: str = instruction.condition
@@ -693,6 +702,10 @@ def render_instruction_with_symbols(instruction: SsaInstruction,
         return "goto block_" + str(instruction.target) + ";"
     if instruction.opcode == "control.indirect_jump":
         return "goto_indirect(" + source + ");"
+    direct_condition: str = direct_branch_condition(instruction)
+    if direct_condition != "":
+        return "if (" + direct_condition + ") goto block_" \
+            + str(instruction.target) + ";"
     if instruction.opcode == "control.branch_zero":
         if instruction.condition == "zero":
             return "if (" + source + " == 0) goto block_" \

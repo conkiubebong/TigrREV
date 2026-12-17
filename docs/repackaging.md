@@ -76,6 +76,13 @@ offset 64 and address 0 of the relocatable object using `decompile-region`,
 then call the resulting `runtime_0` with arity 3. The harness also verifies
 that the callback rejects a result buffer capacity below eight bytes.
 
+The RV64 `tests/fixtures/acceptance-riscv-branch.s` fixture uses `beq`
+to choose two distinct return blocks. Assemble and link it as above, then
+use `decompile-region` with file offset 64, count 5 and address 0 of the
+relocatable object. The Linux x86-64 `runtime_0` export takes two signed
+integer arguments. QEMU's original and the candidate agreed on both
+paths: `-12,-12` returned `-5` and `41,42` returned `36`.
+
 The combined helper performs packaging and, when both traces are provided,
 fails unless `trace-compare` reports matching calls, effects and ABI register
 checkpoints:

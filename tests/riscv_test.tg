@@ -77,8 +77,45 @@ def test_sparse_argument_slots() -> None:
     assert result.source.find("arg_x12 - arg_x10") >= 0
 
 
+def test_direct_branch_returns() -> None:
+    # rv_equal from tests/fixtures/acceptance-riscv-branch.s.
+    code: list[int] = [
+        0x63, 0x06, 0xB5, 0x00, 0x13, 0x05, 0xB5, 0xFF,
+        0x67, 0x80, 0x00, 0x00, 0x13, 0x05, 0x75, 0x00,
+        0x67, 0x80, 0x00, 0x00,
+    ]
+    lifted = lift_riscv_block(decode_block(code, 0, 0, 5))
+    function = build_ssa(build_cfg(lifted), lifted)
+    assert render_function(function).find("arg_x10 == arg_x11") >= 0
+    result = render_tigr_source(function)
+    assert result.complete
+    assert result.source.find("if (arg_x10 == arg_x11):") >= 0
+    assert result.source.find("else:") >= 0
+
+    # beq a0, zero, 12 retains the hardwired zero as a literal.
+    code[2] = 0x05
+    lifted_zero = lift_riscv_block(decode_block(code, 0, 0, 5))
+    function_zero = build_ssa(build_cfg(lifted_zero), lifted_zero)
+    result_zero = render_tigr_source(function_zero)
+    assert result_zero.complete
+    assert result_zero.source.find("if (arg_x10 == 0):") >= 0
+
+    # A second incoming jump to the taken block prevents folding it into
+    # the entry branch. Keep the alternate edge visible as a warning.
+    code.append(0x6F)
+    code.append(0xF0)
+    code.append(0x9F)
+    code.append(0xFF)
+    lifted_shared = lift_riscv_block(decode_block(code, 0, 0, 6))
+    shared_function = build_ssa(build_cfg(lifted_shared), lifted_shared)
+    shared_result = render_tigr_source(shared_function)
+    assert not shared_result.complete
+    assert shared_result.source.find("structured branch from CFG evidence") < 0
+
+
 test_common_instructions()
 test_branch_and_compressed_unknown()
 test_mixed_width_data_flow()
 test_sparse_argument_slots()
+test_direct_branch_returns()
 print("riscv tests: ok")
