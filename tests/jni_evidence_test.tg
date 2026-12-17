@@ -38,6 +38,7 @@ def test_jni_registration_evidence() -> None:
     symbols: list[SymbolInfo] = [
         SymbolInfo("JNI_OnLoad", 0x1000, 32, "func", "global", True),
         SymbolInfo("RegisterNatives", 0x1100, 32, "func", "global", True),
+        SymbolInfo("nativeEntry", 0x1100, 16, "func", "local", True),
         SymbolInfo("RegisterNatives", 0x3000, 8, "import", "global", False)]
     result = analyze_jni_evidence(image, info, symbols, [
         RelocationInfo(0x3000, 1026, "RegisterNatives", 0, "symbol")])
@@ -51,6 +52,7 @@ def test_jni_registration_evidence() -> None:
     assert result.native_methods[0].name == "nativeEntry"
     assert result.native_methods[0].signature == "(I)I"
     assert result.native_methods[0].target == 0x1100
+    assert result.native_methods[0].target_symbol == "RegisterNatives"
 
 
 def test_jni_unsupported_input_is_explicit() -> None:
@@ -82,7 +84,8 @@ def test_relocated_native_method_table_is_recovered() -> None:
         SectionInfo(".rodata", 0x2000, 256, 64, 256, 2)]
     info: BinaryInfo = BinaryInfo("ELF", 64, "arm64", 0x1000, sections)
     symbols: list[SymbolInfo] = [
-        SymbolInfo("JNI_OnLoad", 0x1000, 32, "func", "global", True)]
+        SymbolInfo("JNI_OnLoad", 0x1000, 32, "func", "global", True),
+        SymbolInfo("relocatedEntryImpl", 0x1100, 16, "func", "local", True)]
     relocations: list[RelocationInfo] = [
         RelocationInfo(0x2020, 1027, "", 0x2040, "relative"),
         RelocationInfo(0x2028, 1027, "", 0x2050, "relative"),
@@ -92,6 +95,7 @@ def test_relocated_native_method_table_is_recovered() -> None:
     assert result.native_methods[0].name == "relocatedEntry"
     assert result.native_methods[0].signature == "()V"
     assert result.native_methods[0].target == 0x1100
+    assert result.native_methods[0].target_symbol == "relocatedEntryImpl"
 
 
 test_jni_registration_evidence()
