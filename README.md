@@ -188,6 +188,9 @@ Repeatable external-input baselines are available through
 `scripts\benchmark.ps1`; reports are written under ignored
 `work\benchmarks\` and include the input SHA-256.
 
+The documented release target matrix is checked by
+`scripts\release-check.ps1`; all binaries remain local under ignored `out\`.
+
 The project uses standalone Tigr source entrypoints; the CLI entrypoint is
 `apps/cli/main.tg`. A package manifest is not required. `tigr.modules.lock`
 only pins the DaoMaiUI dependency used by the desktop target.
