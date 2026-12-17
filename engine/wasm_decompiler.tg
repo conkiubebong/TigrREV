@@ -1,0 +1,112 @@
+"""Bounded stack-aware pseudocode rendering for WebAssembly instructions."""
+
+from architectures.wasm import Instruction, decode_block
+from engine.pseudocode import safe_function_name
+
+
+def operand_value(text: str) -> int:
+    return int(text)
+
+
+def top_value(stack: list[str], top: int) -> str:
+    if top <= 0:
+        return "unknown"
+    return stack[top - 1]
+
+
+def push_value(stack: list[str], top: int, value: str) -> int:
+    while len(stack) <= top:
+        stack.append("unknown")
+    stack[top] = value
+    return top + 1
+
+
+def render_wasm_method(data: list[int], offset: int, name: str) -> str:
+    if offset < 0 or offset >= len(data):
+        return ""
+    available: int = len(data) - offset
+    count: int = 4096 if available > 4096 else available
+    instructions: list[Instruction] = decode_block(data, offset, offset, count)
+    lines: list[str] = ["void " + safe_function_name(name) + "() {"]
+    stack: list[str] = []
+    top: int = 0
+    locals: list[str] = []
+    for instruction in instructions:
+        if instruction.mnemonic == "nop":
+            lines.append("    nop;")
+        elif instruction.mnemonic == "unreachable":
+            lines.append("    unreachable;")
+        elif instruction.mnemonic == "local.get":
+            local_index: int = operand_value(instruction.operands)
+            local_value: str = "local_" + instruction.operands
+            if local_index >= 0 and local_index < len(locals):
+                local_value = locals[local_index]
+            top = push_value(stack, top, local_value)
+        elif instruction.mnemonic == "local.set":
+            value: str = top_value(stack, top)
+            if top > 0:
+                top = top - 1
+            set_index: int = operand_value(instruction.operands)
+            while len(locals) <= set_index:
+                locals.append("unknown")
+            locals[set_index] = value
+            lines.append("    local_" + instruction.operands + " = "
+                         + value + ";")
+        elif instruction.mnemonic == "local.tee":
+            value_tee: str = top_value(stack, top)
+            tee_index: int = operand_value(instruction.operands)
+            while len(locals) <= tee_index:
+                locals.append("unknown")
+            locals[tee_index] = value_tee
+            lines.append("    local_" + instruction.operands + " = "
+                         + value_tee + ";")
+        elif instruction.mnemonic == "i32.const" or \
+                instruction.mnemonic == "i64.const":
+            top = push_value(stack, top, instruction.operands)
+        elif instruction.mnemonic == "i32.add" or \
+                instruction.mnemonic == "i32.sub" or \
+                instruction.mnemonic == "i32.mul" or \
+                instruction.mnemonic == "i64.add":
+            right: str = top_value(stack, top)
+            if top > 0:
+                top = top - 1
+            left: str = top_value(stack, top)
+            if top > 0:
+                top = top - 1
+            operator: str = "+"
+            if instruction.mnemonic.endswith(".sub"):
+                operator = "-"
+            elif instruction.mnemonic.endswith(".mul"):
+                operator = "*"
+            top = push_value(stack, top, "(" + left + " " + operator
+                             + " " + right + ")")
+        elif instruction.mnemonic == "call":
+            lines.append("    call_func_" + instruction.operands + "();")
+            top = push_value(stack, top, "result_" + instruction.operands)
+        elif instruction.mnemonic == "i32.load":
+            address: str = top_value(stack, top)
+            if top > 0:
+                top = top - 1
+            top = push_value(stack, top, "memory[" + address + ", "
+                             + instruction.operands + "]")
+        elif instruction.mnemonic == "i32.store":
+            value_store: str = top_value(stack, top)
+            if top > 0:
+                top = top - 1
+            address_store: str = top_value(stack, top)
+            if top > 0:
+                top = top - 1
+            lines.append("    memory[" + address_store + ", "
+                         + instruction.operands + "] = " + value_store + ";")
+        elif instruction.mnemonic == "return":
+            if top > 0:
+                lines.append("    return " + top_value(stack, top) + ";")
+            else:
+                lines.append("    return;")
+        elif instruction.mnemonic == "end":
+            pass
+        else:
+            lines.append("    /* " + instruction.mnemonic + " "
+                         + instruction.operands + " */")
+    lines.append("}")
+    return "\n".join(lines)

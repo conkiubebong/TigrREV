@@ -46,7 +46,9 @@ The RISC-V baseline covers RV32/RV64 base arithmetic, loads/stores, branches,
 jumps, calls, returns, and bounded recognition of compressed halfwords.
 
 The WASM baseline decodes common control, local, constant, call, arithmetic,
-and i32 memory instructions from bounded module byte ranges.
+and i32 memory instructions from bounded module byte ranges. The command
+`tigrrev decompile FILE OFFSET` also provides a bounded stack-aware C-like
+rendering for this subset; unresolved stack effects remain explicit.
 
 The DEX baseline decodes common Dalvik `move`, constants, arithmetic, branches,
 returns, and virtual calls from bounded 16-bit code units. Use `disasm` with a

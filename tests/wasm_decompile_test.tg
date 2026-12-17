@@ -1,0 +1,14 @@
+"""WebAssembly stack decompiler tests."""
+
+from engine.wasm_decompiler import render_wasm_method
+
+
+data: list[int] = [0x41, 3, 0x41, 4, 0x6A, 0x21, 0, 0x20, 0, 0x0F]
+rendered: str = render_wasm_method(data, 0, "wasm_main")
+assert rendered.find("local_0 = (3 + 4);") >= 0
+assert rendered.find("return (3 + 4);") >= 0
+call_data: list[int] = [0x10, 2, 0x0F]
+call_rendered: str = render_wasm_method(call_data, 0, "call_main")
+assert call_rendered.find("call_func_2();") >= 0
+assert call_rendered.find("return result_2;") >= 0
+print("WASM decompile tests: ok")

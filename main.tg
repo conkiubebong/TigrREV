@@ -15,6 +15,7 @@ from engine.ir import (IrInstruction, lift_arm32_block, lift_arm64_block,
 from engine.ranges import FunctionRange, infer_ranges
 from engine.pseudocode import render_function_typed_named_symbols
 from engine.dex_decompiler import render_dex_method
+from engine.wasm_decompiler import render_wasm_method
 from engine.ssa import SsaFunction, build_ssa
 from engine.symbols import (SymbolInfo, parse_dex_method_names, parse_symbols)
 from architectures.x86_64 import Instruction, decode_block
@@ -317,6 +318,16 @@ def decompile_file(path: str, address_text: str) -> int:
                 return 0
         print("function not found at DEX code_off=" + str(address))
         return 1
+    if info.format == "WASM":
+        rendered_wasm: str = render_wasm_method(data, address,
+                                                 "wasm_function_" + str(address))
+        if rendered_wasm == "":
+            print("function has no readable WASM range")
+            return 1
+        print("function=wasm_function_" + str(address)
+              + " offset=" + str(address))
+        print(rendered_wasm)
+        return 0
     functions: list[FunctionInfo] = []
     add_symbol_functions(functions, symbols, info.sections)
     requested_known: bool = False

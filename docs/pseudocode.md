@@ -22,3 +22,7 @@ Dalvik operations such as moves, constants, arithmetic, branches, calls, and
 returns. Bounded `method_ids` metadata is used to name virtual calls when it
 is present. Unsupported opcodes remain explicit comments so the output cannot
 silently claim semantics that the decoder did not establish.
+
+WASM uses a separate bounded stack renderer. It tracks expression stack values
+and locals for the supported subset, emits calls and memory operations, and
+keeps unknown instructions as comments rather than inventing control flow.
