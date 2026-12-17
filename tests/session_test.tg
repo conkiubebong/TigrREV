@@ -1,0 +1,29 @@
+"""Shared analysis-session pipeline tests."""
+
+from engine.binary import BinaryInfo, SectionInfo
+from engine.ir import IrInstruction
+from engine.session import AnalysisSession, build_analysis_session
+from engine.symbols import SymbolInfo
+
+
+def test_shared_session() -> None:
+    call: IrInstruction = IrInstruction(0x1000, 4, "control.call")
+    call.target = 0x1010
+    ret: IrInstruction = IrInstruction(0x1004, 4, "control.ret")
+    instructions: list[IrInstruction] = [call, ret]
+    sections: list[SectionInfo] = [SectionInfo(".text", 0x1000, 0x40,
+                                               0, 0x40, 0x6)]
+    info: BinaryInfo = BinaryInfo("ELF", 64, "arm64", 0x1000, sections)
+    symbols: list[SymbolInfo] = [SymbolInfo("callee", 0x1010, 8, "func",
+                                             "global", True)]
+    session: AnalysisSession = build_analysis_session(instructions, info,
+                                                       symbols)
+    assert len(session.functions) == 2
+    assert session.functions[1].name == "callee"
+    assert len(session.ranges) == 2
+    assert len(session.call_graph.edges) == 1
+    assert session.call_graph.edges[0].callee == 0x1010
+
+
+test_shared_session()
+print("analysis session tests: ok")

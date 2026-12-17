@@ -1,0 +1,42 @@
+"""Shared, deterministic analysis index for CLI and desktop consumers."""
+
+from engine.binary import BinaryInfo
+from engine.callgraph import CallGraph, build_call_graph
+from engine.functions import (FunctionInfo, add_symbol_functions,
+                              discover_functions)
+from engine.ir import IrInstruction
+from engine.ranges import FunctionRange, infer_ranges
+from engine.symbols import SymbolInfo
+
+
+class AnalysisSession:
+    """The architecture-neutral part of a loaded analysis pipeline.
+
+    Decoding and lifting remain architecture-specific. Once instructions are
+    lifted to TigrIL, every consumer receives the same function, range and
+    call-graph evidence through this object.
+    """
+
+    functions: list[FunctionInfo]
+    ranges: list[FunctionRange]
+    call_graph: CallGraph
+
+    def __init__(self, functions: list[FunctionInfo],
+                 ranges: list[FunctionRange],
+                 call_graph: CallGraph) -> None:
+        self.functions = functions
+        self.ranges = ranges
+        self.call_graph = call_graph
+
+
+def build_analysis_session(instructions: list[IrInstruction],
+                           info: BinaryInfo,
+                           symbols: list[SymbolInfo]) -> AnalysisSession:
+    """Build one shared analysis index from lifted instructions and metadata."""
+    functions: list[FunctionInfo] = discover_functions(instructions,
+                                                        info.sections,
+                                                        info.entry)
+    add_symbol_functions(functions, symbols, info.sections)
+    ranges: list[FunctionRange] = infer_ranges(functions, info.sections)
+    call_graph: CallGraph = build_call_graph(instructions, functions)
+    return AnalysisSession(functions, ranges, call_graph)

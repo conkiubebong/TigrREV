@@ -2,12 +2,12 @@
 
 import fs
 from engine.binary import BinaryInfo, inspect_bytes
-from engine.callgraph import build_call_graph, callee_label
+from engine.callgraph import callee_label
 from engine.cfg import build_cfg
-from engine.functions import FunctionInfo, add_symbol_functions, discover_functions
 from engine.ir import IrInstruction, lift_arm64_block, lift_block
 from engine.pseudocode import render_function_typed_named_symbols
 from engine.ssa import SsaFunction, build_ssa
+from engine.session import build_analysis_session
 from engine.symbols import SymbolInfo, parse_symbols
 from architectures.x86_64 import Instruction, decode_block
 from architectures.arm64 import decode_block as decode_arm64_block
@@ -139,10 +139,7 @@ def snapshot_from_file(path: str, requested_address: int = 0,
             lifted_arm64: list[IrInstruction] = lift_arm64_block(
                 decoded_arm64)
             graph = build_cfg(lifted_arm64)
-            functions: list[FunctionInfo] = discover_functions(
-                lifted_arm64, info.sections, selected_address)
-            add_symbol_functions(functions, symbols, info.sections)
-            call_graph = build_call_graph(lifted_arm64, functions)
+            session = build_analysis_session(lifted_arm64, info, symbols)
             function_ssa: SsaFunction = build_ssa(graph, lifted_arm64)
             for arm_instruction in decoded_arm64:
                 arm_text: str = str(arm_instruction.address) + ": " \
@@ -156,10 +153,7 @@ def snapshot_from_file(path: str, requested_address: int = 0,
                                                            selected_size)
             lifted_x86: list[IrInstruction] = lift_block(decoded_x86)
             graph = build_cfg(lifted_x86)
-            functions = discover_functions(lifted_x86, info.sections,
-                                           selected_address)
-            add_symbol_functions(functions, symbols, info.sections)
-            call_graph = build_call_graph(lifted_x86, functions)
+            session = build_analysis_session(lifted_x86, info, symbols)
             function_ssa = build_ssa(graph, lifted_x86)
             for x86_instruction in decoded_x86:
                 x86_text: str = str(x86_instruction.address) + ": " \
@@ -177,9 +171,10 @@ def snapshot_from_file(path: str, requested_address: int = 0,
                 successors = "(return/indirect)"
             result.cfg_lines.append("block_" + str(block.start) + " -> "
                                     + successors)
-        for edge in call_graph.edges:
+        for edge in session.call_graph.edges:
             callee: str = "unknown" if edge.callee == 0 else str(edge.callee) \
-                + " (" + callee_label(functions, edge.callee) + ")"
+                + " (" + callee_label(session.call_graph.functions,
+                                      edge.callee) + ")"
             result.call_lines.append(str(edge.caller) + " -> " + callee
                                      + " [" + edge.kind + "]")
         rendered: str = render_function_typed_named_symbols(function_ssa,

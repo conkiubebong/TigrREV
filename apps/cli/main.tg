@@ -3,7 +3,7 @@
 import sys
 import fs
 from engine.binary import BinaryInfo, SectionInfo, inspect_bytes
-from engine.callgraph import build_call_graph, callee_label
+from engine.callgraph import callee_label
 from engine.diff import BinaryDiff, diff_bytes
 from sdk.plugin import PluginOutput, plugin_descriptors, run_plugin
 from engine.project import ProjectState, parse_project, serialize_project
@@ -13,6 +13,7 @@ from engine.functions import (FunctionInfo, add_function, add_symbol_functions,
 from engine.ir import (IrInstruction, lift_arm32_block, lift_arm64_block,
                        lift_block, lift_riscv_block)
 from engine.ranges import FunctionRange, infer_ranges
+from engine.session import build_analysis_session
 from engine.pseudocode import render_function_typed_named_symbols
 from engine.structured import render_structured_function_named_symbols
 from engine.tigr_source import render_tigr_source_named_symbols
@@ -220,23 +221,21 @@ def disasm_file(path: str, offset_text: str, count_text: str,
 def print_function_seeds(instructions: list[IrInstruction],
                          info: BinaryInfo,
                          symbols: list[SymbolInfo]) -> None:
-    functions: list[FunctionInfo] = discover_functions(instructions,
-                                                        info.sections,
-                                                        info.entry)
-    add_symbol_functions(functions, symbols, info.sections)
+    session = build_analysis_session(instructions, info, symbols)
+    functions: list[FunctionInfo] = session.functions
     print("functions=" + str(len(functions)))
     for function in functions:
         print("function=" + function.name + " address=" + str(function.address)
               + " source=" + function.source
               + " confidence=" + function.confidence)
-    ranges: list[FunctionRange] = infer_ranges(functions, info.sections)
+    ranges: list[FunctionRange] = session.ranges
     print("ranges=" + str(len(ranges)))
     for function_range in ranges:
         print("range=" + function_range.name + " start="
               + str(function_range.start) + " end="
               + str(function_range.end) + " confidence="
               + function_range.confidence)
-    graph = build_call_graph(instructions, functions)
+    graph = session.call_graph
     print("calls=" + str(len(graph.edges)))
     for edge in graph.edges:
         callee: str = "unknown" if edge.callee == 0 else str(edge.callee) \
