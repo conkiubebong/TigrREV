@@ -12,7 +12,7 @@ from engine.wasm_decompiler import render_wasm_method
 from engine.wasm_functions import WasmFunction, parse_wasm_functions
 from engine.ssa import SsaFunction, build_ssa
 from engine.session import build_analysis_session
-from engine.symbols import (SymbolInfo, parse_dex_method_names,
+from engine.symbols import (RelocationInfo, SymbolInfo, parse_dex_method_names,
                             parse_elf_relocations, parse_symbols)
 from engine.jni_evidence import analyze_jni_evidence, render_jni_evidence
 from engine.re_knowledge import recommend_re_skills
@@ -368,6 +368,29 @@ def snapshot_from_file(path: str, requested_address: int = 0,
             result.function_addresses.append(selected_address)
     if analysis_limit > 0 and selected_size > analysis_limit:
         selected_size = analysis_limit
+    analysis_symbols: list[SymbolInfo] = []
+    analysis_relocations: list[RelocationInfo] = []
+    if selected_address > 0 and selected_size > 0:
+        analysis_end: int = selected_address + selected_size
+        for symbol in symbols:
+            if symbol.kind == "import" or (symbol.defined
+                    and symbol.address >= selected_address
+                    and symbol.address < analysis_end):
+                analysis_symbols.append(SymbolInfo(symbol.name, symbol.address,
+                                                   symbol.size, symbol.kind,
+                                                   symbol.binding,
+                                                   symbol.defined))
+        bounded_relocations: list[RelocationInfo] = []
+        for relocation in relocations:
+            if (relocation.slot_address >= selected_address
+                    and relocation.slot_address < analysis_end) \
+                    or (relocation.addend >= selected_address
+                        and relocation.addend < analysis_end):
+                bounded_relocations.append(RelocationInfo(
+                    relocation.slot_address, relocation.relocation_type,
+                    relocation.symbol_name, relocation.addend,
+                    relocation.kind))
+        analysis_relocations = bounded_relocations
     if info.format == "DEX" and selected_address > 0:
         method_names: list[str] = parse_dex_method_names(data)
         dex_text: str = render_dex_method(data, selected_address,
@@ -425,8 +448,10 @@ def snapshot_from_file(path: str, requested_address: int = 0,
             lifted_arm64: list[IrInstruction] = lift_arm64_block(
                 decoded_arm64)
             graph = build_cfg(lifted_arm64)
-            session = build_analysis_session(lifted_arm64, info, symbols, 0,
-                                             relocations, unwind_starts)
+            session = build_analysis_session(lifted_arm64, info,
+                                             analysis_symbols, 0,
+                                             analysis_relocations,
+                                             unwind_starts, False)
             arm64_xrefs: list[XrefInfo] = build_xrefs(lifted_arm64)
             for xref in arm64_xrefs:
                 result.xref_lines.append(str(xref.source) + " -> "
@@ -450,8 +475,10 @@ def snapshot_from_file(path: str, requested_address: int = 0,
             lifted_arm32: list[IrInstruction] = lift_arm32_block(
                 decoded_arm32)
             graph = build_cfg(lifted_arm32)
-            session = build_analysis_session(lifted_arm32, info, symbols, 0,
-                                             relocations, unwind_starts)
+            session = build_analysis_session(lifted_arm32, info,
+                                             analysis_symbols, 0,
+                                             analysis_relocations,
+                                             unwind_starts, False)
             arm32_xrefs: list[XrefInfo] = build_xrefs(lifted_arm32)
             for xref in arm32_xrefs:
                 result.xref_lines.append(str(xref.source) + " -> "
@@ -472,8 +499,10 @@ def snapshot_from_file(path: str, requested_address: int = 0,
             lifted_riscv: list[IrInstruction] = lift_riscv_block(
                 decoded_riscv)
             graph = build_cfg(lifted_riscv)
-            session = build_analysis_session(lifted_riscv, info, symbols, 0,
-                                             relocations, unwind_starts)
+            session = build_analysis_session(lifted_riscv, info,
+                                             analysis_symbols, 0,
+                                             analysis_relocations,
+                                             unwind_starts, False)
             riscv_xrefs: list[XrefInfo] = build_xrefs(lifted_riscv)
             for xref in riscv_xrefs:
                 result.xref_lines.append(str(xref.source) + " -> "
@@ -493,8 +522,10 @@ def snapshot_from_file(path: str, requested_address: int = 0,
                                                            selected_size)
             lifted_x86: list[IrInstruction] = lift_block(decoded_x86)
             graph = build_cfg(lifted_x86)
-            session = build_analysis_session(lifted_x86, info, symbols, 0,
-                                             relocations, unwind_starts)
+            session = build_analysis_session(lifted_x86, info,
+                                             analysis_symbols, 0,
+                                             analysis_relocations,
+                                             unwind_starts, False)
             x86_xrefs: list[XrefInfo] = build_xrefs(lifted_x86)
             for xref in x86_xrefs:
                 result.xref_lines.append(str(xref.source) + " -> "
