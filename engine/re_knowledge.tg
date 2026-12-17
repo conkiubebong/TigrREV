@@ -68,6 +68,12 @@ def re_skills() -> list[ReSkill]:
         "JNI table entries, signatures, target addresses and ABI registers",
         "obfuscated Java names do not identify native semantics by themselves"))
     result.append(ReSkill(
+        "runtime-integrity-gate",
+        "JNI_OnLoad returns an error, self-terminates, or init-array performs environment checks",
+        "separate registration/setup from integrity verdict paths and trace the exact branch condition",
+        "constructor order, package/signature/hash inputs, return code, and observed termination event",
+        "do not patch or bypass a protection check and call that a recovered behavior"))
+    result.append(ReSkill(
         "control-flow-flattening",
         "adrp/ldr/br dispatch tables, state variables, or unresolved indirect branches",
         "lift dispatcher state, preserve indirect edges, then simplify only proven transitions",
@@ -79,6 +85,12 @@ def re_skills() -> list[ReSkill]:
         "correlate decryptor index callers with runtime string observations",
         "index, caller, returned length/content class and timestamp",
         "captured strings are runtime evidence and must not be treated as source"))
+    result.append(ReSkill(
+        "lazy-runtime-string-lifecycle",
+        "encrypted string indexes have no persistent plaintext blob or strings appear only during calls",
+        "observe decryptor inputs/outputs and lifetime, then correlate callers without copying secrets into source",
+        "index, caller, output length/class, writable region and timestamp across repeated calls",
+        "a transient captured string may be input-dependent and must not be generalized to the whole table"))
     result.append(ReSkill(
         "syscall-vs-wrapper",
         "raw svc/syscall sites mixed with libc imports or environment checks",

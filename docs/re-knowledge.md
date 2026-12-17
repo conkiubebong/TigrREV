@@ -42,3 +42,10 @@ treated as a runtime address until the load mapping or capture confirms it.
 
 The same selection is available through `tigrrev re-skills`; pass `true true`
 when a runtime trace exists and unresolved/obfuscated code is present.
+
+The knowledge pack also distinguishes two runtime-only cases seen in external
+authorized notes: `runtime-integrity-gate` requires a trace of the exact
+JNI/init-array verdict path, and `lazy-runtime-string-lifecycle` requires
+observations of indexed decryptor calls and output lifetime. Neither skill
+permits replacing missing evidence with a guessed bypass or a fabricated
+string table.
