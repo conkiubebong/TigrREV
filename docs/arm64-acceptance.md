@@ -78,3 +78,6 @@ architectural `abcdefgh` field directly and retain the broadcast value.
 Variable register shifts (`lsl`, `lsr`, `asr`, and `ror`) preserve both source
 registers through decoding, TigrIL, and pseudocode; this covers shift amounts
 computed at runtime rather than encoded as immediates.
+The fixture's single-table `tbl`, low-half `xtn`, and four-register interleaved
+`ld4` forms are also retained as bounded vector operations; unsupported SIMD
+forms remain explicit unknown words.

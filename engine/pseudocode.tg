@@ -132,6 +132,14 @@ def render_instruction_with_symbols(instruction: SsaInstruction,
         return destination + " = vector_widen_low_32_to_64(" + source + ");"
     if instruction.opcode == "vector.cmlt":
         return destination + " = vector_compare_less_zero(" + source + ");"
+    if instruction.opcode == "vector.xtn":
+        return destination + " = vector_narrow_low(" + source + ");"
+    if instruction.opcode == "vector.tbl":
+        return destination + " = vector_table_lookup(" + source + ", " \
+            + second(instruction.reads, "unknown") + ");"
+    if instruction.opcode == "vector.ld4":
+        return destination + " = vector_load_interleaved4(" \
+            + memory_read + ");"
     if instruction.opcode == "reg.vector_zero":
         return destination + " = vector_zero();"
     if instruction.opcode == "reg.vector_movi":

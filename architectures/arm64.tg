@@ -686,6 +686,32 @@ def decode_one(data: list[int], offset: int, address: int) -> Instruction:
         return Instruction(address, 4, "movi",
                            vector_reg_name(word & 0x1F) + ", #0")
 
+    # LD4 of four Q registers, the interleaved byte load used by the
+    # table/lookup helpers in the external Android image. This is the
+    # no-writeback form; other addressing forms remain explicit words.
+    if (word & 0xFFE0FC00) == 0x4C400000:
+        vector_load_first: int = word & 0x1F
+        vector_load_last: int = vector_load_first + 3
+        return Instruction(address, 4, "ld4",
+                           "{" + vector_reg_name(vector_load_first) + "-"
+                           + vector_reg_name(vector_load_last) + "}, ["
+                           + reg_name((word >> 5) & 0x1F, True) + "]")
+
+    # TBL Vd.16B, {Vn.16B}, Vm.16B. The bounded representation uses Q
+    # registers and only accepts a single-register table (len == 0).
+    if (word & 0xBFE0FC00) == 0x0E000000 \
+            and ((word >> 13) & 0x3) == 0:
+        return Instruction(address, 4, "tbl",
+                           vector_reg_name(word & 0x1F) + ", {"
+                           + vector_reg_name((word >> 5) & 0x1F) + "}, "
+                           + vector_reg_name((word >> 16) & 0x1F))
+
+    # XTN Vd.2S, Vn.2D (narrow the low half of a vector).
+    if (word & 0x9F20FC00) == 0x0E202800:
+        return Instruction(address, 4, "xtn",
+                           vector_reg_name(word & 0x1F) + ", "
+                           + vector_reg_name((word >> 5) & 0x1F))
+
     # SIMD Q-register register-offset loads/stores. The index is an X
     # register and bit 12 selects the architectural LSL #4 form.
     vector_register_offset_class: int = word & 0x3F200C00

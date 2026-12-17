@@ -303,6 +303,36 @@ def lift_arm64_instruction(instruction: Arm64Instruction) -> IrInstruction:
             ir.writes.append(parts[0])
         if len(parts) >= 2 and is_register(parts[1]):
             ir.reads.append(parts[1])
+    elif instruction.mnemonic == "xtn":
+        ir.opcode = "vector.xtn"
+        ir.effects.append("narrow_low")
+        if len(parts) >= 1 and is_register(parts[0]):
+            ir.writes.append(parts[0])
+        if len(parts) >= 2 and is_register(parts[1]):
+            ir.reads.append(parts[1])
+    elif instruction.mnemonic == "tbl":
+        ir.opcode = "vector.tbl"
+        if len(parts) >= 1 and is_register(parts[0]):
+            ir.writes.append(parts[0])
+        if len(parts) >= 2:
+            table_text: str = parts[1].replace("{", "")
+            table_register: str = table_text.replace("}", "")
+            if is_register(table_register):
+                ir.reads.append(table_register)
+        if len(parts) >= 3 and is_register(parts[2]):
+            ir.reads.append(parts[2])
+    elif instruction.mnemonic == "ld4":
+        ir.opcode = "vector.ld4"
+        ir.effects.append("interleaved_count=4")
+        if len(parts) >= 1:
+            destination_text: str = parts[0].replace("{", "")
+            destination_parts: list[str] = destination_text.split("-")
+            destination_vector: str = destination_parts[0]
+            if is_register(destination_vector):
+                ir.writes.append(destination_vector)
+        if len(parts) >= 2:
+            ir.memory_reads.append(memory_slot(parts[1]))
+        ir.effects.append("read_memory")
     elif instruction.mnemonic == "movi":
         ir.opcode = "reg.vector_zero" if len(parts) >= 2 \
             and parts[1] == "#0" else "reg.vector_movi"
