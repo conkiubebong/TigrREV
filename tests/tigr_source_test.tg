@@ -18,7 +18,7 @@ def test_straight_line_source() -> None:
     output = render_tigr_source(function)
     assert output.source.find("x0_v1 = 7;") < 0
     assert output.complete
-    assert output.source.find("def reconstructed() -> None:") >= 0
+    assert output.source.find("def reconstructed() -> int:") >= 0
     assert output.source.find("x0_v1 = 7") >= 0
     assert output.source.find("return x0_v1") >= 0
 
