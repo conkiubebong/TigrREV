@@ -1043,6 +1043,47 @@ def test_fixture_scalar_floating_point() -> None:
     assert "select(ne" in rendered
 
 
+def test_fixture_floating_conversions_and_minmax() -> None:
+    data: list[int] = []
+    # ucvtf, scvtf, fcvt, fmin, fmaxnm, and fminnm from the fixture.
+    put_u32(data, 0x9E6302A8)
+    put_u32(data, 0x9E620388)
+    put_u32(data, 0x1E22C100)
+    put_u32(data, 0x1E615800)
+    put_u32(data, 0x1E616800)
+    put_u32(data, 0x1E627800)
+    unsigned_convert = decode_one(data, 0, 0xB1039C)
+    signed_convert = decode_one(data, 4, 0xB109E0)
+    float_convert = decode_one(data, 8, 0x917AB8)
+    minimum = decode_one(data, 12, 0xB14624)
+    maximum_number = decode_one(data, 16, 0xB16098)
+    minimum_number = decode_one(data, 20, 0xB160A0)
+    assert unsigned_convert.mnemonic == "ucvtf"
+    assert unsigned_convert.operands == "d8, x21"
+    assert signed_convert.mnemonic == "scvtf"
+    assert signed_convert.operands == "d8, x28"
+    assert float_convert.mnemonic == "fcvt"
+    assert float_convert.operands == "d0, s8"
+    assert minimum.mnemonic == "fmin"
+    assert maximum_number.mnemonic == "fmaxnm"
+    assert minimum_number.mnemonic == "fminnm"
+    lifted = lift_arm64_block([
+        unsigned_convert, signed_convert, float_convert,
+        minimum, maximum_number, minimum_number])
+    assert lifted[0].opcode == "fp.ucvtf"
+    assert lifted[1].opcode == "fp.scvtf"
+    assert lifted[2].opcode == "fp.fcvt"
+    assert lifted[3].opcode == "fp.min"
+    assert lifted[4].opcode == "fp.maxnm"
+    assert lifted[5].opcode == "fp.minnm"
+    rendered: str = render_function(build_ssa(
+        build_cfg(lifted), lifted))
+    assert "ucvtf" in rendered
+    assert "scvtf" in rendered
+    assert "fcvt" in rendered
+    assert "min" in rendered
+
+
 test_fixture_words()
 test_fixture_pair_words()
 test_fixture_scalar_memory_and_mask()
@@ -1085,4 +1126,5 @@ test_fixture_vector_lane_loads()
 test_fixture_exclusive_atomics()
 test_fixture_compare_exchange_and_swap()
 test_fixture_scalar_floating_point()
+test_fixture_floating_conversions_and_minmax()
 print("ARM64 fixture instruction tests: ok")

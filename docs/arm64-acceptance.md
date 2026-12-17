@@ -113,3 +113,6 @@ semantic model.
 Scalar floating-point `fadd`, `fsub`, `fmul`, `fdiv`, `fcmp`, and `fcsel`
 retain S/D register classes and comparison/select conditions; unsupported
 floating instructions remain explicit unknown words.
+Scalar conversions `ucvtf`, `scvtf`, and `fcvt`, plus `fmin`, `fmaxnm`, and
+`fminnm`, now retain source/destination register classes and explicit
+conversion or numeric-min/max semantics.

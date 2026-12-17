@@ -118,7 +118,9 @@ def render_instruction_with_symbols(instruction: SsaInstruction,
     if instruction.opcode == "reg.fmove":
         return destination + " = float_bits_move(" + source + ");"
     if instruction.opcode == "fp.add" or instruction.opcode == "fp.sub" \
-            or instruction.opcode == "fp.mul" or instruction.opcode == "fp.div":
+            or instruction.opcode == "fp.mul" or instruction.opcode == "fp.div" \
+            or instruction.opcode == "fp.min" or instruction.opcode == "fp.maxnm" \
+            or instruction.opcode == "fp.minnm":
         fp_operation: str = "+"
         if instruction.opcode == "fp.sub":
             fp_operation = "-"
@@ -126,8 +128,18 @@ def render_instruction_with_symbols(instruction: SsaInstruction,
             fp_operation = "*"
         elif instruction.opcode == "fp.div":
             fp_operation = "/"
+        elif instruction.opcode == "fp.min":
+            fp_operation = "min"
+        elif instruction.opcode == "fp.maxnm":
+            fp_operation = "max_num"
+        elif instruction.opcode == "fp.minnm":
+            fp_operation = "min_num"
         return destination + " = " + source + " " + fp_operation + " " \
             + second(instruction.reads, "unknown") + ";"
+    if instruction.opcode == "fp.ucvtf" or instruction.opcode == "fp.scvtf" \
+            or instruction.opcode == "fp.fcvt":
+        return destination + " = " + instruction.opcode[3:] + "(" \
+            + source + ");"
     if instruction.opcode == "flags.fp_compare":
         if len(instruction.reads) >= 2:
             return "fp_compare(" + instruction.reads[0] + ", " \

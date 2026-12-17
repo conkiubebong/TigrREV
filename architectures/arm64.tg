@@ -580,6 +580,12 @@ def decode_one(data: list[int], offset: int, address: int) -> Instruction:
         fp_name = "fadd"
     elif fp_arithmetic_class == 0x1E203800:
         fp_name = "fsub"
+    elif fp_arithmetic_class == 0x1E205800:
+        fp_name = "fmin"
+    elif fp_arithmetic_class == 0x1E206800:
+        fp_name = "fmaxnm"
+    elif fp_arithmetic_class == 0x1E207800:
+        fp_name = "fminnm"
     if fp_name != "":
         return Instruction(address, 4, fp_name,
                            fp_reg_name(word & 0x1F, fp_is64) + ", "
@@ -599,6 +605,22 @@ def decode_one(data: list[int], offset: int, address: int) -> Instruction:
                            + fp_reg_name((word >> 5) & 0x1F, fp_is64) + ", "
                            + fp_reg_name((word >> 16) & 0x1F, fp_is64) + ", "
                            + condition_name((word >> 12) & 0xF))
+    if (word & 0xFFFFFC00) == 0x9E630000 \
+            or (word & 0xFFFFFC00) == 0x1E630000:
+        return Instruction(address, 4, "ucvtf",
+                           "d" + str(word & 0x1F) + ", "
+                           + ("x" if (word & 0x80000000) != 0 else "w")
+                           + str((word >> 5) & 0x1F))
+    if (word & 0xFFFFFC00) == 0x9E620000 \
+            or (word & 0xFFFFFC00) == 0x1E620000:
+        return Instruction(address, 4, "scvtf",
+                           "d" + str(word & 0x1F) + ", "
+                           + ("x" if (word & 0x80000000) != 0 else "w")
+                           + str((word >> 5) & 0x1F))
+    if (word & 0xFFFFFC00) == 0x1E22C000:
+        return Instruction(address, 4, "fcvt",
+                           "d" + str(word & 0x1F) + ", s"
+                           + str((word >> 5) & 0x1F))
 
     # Common integer cast/bit-manipulation aliases found in optimized code.
     if (word & 0x7FE0FC00) == 0x13407C00:
