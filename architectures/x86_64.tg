@@ -147,6 +147,16 @@ def decode_one(data: list[int], offset: int, address: int) -> Instruction:
                 (rex_op - 0xB8) + rex_b)
             return Instruction(address, 10, "mov",
                                destination_rex + ", " + str(value_rex))
+        if rex_w and (rex_op == 0x29 or rex_op == 0x2B):
+            sub_modrm: int = byte_at(data, offset + 2)
+            if sub_modrm < 0:
+                return invalid(address)
+            if (sub_modrm >> 6) == 3:
+                rm: str = register64_extended((sub_modrm & 7) + rex_b)
+                reg: str = register64_extended(((sub_modrm >> 3) & 7) + rex_r)
+                operands_sub: str = rm + ", " + reg if rex_op == 0x29 \
+                    else reg + ", " + rm
+                return Instruction(address, 3, "sub", operands_sub)
         if not rex_w and rex_op >= 0xB8 and rex_op <= 0xBF:
             value_rex32: int = u32(data, offset + 2)
             if value_rex32 < 0:
@@ -714,15 +724,16 @@ def decode_one(data: list[int], offset: int, address: int) -> Instruction:
 
 
 def decode_block(data: list[int], offset: int, address: int,
-                count: int) -> list[Instruction]:
+                count: int, byte_limit: int = -1) -> list[Instruction]:
     result: list[Instruction] = []
     cursor: int = offset
     pc: int = address
     for _i in range(count):
-        if cursor >= len(data):
+        remaining: int = byte_limit - (cursor - offset)
+        if cursor >= len(data) or (byte_limit >= 0 and remaining <= 0):
             break
         instruction: Instruction = decode_one(data, cursor, pc)
-        if instruction.size == 0:
+        if instruction.size == 0 or (byte_limit >= 0 and instruction.size > remaining):
             break
         step: int = instruction.size
         cursor += step

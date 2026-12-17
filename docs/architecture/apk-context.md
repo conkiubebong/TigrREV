@@ -106,3 +106,18 @@ effects. A pure native candidate can use the existing scalar ABI harness.
 JNI and app-dependent behavior need the relevant app context in their replay.
 Record external resources, device-specific inputs and server-dependent behavior
 as limitations when that context has not been reproduced.
+
+## Executable JNI replay fixture
+
+`scripts/test-jni-runtime-replay.ps1` uses OpenJDK 17 or newer and GCC in
+x86-64 WSL. It compiles a source-backed native helper, reconstructs that
+ELF symbol in Tigr, and runs the same Java program and JNI bridge with
+each implementation. The bridge calls `RegisterNatives` for two overloads
+and records the actual registration status. `dladdr` and SHA-256 check
+which helper supplied the function. The gate compares the ordered
+registration and call observations. [JNI registration contract](https://docs.oracle.com/en/java/javase/25/docs/specs/jni/functions.html#registernatives)
+
+The evidence covers a Linux JVM and four signed input pairs whose
+subtractions fit the result type. The common bridge stays in C. Android
+ART, APK installation, and application-specific behavior still need their
+own replay. Both traces and binaries remain in `work/jni-runtime-replay/`.

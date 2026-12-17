@@ -277,6 +277,20 @@ def test_byte_store_and_rip_compare() -> None:
     assert compare.operands == "[rip+164888], ecx"
 
 
+def test_register_subtraction_and_byte_window() -> None:
+    code: list[int] = [0x48, 0x89, 0xF8, 0x48, 0x29, 0xF0, 0xC3, 0xCC]
+    decoded = decode_block(code, 0, 0x1000, len(code), 7)
+    assert len(decoded) == 3 and decoded[2].mnemonic == "ret"
+    assert decoded[1].mnemonic == "sub" and decoded[1].operands == "rax, rsi"
+    assert len(decode_block(code, 0, 0x1000, len(code), 5)) == 1
+    lifted = lift_block(decoded)
+    assert lifted[1].opcode == "reg.sub_reg"
+    assert lifted[1].reads[0] == "rax" and lifted[1].reads[1] == "rsi"
+
+    alternate = decode_one([0x4D, 0x2B, 0xC8], 0, 0x1000)
+    assert alternate.mnemonic == "sub" and alternate.operands == "r9, r8"
+
+
 test_prologue()
 test_unknown_and_truncated()
 test_memory_operands()
@@ -299,4 +313,5 @@ test_indexed_load()
 test_rip_relative_increment()
 test_short_jump_and_rex_32bit_move()
 test_byte_store_and_rip_compare()
+test_register_subtraction_and_byte_window()
 print("x86-64 tests: ok")
