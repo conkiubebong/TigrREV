@@ -1,7 +1,7 @@
 """RISC-V decoder tests for common RV64I instructions."""
 
 from architectures.riscv import decode_block, decode_one
-from engine.ir import lift_riscv_block
+from engine.ir import IrInstruction, lift_riscv_block
 from engine.cfg import build_cfg
 from engine.ssa import build_ssa
 from engine.pseudocode import render_function
@@ -357,6 +357,82 @@ def test_rv64_private_stack_spill() -> None:
     assert not outside_result.complete
 
 
+def test_loop_register_joins() -> None:
+    # rv_loop in acceptance-riscv-loop.s.
+    code: list[int] = [
+        0x13, 0x07, 0x06, 0x00, 0x93, 0x06, 0x00, 0x00,
+        0x93, 0x07, 0x05, 0x00, 0x13, 0x85, 0x05, 0x00,
+        0x93, 0x85, 0x07, 0x00, 0x93, 0x86, 0x16, 0x00,
+        0xE3, 0x98, 0xE6, 0xFE, 0x33, 0x05, 0xB5, 0x40,
+        0x67, 0x80, 0x00, 0x00,
+    ]
+    lifted = lift_riscv_block(decode_block(code, 0, 0, 9))
+    function = build_ssa(build_cfg(lifted), lifted)
+    header = function.blocks[1]
+    assert header.start == 8
+    assert len(header.phis) == 3
+    assert header.phis[0].register == "x10"
+    assert header.phis[0].incoming[0] == "arg_x10"
+    assert header.phis[1].register == "x11"
+    assert header.phis[1].incoming[0] == "arg_x11"
+    assert header.instructions[4].reads[1] == function.blocks[0].instructions[0].writes[0]
+    result = render_tigr_source(function)
+    assert result.complete
+    assert result.source.find("while (1 == 1):") >= 0
+    assert result.source.find("    break") >= 0
+    assert result.source.find("_next =") >= 0
+
+    # Another incoming edge must prevent this shape from being flattened.
+    another_entry: IrInstruction = IrInstruction(36, 4, "control.jump")
+    another_entry.target = 8
+    lifted.append(another_entry)
+    ambiguous = render_tigr_source(build_ssa(build_cfg(lifted), lifted))
+    assert not ambiguous.complete
+    assert ambiguous.source.find("structured loop from CFG evidence") < 0
+
+
+def test_loop_definition_does_not_fill_an_undefined_entry_edge() -> None:
+    entry: IrInstruction = IrInstruction(0, 4, "nop")
+    entry.architecture = "riscv"
+    use: IrInstruction = IrInstruction(4, 4, "reg.move")
+    use.reads.append("x5")
+    use.writes.append("x10")
+    define: IrInstruction = IrInstruction(8, 4, "reg.move")
+    define.writes.append("x5")
+    define.immediate = 42
+    branch: IrInstruction = IrInstruction(12, 4, "control.branch_nonzero")
+    branch.condition = "nonzero"
+    branch.reads.append("x11")
+    branch.target = 4
+    exit: IrInstruction = IrInstruction(16, 4, "control.return")
+    exit.reads.append("x10")
+    instructions = [entry, use, define, branch, exit]
+    function = build_ssa(build_cfg(instructions), instructions)
+    assert len(function.blocks[1].phis) == 1
+    assert function.blocks[1].phis[0].register == "x5"
+    assert function.blocks[1].phis[0].incoming[0] == "undef"
+    assert function.blocks[1].phis[0].incoming[1] == function.blocks[1].instructions[1].writes[0]
+    candidate = render_tigr_source(function)
+    assert not candidate.complete
+    assert "register phi requires a resolved predecessor" in candidate.warnings
+
+
+def test_pretested_loop_argument_from_phi() -> None:
+    code: list[int] = [
+        0x93, 0x05, 0x00, 0x00, 0x63, 0x08, 0x05, 0x00,
+        0x93, 0x85, 0x25, 0x00, 0x13, 0x05, 0xF5, 0xFF,
+        0x6F, 0xF0, 0x5F, 0xFF, 0x13, 0x85, 0x05, 0x00,
+        0x67, 0x80, 0x00, 0x00,
+    ]
+    lifted = lift_riscv_block(decode_block(code, 0, 0, 7))
+    function = build_ssa(build_cfg(lifted), lifted)
+    result = render_tigr_source(function)
+    assert result.complete
+    assert result.source.find("def reconstructed(arg_x10: int) -> int:") >= 0
+    assert result.source.find("x10_v1 = arg_x10") >= 0
+    assert result.source.find("        if (x10_v1 == 0):\n            break") >= 0
+
+
 test_common_instructions()
 test_branch_and_compressed_unknown()
 test_compiler_compressed_instructions()
@@ -370,4 +446,7 @@ test_sparse_argument_slots()
 test_direct_branch_returns()
 test_register_phi_uses_the_taken_edge()
 test_rv64_private_stack_spill()
+test_loop_register_joins()
+test_loop_definition_does_not_fill_an_undefined_entry_edge()
+test_pretested_loop_argument_from_phi()
 print("riscv tests: ok")

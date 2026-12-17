@@ -136,22 +136,28 @@ def test_structured_diamond_and_loop() -> None:
     assert "if (x0#1 == 0)" in diamond_text
     assert "} else {" in diamond_text
 
-    loop = SsaFunction(0x2000)
+    loop = SsaFunction(0x1FFC)
+    preheader = SsaBlock(0x1FFC)
+    preheader.instructions.append(SsaInstruction(0x1FFC, "nop"))
     header = SsaBlock(0x2000)
+    header.predecessors.append(preheader.start)
+    header.predecessors.append(0x2010)
     loop_branch = SsaInstruction(0x2000, "control.branch_nonzero")
     loop_branch.reads.append("x1#1")
     loop_branch.condition = "nonzero"
     loop_branch.target = 0x2030
     header.instructions.append(loop_branch)
     body = SsaBlock(0x2010)
+    body.predecessors.append(header.start)
     body_jump = SsaInstruction(0x2010, "control.jump")
     body_jump.target = 0x2000
     body.instructions.append(body_jump)
     exit_block = SsaBlock(0x2030)
     exit_block.instructions.append(SsaInstruction(0x2030, "control.return"))
-    loop.blocks = [header, body, exit_block]
+    loop.blocks = [preheader, header, body, exit_block]
     loop_text: str = render_structured_function(loop)
-    assert "while (x1#1 == 0)" in loop_text
+    assert "while (1 == 1)" in loop_text
+    assert "if (x1#1 != 0) {\n            break;" in loop_text
 
 
 test_structured_diamond_and_loop()

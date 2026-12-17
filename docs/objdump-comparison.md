@@ -280,6 +280,17 @@ inputs. The shift fixture exercises left, logical-right, and
 arithmetic-right shifts at 63 bits and their RV64 word counterparts at
 31 bits. Its nine ABI calls matched the original on QEMU.
 
+The RV64 loop fixtures cover a trailing condition in the loop body and a
+leading condition in a separate header. They check empty entry, one
+iteration, and repeated updates. After register SSA resolves the inputs,
+the structured renderer initializes the live phi values from the entry
+edge and stages all back-edge assignments before updating them. Extra
+incoming edges or undefined phi inputs keep the control flow unresolved.
+
+For the compiler-generated `sum_calls`, the loop body now uses the
+loop-carried accumulator and input cursor. The outer branch, call to
+`mix`, and stack-memory join still require reconstruction evidence.
+
 The mixed-width window also exercises reconstruction. Link
 `acceptance-riscv-runner.s` with `rv.o` and run the result with
 `qemu-riscv64`. The runner checks the full RV64 return register equals 40.

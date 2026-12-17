@@ -211,7 +211,8 @@ def structured_tigr_lines(text: str, result: TigrSourceResult) \
             continue
         if stripped.endswith("{") and (stripped.startswith("if (")
                 or stripped.startswith("while (")):
-            output.append(indent + stripped[:len(stripped) - 1].rstrip() + ":")
+            header: str = stripped[:len(stripped) - 1].rstrip().replace("(!(", "(not (")
+            output.append(indent + header + ":")
             next_line: str = ""
             if index + 1 < len(source_lines):
                 next_line = normalize_value(source_lines[index + 1].strip())
@@ -256,6 +257,10 @@ def legacy_x86_dword_value(values: list[str]) -> bool:
 def discovered_arguments(function: SsaFunction) -> list[str]:
     result: list[str] = []
     for block in function.blocks:
+        for phi in block.phis:
+            for value in phi.incoming:
+                if value.startswith("arg_") and value not in result:
+                    result.append(value)
         for instruction in block.instructions:
             for value in instruction.reads:
                 if value.startswith("arg_") and value not in result:

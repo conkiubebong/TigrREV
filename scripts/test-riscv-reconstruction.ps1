@@ -84,6 +84,24 @@ $fixtures = @(
         )
     }
     @{
+        Id = "loop"; Symbol = "rv_loop"; Count = 9; Arity = 3
+        Cases = @(
+            @{ Arguments = "19,-7,1"; Result = "-26" }
+            @{ Arguments = "19,-7,2"; Result = "26" }
+            @{ Arguments = "-100,-20,5"; Result = "80" }
+            @{ Arguments = "-100,-20,128"; Result = "-80" }
+        )
+    }
+    @{
+        Id = "loop-pretest"; Symbol = "rv_loop_pretest"; Count = 7; Arity = 1
+        Source = "acceptance-riscv-loop.s"; Address = 36; FileOffset = 100
+        Cases = @(
+            @{ Arguments = "0"; Result = "0" }
+            @{ Arguments = "1"; Result = "2" }
+            @{ Arguments = "8"; Result = "16" }
+        )
+    }
+    @{
         Id = "stack"; Symbol = "rv_spill"; Count = 8; Arity = 2
         Cases = @(
             @{ Arguments = "41,42"; Result = "9" }
