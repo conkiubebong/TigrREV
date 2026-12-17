@@ -49,13 +49,13 @@ def usage() -> None:
     print("       tigrrev diff LEFT RIGHT")
     print("       tigrrev plugins")
     print("       tigrrev plugin FILE NAME")
-    print("       tigrrev project-save FILE PROJECT ADDRESS NAME [SECTION] [MAX_BYTES]")
+    print("       tigrrev project-save FILE PROJECT ADDRESS NAME [SECTION] [MAX_BYTES] [SHA256]")
     print("       tigrrev project-show PROJECT")
 
 
 def project_save(binary_path: str, project_path: str,
                  address_text: str, name: str, section: str = "",
-                 limit_text: str = "") -> int:
+                 limit_text: str = "", input_sha256: str = "") -> int:
     project: ProjectState = ProjectState()
     project.valid = True
     project.binary_path = binary_path
@@ -64,6 +64,7 @@ def project_save(binary_path: str, project_path: str,
     project.selected_section = section
     if limit_text != "":
         project.analysis_limit = int(limit_text)
+    project.input_sha256 = input_sha256
     fs.write_text(project_path, serialize_project(project))
     print("saved=" + project_path)
     return 0
@@ -79,6 +80,7 @@ def project_show(project_path: str) -> int:
     print("name=" + project.selected_name)
     print("section=" + project.selected_section)
     print("analysis_limit=" + str(project.analysis_limit))
+    print("input_sha256=" + project.input_sha256)
     return 0
 
 
@@ -693,6 +695,10 @@ def main() -> None:
         sys.exit(project_save(args[base + 1], args[base + 2],
                               args[base + 3], args[base + 4], args[base + 5],
                               args[base + 6]))
+    if count == 8 and args[base] == "project-save":
+        sys.exit(project_save(args[base + 1], args[base + 2],
+                              args[base + 3], args[base + 4], args[base + 5],
+                              args[base + 6], args[base + 7]))
     if count == 2 and args[base] == "project-show":
         sys.exit(project_show(args[base + 1]))
     usage()
