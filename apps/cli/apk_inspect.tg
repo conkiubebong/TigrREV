@@ -1,0 +1,95 @@
+"""Read-only APK member inventory using the file-backed Tigr ZIP module."""
+
+import sys
+from zip_file import ZipFile
+
+
+def component_is_printable(name: str) -> bool:
+    if name == "" or name == "." or name == "..":
+        return False
+    allowed: str = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._+-"
+    for character in name:
+        if character not in allowed:
+            return False
+    return True
+
+
+def is_dex_member(name: str) -> bool:
+    if name == "classes.dex":
+        return True
+    if not name.startswith("classes") or not name.endswith(".dex"):
+        return False
+    index: str = name[7:-4]
+    if index == "" or index == "1" or index[0] == "0":
+        return False
+    for digit in index:
+        if digit < "0" or digit > "9":
+            return False
+    return True
+
+
+def native_abi(name: str) -> str:
+    if not name.startswith("lib/") or not name.endswith(".so"):
+        return ""
+    parts: list[str] = name.split("/")
+    if len(parts) != 3 or len(parts[2]) <= 3 \
+            or not component_is_printable(parts[1]) \
+            or not component_is_printable(parts[2]):
+        return ""
+    return parts[1]
+
+
+def inspect_apk(path: str) -> int:
+    try:
+        archive: ZipFile = ZipFile(path)
+        manifest_count: int = 0
+        for entry in archive.entries:
+            if entry.name == "AndroidManifest.xml" and entry.is_regular():
+                manifest_count = manifest_count + 1
+        if manifest_count != 1:
+            archive.close()
+            print("apk inventory error: expected one AndroidManifest.xml member")
+            return 1
+        print("TIGRSTUDIO_APK_INVENTORY/1")
+        print("members=" + str(len(archive.entries)) + " manifest_members=1")
+        dex_count: int = 0
+        native_count: int = 0
+        asset_count: int = 0
+        resource_count: int = 0
+        for member in archive.entries:
+            if not member.is_regular():
+                continue
+            name: str = member.name
+            if name.startswith("assets/"):
+                asset_count = asset_count + 1
+            elif name.startswith("res/") or name == "resources.arsc":
+                resource_count = resource_count + 1
+            elif is_dex_member(name):
+                dex_count = dex_count + 1
+                print("member=dex path=" + name + " size=" + str(member.size))
+            else:
+                abi: str = native_abi(name)
+                if abi != "":
+                    native_count = native_count + 1
+                    print("member=native declared_abi=" + abi + " path=" + name
+                          + " size=" + str(member.size))
+        archive.close()
+        print("dex_members=" + str(dex_count) + " native_members=" + str(native_count)
+              + " asset_members=" + str(asset_count)
+              + " resource_members=" + str(resource_count))
+        return 0
+    except Exception as error:
+        print("apk inventory error: malformed or unreadable archive")
+        return 1
+
+
+def main() -> None:
+    arguments: list[str] = sys.argv
+    count: int = len(arguments)
+    if (count == 2 or count == 3) and arguments[count - 2] == "inspect":
+        sys.exit(inspect_apk(arguments[count - 1]))
+    print("usage: tigrrev-apk inspect APK")
+    sys.exit(2)
+
+
+main()

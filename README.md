@@ -25,6 +25,11 @@ For the responsible `.so`/Android analysis loop, including evidence-first
 limits, WSL `objdump`, NDK/Clang packaging, and the local artifact boundary,
 see [`docs/responsible-re-pipeline.md`](docs/responsible-re-pipeline.md).
 
+[TigrStudio semantic research](docs/architecture/semantic-research.md)
+uses TigrRev as its binary-analysis core. It includes reusable skills,
+scoped verification records, and a separate
+[read-only APK inventory CLI](docs/architecture/apk-context.md).
+
 ## Current status
 
 V0.1 has a working `tigrrev inspect FILE` command. It safely identifies

@@ -6,6 +6,9 @@ pipeline. The [skills index](../../skills/README.md) routes an agent to
 the relevant method. The [knowledge index](../../knowledge/README.md) points
 to reusable rules with replayable evidence.
 
+For Android inputs, [APK context](apk-context.md) describes the package
+inventory and the evidence needed to connect DEX, ELF and JNI observations.
+
 1. Establish file bounds, instruction semantics and function boundaries.
 2. Lift machine evidence into TigrIL and SSA. Record the conditions that
    justify any simplification or algorithm hypothesis.
