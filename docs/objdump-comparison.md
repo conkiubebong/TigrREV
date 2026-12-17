@@ -1,0 +1,23 @@
+# Independent objdump comparison
+
+TigrRev does not depend on GNU binutils at runtime. For decoder acceptance,
+`scripts\compare-objdump.ps1` can run the same AArch64 window through the
+native TigrRev decoder and WSL GNU `objdump`:
+
+```powershell
+.\scripts\compare-objdump.ps1 `
+  -InputPath E:\REA_APP\workspace\comv\libnzxkjmfw.so `
+  -FileOffset 1394216 `
+  -Address 1394216 `
+  -InstructionCount 49
+```
+
+The two text outputs are written under `work\external\`, which is ignored by
+Git. `FileOffset` is the file byte position used by TigrRev; `Address` is the
+virtual address used for PC-relative targets. This keeps the comparison
+explicit when a format's virtual address and file offset differ.
+
+The script prefers `aarch64-linux-gnu-objdump` when available (needed by the
+Android ARM64 fixture), then falls back to `objdump`. It is an optional
+developer acceptance tool. It does not execute the input binary or make GNU
+objdump a product dependency.

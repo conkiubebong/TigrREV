@@ -107,6 +107,9 @@ For repeatable external-fixture validation, run
 the input, writes under `work\external\`, and can compile the candidate
 without copying the binary into the repository.
 
+To compare a decoded window with WSL GNU objdump, use
+`scripts\compare-objdump.ps1`; both outputs are local ignored artifacts.
+
 `tigrrev decompile-name FILE SYMBOL [OUTPUT]` resolves a defined function
 symbol such as `JNI_OnLoad` directly, then uses the same decompiler. Supplying
 `OUTPUT` writes reconstructed Tigr source to a local ignored work path.
