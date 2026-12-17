@@ -14,7 +14,7 @@ from engine.cache import CacheIndex, build_cache_index, parse_cache, serialize_c
 from engine.cfg import build_cfg
 from engine.functions import (FunctionInfo, add_function,
                               add_symbol_functions, add_unwind_functions,
-                              discover_functions)
+                              discover_functions, is_executable)
 from engine.ir import (IrInstruction, lift_arm32_block, lift_arm64_block,
                        lift_block, lift_riscv_block)
 from engine.ranges import (FunctionRange, infer_ranges,
@@ -83,6 +83,7 @@ def usage() -> None:
     print("       tigrrev analyze FILE OFFSET COUNT [ADDRESS]")
     print("       tigrrev analyze-thumb FILE OFFSET COUNT [ADDRESS]")
     print("       tigrrev analyze-section FILE SECTION [MAX_BYTES]")
+    print("       tigrrev callgraph FILE [MAX_BYTES]")
     print("       tigrrev decompile FILE ADDRESS")
     print("       tigrrev decompile-thumb FILE ADDRESS [OUTPUT]")
     print("       tigrrev decompile-name FILE SYMBOL [OUTPUT]")
@@ -1073,6 +1074,85 @@ def analyze_section_file(path: str, section_name: str,
                         str(selected_section.address))
 
 
+def callgraph_file(path: str, max_bytes_text: str = "") -> int:
+    """Build a bounded whole-file native call graph from executable sections."""
+    data: list[int] = fs.read_bytes(path)
+    info: BinaryInfo = inspect_bytes(data)
+    if info.format == "unknown":
+        print("format=unknown")
+        return 1
+    if info.machine != "arm64" and info.machine != "arm" \
+            and info.machine != "riscv" and info.machine != "x86-64":
+        print("callgraph unsupported machine=" + info.machine)
+        return 1
+    max_bytes: int = 8 * 1024 * 1024
+    if max_bytes_text != "":
+        max_bytes = int(max_bytes_text)
+    if max_bytes <= 0:
+        print("max bytes must be positive")
+        return 2
+    symbols: list[SymbolInfo] = parse_symbols(data)
+    relocations = parse_elf_relocations(data)
+    unwind_starts = parse_eh_frame_hdr(data, info)
+    if info.machine == "arm":
+        normalize_thumb_symbols(symbols)
+    instructions: list[IrInstruction] = []
+    consumed: int = 0
+    for section in info.sections:
+        if not is_executable(section) or section.file_size <= 0:
+            continue
+        if consumed >= max_bytes:
+            break
+        selected_size: int = section.file_size
+        remaining: int = max_bytes - consumed
+        if selected_size > remaining:
+            selected_size = remaining
+        unit: int = 1
+        if info.machine == "arm64" or info.machine == "arm":
+            unit = 4
+        elif info.machine == "riscv":
+            unit = 2
+        count: int = selected_size // unit
+        if count <= 0:
+            continue
+        used: int = count * unit
+        lifted: list[IrInstruction] = []
+        if info.machine == "arm64":
+            lifted = lift_arm64_block(decode_arm64_block(
+                data, section.file_offset, section.address, count))
+        elif info.machine == "arm":
+            lifted = lift_arm32_block(decode_arm32_block(
+                data, section.file_offset, section.address, count))
+        elif info.machine == "riscv":
+            lifted = lift_riscv_block(decode_riscv_block(
+                data, section.file_offset, section.address, count))
+        else:
+            lifted = lift_block(decode_block(
+                data, section.file_offset, section.address, used))
+        instructions.extend(lifted)
+        consumed = consumed + used
+    if len(instructions) == 0:
+        print("no executable file sections")
+        return 1
+    session = build_analysis_session(instructions, info, symbols, 0,
+                                     relocations, unwind_starts)
+    print("format=" + info.format + " machine=" + info.machine
+          + " bytes=" + str(consumed)
+          + " instructions=" + str(len(instructions)))
+    print("functions=" + str(len(session.functions)))
+    for function in session.functions:
+        print("function=" + function.name + " address="
+              + str(function.address) + " source=" + function.source
+              + " confidence=" + function.confidence)
+    print("calls=" + str(len(session.call_graph.edges)))
+    for edge in session.call_graph.edges:
+        callee: str = "unknown" if edge.callee == 0 else str(edge.callee) \
+            + " (" + callee_label(session.functions, edge.callee, symbols) + ")"
+        print("call=" + str(edge.caller) + "->" + callee
+              + " kind=" + edge.kind + " confidence=" + edge.confidence)
+    return 0
+
+
 def section_file_offset(info: BinaryInfo, address: int) -> int:
     for section in info.sections:
         if section.size > 0 and address >= section.address \
@@ -1344,7 +1424,7 @@ def main() -> None:
             or args[0] == "decompile-name" or args[0] == "re-skills"
             or args[0] == "runtime-show" or args[0] == "trace-compare"
             or args[0] == "validate-reconstruction"
-            or args[0] == "runtime-join"):
+            or args[0] == "runtime-join" or args[0] == "callgraph"):
         base = 0
     count: int = len(args) - base
     if count == 2 and args[base] == "inspect":
@@ -1429,6 +1509,10 @@ def main() -> None:
     if count == 4 and args[base] == "analyze-section":
         sys.exit(analyze_section_file(args[base + 1], args[base + 2],
                                       args[base + 3]))
+    if count == 2 and args[base] == "callgraph":
+        sys.exit(callgraph_file(args[base + 1]))
+    if count == 3 and args[base] == "callgraph":
+        sys.exit(callgraph_file(args[base + 1], args[base + 2]))
     if count == 3 and args[base] == "decompile":
         sys.exit(decompile_file(args[base + 1], args[base + 2]))
     if count == 4 and args[base] == "export-tigr":

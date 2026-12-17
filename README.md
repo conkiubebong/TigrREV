@@ -91,6 +91,11 @@ external `objdump` offset calculation. The optional byte limit keeps large
 shared libraries responsive; omitted limits use the complete file-backed
 section.
 
+`tigrrev callgraph FILE [MAX_BYTES]` lifts executable sections up to the
+bounded byte limit (8 MiB by default) and prints evidence-backed function and
+call relationships. Unknown indirect targets remain `unknown`; the command
+does not invent dispatcher edges.
+
 `tigrrev symbols FILE` lists bounded ELF symbol-table records from `.dynsym`
 and `.symtab`, PE named exports, Mach-O `LC_SYMTAB` entries, and DEX method
 definitions with `code_off`, retaining names, addresses, sizes, kind, binding,

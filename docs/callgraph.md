@@ -48,3 +48,17 @@ uncertainty:
 
 Vtable discovery and general pointer/data-flow based indirect-call recovery
 remain later evidence passes.
+
+## CLI export
+
+Use the bounded whole-file command to inspect relationships across executable
+sections rather than only the currently selected function:
+
+```text
+tigrrev callgraph FILE [MAX_BYTES]
+```
+
+The default limit is 8 MiB. Output includes function seeds and edges with
+`kind` and `confidence`; unresolved indirect calls are retained as
+`callee=unknown`. The input file and any captured runtime data remain local
+work products.
