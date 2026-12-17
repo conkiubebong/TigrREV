@@ -222,6 +222,45 @@ try {
             throw "hidden or ABI-mismatched JNI symbol escaped filtering"
         }
 
+        $candidate = Join-Path $work 'apk-candidate.tg'
+        $expectedDigest = (Get-FileHash -LiteralPath (Join-Path $work 'libmain.so')).Hash.ToLowerInvariant()
+        $export = @(& $cli decompile-native $nativeApk 'lib/arm64-v8a/libmain.so' Java_Example_call__I $candidate)
+        if ($LASTEXITCODE -ne 0 -or
+                $export -cnotcontains "apk_member=lib/arm64-v8a/libmain.so abi=arm64-v8a member_sha256=$expectedDigest" -or
+                $export -cnotcontains "exported=$candidate complete=True warnings=0") {
+            throw 'APK member export failed or did not record its input digest'
+        }
+        Add-Content -LiteralPath $candidate -Value "`nassert Java_Example_call__I() == 1" -Encoding ASCII
+        $candidateExe = Join-Path $work 'apk-candidate.exe'
+        & daomai build --strict --release $candidate -o $candidateExe
+        if ($LASTEXITCODE -ne 0) { throw 'APK candidate failed native build' }
+        & $candidateExe
+        if ($LASTEXITCODE -ne 0) { throw 'APK candidate returned an unexpected value' }
+
+        $duplicateApk = Join-Path $work 'native-duplicate.apk'
+        [IO.File]::Copy($nativeApk, $duplicateApk)
+        $zip = [IO.Compression.ZipFile]::Open($duplicateApk, 'Update')
+        try {
+            $null = [IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip,
+                (Join-Path $work 'libmain.so'), 'lib/arm64-v8a/libmain.so')
+        } finally {
+            $zip.Dispose()
+        }
+        $refused = Join-Path $work 'refused-candidate.tg'
+        $null = & $cli decompile-native $duplicateApk 'lib/arm64-v8a/libmain.so' Java_Example_call__I $refused
+        if ($LASTEXITCODE -ne 1 -or (Test-Path -LiteralPath $refused)) {
+            throw 'duplicate APK member was accepted for reconstruction'
+        }
+        $null = & $cli decompile-native $nativeApk 'lib/x86_64/libsupport.so' Java_Example_call__J $refused
+        if ($LASTEXITCODE -ne 1 -or (Test-Path -LiteralPath $refused)) {
+            throw 'ABI-mismatched APK member was accepted for reconstruction'
+        }
+        $null = & $cli decompile-native $nativeApk 'lib/arm64-v8a/libmain.so' undefined_function $refused
+        if ($LASTEXITCODE -ne 1 -or (Test-Path -LiteralPath $refused)) {
+            throw 'missing APK member symbol was accepted for reconstruction'
+        }
+        Write-Host 'APK native reconstruction: ok (digest, ARM64 export, native build and member validation)'
+
         $target = & wsl.exe -- aarch64-linux-gnu-nm -D --defined-only "$wslWork/libmain.so" |
             Where-Object { $_ -cmatch '^([0-9a-f]+) T Java_Example_call__I$' }
         if ($LASTEXITCODE -ne 0 -or $target -cnotmatch '^([0-9a-f]+) T Java_Example_call__I$') {

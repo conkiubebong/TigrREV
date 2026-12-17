@@ -3,11 +3,13 @@ param(
     [string]$AdbPath = "$env:LOCALAPPDATA/Android/Sdk/platform-tools/adb.exe",
     [string]$WslNdkRoot,
     [string]$WslD8,
-    [string]$WslAndroidJar
+    [string]$WslAndroidJar,
+    [string]$ModuleRoot
 )
 
 $ErrorActionPreference = "Stop"
 $repoRoot = Split-Path -Parent $PSScriptRoot
+if (-not $ModuleRoot) { $ModuleRoot = Split-Path -Parent $repoRoot }
 
 function Invoke-ReplayCommand {
     param([string]$Command, [string[]]$Arguments)
@@ -18,7 +20,7 @@ function Invoke-ReplayCommand {
     }
 }
 
-function Invoke-InstalledReplay {
+function New-FixtureApk {
     param([string]$Variant, [string]$Package)
 
     $variantWork = "$work/$Variant"
@@ -44,7 +46,12 @@ function Invoke-InstalledReplay {
     Invoke-ReplayCommand wsl.exe @('--', "$tools/apksigner", 'sign', '--ks', "$wslWork/fixture.p12",
         '--ks-pass', 'pass:fixture-only', '--out', "$variantWsl/fixture.apk", "$variantWsl/aligned.apk") | Write-Host
     Invoke-ReplayCommand wsl.exe @('--', "$tools/apksigner", 'verify', "$variantWsl/fixture.apk") | Write-Host
+}
 
+function Invoke-InstalledReplay {
+    param([string]$Variant, [string]$Package)
+
+    $variantWork = "$work/$Variant"
     Invoke-ReplayCommand $AdbPath ($adb + @('install', '--no-incremental', '--user', '0',
         "$variantWork/fixture.apk")) | Write-Host
     try {
@@ -156,11 +163,51 @@ try {
         "apps/cli/main.tg", "--path", ".", "-o", $cli)
     Invoke-ReplayCommand wsl.exe @("--", $javacPath, '--release', '8', '-Xlint:-options', "-d", "$wslWork/classes",
         "$fixtures/Example.java")
+    if ($AndroidSerial) {
+        $classDir = "$wslWork/classes/org/tigrrev/jnifixture"
+        $dexArgs = @('--', $WslD8, '--min-api', '26', '--output', $wslWork, "$classDir/Example.class")
+        if ($WslAndroidJar) {
+            Invoke-ReplayCommand wsl.exe @('--', $javacPath, '--release', '8', '-Xlint:-options',
+                '-classpath', "$WslAndroidJar`:$wslWork/classes", '-d', "$wslWork/classes",
+                "$fixtures/ReplayInstrumentation.java")
+            $dexArgs += @('--lib', $WslAndroidJar, "$classDir/ReplayInstrumentation.class")
+        }
+        Invoke-ReplayCommand wsl.exe $dexArgs
+    }
 
     $candidate = "$work/jni-subtract.tg"
-    $export = @(Invoke-ReplayCommand $cli @("decompile-name",
-        "$work/original/libjni-logic.so", "jni_subtract", $candidate))
+    if ($WslAndroidJar) {
+        Add-Type -AssemblyName System.IO.Compression
+        Add-Type -AssemblyName System.IO.Compression.FileSystem
+        $tools = $WslD8 -creplace '/d8$', ''
+        Invoke-ReplayCommand wsl.exe @('--', "$jdk/bin/keytool", '-genkeypair', '-alias', 'fixture',
+            '-keystore', "$wslWork/fixture.p12", '-storepass', 'fixture-only', '-keyalg', 'RSA',
+            '-keysize', '2048', '-validity', '30', '-dname', 'CN=TigrRev fixture') | Write-Host
+        New-FixtureApk 'original' "org.tigrrev.jnifixture.r$runId.original"
+        $modulePaths = @('--path', '.')
+        foreach ($module in @('tigr_zip', 'tigr_deflate', 'tigr_checksums', 'tigr_bytesutil', 'tigr_sha256')) {
+            $modulePath = Join-Path $ModuleRoot $module
+            if (-not (Test-Path -LiteralPath $modulePath -PathType Container)) {
+                throw "missing dependency checkout: $modulePath (set -ModuleRoot)"
+            }
+            $modulePaths += @('--path', $modulePath)
+        }
+        $apkCli = "$work/tigrrev-apk.exe"
+        Invoke-ReplayCommand daomai (@('build', '--release', 'apps/cli/apk_inspect.tg',
+            '-o', $apkCli) + $modulePaths)
+        $member = 'lib/x86_64/libjni-logic.so'
+        $export = @(Invoke-ReplayCommand $apkCli @('decompile-native', "$work/original/fixture.apk",
+            $member, 'jni_subtract', $candidate))
+        $referenceDigest = (Get-FileHash -Algorithm SHA256 -LiteralPath "$work/original/libjni-logic.so").Hash.ToLowerInvariant()
+        if ($export -cnotcontains "apk_member=$member abi=x86_64 member_sha256=$referenceDigest") {
+            throw 'reconstruction input did not match the native member of the reference APK'
+        }
+    } else {
+        $export = @(Invoke-ReplayCommand $cli @('decompile-name', "$work/original/libjni-logic.so",
+            'jni_subtract', $candidate))
+    }
     $export | Write-Host
+    [IO.File]::WriteAllLines((Join-Path $repoRoot "$work/candidate-export.txt"), [string[]]$export)
     if (-not ($export -match '^exported=.* complete=True warnings=0$')) {
         throw "scalar JNI helper reconstruction is incomplete"
     }
@@ -193,23 +240,9 @@ try {
                 throw "Android fixture packaging changed existing ELF payload at offset $i"
             }
         }
-        $classDir = "$wslWork/classes/org/tigrrev/jnifixture"
-        $dexArgs = @('--', $WslD8, '--min-api', '26', '--output', $wslWork, "$classDir/Example.class")
-        if ($WslAndroidJar) {
-            Invoke-ReplayCommand wsl.exe @('--', $javacPath, '--release', '8', '-Xlint:-options',
-                '-classpath', "$WslAndroidJar`:$wslWork/classes", '-d', "$wslWork/classes",
-                "$fixtures/ReplayInstrumentation.java")
-            $dexArgs += @('--lib', $WslAndroidJar, "$classDir/ReplayInstrumentation.class")
-        }
-        Invoke-ReplayCommand wsl.exe $dexArgs
         $adb = @('-s', $AndroidSerial)
         if ($WslAndroidJar) {
-            Add-Type -AssemblyName System.IO.Compression
-            Add-Type -AssemblyName System.IO.Compression.FileSystem
-            $tools = $WslD8 -creplace '/d8$', ''
-            Invoke-ReplayCommand wsl.exe @('--', "$jdk/bin/keytool", '-genkeypair', '-alias', 'fixture',
-                '-keystore', "$wslWork/fixture.p12", '-storepass', 'fixture-only', '-keyalg', 'RSA',
-                '-keysize', '2048', '-validity', '30', '-dname', 'CN=TigrRev fixture') | Write-Host
+            New-FixtureApk 'rebuilt' "org.tigrrev.jnifixture.r$runId.rebuilt"
             foreach ($variant in @('original', 'rebuilt')) {
                 $installedReplay = Invoke-InstalledReplay $variant "org.tigrrev.jnifixture.r$runId.$variant"
                 $traces[$variant] = $installedReplay.trace

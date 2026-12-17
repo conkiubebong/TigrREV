@@ -59,6 +59,22 @@ to compare a separately packed APK against `aapt dump xmltree`. The
 synthetic manifest fixture also checks both string-pool encodings,
 truncated input, invalid indices and unresolved version resources.
 
+### Reconstruct a function directly from an APK
+
+```powershell
+.\out\tigrrev-apk.exe decompile-native work\app.apk lib/x86_64/libjni-logic.so jni_subtract work\jni-subtract.tg
+```
+
+The command selects one regular member by its full path, checks the ELF
+shared-library type and ABI, and finds a defined function symbol at a
+unique executable address. It passes the member bytes directly to the same
+decompiler used for a standalone ELF. The command prints the member's
+SHA-256, inferred function range and reconstruction warnings. The selected
+member has an 8 MiB limit for both compressed and uncompressed size. Function
+ranges above 16 KiB are rejected before reconstruction. The export requires
+a named function and a `.tg` output under a work path or at an explicitly
+selected absolute destination.
+
 ## Static JNI candidates
 
 For ABI-matching ELF members, `analyze` enumerates visible, defined JNI
@@ -156,6 +172,10 @@ ABI, API, build fingerprint and ART version alongside the traces.
 
 Add `-WslAndroidJar /path/to/platforms/android-35/android.jar` to the Android
 command to build two signed APKs from the same manifest template, DEX, and JNI bridge.
+The gate exports the candidate directly from the signed reference APK with
+`decompile-native` and packages the rebuilt helper into the second APK.
+The installed gate uses the same Tigr modules as the APK CLI and accepts
+`-ModuleRoot` when the dependency checkouts live outside the sibling directory.
 The build uses `aapt2`, `zipalign` and `apksigner` from the Build Tools directory
 that contains the supplied D8. It assigns each variant a unique package name,
 signs with a per-run fixture key, installs it, runs instrumentation and

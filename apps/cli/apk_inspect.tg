@@ -3,7 +3,9 @@
 import sys
 from zip_file import ZipFile
 from zip_sys import sys_open_read, sys_size, sys_read_at, sys_close
-from sha2 import Hasher, new_sha256
+from sha2 import Hasher, new_sha256, sha256_hex
+from apps.cli.decompile import decompile_named_bytes, decompile_output_allowed
+from engine.binary import BinaryInfo, inspect_bytes, read_u16
 from engine.dex_native import (DexNativeInventory, read_dex_native_declarations,
                                render_dex_native_declaration)
 from engine.elf_dependencies import ElfDependencies, read_elf_dependencies
@@ -13,6 +15,10 @@ from engine.android_manifest import ManifestMetadata, read_android_manifest
 from engine.apk_graph_dot import ApkGraphOutput
 from engine.apk_jni_trace import (ApkJniTrace, read_apk_jni_trace,
                                   apk_jni_rva_is_executable, jni_method_fields)
+
+
+APK_NATIVE_MEMBER_LIMIT: int = 8 * 1024 * 1024
+APK_FUNCTION_EXPORT_LIMIT: int = 16384
 
 
 def read_runtime_trace(path: str) -> ApkJniTrace:
@@ -298,7 +304,6 @@ def analyze_member(archive: ZipFile, index: int, path: str, abi: str,
 
 def analyze_contents(archive: ZipFile, membership: dict[str, int], trace: ApkJniTrace,
                      graph: ApkGraphOutput) -> None:
-    member_limit: int = 8 * 1024 * 1024
     remaining: int = 32 * 1024 * 1024
     attempts: int = 0
     skipped: int = 0
@@ -314,7 +319,7 @@ def analyze_contents(archive: ZipFile, membership: dict[str, int], trace: ApkJni
             graph.say("member=" + path + " status=ambiguous")
             skipped = skipped + 1
             continue
-        limit: int = 1024 * 1024 if path == "AndroidManifest.xml" else member_limit
+        limit: int = 1024 * 1024 if path == "AndroidManifest.xml" else APK_NATIVE_MEMBER_LIMIT
         cost: int = entry.size + entry.comp_size if entry.size <= limit \
             and entry.comp_size <= limit else remaining + 1
         if attempts >= 64 or cost > remaining:
@@ -396,9 +401,61 @@ def inspect_apk(path: str, analyze: bool = False, trace_path: str = "", dot: boo
         return 1
 
 
+def decompile_apk_member(path: str, member: str, symbol: str, output: str) -> int:
+    abi: str = native_abi(member)
+    if abi == "" or symbol == "" or not output.endswith(".tg"):
+        print("expected a lib/<abi>/<library>.so member, a symbol and a .tg destination")
+        return 2
+    if path == output or not decompile_output_allowed(output):
+        return 2
+    try:
+        archive: ZipFile = ZipFile(path)
+        selected_index: int = -1
+        member_count: int = 0
+        manifest_count: int = 0
+        for index in range(len(archive.entries)):
+            entry = archive.entries[index]
+            if entry.name == "AndroidManifest.xml" and entry.is_regular():
+                manifest_count = manifest_count + 1
+            if entry.name == member:
+                member_count = member_count + 1
+                if entry.is_regular():
+                    selected_index = index
+        if manifest_count != 1 or member_count != 1 or selected_index < 0:
+            archive.close()
+            print("APK export requires one manifest and one regular member=" + member)
+            return 1
+        selected = archive.entries[selected_index]
+        if selected.size > APK_NATIVE_MEMBER_LIMIT or selected.comp_size > APK_NATIVE_MEMBER_LIMIT:
+            archive.close()
+            print("APK member exceeds export budget bytes=" + str(APK_NATIVE_MEMBER_LIMIT))
+            return 1
+        data: list[int] = []
+        try:
+            data = archive.read(selected_index, APK_NATIVE_MEMBER_LIMIT)
+        except Exception as error:
+            archive.close()
+            print("APK member is unreadable=" + member)
+            return 1
+        archive.close()
+        info: BinaryInfo = inspect_bytes(data)
+        if info.format != "ELF" or read_u16(data, 16) != 3 \
+                or abi_status(abi, info.bits, read_u16(data, 18)) != "match":
+            print("APK member is not an ELF shared library matching its declared ABI=" + abi)
+            return 1
+        print("apk_member=" + member + " abi=" + abi + " member_sha256=" + sha256_hex(data))
+        return decompile_named_bytes(data, info, symbol, output, APK_FUNCTION_EXPORT_LIMIT, True)
+    except Exception as error:
+        print("APK export error: could not read the archive or write the candidate")
+        return 1
+
+
 def main() -> None:
     arguments: list[str] = sys.argv
     count: int = len(arguments)
+    if (count == 5 or count == 6) and arguments[count - 5] == "decompile-native":
+        sys.exit(decompile_apk_member(arguments[count - 4], arguments[count - 3],
+                                      arguments[count - 2], arguments[count - 1]))
     if (count == 3 or count == 4) and arguments[count - 3] == "graph-dot" and arguments[count - 1] != "":
         sys.exit(inspect_apk(arguments[count - 2], True, arguments[count - 1], True))
     if (count == 3 or count == 4) and arguments[count - 3] == "analyze-runtime" \
@@ -413,6 +470,7 @@ def main() -> None:
     print("usage: tigrrev-apk inspect|analyze APK")
     print("       tigrrev-apk analyze-runtime APK TRACE")
     print("       tigrrev-apk graph-dot APK [TRACE]")
+    print("       tigrrev-apk decompile-native APK MEMBER SYMBOL OUTPUT.tg")
     sys.exit(2)
 
 
