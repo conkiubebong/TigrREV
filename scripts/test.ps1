@@ -51,6 +51,12 @@ try {
         & wsl bash -lc ($wslRoot + "/out/target-linux_register_compile_test")
         if ($LASTEXITCODE -ne 0) { $failed = $true }
     }
+    if ($IncludeTargetSpecific) {
+        & daomai build --release main.tg --path . --target=linux -o out\tigrrev-linux
+        if ($LASTEXITCODE -ne 0) { $failed = $true }
+        & daomai build --release main.tg --path . --target=android-arm64 -o out\tigrrev-android-arm64
+        if ($LASTEXITCODE -ne 0) { $failed = $true }
+    }
     if ($failed) {
         exit 1
     }

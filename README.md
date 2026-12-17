@@ -114,7 +114,8 @@ The Linux/Android process-memory tests can be included explicitly with
 `linux-x64` and `android-arm64`. Executing the resulting binaries still
 requires the matching runtime or Android device. With WSL available,
 `.\scripts\test.ps1 -IncludeTargetSpecific -RunLinuxTarget` also executes the
-Linux memory/register binaries inside WSL.
+Linux memory/register binaries inside WSL. The same target-specific run also
+cross-builds the main CLI for Linux and Android ARM64.
 
 ## Repository layout
 
