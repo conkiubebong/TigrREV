@@ -364,9 +364,6 @@ def render_tigr_source_named_symbols(function: SsaFunction, name: str,
         "def memory_write_slot(slot: str, value: int) -> None:",
         "    pass",
         "",
-        "def wide_imm(value: int) -> int:",
-        "    return value",
-        "",
         "def vector_zero() -> int:",
         "    return 0",
         "",
@@ -470,7 +467,7 @@ def render_tigr_source_named_symbols(function: SsaFunction, name: str,
         "goto_indirect",
         "compare", "compare_equal", "compare_not_equal", "compare_ge",
         "compare_lt", "compare_gt", "compare_le", "stack_save",
-        "stack_restore", "__stack_chk_fail", "nop", "wide_imm",
+        "stack_restore", "__stack_chk_fail", "nop",
         "vector_zero", "select", "condition", "condition_mask"
     ]
     call_stubs: list[str] = discovered_call_stubs(function, symbols)

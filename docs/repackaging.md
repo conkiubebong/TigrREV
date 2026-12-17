@@ -136,6 +136,16 @@ with arity 1. QEMU and both Linux x86-64 candidates returned `1` for
 the SSA value to its low 32 bits. A W-register definition without modeled
 zero extension invalidates the older X value and can still cause a warning.
 
+The `tests/fixtures/acceptance-aarch64-move-wide.s` fixture checks
+`MOVZ`, `MOVN` and `MOVK` lane semantics. The AArch64 original ran under
+QEMU. The Linux x86-64 candidates agreed for four ABI cases:
+`arm64_word_insert(4294967296)` returned `7`,
+`arm64_word_insert(4294967297)` returned `1`,
+`arm64_word_constant()` returned `3989534874`, and
+`arm64_wide_constant()` returned `-9223372036854775807`.
+The result of a W-form move updates the full X register with zero extension.
+The X-form high lane uses signed bit patterns to preserve bit 63.
+
 The combined helper performs packaging and, when both traces are provided,
 fails unless `trace-compare` reports matching calls, effects and ABI register
 checkpoints:

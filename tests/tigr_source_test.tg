@@ -228,16 +228,46 @@ def test_arm64_cbz_and_sparse_abi() -> None:
     assert result_nz.complete
     assert result_nz.source.find("if ((x0_v1 & 4294967295) != 0):") >= 0
 
-    # An unmodeled W0 write invalidates the previous X0 definition.
+    # A W0 MOVZ establishes a new zero-extended X0 definition.
     code[0] = 0x20
     code[1] = 0
     code[2] = 0x80
     code[3] = 0x52
+    lifted_move = lift_arm64_block(decode_block(code, 0, 0, 6))
+    result_move = render_tigr_source(build_ssa(build_cfg(lifted_move), lifted_move))
+    assert result_move.complete
+    assert result_move.source.find("x0_v1 = 1") >= 0
+
+    # A W0 arithmetic write without a width model invalidates the old X0.
+    code[0] = 0
+    code[1] = 4
+    code[2] = 0
+    code[3] = 0x11
     lifted_unknown = lift_arm64_block(decode_block(code, 0, 0, 6))
     result_unknown = render_tigr_source(build_ssa(build_cfg(lifted_unknown),
                                                   lifted_unknown))
     assert not result_unknown.complete
     assert "undefined SSA input remains in source" in result_unknown.warnings
+
+
+def test_arm64_move_wide_lanes() -> None:
+    # MOVN W0,#0x1234,LSL #16; MOVK W0,#0x789A; RET.
+    code: list[int] = [0x80, 0x46, 0xA2, 0x12, 0x40, 0x13, 0x8F, 0x72,
+                       0xC0, 0x03, 0x5F, 0xD6]
+    lifted = lift_arm64_block(decode_block(code, 0, 0, 3))
+    result = render_tigr_source(build_ssa(build_cfg(lifted), lifted))
+    assert result.complete
+    assert result.source.find("x0_v1 = 3989569535") >= 0
+    assert result.source.find("(x0_v1 & 4294901760) | 30874") >= 0
+
+    # MOVZ X0,#0x8000,LSL #48; MOVK X0,#1; RET.
+    high: list[int] = [0, 0, 0xF0, 0xD2, 0x20, 0, 0x80, 0xF2,
+                       0xC0, 0x03, 0x5F, 0xD6]
+    lifted_high = lift_arm64_block(decode_block(high, 0, 0, 3))
+    result_high = render_tigr_source(build_ssa(build_cfg(lifted_high), lifted_high))
+    assert result_high.complete
+    assert result_high.source.find("(-9223372036854775807 - 1)") >= 0
+    assert result_high.source.find("(x0_v1 & -65536) | 1") >= 0
 
 
 test_straight_line_source()
@@ -253,4 +283,5 @@ test_indirect_call_preserves_used_return_value()
 test_indirect_jump_gets_evidence_stub()
 test_structured_branch_is_tigr_control_flow()
 test_arm64_cbz_and_sparse_abi()
+test_arm64_move_wide_lanes()
 print("Tigr source tests: ok")

@@ -106,7 +106,8 @@ def move_wide_operands(word: int) -> str:
     target: int = word & 0x1F
     is64: bool = (word & 0x80000000) != 0
     prefix: str = "x" if is64 else "w"
-    text: str = prefix + str(target) + ", #" + str(immediate)
+    register: str = prefix + ("zr" if target == 31 else str(target))
+    text: str = register + ", #" + str(immediate)
     if shift != 0:
         text = text + ", lsl #" + str(shift)
     return text

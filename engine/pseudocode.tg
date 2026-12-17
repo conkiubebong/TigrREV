@@ -18,6 +18,13 @@ def third(values: list[str], fallback: str) -> str:
     return values[2] if len(values) > 2 else fallback
 
 
+def scalar_literal(value: int) -> str:
+    # Express the minimum signed value without a positive out-of-range token.
+    if value == -9223372036854775807 - 1:
+        return "(-9223372036854775807 - 1)"
+    return str(value)
+
+
 def comparison_operands(instruction: SsaInstruction) -> list[str]:
     if instruction.opcode != "flags.compare":
         return []
@@ -155,7 +162,7 @@ def render_instruction_with_symbols(instruction: SsaInstruction,
     memory_name: str = memory_access_name(instruction)
     if instruction.opcode == "reg.move":
         if len(instruction.reads) == 0:
-            return destination + " = " + str(instruction.immediate) + ";"
+            return destination + " = " + scalar_literal(instruction.immediate) + ";"
         return destination + " = " + source + ";"
     if instruction.opcode == "reg.mvn":
         return destination + " = ~(" + source + ");"
@@ -364,8 +371,11 @@ def render_instruction_with_symbols(instruction: SsaInstruction,
             + second(instruction.reads, "unknown") + ");"
     if instruction.opcode == "system.call":
         return "system_call();"
-    if instruction.opcode == "reg.move_wide":
-        return destination + " = wide_imm(" + str(instruction.immediate) + ");"
+    if instruction.opcode == "reg.insert_wide":
+        for lane_effect in instruction.effects:
+            if lane_effect.startswith("preserve_mask="):
+                return destination + " = (" + source + " & " + lane_effect[14:] \
+                    + ") | " + scalar_literal(instruction.immediate) + ";"
     if instruction.opcode == "reg.neg":
         return destination + " = -" + source + ";"
     if instruction.opcode == "reg.lsl" or instruction.opcode == "reg.lsr" \
