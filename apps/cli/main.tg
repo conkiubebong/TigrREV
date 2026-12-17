@@ -2,7 +2,7 @@
 
 import sys
 import fs
-from engine.binary import BinaryInfo, inspect_bytes
+from engine.binary import BinaryInfo, SectionInfo, inspect_bytes
 from engine.callgraph import build_call_graph, callee_label
 from engine.diff import BinaryDiff, diff_bytes
 from sdk.plugin import PluginOutput, plugin_descriptors, run_plugin
@@ -33,6 +33,7 @@ def usage() -> None:
     print("       tigrrev symbols FILE")
     print("       tigrrev disasm FILE OFFSET COUNT [ADDRESS]")
     print("       tigrrev analyze FILE OFFSET COUNT [ADDRESS]")
+    print("       tigrrev analyze-section FILE SECTION [MAX_BYTES]")
     print("       tigrrev decompile FILE ADDRESS")
     print("       tigrrev export-tigr FILE ADDRESS OUTPUT")
     print("       tigrrev diff LEFT RIGHT")
@@ -285,6 +286,50 @@ def analyze_file(path: str, offset_text: str, count_text: str,
     return 1
 
 
+def analyze_section_file(path: str, section_name: str,
+                         max_bytes_text: str = "") -> int:
+    data: list[int] = fs.read_bytes(path)
+    info: BinaryInfo = inspect_bytes(data)
+    selected_section: SectionInfo = SectionInfo("", 0, 0, 0, 0, 0)
+    found: bool = False
+    for section in info.sections:
+        if section.name == section_name:
+            selected_section = SectionInfo(section.name, section.address,
+                                           section.size, section.file_offset,
+                                           section.file_size, section.flags)
+            found = True
+    if not found:
+        print("section not found=" + section_name)
+        return 1
+    if selected_section.file_size <= 0:
+        print("section has no file contents=" + section_name)
+        return 1
+    max_bytes: int = selected_section.file_size
+    if max_bytes_text != "":
+        max_bytes = int(max_bytes_text)
+    if max_bytes <= 0:
+        print("max bytes must be positive")
+        return 2
+    if max_bytes < selected_section.file_size:
+        selected_size: int = max_bytes
+    else:
+        selected_size = selected_section.file_size
+    unit: int = 1
+    if info.machine == "arm64" or info.machine == "arm":
+        unit = 4
+    elif info.machine == "riscv":
+        unit = 2
+    count: int = selected_size // unit
+    if count <= 0:
+        print("section is smaller than one instruction=" + section_name)
+        return 1
+    print("section=" + section_name + " file_offset="
+          + str(selected_section.file_offset) + " address="
+          + str(selected_section.address) + " bytes=" + str(count * unit))
+    return analyze_file(path, str(selected_section.file_offset), str(count),
+                        str(selected_section.address))
+
+
 def section_file_offset(info: BinaryInfo, address: int) -> int:
     for section in info.sections:
         if section.size > 0 and address >= section.address \
@@ -469,7 +514,7 @@ def main() -> None:
     base: int = 1
     if len(args) > 0 and (args[0] == "inspect" or args[0] == "symbols"
             or args[0] == "disasm" or args[0] == "analyze"
-            or args[0] == "decompile"):
+            or args[0] == "analyze-section" or args[0] == "decompile"):
         base = 0
     count: int = len(args) - base
     if count == 2 and args[base] == "inspect":
@@ -484,6 +529,11 @@ def main() -> None:
         sys.exit(analyze_file(args[base + 1], args[base + 2], args[base + 3], ""))
     if count == 5 and args[base] == "analyze":
         sys.exit(analyze_file(args[base + 1], args[base + 2], args[base + 3], args[base + 4]))
+    if count == 3 and args[base] == "analyze-section":
+        sys.exit(analyze_section_file(args[base + 1], args[base + 2]))
+    if count == 4 and args[base] == "analyze-section":
+        sys.exit(analyze_section_file(args[base + 1], args[base + 2],
+                                      args[base + 3]))
     if count == 3 and args[base] == "decompile":
         sys.exit(decompile_file(args[base + 1], args[base + 2]))
     if count == 4 and args[base] == "export-tigr":

@@ -72,6 +72,13 @@ x86-64, ARM32, ARM64, and RISC-V baseline instructions.
 For DEX, the same command reports bounded method symbols whose `code_off`
 falls inside the requested code-unit window.
 
+`tigrrev analyze-section FILE SECTION [MAX_BYTES]` maps a named section such
+as `.text` from its virtual address to its file offset, selects the correct
+instruction width, and runs the same bounded analysis without requiring an
+external `objdump` offset calculation. The optional byte limit keeps large
+shared libraries responsive; omitted limits use the complete file-backed
+section.
+
 `tigrrev symbols FILE` lists bounded ELF symbol-table records from `.dynsym`
 and `.symtab`, PE named exports, Mach-O `LC_SYMTAB` entries, and DEX method
 definitions with `code_off`, retaining names, addresses, sizes, kind, binding,
