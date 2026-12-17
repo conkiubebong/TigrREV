@@ -20,6 +20,8 @@ assert snapshot.format == "ELF"
 assert snapshot.machine == "arm64"
 assert len(snapshot.section_lines) > 0
 assert len(snapshot.strings_lines) > 0
+assert len(snapshot.import_lines) > 0
+assert len(snapshot.export_lines) > 0
 assert len(snapshot.function_lines) > 0
 assert len(snapshot.function_addresses) == len(snapshot.function_lines)
 assert len(snapshot.assembly_lines) > 0
@@ -32,6 +34,8 @@ assert has_line(snapshot.memory_lines, "Live process: not attached")
 assert has_line(snapshot.memory_lines, "image .text")
 assert has_line(snapshot.function_lines, "JNI_OnLoad")
 assert has_line(snapshot.strings_lines, "JNI_OnUnload")
+assert has_line(snapshot.import_lines, "__cxa_finalize")
+assert has_line(snapshot.export_lines, "JNI_OnLoad")
 assert has_line(snapshot.pseudocode_lines, "Function: JNI_OnLoad")
 assert has_line(snapshot.pseudocode_lines, "void JNI_OnLoad()")
 assert has_line(snapshot.pseudocode_lines, "type x29")

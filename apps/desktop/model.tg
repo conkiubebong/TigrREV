@@ -21,6 +21,8 @@ class AnalysisSnapshot:
     bits: int
     section_lines: list[str]
     strings_lines: list[str]
+    import_lines: list[str]
+    export_lines: list[str]
     function_lines: list[str]
     function_addresses: list[int]
     assembly_lines: list[str]
@@ -38,6 +40,8 @@ class AnalysisSnapshot:
         self.bits = 0
         self.section_lines = []
         self.strings_lines = []
+        self.import_lines = []
+        self.export_lines = []
         self.function_lines = []
         self.function_addresses = []
         self.assembly_lines = []
@@ -84,6 +88,18 @@ def snapshot_from_file(path: str, requested_address: int = 0,
             break
     symbols: list[SymbolInfo] = parse_symbols(data)
     for symbol in symbols:
+        if symbol.name != "" and (not symbol.defined or symbol.kind == "import"):
+            result.import_lines.append(symbol.name + "  kind=" + symbol.kind
+                                       + " address=" + str(symbol.address))
+        elif symbol.name != "" and symbol.defined \
+                and symbol.binding != "local" \
+                and (symbol.kind == "func" or symbol.kind == "object"):
+            result.export_lines.append(symbol.name + "  kind=" + symbol.kind
+                                       + " @" + str(symbol.address))
+        if len(result.import_lines) >= 64:
+            result.import_lines = result.import_lines[:64]
+        if len(result.export_lines) >= 64:
+            result.export_lines = result.export_lines[:64]
         if symbol.kind == "func" and symbol.defined and symbol.name != "":
             result.function_lines.append(symbol.name + "  @"
                 + str(symbol.address))

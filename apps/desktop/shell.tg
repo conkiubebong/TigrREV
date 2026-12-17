@@ -11,6 +11,8 @@ class ShellState:
     machine: str
     section_lines: list[str]
     strings_lines: list[str]
+    import_lines: list[str]
+    export_lines: list[str]
     function_lines: list[str]
     function_addresses: list[int]
     assembly_lines: list[str]
@@ -28,6 +30,8 @@ class ShellState:
         self.machine = "unknown"
         self.section_lines = []
         self.strings_lines = []
+        self.import_lines = []
+        self.export_lines = []
         self.function_lines = []
         self.function_addresses = []
         self.assembly_lines = []
@@ -226,6 +230,18 @@ def shell_frame(ui: Ui, state: ShellState) -> int:
         call_lines.append("No call edges")
     shell_panel(ui, "Call Graph", call_lines)
     shell_panel(ui, "Sections", section_lines)
+    import_lines: list[str] = []
+    for line in state.import_lines:
+        import_lines.append(line)
+    if len(import_lines) == 0:
+        import_lines.append("No imports")
+    shell_panel(ui, "Imports", import_lines)
+    export_lines: list[str] = []
+    for line in state.export_lines:
+        export_lines.append(line)
+    if len(export_lines) == 0:
+        export_lines.append("No exports")
+    shell_panel(ui, "Exports", export_lines)
     strings_lines: list[str] = []
     for line in state.strings_lines:
         strings_lines.append(line)
