@@ -13,6 +13,10 @@ def second(values: list[str], fallback: str) -> str:
     return values[1] if len(values) > 1 else fallback
 
 
+def third(values: list[str], fallback: str) -> str:
+    return values[2] if len(values) > 2 else fallback
+
+
 def comparison_operands(instruction: SsaInstruction) -> list[str]:
     if instruction.opcode != "flags.compare":
         return []
@@ -274,6 +278,35 @@ def render_instruction_with_symbols(instruction: SsaInstruction,
     if instruction.opcode == "vector.uzp1":
         return destination + " = vector_unzip_low(" + source + ", " \
             + second(instruction.reads, "unknown") + ");"
+    if instruction.opcode == "vector.mla":
+        return destination + " = vector_multiply_add(" + source + ", " \
+            + second(instruction.reads, "unknown") + ", " \
+            + third(instruction.reads, "unknown") + ");"
+    if instruction.opcode == "vector.uaddw":
+        return destination + " = vector_unsigned_add_widen(" + source + ", " \
+            + second(instruction.reads, "unknown") + ");"
+    if instruction.opcode == "vector.smin" or instruction.opcode == "vector.smax":
+        return destination + " = vector_" + instruction.opcode[7:] \
+            + "(" + source + ", " + second(instruction.reads, "unknown") + ");"
+    if instruction.opcode == "vector.cmge":
+        return destination + " = vector_compare_greater_equal_zero(" \
+            + source + ");"
+    if instruction.opcode == "vector.addv":
+        return destination + " = vector_add_across(" + source + ");"
+    if instruction.opcode == "vector.shll":
+        vector_shll_shift: str = "?"
+        for shll_effect in instruction.effects:
+            if shll_effect.startswith("shift="):
+                vector_shll_shift = shll_effect[6:]
+        return destination + " = vector_shift_left_long(" + source + ", #" \
+            + vector_shll_shift + ");"
+    if instruction.opcode == "vector.usra":
+        vector_usra_shift: str = "?"
+        for usra_effect in instruction.effects:
+            if usra_effect.startswith("shift="):
+                vector_usra_shift = usra_effect[6:]
+        return destination + " = vector_shift_right_accumulate(" + source \
+            + ", #" + vector_usra_shift + ");"
     if instruction.opcode == "system.call":
         return "system_call();"
     if instruction.opcode == "reg.move_wide":

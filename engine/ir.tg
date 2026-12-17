@@ -522,6 +522,18 @@ def lift_arm64_instruction(instruction: Arm64Instruction) -> IrInstruction:
             ir.reads.append(parts[1])
         if is_register(parts[2]):
             ir.reads.append(parts[2])
+    elif instruction.mnemonic == "mla" or instruction.mnemonic == "uaddw" \
+            or instruction.mnemonic == "smin" or instruction.mnemonic == "smax" \
+            or instruction.mnemonic == "cmge" or instruction.mnemonic == "addv" \
+            or instruction.mnemonic == "shll" or instruction.mnemonic == "usra":
+        ir.opcode = "vector." + instruction.mnemonic
+        if len(parts) >= 1 and is_register(parts[0]):
+            ir.writes.append(parts[0])
+        for index in range(1, len(parts)):
+            if is_register(parts[index]):
+                ir.reads.append(parts[index])
+            elif parts[index].startswith("#"):
+                ir.effects.append("shift=" + parts[index][1:])
     elif instruction.mnemonic == "ldp":
         ir.opcode = "stack.restore"
         ir.effects.append("read_memory")

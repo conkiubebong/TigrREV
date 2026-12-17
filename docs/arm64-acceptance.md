@@ -118,3 +118,7 @@ Scalar conversions `ucvtf`, `scvtf`, and `fcvt`, plus `fmin`, `fmaxnm`, and
 conversion or numeric-min/max semantics.
 Float-to-integer conversions `fcvtzs` and `fcvtzu` preserve signedness,
 source precision, and W/X destination width in the semantic lift.
+The fixture's AdvSIMD arithmetic set also retains signed min/max, multiply-add,
+unsigned widening add, shift-left-long, shift-right-accumulate, compare-against
+zero, and add-across forms (`smin`, `smax`, `mla`, `uaddw`, `shll`, `usra`,
+`cmge`, and `addv`) as explicit vector IR and pseudocode operations.

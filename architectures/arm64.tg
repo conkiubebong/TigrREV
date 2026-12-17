@@ -1059,12 +1059,60 @@ def decode_one(data: list[int], offset: int, address: int) -> Instruction:
         return Instruction(address, 4, "mvni",
                            vector_reg_name(word & 0x1F) + ", #"
                            + str(vector_mvn_imm8))
+    # AdvSIMD unsigned shift-right-and-accumulate. The immh:immb field uses
+    # the same complement encoding as USHR, while op=1 is selected by the
+    # small fixed field at bits 15:12.
+    if (word & 0xFF800400) == 0x6F000400 \
+            and ((word >> 12) & 0xF) == 1 \
+            and ((word >> 16) & 0xF) >= 8:
+        usra_encoded_shift: int = (((word >> 19) & 0xF) << 3) \
+            + ((word >> 16) & 0x7)
+        return Instruction(address, 4, "usra",
+                           "q" + str(word & 0x1F) + ", q"
+                           + str((word >> 5) & 0x1F) + ", #"
+                           + str(128 - usra_encoded_shift))
     # ZIP1 interleaves the low halves of two same-width vectors.
     if (word & 0xFF20FC00) == 0x4E003800:
         return Instruction(address, 4, "zip1",
                            "q" + str(word & 0x1F) + ", q"
                            + str((word >> 5) & 0x1F) + ", q"
                            + str((word >> 16) & 0x1F))
+    # Common AdvSIMD widening and multiply-accumulate forms observed in the
+    # external Android image. Keep the element operation explicit while the
+    # bounded vector register representation remains Q-based.
+    vector_mla_class: int = word & 0xFFB0FC00
+    if vector_mla_class == 0x0EA09400:
+        return Instruction(address, 4, "mla",
+                           "q" + str(word & 0x1F) + ", q"
+                           + str((word >> 5) & 0x1F) + ", q"
+                           + str((word >> 16) & 0x1F))
+    if vector_mla_class == 0x2EA01000:
+        return Instruction(address, 4, "uaddw",
+                           "q" + str(word & 0x1F) + ", q"
+                           + str((word >> 5) & 0x1F) + ", q"
+                           + str((word >> 16) & 0x1F))
+    if vector_mla_class == 0x2EA03800:
+        shll_immh: int = (word >> 19) & 0xF
+        return Instruction(address, 4, "shll",
+                           "q" + str(word & 0x1F) + ", q"
+                           + str((word >> 5) & 0x1F) + ", #"
+                           + str(1 << (shll_immh + 1)))
+    if vector_mla_class == 0x4EA06C00 \
+            or vector_mla_class == 0x4EA06400:
+        vector_minmax_name: str = "smin" \
+            if vector_mla_class == 0x4EA06C00 else "smax"
+        return Instruction(address, 4, vector_minmax_name,
+                           "q" + str(word & 0x1F) + ", q"
+                           + str((word >> 5) & 0x1F) + ", q"
+                           + str((word >> 16) & 0x1F))
+    if (word & 0xFFB0FC00) == 0x2EA08800:
+        return Instruction(address, 4, "cmge",
+                           "q" + str(word & 0x1F) + ", q"
+                           + str((word >> 5) & 0x1F) + ", #0")
+    if (word & 0xFF3FFC00) == 0x0E31B800:
+        return Instruction(address, 4, "addv",
+                           "d" + str(word & 0x1F) + ", q"
+                           + str((word >> 5) & 0x1F))
     vector_arithmetic_class: int = word & 0xFFB0FC00
     if vector_arithmetic_class == 0x4EA08400 \
             or vector_arithmetic_class == 0x6EA08400:

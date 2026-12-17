@@ -1104,6 +1104,53 @@ def test_fixture_float_to_integer_conversions() -> None:
     assert "fcvtzu" in rendered
 
 
+def test_fixture_vector_minmax_widen_and_accumulate() -> None:
+    data: list[int] = []
+    # smin, smax, mla, uaddw, shll, usra, cmge, and addv from the fixture.
+    put_u32(data, 0x4EA56C21)
+    put_u32(data, 0x4EA56463)
+    put_u32(data, 0x0EA294B1)
+    put_u32(data, 0x2EA51000)
+    put_u32(data, 0x2EA13821)
+    put_u32(data, 0x6F4C1404)
+    put_u32(data, 0x2EA08802)
+    put_u32(data, 0x0E71B800)
+    minimum = decode_one(data, 0, 0xB0E4A4)
+    maximum = decode_one(data, 4, 0xB0E49C)
+    multiply_add = decode_one(data, 8, 0xAD9F54)
+    add_widen = decode_one(data, 12, 0xAD9F70)
+    shift_long = decode_one(data, 16, 0x2F5250)
+    shift_accumulate = decode_one(data, 20, 0xB1B658)
+    compare_zero = decode_one(data, 24, 0xAE206C)
+    across = decode_one(data, 28, 0xAF70E0)
+    assert minimum.mnemonic == "smin"
+    assert maximum.mnemonic == "smax"
+    assert multiply_add.mnemonic == "mla"
+    assert add_widen.mnemonic == "uaddw"
+    assert shift_long.mnemonic == "shll"
+    assert shift_long.operands.endswith("#32")
+    assert shift_accumulate.mnemonic == "usra"
+    assert shift_accumulate.operands.endswith("#52")
+    assert compare_zero.mnemonic == "cmge"
+    assert across.mnemonic == "addv"
+    lifted = lift_arm64_block([
+        minimum, maximum, multiply_add, add_widen, shift_long,
+        shift_accumulate, compare_zero, across])
+    assert lifted[0].opcode == "vector.smin"
+    assert lifted[1].opcode == "vector.smax"
+    assert lifted[2].opcode == "vector.mla"
+    assert lifted[3].opcode == "vector.uaddw"
+    assert lifted[4].opcode == "vector.shll"
+    assert lifted[5].opcode == "vector.usra"
+    assert lifted[6].opcode == "vector.cmge"
+    assert lifted[7].opcode == "vector.addv"
+    rendered: str = render_function(build_ssa(
+        build_cfg(lifted), lifted))
+    assert "vector_smin" in rendered
+    assert "vector_multiply_add" in rendered
+    assert "vector_shift_right_accumulate" in rendered
+
+
 test_fixture_words()
 test_fixture_pair_words()
 test_fixture_scalar_memory_and_mask()
@@ -1148,4 +1195,5 @@ test_fixture_compare_exchange_and_swap()
 test_fixture_scalar_floating_point()
 test_fixture_floating_conversions_and_minmax()
 test_fixture_float_to_integer_conversions()
+test_fixture_vector_minmax_widen_and_accumulate()
 print("ARM64 fixture instruction tests: ok")
