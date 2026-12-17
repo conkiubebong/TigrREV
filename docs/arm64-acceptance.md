@@ -57,8 +57,9 @@ On 2026-12-18, `scripts\analyze-external-fixture.ps1` ran TigrRev's bounded
 decompilation and strict comparator against this complete symbol window. The
 result was `instructions=937`, `boundaries and mnemonics: match`, and
 `system-register operands: match`. The generated decompilation still reports
-four conservative warnings (external runtime calls, memory effects, undefined
-SSA input, and unstructured control flow); decoder agreement is not a claim
+five conservative warnings (external runtime calls, memory effects, undefined
+SSA input, condition evaluation, and unstructured control flow); decoder
+agreement is not a claim
 that the obfuscated function has been reconstructed to source-level semantic
 equivalence.
 

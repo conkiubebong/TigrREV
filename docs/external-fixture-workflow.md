@@ -75,4 +75,5 @@ string literals, the generated candidate compiled successfully with
 `build_exit=0`; strict comparison again reported matching boundaries,
 mnemonics and system-register operands. This is a successful decoder and
 candidate-build gate, not semantic equivalence: the manifest still records
-external-call, memory, undefined-SSA and unstructured-control-flow warnings.
+external-call, memory, undefined-SSA, condition-evaluation and
+unstructured-control-flow warnings.
