@@ -1,0 +1,144 @@
+"""Bounded Linux x86-64 ptrace call tracer for authorized debug targets."""
+
+import mem
+from architectures.x86_64 import decode_one
+from engine.memory import MemoryRange
+from engine.runtime_capture import set_image_range
+from engine.runtime_trace import RuntimeTrace, add_observation
+
+
+@extern("C", dll="libc.so.6", name="ptrace")
+def ptrace(request: u64, thread_id: i32, address: int, data: int) -> int:
+    pass
+
+
+@extern("C", dll="libc.so.6", name="waitpid")
+def waitpid(thread_id: i32, status: int, options: i32) -> i32:
+    pass
+
+
+@extern("C", dll="libc.so.6", name="__errno_location")
+def errno_location() -> int:
+    pass
+
+
+@extern("C", dll="libc.so.6", name="calloc")
+def calloc(count: int, size: int) -> int:
+    pass
+
+
+@extern("C", dll="libc.so.6", name="free")
+def free(address: int) -> None:
+    pass
+
+
+PTRACE_PEEKDATA: int = 2
+PTRACE_SINGLESTEP: int = 9
+PTRACE_GETREGS: int = 12
+PTRACE_ATTACH: int = 16
+PTRACE_DETACH: int = 17
+
+
+class TraceResult:
+    ok: bool
+    trace: RuntimeTrace
+    error: int
+    steps: int
+
+    def __init__(self) -> None:
+        self.ok = False
+        self.trace = RuntimeTrace()
+        self.error = 0
+        self.steps = 0
+
+
+def read_regs(thread_id: int, regs: int) -> int:
+    if ptrace(u64(PTRACE_GETREGS), i32(thread_id), 0, regs) != 0:
+        return -1
+    # Linux x86-64 user_regs_struct.rip is at byte offset 128.
+    return int(mem.read_u64(regs + 128))
+
+
+def code_bytes(thread_id: int, address: int, count: int) -> list[int]:
+    result: list[int] = []
+    current_word_address: int = -1
+    word: int = 0
+    for index in range(count):
+        byte_address: int = address + index
+        aligned: int = byte_address - (byte_address % 8)
+        if aligned != current_word_address:
+            word = ptrace(u64(PTRACE_PEEKDATA), i32(thread_id), aligned, 0)
+            if word < 0:
+                return result
+            current_word_address = aligned
+        shift: int = (byte_address - aligned) * 8
+        result.append((word >> shift) & 255)
+    return result
+
+
+def direct_call_target(operands: str) -> int:
+    if operands == "":
+        return -1
+    try:
+        return int(operands)
+    except:
+        return -1
+
+
+def trace_calls(thread_id: int, ranges: list[MemoryRange],
+                max_steps: int) -> TraceResult:
+    result: TraceResult = TraceResult()
+    if thread_id <= 0 or max_steps <= 0 or max_steps > 1000000:
+        result.error = 22
+        return result
+    set_image_range(result.trace, ranges)
+    attached: int = ptrace(u64(PTRACE_ATTACH), i32(thread_id), 0, 0)
+    if attached != 0:
+        result.error = int(mem.read_i32(errno_location()))
+        return result
+    status: int = calloc(1, 4)
+    regs: int = calloc(1, 216)
+    waited: i32 = waitpid(i32(thread_id), status, i32(0))
+    if waited != i32(thread_id):
+        result.error = int(mem.read_i32(errno_location()))
+    else:
+        result.ok = True
+        while result.steps < max_steps and result.error == 0:
+            rip: int = read_regs(thread_id, regs)
+            if rip <= 0:
+                result.error = int(mem.read_i32(errno_location()))
+                break
+            if not _contains_executable(ranges, rip):
+                result.error = 14
+                break
+            data: list[int] = code_bytes(thread_id, rip, 15)
+            instruction = decode_one(data, 0, rip)
+            if instruction.mnemonic == "call":
+                target: int = direct_call_target(instruction.operands)
+                if target > 0:
+                    add_observation(result.trace, "call", rip, target, 0,
+                                    thread_id, "observed",
+                                    "ptrace single-step direct call")
+            stepped: int = ptrace(u64(PTRACE_SINGLESTEP), i32(thread_id),
+                                  0, 0)
+            if stepped != 0:
+                result.error = int(mem.read_i32(errno_location()))
+                break
+            waited = waitpid(i32(thread_id), status, i32(0))
+            if waited != i32(thread_id):
+                result.error = int(mem.read_i32(errno_location()))
+                break
+            result.steps = result.steps + 1
+    ptrace(u64(PTRACE_DETACH), i32(thread_id), 0, 0)
+    free(regs)
+    free(status)
+    if result.error != 0:
+        result.ok = False
+    return result
+
+
+def _contains_executable(ranges: list[MemoryRange], address: int) -> bool:
+    for item in ranges:
+        if item.executable and address >= item.start and address < item.end:
+            return True
+    return False

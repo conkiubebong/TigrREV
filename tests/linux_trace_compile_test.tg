@@ -1,0 +1,9 @@
+"""Compile/error-path smoke test for the bounded Linux call tracer."""
+
+from platform.linux_trace import TraceResult, trace_calls
+
+
+result: TraceResult = trace_calls(0, [], 1)
+assert not result.ok
+assert result.error == 22
+print("linux trace compile path: ok")

@@ -21,6 +21,8 @@ try {
         "linux_memory_test.tg" = "linux"
         "linux_register_compile_test.tg" = "linux"
         "linux_register_runtime_test.tg" = "linux"
+        "linux_trace_compile_test.tg" = "linux"
+        "linux_trace_runtime_test.tg" = "linux"
         "android_memory_compile_test.tg" = "android-arm64"
         "android_register_compile_test.tg" = "android-arm64"
     }
@@ -57,6 +59,8 @@ try {
         & wsl bash -lc ($wslRoot + "/out/target-linux_register_compile_test")
         if ($LASTEXITCODE -ne 0) { $failed = $true }
         & wsl bash -lc ($wslRoot + "/out/target-linux_register_runtime_test")
+        if ($LASTEXITCODE -ne 0) { $failed = $true }
+        & wsl bash -lc ($wslRoot + "/out/target-linux_trace_runtime_test")
         if ($LASTEXITCODE -ne 0) { $failed = $true }
     }
     if ($IncludeTargetSpecific) {

@@ -116,6 +116,12 @@ is provided, the proven file-backed image span. It does not claim that a region
 executed and does not include memory bytes; a debugger or instrumentation
 adapter must append call, return, and memory-effect events.
 
+Linux x86-64 additionally supports `trace-calls TID OUTPUT MAX_STEPS`. It uses
+an explicit ptrace attach, bounded single-step loop, TigrRev's x86-64 decoder,
+and guaranteed detach to record only observed direct-call edges. Indirect calls,
+unsupported instructions, permission failures, and step limits remain explicit
+limitations; this is not a general-purpose tracer.
+
 For an explicitly authorized target, `capture PID ADDRESS LENGTH OUTPUT` adds
 one bounded byte snapshot. The output must be under an ignored local-work path
 or an explicitly external absolute path, and the complete mapped range is

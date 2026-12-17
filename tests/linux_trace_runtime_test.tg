@@ -1,0 +1,54 @@
+"""Linux runtime smoke test for the bounded ptrace call tracer."""
+
+from platform.linux_memory import readable_maps
+from platform.linux_trace import trace_calls
+
+
+@extern("C", dll="libc.so.6", name="fork")
+def fork() -> i32:
+    pass
+
+
+@extern("C", dll="libc.so.6", name="sleep")
+def sleep_seconds(seconds: u32) -> u32:
+    pass
+
+
+@extern("C", dll="libc.so.6", name="waitpid")
+def wait_process(process: i32, status: int, options: i32) -> i32:
+    pass
+
+
+@extern("C", dll="libc.so.6", name="_exit")
+def exit_process(status: i32) -> None:
+    pass
+
+
+@extern("C", dll="libc.so.6", name="calloc")
+def calloc(count: int, size: int) -> int:
+    pass
+
+
+@extern("C", dll="libc.so.6", name="free")
+def free(address: int) -> None:
+    pass
+
+
+def main() -> None:
+    child: i32 = fork()
+    if child == i32(0):
+        sleep_seconds(u32(2))
+        exit_process(i32(0))
+    assert child > i32(0)
+    ranges = readable_maps(int(child))
+    result = trace_calls(int(child), ranges, 24)
+    status: int = calloc(1, 4)
+    waited: i32 = wait_process(child, status, i32(0))
+    free(status)
+    assert waited == child
+    assert result.ok
+    assert result.steps > 0
+    print("linux trace runtime tests: ok")
+
+
+main()
