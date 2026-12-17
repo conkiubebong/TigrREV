@@ -1,8 +1,16 @@
 """Deterministic binary diff model tests."""
 
-from engine.diff import DiffEntry, BinaryDiff, symbol_hash
+from engine.diff import (DiffEntry, BinaryDiff, symbol_hash, section_hash,
+                         append_section_diffs)
 from engine.binary import BinaryInfo, SectionInfo
 from engine.symbols import SymbolInfo
+
+
+def zero_bytes(count: int) -> list[int]:
+    result: list[int] = []
+    for index in range(count):
+        result.append(0)
+    return result
 
 
 left: BinaryInfo = BinaryInfo("ELF", 64, "arm64", 0, [])
@@ -22,4 +30,24 @@ hash_symbol: SymbolInfo = SymbolInfo("f", 100, 4, "func", "global", True)
 first_hash: int = symbol_hash([1, 2, 3, 4], hash_info, hash_symbol)
 second_hash: int = symbol_hash([1, 2, 3, 5], hash_info, hash_symbol)
 assert first_hash != second_hash
+assert section_hash([1, 2, 3, 4], 0, 4) != section_hash([1, 2, 3, 5], 0, 4)
+left_bytes: list[int] = zero_bytes(0x80)
+left_bytes[0] = 0x7F
+left_bytes[1] = 0x45
+right_bytes: list[int] = zero_bytes(0x80)
+right_bytes[0] = 0x7F
+right_bytes[1] = 0x45
+left_section: SectionInfo = SectionInfo(".text", 0x1000, 4, 0x20, 4, 6)
+right_section: SectionInfo = SectionInfo(".text", 0x2000, 4, 0x20, 4, 6)
+left_info_with_section: BinaryInfo = BinaryInfo(
+    "ELF", 64, "x86-64", 0, [left_section])
+right_info_with_section: BinaryInfo = BinaryInfo(
+    "ELF", 64, "x86-64", 0, [right_section])
+left_bytes[0x20] = 1
+right_bytes[0x20] = 2
+section_diff: BinaryDiff = BinaryDiff(left_info_with_section,
+                                      right_info_with_section)
+append_section_diffs(section_diff, left_bytes, right_bytes)
+assert len(section_diff.section_entries) == 1
+assert section_diff.section_entries[0].status == "changed"
 print("diff tests: ok")

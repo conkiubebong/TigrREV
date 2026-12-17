@@ -17,3 +17,9 @@ address when symbol/range evidence is otherwise sparse.
 The session contains analysis metadata only. Input binaries, memory captures,
 and generated pseudocode remain local work products and are excluded by the
 repository hygiene rules.
+
+`tigrrev diff LEFT RIGHT` complements the session with section fingerprints.
+This is important for stripped ELF/PE inputs where named-symbol diff has little
+coverage. Section entries report address, mapped size, file-backed size, and a
+bounded hash; the result is static evidence only and must be corroborated by
+runtime call, register, effect, and code-digest comparisons.

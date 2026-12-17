@@ -1,6 +1,6 @@
 """Deterministic symbol-level binary diff for authorized analysis."""
 
-from engine.binary import BinaryInfo, inspect_bytes
+from engine.binary import BinaryInfo, SectionInfo, inspect_bytes
 from engine.symbols import SymbolInfo, parse_symbols
 
 
@@ -34,11 +34,13 @@ class BinaryDiff:
     left: BinaryInfo
     right: BinaryInfo
     entries: list[DiffEntry]
+    section_entries: list[DiffEntry]
 
     def __init__(self, left: BinaryInfo, right: BinaryInfo) -> None:
         self.left = left
         self.right = right
         self.entries = []
+        self.section_entries = []
 
 
 def symbol_key(symbol: SymbolInfo) -> str:
@@ -84,6 +86,77 @@ def symbol_hash(data: list[int], info: BinaryInfo, symbol: SymbolInfo) -> int:
     return value
 
 
+def section_hash(data: list[int], offset: int, length: int) -> int:
+    """Hash file-backed section bytes, including stripped executable regions."""
+    if length <= 0 or offset < 0 or offset + length > len(data):
+        return 0
+    value: int = 2166136261
+    for index in range(length):
+        value = (value * 16777619 + data[offset + index]) % 4294967296
+    return value
+
+
+def section_index_by_name(sections: list[SectionInfo], name: str) -> int:
+    for index in range(len(sections)):
+        if sections[index].name == name:
+            return index
+    return -1
+
+
+def append_section_diffs(result: BinaryDiff, left_data: list[int],
+                         right_data: list[int]) -> None:
+    """Compare named sections without requiring a symbol table."""
+    names: list[str] = []
+    for section in result.left.sections:
+        if section.size > 0 and not has_key(names, section.name):
+            names.append(section.name)
+    for section in result.right.sections:
+        if section.size > 0 and not has_key(names, section.name):
+            names.append(section.name)
+    for name in names:
+        left_index: int = section_index_by_name(result.left.sections, name)
+        right_index: int = section_index_by_name(result.right.sections, name)
+        if left_index < 0:
+            right_hash: int = section_hash(
+                right_data, result.right.sections[right_index].file_offset,
+                result.right.sections[right_index].file_size)
+            result.section_entries.append(DiffEntry(
+                name, result.right.sections[right_index].address, 0,
+                result.right.sections[right_index].size, "added", 0,
+                right_hash, 0, result.right.sections[right_index].address))
+            continue
+        if right_index < 0:
+            left_hash: int = section_hash(
+                left_data, result.left.sections[left_index].file_offset,
+                result.left.sections[left_index].file_size)
+            result.section_entries.append(DiffEntry(
+                name, result.left.sections[left_index].address,
+                result.left.sections[left_index].size, 0, "removed", left_hash,
+                0, result.left.sections[left_index].address, 0))
+            continue
+        left_hash = section_hash(left_data,
+                                 result.left.sections[left_index].file_offset,
+                                 result.left.sections[left_index].file_size)
+        right_hash = section_hash(
+            right_data, result.right.sections[right_index].file_offset,
+            result.right.sections[right_index].file_size)
+        status: str = "unchanged"
+        if result.left.sections[left_index].address \
+                != result.right.sections[right_index].address \
+                or result.left.sections[left_index].size \
+                != result.right.sections[right_index].size \
+                or result.left.sections[left_index].file_size \
+                != result.right.sections[right_index].file_size \
+                or left_hash != right_hash:
+            status = "changed"
+        result.section_entries.append(DiffEntry(
+            name, result.right.sections[right_index].address,
+            result.left.sections[left_index].size,
+            result.right.sections[right_index].size, status, left_hash,
+            right_hash, result.left.sections[left_index].address,
+            result.right.sections[right_index].address))
+
+
 def diff_bytes(left_data: list[int], right_data: list[int]) -> BinaryDiff:
     left_info: BinaryInfo = inspect_bytes(left_data)
     right_info: BinaryInfo = inspect_bytes(right_data)
@@ -124,4 +197,5 @@ def diff_bytes(left_data: list[int], right_data: list[int]) -> BinaryDiff:
                                      left_symbol.address, right_symbol.address))
     result: BinaryDiff = BinaryDiff(left_info, right_info)
     result.entries = entries
+    append_section_diffs(result, left_data, right_data)
     return result

@@ -158,7 +158,8 @@ def cache_show(cache_path: str) -> int:
 
 
 def print_version() -> int:
-    for line in compatibility_summary():
+    summary: list[str] = compatibility_summary()
+    for line in summary:
         print(line)
     return 0
 
@@ -255,6 +256,16 @@ def diff_file(left_path: str, right_path: str) -> int:
               + str(entry.left_size) + " right_size=" + str(entry.right_size)
               + " left_hash=" + str(entry.left_hash)
               + " right_hash=" + str(entry.right_hash))
+    print("sections=" + str(len(diff.section_entries)))
+    for section in diff.section_entries:
+        print("section_change=" + section.status + " name=" + section.name
+              + " address=" + str(section.address) + " left_address="
+              + str(section.left_address) + " right_address="
+              + str(section.right_address) + " left_size="
+              + str(section.left_size) + " right_size="
+              + str(section.right_size) + " left_hash="
+              + str(section.left_hash) + " right_hash="
+              + str(section.right_hash))
     return 0
 
 

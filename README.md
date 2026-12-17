@@ -146,6 +146,10 @@ boundary.
 
 `tigrrev diff LEFT RIGHT` compares defined named ELF symbols and reports
 added, removed, changed, and unchanged address/size records deterministically.
+It also reports section/LOAD fingerprints (address, mapped size, file-backed
+size, and a bounded hash), so stripped binaries still produce static byte
+evidence. A changed section hash is not behavioral proof; combine it with
+runtime call, register, effect, and code-digest comparison.
 
 The versioned read-only plugin contract is in `sdk/plugin.tg`. Built-in Tigr
 plugins can be listed with `tigrrev plugins` (including SDK version and
