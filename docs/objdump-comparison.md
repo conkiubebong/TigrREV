@@ -1,8 +1,8 @@
 # Independent objdump comparison
 
 TigrRev does not depend on GNU binutils at runtime. For decoder acceptance,
-`scripts\compare-objdump.ps1` can run the same AArch64 window through the
-native TigrRev decoder and WSL GNU `objdump`:
+`scripts\compare-objdump.ps1` can run the same ARM64 or x86-64 window through
+the native TigrRev decoder and WSL GNU `objdump`:
 
 ```powershell
 .\scripts\compare-objdump.ps1 `
@@ -10,6 +10,16 @@ native TigrRev decoder and WSL GNU `objdump`:
   -FileOffset 1394216 `
   -Address 1394216 `
   -InstructionCount 49
+```
+
+For x86-64, pass `-Architecture x86-64`; the file offset and address must be
+the same address space used by the ELF/PE loader:
+
+```powershell
+.\scripts\compare-objdump.ps1 `
+  -InputPath E:\path\to\external\program `
+  -FileOffset 18240 -Address 18240 `
+  -InstructionCount 32 -Architecture x86-64
 ```
 
 The two text outputs are written under `work\external\`, which is ignored by
@@ -33,9 +43,11 @@ For repeatable sampling across a large executable section, use:
 .\scripts\sample-objdump.ps1 `
   -InputPath E:\path\to\external\lib.so `
   -StartOffset 1340320 -EndOffset 12249088 `
-  -Step 50000 -InstructionCount 8
+  -Step 50000 -InstructionCount 8 -Architecture arm64
 ```
 
 The sampler passes the same external path to `compare-objdump.ps1`, reports
 only mismatch summaries, and leaves detailed comparison files under the
 ignored `work\external\` directory. It never copies or commits the fixture.
+For x86-64, because instruction lengths vary, each sampled offset must be an
+instruction boundary discovered from symbols or a prior disassembly pass.

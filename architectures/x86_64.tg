@@ -56,6 +56,10 @@ def memory_operand(base: str, displacement: int) -> str:
     return "[" + base + "+" + str(displacement) + "]"
 
 
+def segment_memory_operand(segment: str, displacement: int) -> str:
+    return "[" + segment + "+" + str(displacement) + "]"
+
+
 def register64(index: int) -> str:
     names: list[str] = ["rax", "rcx", "rdx", "rbx", "rsp", "rbp",
                         "rsi", "rdi"]
@@ -71,6 +75,15 @@ def register64_extended(index: int) -> str:
     if index >= 0 and index < len(names):
         return names[index]
     return "r" + str(index)
+
+
+def register32_extended(index: int) -> str:
+    names: list[str] = ["eax", "ecx", "edx", "ebx", "esp", "ebp",
+                        "esi", "edi", "r8d", "r9d", "r10d", "r11d",
+                        "r12d", "r13d", "r14d", "r15d"]
+    if index >= 0 and index < len(names):
+        return names[index]
+    return "r" + str(index) + "d"
 
 
 def jcc_name(code: int) -> str:
@@ -104,6 +117,14 @@ def decode_one(data: list[int], offset: int, address: int) -> Instruction:
                 (rex_op - 0xB8) + rex_b)
             return Instruction(address, 10, "mov",
                                destination_rex + ", " + str(value_rex))
+        if not rex_w and rex_op >= 0xB8 and rex_op <= 0xBF:
+            value_rex32: int = u32(data, offset + 2)
+            if value_rex32 < 0:
+                return invalid(address)
+            destination_rex32: str = register32_extended(
+                (rex_op - 0xB8) + rex_b)
+            return Instruction(address, 6, "mov",
+                               destination_rex32 + ", " + str(value_rex32))
         if rex_w and (rex_op == 0x89 or rex_op == 0x8B
                 or rex_op == 0x31 or rex_op == 0x39 or rex_op == 0x3B):
             rex_modrm: int = byte_at(data, offset + 2)
@@ -149,6 +170,19 @@ def decode_one(data: list[int], offset: int, address: int) -> Instruction:
         return Instruction(address, 1, "leave", "")
     if op == 0xCC:
         return Instruction(address, 1, "int3", "")
+    if op == 0x64 and byte_at(data, offset + 1) == 0x48:
+        segment_op: int = byte_at(data, offset + 2)
+        segment_modrm: int = byte_at(data, offset + 3)
+        segment_sib: int = byte_at(data, offset + 4)
+        if segment_op == 0x8B and segment_modrm == 0x34 \
+                and segment_sib == 0x25:
+            segment_offset: int = u32(data, offset + 5)
+            if segment_offset < 0:
+                return invalid(address)
+            return Instruction(address, 9, "mov",
+                               register64((segment_modrm >> 3) & 0x7)
+                               + ", "
+                               + segment_memory_operand("fs", segment_offset))
     if op >= 0x50 and op <= 0x57:
         return Instruction(address, 1, "push", register64(op - 0x50))
     if op >= 0x58 and op <= 0x5F:
@@ -167,11 +201,13 @@ def decode_one(data: list[int], offset: int, address: int) -> Instruction:
             return invalid(address)
         return Instruction(address, 3, "cmp", "eax, "
                            + str(signed8(compare_byte)))
-    if op == 0xB8:
+    if op >= 0xB8 and op <= 0xBF:
         value: int = u32(data, offset + 1)
         if value < 0:
             return invalid(address)
-        return Instruction(address, 5, "mov", "eax, " + str(value))
+        return Instruction(address, 5, "mov",
+                           register32_extended(op - 0xB8) + ", "
+                           + str(value))
     if op == 0xE8 or op == 0xE9:
         displacement: int = u32(data, offset + 1)
         if displacement < 0:
@@ -262,6 +298,47 @@ def decode_one(data: list[int], offset: int, address: int) -> Instruction:
                 return invalid(address)
             mnemonic3: str = "sub" if op3 == 0xEC else "add"
             return Instruction(address, 4, mnemonic3, "rsp, " + str(value8))
+        if op2 == 0x81 and (op3 == 0xEC or op3 == 0xC4):
+            value32_stack: int = u32(data, offset + 3)
+            if value32_stack < 0:
+                return invalid(address)
+            mnemonic_stack: str = "sub" if op3 == 0xEC else "add"
+            return Instruction(address, 7, mnemonic_stack,
+                               "rsp, " + str(value32_stack))
+        if op2 == 0x8B or op2 == 0x89 or op2 == 0x8D:
+            stack_modrm: int = op3
+            stack_mode: int = (stack_modrm >> 6) & 0x3
+            stack_reg: str = register64((stack_modrm >> 3) & 0x7)
+            stack_sib: int = byte_at(data, offset + 3) if \
+                (stack_modrm & 0x7) == 4 else -1
+            if stack_mode == 1 and stack_sib == 0x24:
+                stack_disp8: int = byte_at(data, offset + 4)
+                if stack_disp8 < 0:
+                    return invalid(address)
+                stack_memory8: str = memory_operand(
+                    "rsp", signed8(stack_disp8))
+                if op2 == 0x8B:
+                    return Instruction(address, 5, "mov",
+                                       stack_reg + ", " + stack_memory8)
+                if op2 == 0x89:
+                    return Instruction(address, 5, "mov",
+                                       stack_memory8 + ", " + stack_reg)
+                return Instruction(address, 5, "lea",
+                                   stack_reg + ", " + stack_memory8)
+            if stack_mode == 2 and stack_sib == 0x24:
+                stack_disp32: int = u32(data, offset + 4)
+                if stack_disp32 < 0:
+                    return invalid(address)
+                stack_memory32: str = memory_operand(
+                    "rsp", signed32(stack_disp32))
+                if op2 == 0x8B:
+                    return Instruction(address, 8, "mov",
+                                       stack_reg + ", " + stack_memory32)
+                if op2 == 0x89:
+                    return Instruction(address, 8, "mov",
+                                       stack_memory32 + ", " + stack_reg)
+                return Instruction(address, 8, "lea",
+                                   stack_reg + ", " + stack_memory32)
         if op2 == 0x85:
             modrm_test: int = op3
             if (modrm_test >> 6) == 3:

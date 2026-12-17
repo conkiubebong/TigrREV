@@ -5,7 +5,9 @@ param(
     [int64]$FileOffset,
     [Parameter(Mandatory = $true)]
     [int64]$Address,
-    [int]$InstructionCount = 128
+    [int]$InstructionCount = 128,
+    [ValidateSet("arm64", "x86-64")]
+    [string]$Architecture = "arm64"
 )
 
 if ($InstructionCount -lt 1 -or $InstructionCount -gt 65536) {
@@ -19,10 +21,11 @@ $repoRoot = Split-Path -Parent $PSScriptRoot
 $resolvedInput = (Resolve-Path -LiteralPath $InputPath -ErrorAction Stop).Path
 $workRoot = Join-Path $repoRoot "work\external"
 New-Item -ItemType Directory -Force -Path $workRoot | Out-Null
-$stopAddress = $Address + ($InstructionCount * 4)
+$addressWidth = if ($Architecture -eq "arm64") { 4 } else { 16 }
+$stopAddress = $Address + ($InstructionCount * $addressWidth)
 $stamp = $Address.ToString("X")
-$tigrOutput = Join-Path $workRoot ("tigr-" + $stamp + ".txt")
-$objdumpOutput = Join-Path $workRoot ("objdump-" + $stamp + ".txt")
+$tigrOutput = Join-Path $workRoot ("tigr-" + $Architecture + "-" + $stamp + ".txt")
+$objdumpOutput = Join-Path $workRoot ("objdump-" + $Architecture + "-" + $stamp + ".txt")
 
 if ($resolvedInput.Length -ge 3 -and $resolvedInput[1] -eq ':') {
     $drive = $resolvedInput.Substring(0, 1).ToLowerInvariant()
@@ -34,8 +37,12 @@ if ($resolvedInput.Length -ge 3 -and $resolvedInput[1] -eq ':') {
         throw "Could not convert input path for WSL"
     }
 }
-$objdumpTool = (& wsl.exe bash -lc `
-    "if command -v aarch64-linux-gnu-objdump >/dev/null; then command -v aarch64-linux-gnu-objdump; else command -v objdump; fi").Trim()
+$objdumpTool = if ($Architecture -eq "arm64") {
+    (& wsl.exe bash -lc `
+        "if command -v aarch64-linux-gnu-objdump >/dev/null; then command -v aarch64-linux-gnu-objdump; else command -v objdump; fi").Trim()
+} else {
+    (& wsl.exe bash -lc "command -v objdump").Trim()
+}
 if ($LASTEXITCODE -ne 0 -or $objdumpTool -eq "") {
     throw "No GNU objdump was found in WSL"
 }
@@ -71,16 +78,31 @@ try {
     }
     $objdumpRows = @()
     foreach ($line in (Get-Content -LiteralPath $objdumpOutput)) {
-        if ($line -match '^\s*([0-9a-fA-F]+):\s+[0-9a-fA-F]+\s+(\S+)(?:\s+(.*))?$') {
+        $objdumpMatch = $false
+        if ($Architecture -eq "arm64" -and $line -match '^\s*([0-9a-fA-F]+):\s+[0-9a-fA-F]+\s+(\S+)(?:\s+(.*))?$') {
+            $objdumpMatch = $true
+        } elseif ($Architecture -eq "x86-64" -and $line -match '^\s*([0-9a-fA-F]+):\s+(?:(?:[0-9a-fA-F]{2})\s+)+(\S+)(?:\s+(.*))?$' `
+                -and $matches[2] -notmatch '^[0-9a-fA-F]+$') {
+            $objdumpMatch = $true
+        } elseif ($Architecture -eq "x86-64" -and $line -match '^\s*([0-9a-fA-F]+):\s+(\S+)(?:\s+(.*))?$' `
+                -and $matches[2] -notmatch '^[0-9a-fA-F]+$') {
+            $objdumpMatch = $true
+        }
+        if ($objdumpMatch) {
             $objdumpAddress = [Convert]::ToInt64($matches[1], 16)
-            $objdumpMnemonic = $matches[2].ToLowerInvariant()
-            $objdumpOperands = if ($null -eq $matches[3]) { "" } else { $matches[3].Trim() }
+            $mnemonicIndex = if ($Architecture -eq "arm64") { 2 } else { 2 }
+            $objdumpMnemonic = $matches[$mnemonicIndex].ToLowerInvariant()
+            $operandIndex = $mnemonicIndex + 1
+            $objdumpOperands = if ($null -eq $matches[$operandIndex]) { "" } else { $matches[$operandIndex].Trim() }
             $objdumpRows += [pscustomobject]@{
                 Address = $objdumpAddress
                 Mnemonic = $objdumpMnemonic
                 Operands = $objdumpOperands
             }
         }
+    }
+    if ($Architecture -eq "x86-64" -and $objdumpRows.Count -gt $tigrRows.Count) {
+        $objdumpRows = @($objdumpRows | Select-Object -First $tigrRows.Count)
     }
     if ($tigrRows.Count -ne $objdumpRows.Count) {
         throw ("instruction count mismatch: tigrrev=" + $tigrRows.Count + " objdump=" + $objdumpRows.Count)
@@ -93,7 +115,7 @@ try {
         if ($tigrRows[$index].Mnemonic -ne $objdumpRows[$index].Mnemonic -and -not $aliasMatch) {
             throw ("mnemonic mismatch at address " + $tigrRows[$index].Address + ": tigrrev=" + $tigrRows[$index].Mnemonic + " objdump=" + $objdumpRows[$index].Mnemonic)
         }
-        if (($tigrRows[$index].Mnemonic -eq "mrs" -or $tigrRows[$index].Mnemonic -eq "msr") -and $tigrRows[$index].Operands -ne $objdumpRows[$index].Operands) {
+        if ($Architecture -eq "arm64" -and ($tigrRows[$index].Mnemonic -eq "mrs" -or $tigrRows[$index].Mnemonic -eq "msr") -and $tigrRows[$index].Operands -ne $objdumpRows[$index].Operands) {
             throw ("system-register operand mismatch at address " + $tigrRows[$index].Address + ": tigrrev=" + $tigrRows[$index].Operands + " objdump=" + $objdumpRows[$index].Operands)
         }
     }
