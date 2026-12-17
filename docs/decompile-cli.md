@@ -44,12 +44,14 @@ function-boundary evidence. For each selected function the CLI writes a
 candidate beside the index using the names `<OUTPUT_INDEX>.0.tg`,
 `<OUTPUT_INDEX>.1.tg`, and so on. The index is a plain text manifest
 containing the input format, machine, address, symbol, evidence source,
-candidate path, and per-function status. Duplicate addresses are emitted
-once. Passing `MAX_BYTES` (1--67108864) enables bounded instruction lifting
+candidate path, per-function status, and ABI evidence when the candidate is
+inside the decode window. Duplicate addresses are emitted once. Passing
+`MAX_BYTES` (1--67108864) enables bounded instruction lifting
 over executable sections; direct-call and prologue seeds discovered there are
 added as `source=callgraph-seed` after metadata candidates. Omitting it keeps
-the operation metadata-only. A failed function does not stop later functions;
-the command returns a non-zero status and records the failure in the index.
+the operation metadata-only, so ABI status is `unknown` for candidates outside
+the window. A failed function does not stop later functions; the command
+returns a non-zero status and records the failure in the index.
 
 Example:
 

@@ -1505,6 +1505,7 @@ def export_tigr_index_file(path: str, output_index: str,
     symbols: list[SymbolInfo] = parse_symbols(data)
     candidates: list[SymbolInfo] = []
     candidate_sources: list[str] = []
+    analysis_instructions: list[IrInstruction] = []
     seen_addresses: list[int] = []
     for symbol in symbols:
         if not symbol.defined or symbol.kind != "func":
@@ -1585,6 +1586,7 @@ def export_tigr_index_file(path: str, output_index: str,
                 lifted = []
             instructions.extend(lifted)
             consumed = consumed + used
+        analysis_instructions = instructions
         discovered: list[FunctionInfo] = discover_functions(
             instructions, scanned_sections, info.entry, [], [])
         for discovered_function in discovered:
@@ -1644,6 +1646,33 @@ def export_tigr_index_file(path: str, output_index: str,
             + " source=" + candidate_sources[index] \
             + " output=" + output_path \
             + " status=" + status + "\n"
+        abi_start: int = -1
+        for instruction_index in range(len(analysis_instructions)):
+            if analysis_instructions[instruction_index].address \
+                    == symbol.address:
+                abi_start = instruction_index
+                break
+        if abi_start < 0:
+            manifest = manifest + "abi_address=" + str(symbol.address) \
+                + " status=unknown provenance=outside-analysis-window\n"
+        else:
+            abi_instructions: list[IrInstruction] = []
+            abi_end_address: int = symbol.address + symbol.size \
+                if symbol.size > 0 else symbol.address + max_bytes
+            for abi_index in range(abi_start, len(analysis_instructions)):
+                instruction: IrInstruction = analysis_instructions[abi_index]
+                if instruction.address >= abi_end_address:
+                    break
+                abi_instructions.append(instruction)
+                if instruction.opcode == "control.return":
+                    break
+            abi_architecture: str = info.machine
+            if info.machine == "arm":
+                abi_architecture = "arm32"
+            signature = render_abi_signature(infer_abi_signature(
+                abi_instructions, abi_architecture)).replace("\n", ";")
+            manifest = manifest + "abi_address=" + str(symbol.address) \
+                + " status=ok " + signature + "\n"
         fs.write_text(output_index, manifest)
     print("index=" + output_index + " functions=" + str(len(candidates))
           + " failures=" + str(failures))

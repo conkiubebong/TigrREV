@@ -59,6 +59,8 @@ try {
     if ($LASTEXITCODE -ne 0) { $failed = $true }
     & daomai build --release apps\cli\main.tg --path . -o out\tigrrev.exe
     if ($LASTEXITCODE -ne 0) { $failed = $true }
+    & powershell -NoProfile -ExecutionPolicy Bypass -File tests\export_index_validation.ps1
+    if ($LASTEXITCODE -ne 0) { $failed = $true }
     if ($IncludeTargetSpecific -and $RunLinuxTarget) {
         $drive = $repoRoot.Substring(0, 1).ToLower()
         $wslRoot = "/mnt/" + $drive + $repoRoot.Substring(2).Replace("\", "/")

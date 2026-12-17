@@ -56,3 +56,6 @@ default batch limit is 256 functions (maximum 2048), and output stays beside
 the caller-provided index path. Passing a bounded `MAX_BYTES` argument enables
 additional direct-call/prologue seeds from decoded executable sections; the
 manifest labels these `source=callgraph-seed` and records the byte budget.
+When decoded instructions cover a candidate, the same manifest records
+conservative ABI register/type evidence and its confidence; it is absent or
+`unknown` outside the bounded analysis window.
