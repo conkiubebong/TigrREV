@@ -160,6 +160,12 @@ raw bytes remain only in `RAW_OUTPUT`; `PATH` optionally identifies the
 file-backed image used for ASLR normalization. Feed the raw output to
 `disasm-raw`, `analyze-raw`, or `decompile-raw` with the runtime base address.
 
+For lazy code that changes after startup, `watch-code PID ADDRESS LENGTH
+SAMPLES INTERVAL_US OUTPUT [PATH]` records a bounded sequence of code digests
+from the same verified executable range. It reports digest changes without
+retaining sampled bytes; use `capture-code` after a change to preserve a
+specific local snapshot for decoding.
+
 The core CLI can join such a capture with the original image and a saved maps
 listing using `dispatch-runtime`. The join maps runtime pointers through the
 captured address range and file-backed map offsets. It does not infer a target

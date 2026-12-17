@@ -18,6 +18,11 @@ from engine.runtime_trace import RuntimeTrace, render_runtime_trace
 from platform.linux_trace import TraceResult, trace_calls
 
 
+@extern("C", dll="libc.so.6", name="usleep")
+def sleep_microseconds(value: i32) -> i32:
+    pass
+
+
 def usage() -> None:
     print("usage: tigrrev-memory-linux read PID ADDRESS LENGTH")
     print("       tigrrev-memory-linux capture PID ADDRESS LENGTH OUTPUT")
@@ -27,6 +32,7 @@ def usage() -> None:
     print("       tigrrev-memory-linux trace-regions PID OUTPUT [PATH]")
     print("       tigrrev-memory-linux trace-calls TID OUTPUT MAX_STEPS")
     print("       tigrrev-memory-linux code-digest PID ADDRESS LENGTH OUTPUT [PATH]")
+    print("       tigrrev-memory-linux watch-code PID ADDRESS LENGTH SAMPLES INTERVAL_US OUTPUT [PATH]")
     print("       tigrrev-memory-linux regs TID")
 
 
@@ -43,7 +49,8 @@ def main() -> None:
                           or args[0] == "regions" or args[0] == "regs"
                           or args[0] == "trace-regions"
                           or args[0] == "trace-calls"
-                          or args[0] == "code-digest"):
+                          or args[0] == "code-digest"
+                          or args[0] == "watch-code"):
         base = 0
     if len(args) == base + 4 and args[base] == "read":
         read_result: ReadResult = read_process(int(args[base + 1]), int(args[base + 2]), int(args[base + 3]))
@@ -203,6 +210,49 @@ def main() -> None:
         fs.write_text(output_digest, render_runtime_trace(trace_digest))
         print("trace=" + output_digest + " digest=recorded bytes="
               + str(result_digest.transferred))
+        return
+    if (len(args) == base + 7 or len(args) == base + 8) \
+            and args[base] == "watch-code":
+        pid_watch: int = int(args[base + 1])
+        address_watch: int = int(args[base + 2])
+        length_watch: int = int(args[base + 3])
+        samples_watch: int = int(args[base + 4])
+        interval_watch: int = int(args[base + 5])
+        output_watch: str = args[base + 6]
+        path_watch: str = args[base + 7] if len(args) == base + 8 else ""
+        if samples_watch <= 0 or samples_watch > 1000 \
+                or interval_watch < 0 or interval_watch > 5000000:
+            print("samples/interval outside bounded watch contract")
+            sys.exit(2)
+        if not is_export_path_allowed(output_watch):
+            print("refusing trace outside ignored work path: " + output_watch)
+            sys.exit(2)
+        trace_watch: RuntimeTrace = RuntimeTrace()
+        changed_watch: int = 0
+        previous_digest: int = -1
+        for sample_watch in range(samples_watch):
+            maps_watch = readable_maps(pid_watch)
+            if not is_executable_capture(maps_watch, address_watch,
+                                          length_watch):
+                print("watch range is not readable/executable")
+                sys.exit(1)
+            result_watch: ReadResult = read_process(pid_watch, address_watch,
+                                                    length_watch)
+            if not result_watch.ok or not record_code_digest(
+                    trace_watch, maps_watch, address_watch,
+                    result_watch.data, 0, path_watch):
+                print("watch digest rejected")
+                sys.exit(1)
+            current_digest: int = trace_watch.observations[
+                len(trace_watch.observations) - 1].target
+            if previous_digest >= 0 and current_digest != previous_digest:
+                changed_watch = changed_watch + 1
+            previous_digest = current_digest
+            if interval_watch > 0 and sample_watch + 1 < samples_watch:
+                sleep_microseconds(i32(interval_watch))
+        fs.write_text(output_watch, render_runtime_trace(trace_watch))
+        print("trace=" + output_watch + " samples=" + str(samples_watch)
+              + " digest_changes=" + str(changed_watch))
         return
     usage()
     sys.exit(2)

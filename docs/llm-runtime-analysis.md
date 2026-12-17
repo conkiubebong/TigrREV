@@ -115,6 +115,9 @@ tigrrev-memory-android capture-code PID ADDRESS LENGTH work\runtime-code.bin wor
 
 The trace contains only region/digest metadata; the raw bytes stay in the
 ignored local work file and are explicitly fed to the raw decoder afterward.
+For lazy-decrypt timing, `watch-code` samples the same bounded range with a
+maximum of 1000 samples and reports digest changes only; it never stores the
+sampled bytes in the trace.
 
 `analyze-raw` runs the same bounded lift, CFG seed and call-graph path over the
 raw region. It labels the input `RAW` and `.runtime`, so downstream consumers

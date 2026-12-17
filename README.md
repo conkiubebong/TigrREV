@@ -292,6 +292,8 @@ explicitly scoped to `read`, `maps` (Linux/Android), `regs`, and the bounded
 `capture-code` workflow for an approved PID/TID. `capture-code` requires the
 selected range to be both readable and executable, writes raw bytes only to an
 ignored/external output path, and can emit a metadata-only code digest trace.
+`watch-code` adds a bounded digest sequence for lazy runtime code changes
+without storing sampled bytes.
 
 Run the portable strict suite and native build with:
 
