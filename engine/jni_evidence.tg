@@ -204,9 +204,18 @@ def resolved_method_pointer(data: list[int], info: BinaryInfo,
     return -1
 
 
+def is_jni_table_section(section: SectionInfo) -> bool:
+    if section.name.startswith("LOAD#"):
+        return True
+    return section.name == ".rodata" or section.name == ".data" \
+        or section.name == ".data.rel.ro" \
+        or section.name == ".data.rel.ro.local"
+
+
 def scan_native_method_tables(data: list[int], info: BinaryInfo,
                               relocations: list[RelocationInfo],
                               symbols: list[SymbolInfo],
+                              scan_limit: int,
                               result: list[JniNativeMethodEvidence]) -> None:
     """Scan non-executable mapped data for bounded JNINativeMethod triples."""
     scanned: int = 0
@@ -214,7 +223,8 @@ def scan_native_method_tables(data: list[int], info: BinaryInfo,
     for section in info.sections:
         if len(result) >= max_entries:
             return
-        if is_executable(section) or section.file_size < 24 \
+        if not is_jni_table_section(section) or is_executable(section) \
+                or section.file_size < 24 \
                 or section.file_offset < 0 \
                 or section.file_offset + section.file_size > len(data):
             continue
@@ -225,7 +235,7 @@ def scan_native_method_tables(data: list[int], info: BinaryInfo,
         if limit > 2 * 1024 * 1024:
             limit = 2 * 1024 * 1024
         cursor: int = 0
-        while cursor <= limit and scanned < 16384 \
+        while cursor <= limit and scanned < scan_limit \
                 and len(result) < max_entries:
             entry: int = section.file_offset + cursor
             table_address: int = section.address + cursor
@@ -413,7 +423,9 @@ def analyze_jni_evidence(data: list[int], info: BinaryInfo,
     # Raw pointer scans remain independent from relocation lookup. Relocated
     # tables are recovered in one linear pass over adjacent RELA triples,
     # avoiding a quadratic slot search on large Android images.
-    scan_native_method_tables(data, info, [], symbols, result.native_methods)
+    raw_scan_limit: int = 16384 if len(relocations) == 0 else 2048
+    scan_native_method_tables(data, info, [], symbols, raw_scan_limit,
+                             result.native_methods)
     scan_relocated_native_method_tables(data, info, relocations,
                                         symbols,
                                         result.native_methods)
