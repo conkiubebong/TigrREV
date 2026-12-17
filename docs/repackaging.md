@@ -49,9 +49,12 @@ checkpoints:
   -ProjectDir work\pack-identity `
   -OutputPath work\identity.so `
   -OriginalTrace work\trace-original.txt `
-  -RebuiltTrace work\trace-rebuilt.txt
+  -RebuiltTrace work\trace-rebuilt.txt `
+  -RequireTrace
 ```
 
 The validator also inspects the produced artifact as ELF, prints its SHA-256,
 and writes a sidecar `<output>.manifest.txt`. This proves artifact identity
-and format; it does not prove source-level or semantic equivalence.
+and format. `-RequireTrace` makes omission of the original/rebuilt trace a
+hard failure; matching metadata still does not prove source-level or semantic
+equivalence.

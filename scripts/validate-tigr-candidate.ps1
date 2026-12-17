@@ -6,12 +6,16 @@ param(
     [Parameter(Mandatory = $true)][string]$OutputPath,
     [string]$OriginalTrace = "",
     [string]$RebuiltTrace = "",
-    [string]$Target = "linux-x64"
+    [string]$Target = "linux-x64",
+    [switch]$RequireTrace
 )
 
 $ErrorActionPreference = "Stop"
 if (($OriginalTrace -eq "") -ne ($RebuiltTrace -eq "")) {
     throw "OriginalTrace and RebuiltTrace must be supplied together"
+}
+if ($RequireTrace -and $OriginalTrace -eq "") {
+    throw "RequireTrace needs both OriginalTrace and RebuiltTrace"
 }
 
 $repoRoot = Split-Path -Parent $PSScriptRoot
@@ -62,6 +66,9 @@ try {
         }
         Write-Host "candidate trace comparison: exact metadata match"
     } else {
+        if ($RequireTrace) {
+            throw "trace comparison was required but no traces were supplied"
+        }
         Write-Host "candidate packaged; trace comparison not requested"
     }
 }
