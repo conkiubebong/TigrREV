@@ -99,6 +99,10 @@ def tigr_line(text: str) -> str:
         return "    # " + normalized.strip()
     if normalized.startswith("call "):
         return normalized[5:]
+    call_marker: int = normalized.find(" = call ")
+    if call_marker > 0:
+        return normalized[:call_marker + 3] \
+            + normalized[call_marker + 8:]
     if normalized.strip() == "return":
         return "    return"
     return normalized
@@ -247,9 +251,10 @@ def discovered_call_stubs(function: SsaFunction,
                 continue
             rendered: str = render_instruction_with_symbols(instruction,
                                                             symbols)
-            if not rendered.startswith("call "):
+            call_marker: int = rendered.find("call ")
+            if call_marker < 0:
                 continue
-            call_text: str = rendered[5:]
+            call_text: str = rendered[call_marker + 5:]
             open_parenthesis: int = call_text.find("(")
             if open_parenthesis <= 0:
                 continue

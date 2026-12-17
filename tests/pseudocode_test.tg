@@ -61,6 +61,18 @@ def test_known_direct_callee_arguments() -> None:
     assert named.find("call strlen(arg_rdi);") >= 0
 
 
+def test_call_result_flows_to_return() -> None:
+    code: list[int] = [0xE8, 0, 0, 0, 0, 0xC3]
+    decoded = decode_block(code, 0, 0x1000, 2)
+    lifted: list[IrInstruction] = lift_block(decoded)
+    symbols: list[SymbolInfo] = [SymbolInfo("strlen", 0x1005, 0, "import",
+                                            "global", False)]
+    named: str = render_function_typed_named_symbols(
+        build_ssa(build_cfg(lifted), lifted), "caller", symbols)
+    assert named.find("rax#1 = call strlen(arg_rdi);") >= 0
+    assert named.find("return rax#1;") >= 0
+
+
 def test_named_arm64_got_callee() -> None:
     page: IrInstruction = IrInstruction(0x4000, 4, "address.make")
     page.writes.append("x8")
@@ -147,6 +159,7 @@ test_structured_diamond_and_loop()
 
 test_named_callee()
 test_known_direct_callee_arguments()
+test_call_result_flows_to_return()
 test_named_arm64_got_callee()
 test_comparison_condition_rendering()
 

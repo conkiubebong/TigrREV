@@ -24,6 +24,6 @@ assert lifted[4].opcode == "control.call"
 assert lifted[5].opcode == "control.return"
 rendered: str = render_function(build_ssa(build_cfg(lifted), lifted))
 assert rendered.find("r0#1 = 7;") >= 0
-assert rendered.find("call sub_8192();") >= 0
-assert rendered.find("return r0#2;") >= 0
+assert rendered.find("r0#3 = call sub_8192();") >= 0
+assert rendered.find("return r0#3;") >= 0
 print("ARM32 TigrIL tests: ok")

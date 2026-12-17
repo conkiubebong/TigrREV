@@ -113,6 +113,12 @@ def call_argument_text(instruction: SsaInstruction,
     return ", ".join(values)
 
 
+def call_result_prefix(instruction: SsaInstruction) -> str:
+    if instruction.call_result_used and len(instruction.writes) > 0:
+        return instruction.writes[0] + " = "
+    return ""
+
+
 def indirect_memory_target(slot: str) -> int:
     marker: str = "memory[rip+"
     if not slot.startswith(marker):
@@ -636,7 +642,8 @@ def render_instruction_with_symbols(instruction: SsaInstruction,
     if instruction.opcode == "control.call":
         direct_name: str = callee_name(symbols, instruction.target)
         arguments: str = call_argument_text(instruction, symbols, direct_name)
-        return "call " + direct_name + "(" + arguments + ");"
+        return call_result_prefix(instruction) + "call " + direct_name \
+            + "(" + arguments + ");"
     if instruction.opcode == "control.indirect_call":
         if instruction.indirect_target >= 0:
             for symbol in symbols:
@@ -650,7 +657,8 @@ def render_instruction_with_symbols(instruction: SsaInstruction,
                     imported_name: str = safe_function_name(symbol.name)
                     arguments_resolved: str = call_argument_text(
                         instruction, symbols, imported_name)
-                    return "call " + imported_name + "(" + arguments_resolved \
+                    return call_result_prefix(instruction) + "call " \
+                        + imported_name + "(" + arguments_resolved \
                         + "); /* indirect via resolved slot" + suffix \
                         + " */"
         if len(instruction.memory_reads) > 0:
@@ -669,7 +677,8 @@ def render_instruction_with_symbols(instruction: SsaInstruction,
                         imported_iat: str = safe_function_name(symbol.name)
                         arguments_iat: str = call_argument_text(
                             instruction, symbols, imported_iat)
-                        return "call " + imported_iat + "(" + arguments_iat \
+                        return call_result_prefix(instruction) + "call " \
+                            + imported_iat + "(" + arguments_iat \
                             + "); /* indirect via IAT" + suffix_iat \
                             + " */"
             return "call_indirect(memory[" + instruction.memory_reads[0] \
