@@ -294,6 +294,9 @@ Run the portable strict suite and native build with:
 .\out\tigrrev.exe inspect path\to\program.exe
 ```
 
+Address, offset, count, and limit arguments accept decimal or `0x` hexadecimal
+notation, matching addresses copied from Rizin/Ghidra output.
+
 Repeatable external-input baselines are available through
 `scripts\benchmark.ps1`; reports are written under ignored
 `work\benchmarks\` and include the input SHA-256.

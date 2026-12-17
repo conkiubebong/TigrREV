@@ -16,7 +16,8 @@ system-wide RAM scanner.
 - `parse_maps`: bounded parser for Linux/Android `/proc/<pid>/maps` text.
 
 Every read operation will require an explicit PID/process handle, address and
-length. Reads are bounded and must not cross an unreadable mapping. Errors such
+length. CLI numeric arguments accept decimal or `0x` hexadecimal notation.
+Reads are bounded and must not cross an unreadable mapping. Errors such
 as access denied, process exit, ptrace restrictions, or a non-debuggable Android
 process remain explicit backend errors.
 

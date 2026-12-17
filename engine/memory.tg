@@ -124,6 +124,20 @@ def parse_hex(text: str) -> int:
     return result
 
 
+def normalize_cli_argument(text: str) -> str:
+    """Normalize standalone 0x addresses for CLI functions using int()."""
+    negative: bool = text.startswith("-0x") or text.startswith("-0X")
+    prefixed: bool = text.startswith("0x") or text.startswith("0X") \
+        or negative
+    if not prefixed:
+        return text
+    digits: str = text[3:] if negative else text[2:]
+    value: int = parse_hex(digits)
+    if value < 0:
+        return text
+    return str(-value) if negative else str(value)
+
+
 def tokens(text: str) -> list[str]:
     result: list[str] = []
     raw: str = text.replace("\t", " ")

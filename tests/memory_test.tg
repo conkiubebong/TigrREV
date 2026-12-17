@@ -2,6 +2,7 @@
 
 from engine.memory import (MemoryRange, RegisterSnapshot, RegisterValue,
                            can_read, parse_maps, parse_maps_line,
+                           normalize_cli_argument,
                            render_memory_ranges, render_memory_read,
                            render_register_read)
 
@@ -49,6 +50,9 @@ def test_unified_renderers() -> None:
         "1000-2000 r-xp 00000000 00:00 0 /lib.so\n")
     range_lines = render_memory_ranges("android", 9, ranges)
     assert range_lines[0] == "source=android pid=9 ranges=1"
+    assert normalize_cli_argument("0x64dc60") == "6610016"
+    assert normalize_cli_argument("-0x10") == "-16"
+    assert normalize_cli_argument("not-a-number") == "not-a-number"
 
 
 test_maps()

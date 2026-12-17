@@ -33,7 +33,7 @@ from engine.library_pack import (render_library_bridge,
                                   render_library_manifest,
                                   validate_library_contract)
 from engine.abi_signature import infer_abi_signature, render_abi_signature
-from engine.memory import parse_maps
+from engine.memory import normalize_cli_argument, parse_maps
 from engine.indirect_flow import (detect_indirect_flow,
                                   annotate_static_targets,
                                   annotate_relocations,
@@ -1182,6 +1182,10 @@ def decompile_name_file(path: str, name: str,
 
 def main() -> None:
     args: list[str] = sys.argv
+    normalized_args: list[str] = []
+    for argument in args:
+        normalized_args.append(normalize_cli_argument(argument))
+    args = normalized_args
     base: int = 1
     if len(args) > 0 and (args[0] == "inspect" or args[0] == "symbols"
             or args[0] == "strings"

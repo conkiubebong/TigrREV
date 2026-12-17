@@ -4,7 +4,7 @@ import sys
 import fs
 from engine.export_policy import is_export_path_allowed
 from engine.memory import (render_memory_ranges, render_memory_read,
-                            render_register_read)
+                            render_register_read, normalize_cli_argument)
 from platform.linux_memory import ReadResult, read_process, readable_maps
 from platform.linux_registers import RegisterResult, read_thread_registers
 from engine.runtime_regions import (discover_runtime_regions,
@@ -32,6 +32,10 @@ def usage() -> None:
 
 def main() -> None:
     args: list[str] = sys.argv
+    normalized_args: list[str] = []
+    for argument in args:
+        normalized_args.append(normalize_cli_argument(argument))
+    args = normalized_args
     base: int = 1
     if len(args) > 0 and (args[0] == "read" or args[0] == "capture"
                           or args[0] == "capture-code"
