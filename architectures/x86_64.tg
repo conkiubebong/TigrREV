@@ -141,6 +141,29 @@ def decode_one(data: list[int], offset: int, address: int) -> Instruction:
     if op == 0x48:
         op2: int = byte_at(data, offset + 1)
         op3: int = byte_at(data, offset + 2)
+        if op2 == 0x89 or op2 == 0x8B or op2 == 0x31 \
+                or op2 == 0x39 or op2 == 0x3B:
+            generic_modrm: int = op3
+            if generic_modrm < 0:
+                return invalid(address)
+            generic_mode: int = (generic_modrm >> 6) & 0x3
+            if generic_mode == 3:
+                generic_rm: str = register64(generic_modrm & 0x7)
+                generic_reg: str = register64((generic_modrm >> 3) & 0x7)
+                if op2 == 0x8B:
+                    return Instruction(address, 3, "mov",
+                                       generic_reg + ", " + generic_rm)
+                if op2 == 0x89:
+                    return Instruction(address, 3, "mov",
+                                       generic_rm + ", " + generic_reg)
+                if op2 == 0x31:
+                    return Instruction(address, 3, "xor",
+                                       generic_rm + ", " + generic_reg)
+                if op2 == 0x39:
+                    return Instruction(address, 3, "cmp",
+                                       generic_rm + ", " + generic_reg)
+                return Instruction(address, 3, "cmp",
+                                   generic_reg + ", " + generic_rm)
         if op2 == 0x89 and op3 == 0xE5:
             return Instruction(address, 3, "mov", "rbp, rsp")
         if op2 == 0x89 and op3 == 0x45:
@@ -235,6 +258,17 @@ def decode_one(data: list[int], offset: int, address: int) -> Instruction:
                                        memory_rip + ", " + register_name)
                 return Instruction(address, 7, "lea",
                                    register_name + ", " + memory_rip)
+    if op == 0xFF:
+        indirect_modrm: int = byte_at(data, offset + 1)
+        if indirect_modrm >= 0 and ((indirect_modrm >> 6) & 0x3) == 3:
+            indirect_operation: int = (indirect_modrm >> 3) & 0x7
+            indirect_register: str = register64(indirect_modrm & 0x7)
+            if indirect_operation == 2:
+                return Instruction(address, 2, "call_indirect",
+                                   indirect_register)
+            if indirect_operation == 4:
+                return Instruction(address, 2, "jmp_indirect",
+                                   indirect_register)
     return Instruction(address, 1, "db", str(op))
 
 

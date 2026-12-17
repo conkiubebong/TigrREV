@@ -21,6 +21,10 @@ Logical immediate masks and register-offset byte/word loads are also lifted.
 `cset`, flag-setting `subs`, and `madd/msub` retain explicit IR operations.
 x86 `lea` frame operands are represented as address-making operations, keeping
 address-taking distinct from loading the pointed-to value.
+The x86-64 decoder also preserves register-to-register `mov`, `xor`, and
+`cmp`, plus register-targeted indirect calls and jumps; the latter remain
+explicit indirect control flow because no target is invented without data-flow
+or relocation evidence.
 Unknown
 instructions remain explicit `unknown`, `data.byte`,
 or `data.word` operations; the lifter does not invent semantics. Later

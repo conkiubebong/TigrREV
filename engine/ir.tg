@@ -190,8 +190,17 @@ def lift_instruction(instruction: Instruction) -> IrInstruction:
         ir.opcode = "control.indirect_call"
         ir.effects.append("call")
         if len(parts) == 1:
-            ir.memory_reads.append(memory_slot(parts[0]))
-            ir.effects.append("read_memory")
+            if "[" in parts[0]:
+                ir.memory_reads.append(memory_slot(parts[0]))
+                ir.effects.append("read_memory")
+            elif is_register(parts[0]):
+                ir.reads.append(parts[0])
+                ir.effects.append("indirect_target=register")
+    elif instruction.mnemonic == "jmp_indirect":
+        ir.opcode = "control.indirect_jump"
+        ir.effects.append("branch")
+        if len(parts) == 1 and is_register(parts[0]):
+            ir.reads.append(parts[0])
     elif instruction.mnemonic == "jmp":
         ir.opcode = "control.jump"
         ir.effects.append("branch")

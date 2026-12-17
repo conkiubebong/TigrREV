@@ -100,6 +100,29 @@ def test_compare_and_test_operands() -> None:
     assert len(lifted[1].reads) == 2
 
 
+def test_register_data_and_indirect_control() -> None:
+    code: list[int] = [
+        0x48, 0x89, 0xC8,
+        0x48, 0x31, 0xD8,
+        0x48, 0x39, 0xD8,
+        0xFF, 0xD0,
+        0xFF, 0xE0,
+    ]
+    instructions = decode_block(code, 0, 0x7000, 5)
+    assert instructions[0].operands == "rax, rcx"
+    assert instructions[1].operands == "rax, rbx"
+    assert instructions[2].operands == "rax, rbx"
+    assert instructions[3].mnemonic == "call_indirect"
+    assert instructions[3].operands == "rax"
+    assert instructions[4].mnemonic == "jmp_indirect"
+    lifted = lift_block(instructions)
+    assert lifted[0].opcode == "reg.move"
+    assert lifted[1].opcode == "reg.xor"
+    assert lifted[3].opcode == "control.indirect_call"
+    assert lifted[3].reads[0] == "rax"
+    assert lifted[4].opcode == "control.indirect_jump"
+
+
 test_prologue()
 test_unknown_and_truncated()
 test_memory_operands()
@@ -108,4 +131,5 @@ test_indirect_iat_call()
 test_common_modrm_and_register_stack_ops()
 test_all_common_jcc_forms()
 test_compare_and_test_operands()
+test_register_data_and_indirect_control()
 print("x86-64 tests: ok")
