@@ -112,7 +112,8 @@ Run the portable strict suite and native build with:
 The Linux/Android process-memory tests can be included explicitly with
 `.\scripts\test.ps1 -IncludeTargetSpecific`; this cross-builds them for
 `linux-x64` and `android-arm64`. Executing the resulting binaries still
-requires the matching runtime or Android device. With WSL available,
+requires the matching runtime or Android device. The target gate covers both
+Android ARM64 and ARMv7 builds. With WSL available,
 `.\scripts\test.ps1 -IncludeTargetSpecific -RunLinuxTarget` also executes the
 Linux memory/register binaries inside WSL. The same target-specific run also
 cross-builds the main CLI for Linux and Android ARM64.

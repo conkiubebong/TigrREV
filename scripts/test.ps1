@@ -56,6 +56,14 @@ try {
         if ($LASTEXITCODE -ne 0) { $failed = $true }
         & daomai build --release main.tg --path . --target=android-arm64 -o out\tigrrev-android-arm64
         if ($LASTEXITCODE -ne 0) { $failed = $true }
+        & daomai build --release main.tg --path . --target=android-armv7 -o out\tigrrev-android-armv7
+        if ($LASTEXITCODE -ne 0) { $failed = $true }
+        foreach ($androidTestName in @("android_memory_compile_test.tg", "android_register_compile_test.tg")) {
+            $androidTestPath = "tests\" + $androidTestName
+            $androidTestOutput = "out\target-armv7-" + [System.IO.Path]::GetFileNameWithoutExtension($androidTestName)
+            & daomai build --strict --target=android-armv7 $androidTestPath --path . -o $androidTestOutput
+            if ($LASTEXITCODE -ne 0) { $failed = $true }
+        }
     }
     if ($failed) {
         exit 1
