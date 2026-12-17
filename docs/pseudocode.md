@@ -18,5 +18,6 @@ effects while retaining the original address provenance.
 DEX methods currently use a separate bounded code-item renderer. It validates
 the `code_item` header and instruction extent before emitting supported
 Dalvik operations such as moves, constants, arithmetic, branches, calls, and
-returns. Unsupported opcodes remain explicit comments so the output cannot
+returns. Bounded `method_ids` metadata is used to name virtual calls when it
+is present. Unsupported opcodes remain explicit comments so the output cannot
 silently claim semantics that the decoder did not establish.

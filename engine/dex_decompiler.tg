@@ -2,6 +2,7 @@
 
 from architectures.dex import Instruction, decode_block
 from engine.pseudocode import safe_function_name
+from engine.symbols import parse_dex_method_names
 
 
 def read_u16(data: list[int], offset: int) -> int:
@@ -16,7 +17,8 @@ def operand_values(text: str) -> list[str]:
     return text.split(", ")
 
 
-def render_dex_instruction(instruction: Instruction) -> str:
+def render_dex_instruction(instruction: Instruction,
+                           method_names: list[str]) -> str:
     parts: list[str] = operand_values(instruction.operands)
     if instruction.mnemonic == "nop":
         return "    nop;"
@@ -38,8 +40,23 @@ def render_dex_instruction(instruction: Instruction) -> str:
     if instruction.mnemonic == "if-eq" and len(parts) == 3:
         return "    if (" + parts[0] + " == " + parts[1] \
             + ") goto dex_" + parts[2] + ";"
-    if instruction.mnemonic == "invoke-virtual" and len(parts) == 2:
-        return "    call method(" + parts[0] + ", " + parts[1] + ");"
+    if instruction.mnemonic == "invoke-virtual" and len(parts) == 1:
+        invocation: str = parts[0]
+        separator: int = invocation.find(" ")
+        if separator < 0:
+            return "    /* invoke-virtual " + instruction.operands + " */"
+        method_token: str = invocation[:separator]
+        arguments: str = invocation[separator + 1:]
+        if len(arguments) >= 2 and arguments[0] == "{" \
+                and arguments[len(arguments) - 1] == "}":
+            arguments = arguments[1:len(arguments) - 1]
+        method_name: str = "method"
+        if method_token.startswith("method@"):
+            method_index: int = int(method_token[7:])
+            if method_index >= 0 and method_index < len(method_names) \
+                    and method_names[method_index] != "":
+                method_name = safe_function_name(method_names[method_index])
+        return "    call " + method_name + "(" + arguments + ");"
     if instruction.mnemonic == "return" and len(parts) == 1:
         return "    return " + parts[0] + ";"
     if instruction.mnemonic == "return-void":
@@ -48,7 +65,8 @@ def render_dex_instruction(instruction: Instruction) -> str:
         + instruction.operands + " */"
 
 
-def render_dex_method(data: list[int], code_offset: int, name: str) -> str:
+def render_dex_method(data: list[int], code_offset: int, name: str,
+                      method_names: list[str]) -> str:
     if code_offset < 0 or code_offset + 16 > len(data):
         return ""
     registers_size: int = read_u16(data, code_offset)
@@ -69,6 +87,6 @@ def render_dex_method(data: list[int], code_offset: int, name: str) -> str:
     lines.append("    /* dex registers=" + str(registers_size)
                  + " code_units=" + str(insns_size) + " */")
     for instruction in instructions:
-        lines.append(render_dex_instruction(instruction))
+        lines.append(render_dex_instruction(instruction, method_names))
     lines.append("}")
     return "\n".join(lines)

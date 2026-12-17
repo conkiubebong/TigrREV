@@ -15,8 +15,21 @@ put_u16(data, 0, 1)
 put_u16(data, 12, 2)
 put_u16(data, 16, 0x1201)
 put_u16(data, 18, 0x000E)
-rendered: str = render_dex_method(data, 0, "Ldemo;->run")
+method_names: list[str] = []
+rendered: str = render_dex_method(data, 0, "Ldemo;->run", method_names)
 assert rendered.find("void Ldemo___run()") >= 0
 assert rendered.find("v2 = v1;") >= 0
 assert rendered.find("return;") >= 0
+call_data: list[int] = []
+for _j in range(24):
+    call_data.append(0)
+put_u16(call_data, 12, 4)
+put_u16(call_data, 16, 0x106E)
+put_u16(call_data, 18, 0)
+put_u16(call_data, 20, 0)
+put_u16(call_data, 22, 0x000E)
+call_names: list[str] = ["Lapi;->foo"]
+call_rendered: str = render_dex_method(call_data, 0, "Ldemo;->call",
+                                       call_names)
+assert call_rendered.find("call Lapi___foo(v0);") >= 0
 print("DEX decompile tests: ok")

@@ -55,7 +55,8 @@ DEX bytecode offset; unknown opcodes remain explicit `op_N` records.
 When DEX method definitions contain a valid `code_off`,
 `tigrrev decompile FILE CODE_OFF` now renders a bounded C-like method view for
 the supported Dalvik subset. The renderer preserves unknown instructions as
-comments and rejects truncated or over-sized code items.
+comments, resolves bounded `method_ids` names for virtual calls, and rejects
+truncated or over-sized code items.
 
 An ARMv7/A32 baseline is also available for common immediate data-processing,
 load/store, branch, `bx`/`blx`, `svc`, and `nop` instructions. Thumb and NEON

@@ -1,6 +1,6 @@
 """Synthetic DEX method/class-data symbol tests."""
 
-from engine.symbols import SymbolInfo, parse_symbols
+from engine.symbols import SymbolInfo, parse_dex_method_names, parse_symbols
 
 
 def put_u32(data: list[int], offset: int, value: int) -> None:
@@ -74,6 +74,9 @@ def test_dex_method_symbols() -> None:
     image[190] = 0x84
     image[191] = 2
     symbols: list[SymbolInfo] = parse_symbols(image)
+    method_names: list[str] = parse_dex_method_names(image)
+    assert method_names[0] == "LExample;->foo"
+    assert method_names[1] == "LExample;->bar"
     assert len(symbols) == 2
     assert symbols[0].name == "LExample;->bar"
     assert symbols[0].address == 240

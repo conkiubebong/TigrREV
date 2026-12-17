@@ -322,6 +322,53 @@ def dex_string(data: list[int], offset: int) -> str:
     return read_cstring(data, text_offset, len(data) - text_offset)
 
 
+def parse_dex_method_names(data: list[int]) -> list[str]:
+    """Return bounded class-qualified names for every DEX method_id."""
+    info: BinaryInfo = inspect_bytes(data)
+    if info.format != "DEX":
+        return []
+    file_size: int = read_u32(data, 32)
+    string_count: int = read_u32(data, 56)
+    string_offset: int = read_u32(data, 60)
+    type_count: int = read_u32(data, 64)
+    type_offset: int = read_u32(data, 68)
+    method_count: int = read_u32(data, 88)
+    method_offset: int = read_u32(data, 92)
+    if file_size < 0 or file_size > len(data) or string_count < 0 \
+            or type_count < 0 or method_count < 0:
+        return []
+    if string_count > 1000000 or type_count > 1000000 \
+            or method_count > 1000000:
+        return []
+    if string_offset < 0 or type_offset < 0 or method_offset < 0 \
+            or string_offset + string_count * 4 > file_size \
+            or type_offset + type_count * 4 > file_size \
+            or method_offset + method_count * 8 > file_size:
+        return []
+    strings: list[str] = []
+    for i in range(string_count):
+        string_data_offset: int = read_u32(data, string_offset + i * 4)
+        strings.append(dex_string(data, string_data_offset))
+    types: list[str] = []
+    for i in range(type_count):
+        string_index: int = read_u32(data, type_offset + i * 4)
+        types.append(strings[string_index] if string_index >= 0
+                     and string_index < len(strings) else "")
+    result: list[str] = []
+    for i in range(method_count):
+        class_index: int = read_u16(data, method_offset + i * 8)
+        name_index: int = read_u32(data, method_offset + i * 8 + 4)
+        class_name: str = types[class_index] if class_index >= 0 \
+            and class_index < len(types) else ""
+        method_name: str = strings[name_index] if name_index >= 0 \
+            and name_index < len(strings) else ""
+        if class_name != "" and method_name != "":
+            result.append(class_name + "->" + method_name)
+        else:
+            result.append(method_name)
+    return result
+
+
 def parse_dex_symbols(data: list[int], symbols: list[SymbolInfo]) -> None:
     """Read bounded DEX method definitions and their code offsets."""
     info: BinaryInfo = inspect_bytes(data)
