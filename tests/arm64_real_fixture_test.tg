@@ -593,6 +593,22 @@ def test_fixture_vector_widen_compare_and_lane_dup() -> None:
     assert "vector_broadcast_lane" in rendered
 
 
+def test_fixture_vector_widen_narrow_lanes() -> None:
+    data: list[int] = []
+    # uxtl v4.8h, v4.8b; uxtl v4.4s, v4.4h from the external fixture.
+    put_u32(data, 0x2F08A484)
+    put_u32(data, 0x2F10A484)
+    low_bytes = decode_one(data, 0, 0x2D4DC0)
+    low_halfwords = decode_one(data, 4, 0x2D4DD0)
+    assert low_bytes.mnemonic == "uxtl"
+    assert low_bytes.operands == "q4, q4"
+    assert low_halfwords.mnemonic == "uxtl"
+    assert low_halfwords.operands == "q4, q4"
+    lifted = lift_arm64_block([low_bytes, low_halfwords])
+    assert lifted[0].opcode == "vector.uxtl"
+    assert lifted[1].opcode == "vector.uxtl"
+
+
 def test_fixture_vector_variable_shift() -> None:
     data: list[int] = []
     # ushl v1.2d, v0.2d, v1.2d from the external fixture.
