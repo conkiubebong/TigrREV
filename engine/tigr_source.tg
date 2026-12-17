@@ -241,6 +241,13 @@ def discovered_arguments(function: SsaFunction) -> list[str]:
     return result
 
 
+def known_abi_arguments(name: str) -> list[str]:
+    """Keep mandatory entry-point arity when the body never reads an argument."""
+    if name == "JNI_OnLoad" or name == "JNI_OnUnload":
+        return ["arg_x0", "arg_x1"]
+    return []
+
+
 def discovered_call_stubs(function: SsaFunction,
                            symbols: list[SymbolInfo]) -> list[str]:
     result: list[str] = []
@@ -278,7 +285,11 @@ def render_tigr_source_named_symbols(function: SsaFunction, name: str,
             if instruction_return.opcode == "control.return" \
                     and len(instruction_return.reads) > 0:
                 return_type = "int"
-    arguments: list[str] = discovered_arguments(function)
+    arguments: list[str] = known_abi_arguments(name)
+    discovered: list[str] = discovered_arguments(function)
+    for argument in discovered:
+        if argument not in arguments:
+            arguments.append(argument)
     argument_text: str = ""
     for argument in arguments:
         if argument_text != "":

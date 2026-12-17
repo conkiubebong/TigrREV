@@ -80,6 +80,16 @@ def test_abi_arguments_in_signature() -> None:
     assert output.source.find("def reconstructed(arg_x0: int) -> int:") >= 0
 
 
+def test_known_jni_entrypoint_keeps_abi_arity() -> None:
+    function: SsaFunction = SsaFunction(0x3010)
+    block = SsaBlock(0x3010)
+    block.instructions.append(SsaInstruction(0x3010, "control.return"))
+    function.blocks.append(block)
+    output = render_tigr_source_named_symbols(function, "JNI_OnLoad", [])
+    assert output.source.find(
+        "def JNI_OnLoad(arg_x0: int, arg_x1: int) -> None:") >= 0
+
+
 def test_external_call_gets_explicit_stub() -> None:
     function: SsaFunction = SsaFunction(0x5000)
     block = SsaBlock(0x5000)
@@ -166,6 +176,7 @@ test_straight_line_source()
 test_control_warning()
 test_immediate_normalization()
 test_abi_arguments_in_signature()
+test_known_jni_entrypoint_keeps_abi_arity()
 test_external_call_gets_explicit_stub()
 test_known_call_stub_preserves_prototype_arity()
 test_indirect_call_preserves_used_return_value()
