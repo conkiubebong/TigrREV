@@ -80,6 +80,12 @@ Acceptance commands:
   `docs/arm64-acceptance.md`.
 - The external-fixture workflow records input SHA-256, JNI evidence, bounded
   decompilation output, and candidate artifact manifests under ignored `work/`.
+- External candidate manifests now separate `build_exit=0` from
+  `candidate_complete=false` and record the warning count, so a buildable
+  reconstruction cannot be mistaken for semantic equivalence.
+- A bounded ARM64 `libmediapage.so` baseline is recorded in
+  `docs/benchmarks.md`, keyed by SHA-256 and including inspect, symbols,
+  strings, JNI, callgraph, and analyze-section timings.
 - Android shared-library emission remains an explicit toolchain gap in DaoMai;
   verified C ABI shims can be passed through
   `scripts\package-android-shim.ps1` with Android NDK/Clang.
@@ -87,6 +93,11 @@ Acceptance commands:
 These are reproducibility and evidence gates, not claims that stripped or
 obfuscated native code has been recovered with source-level semantic
 equivalence.
+
+The current local acceptance corpus has verified strict GNU `objdump` windows
+for x86-64 and ARM64. ARM32, Thumb, and RISC-V have decoder/unit coverage and
+comparator support, but are not marked as strict-corpus verified until an
+independent matching object is available in the authorized local corpus.
 
 ## V0.9 integration
 
