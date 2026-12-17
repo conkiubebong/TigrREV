@@ -83,6 +83,10 @@ the selected bytes through TigrIL, CFG, SSA, and the semantic pseudocode
 renderer for x86-64, ARM32, ARM64, and RISC-V native images; DEX `code_off`
 methods use the bounded Dalvik renderer described above.
 
+The Windows desktop can attach read-only to an authorized process with
+`--pid`, `--tid`, `--address`, and `--length`; its Memory / Registers panel
+reports the bounded result or the native error.
+
 `tigrrev diff LEFT RIGHT` compares defined named ELF symbols and reports
 added, removed, changed, and unchanged address/size records deterministically.
 

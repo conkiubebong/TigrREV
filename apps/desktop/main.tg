@@ -7,7 +7,10 @@ from daomaiui.render.raster import UiFramebuffer
 import fs
 from apps.desktop.shell import ShellState, shell_frame
 from apps.desktop.model import AnalysisSnapshot, snapshot_from_file
+from engine.memory import parse_hex
 from engine.project import ProjectState, parse_project
+from platform.windows_memory import (ReadResult, RegisterResult, read_process,
+                                     read_thread_registers)
 import sys
 
 
@@ -20,6 +23,51 @@ else:
     fb = UiFramebuffer()
     state = ShellState()
     binary_path: str = ""
+
+    def number_value(text: str) -> int:
+        if text.startswith("0x") or text.startswith("0X"):
+            return parse_hex(text[2:])
+        return int(text)
+
+    def option_value(values: list[str], option: str) -> str:
+        for index in range(len(values) - 1):
+            if values[index] == option:
+                return values[index + 1]
+        return ""
+
+    def append_live_memory(pid: int, tid: int, address: int, length: int) -> None:
+        if pid > 0 and address >= 0 and length > 0:
+            read_result: ReadResult = read_process(pid, address, length)
+            if not read_result.ok:
+                state.memory_lines.append("live read failed pid=" + str(pid)
+                    + " error=" + str(read_result.error))
+            else:
+                state.memory_lines.append("live read pid=" + str(pid)
+                    + " address=" + str(address) + " bytes="
+                    + str(read_result.transferred))
+                digits: str = "0123456789ABCDEF"
+                byte_line: str = "bytes:"
+                limit: int = read_result.transferred
+                if limit > 32:
+                    limit = 32
+                for byte_index in range(limit):
+                    byte_value: int = read_result.data[byte_index]
+                    byte_line = byte_line + " " + digits[byte_value // 16] \
+                        + digits[byte_value % 16]
+                state.memory_lines.append(byte_line)
+        if tid > 0:
+            register_result: RegisterResult = read_thread_registers(tid)
+            if not register_result.ok:
+                state.memory_lines.append("register read failed tid="
+                    + str(tid) + " error=" + str(register_result.error))
+            else:
+                state.memory_lines.append("registers "
+                    + register_result.snapshot.architecture + " tid="
+                    + str(tid))
+                for register in register_result.snapshot.values:
+                    state.memory_lines.append(register.name + "="
+                        + str(register.value))
+
     def apply_snapshot(value: AnalysisSnapshot):
         state.file_name = value.file_name
         state.machine = value.machine
@@ -34,6 +82,22 @@ else:
         state.memory_lines = value.memory_lines
         state.status = value.status
     args: list[str] = sys.argv
+    live_pid: int = 0
+    live_tid: int = 0
+    live_address: int = -1
+    live_length: int = 0
+    pid_text: str = option_value(args, "--pid")
+    tid_text: str = option_value(args, "--tid")
+    address_text: str = option_value(args, "--address")
+    length_text: str = option_value(args, "--length")
+    if pid_text != "":
+        live_pid = number_value(pid_text)
+    if tid_text != "":
+        live_tid = number_value(tid_text)
+    if address_text != "":
+        live_address = number_value(address_text)
+    if length_text != "":
+        live_length = number_value(length_text)
     if len(args) > 1:
         binary_path = args[1]
         requested_address: int = 0
@@ -45,6 +109,7 @@ else:
         snapshot: AnalysisSnapshot = snapshot_from_file(binary_path,
                                                          requested_address)
         apply_snapshot(snapshot)
+        append_live_memory(live_pid, live_tid, live_address, live_length)
     while win.poll(inp, 16):
         ui.begin_frame(inp)
         requested_address: int = shell_frame(ui, state)
@@ -56,4 +121,5 @@ else:
             selected: AnalysisSnapshot = snapshot_from_file(binary_path,
                                                             requested_address)
             apply_snapshot(selected)
+            append_live_memory(live_pid, live_tid, live_address, live_length)
     win.close()

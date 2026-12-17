@@ -92,3 +92,14 @@ The DaoMaiUI workspace now exposes a `Memory / Registers` panel. It shows
 verified file-backed image ranges immediately and explicitly reports when no
 live process is attached; live reads remain delegated to the platform readers
 above rather than being silently simulated by the UI.
+
+The Windows desktop accepts explicit attach options when launched with a
+binary path:
+
+```text
+tigrrev-desktop.exe app.dll --pid PID --tid TID --address ADDRESS --length N
+```
+
+`--pid` plus `--address/--length` performs one bounded read, while `--tid`
+requests one named register snapshot. Permission, mapping, and API errors are
+shown in the panel; the UI does not scan or write target memory.
