@@ -1,14 +1,21 @@
 from engine.memory import MemoryRange
 from engine.runtime_regions import (discover_runtime_regions,
-                                    render_runtime_regions)
+                                    render_runtime_regions,
+                                    discover_dual_mapped_aliases,
+                                    render_runtime_aliases)
 
 
 def make_range(start: int, end: int, executable: bool,
-               pathname: str) -> MemoryRange:
+               pathname: str, writable: bool = False,
+               file_offset: int = 0) -> MemoryRange:
     item: MemoryRange = MemoryRange()
     item.start = start
     item.end = end
     item.executable = executable
+    item.writable = writable
+    item.file_offset = file_offset
+    item.device = "08:01"
+    item.inode = 77
     item.pathname = pathname
     return item
 
@@ -26,5 +33,20 @@ def test_runtime_region_discovery_is_metadata_only() -> None:
     assert lines[1].find("code_region=") >= 0
 
 
+def test_dual_mapped_code_aliases() -> None:
+    executable = make_range(0x1000, 0x2000, True, "/memfd:jit",
+                             False, 0)
+    writable = make_range(0x5000, 0x6000, False, "/memfd:jit",
+                          True, 0)
+    aliases = discover_dual_mapped_aliases([executable, writable])
+    assert len(aliases) == 1
+    assert aliases[0].executable_start == 0x1000
+    assert aliases[0].writable_start == 0x5000
+    assert aliases[0].confidence == "backing-identity"
+    alias_lines = render_runtime_aliases("android", 42, aliases)
+    assert alias_lines[0].find("runtime_aliases=1") >= 0
+
+
 test_runtime_region_discovery_is_metadata_only()
+test_dual_mapped_code_aliases()
 print("runtime region tests: ok")

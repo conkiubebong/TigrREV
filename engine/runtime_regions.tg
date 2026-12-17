@@ -19,6 +19,22 @@ class RuntimeRegion:
         self.confidence = confidence
 
 
+class RuntimeAlias:
+    executable_start: int
+    writable_start: int
+    size: int
+    pathname: str
+    confidence: str
+
+    def __init__(self, executable_start: int, writable_start: int,
+                 size: int, pathname: str, confidence: str) -> None:
+        self.executable_start = executable_start
+        self.writable_start = writable_start
+        self.size = size
+        self.pathname = pathname
+        self.confidence = confidence
+
+
 def is_runtime_path(pathname: str) -> bool:
     return pathname == "" or pathname.find("memfd:") >= 0 \
         or pathname.find("(deleted)") >= 0 \
@@ -42,6 +58,55 @@ def discover_runtime_regions(ranges: list[MemoryRange]) \
     return result
 
 
+def file_interval_overlaps(left: MemoryRange, right: MemoryRange) -> bool:
+    left_end: int = left.file_offset + (left.end - left.start)
+    right_end: int = right.file_offset + (right.end - right.start)
+    return left.file_offset < right_end and right.file_offset < left_end
+
+
+def same_backing(left: MemoryRange, right: MemoryRange) -> bool:
+    if left.inode > 0 and right.inode > 0 \
+            and left.device != "" and left.device == right.device \
+            and left.inode == right.inode:
+        return file_interval_overlaps(left, right)
+    if left.pathname == "" or right.pathname == "":
+        return False
+    if left.pathname.startswith("[") or right.pathname.startswith("["):
+        return False
+    return left.pathname == right.pathname \
+        and file_interval_overlaps(left, right)
+
+
+def discover_dual_mapped_aliases(ranges: list[MemoryRange]) \
+        -> list[RuntimeAlias]:
+    result: list[RuntimeAlias] = []
+    for left_index in range(len(ranges)):
+        left: MemoryRange = ranges[left_index]
+        if not left.executable:
+            continue
+        for right_index in range(left_index, len(ranges)):
+            right: MemoryRange = ranges[right_index]
+            if not right.writable:
+                continue
+            if left_index == right_index:
+                if left.executable and left.writable:
+                    result.append(RuntimeAlias(left.start, right.start,
+                                                left.end - left.start,
+                                                left.pathname, "same-map-rwx"))
+                continue
+            if not same_backing(left, right):
+                continue
+            size: int = left.end - left.start
+            right_size: int = right.end - right.start
+            if right_size < size:
+                size = right_size
+            result.append(RuntimeAlias(left.start, right.start, size,
+                                        left.pathname if left.pathname != ""
+                                        else right.pathname,
+                                        "backing-identity"))
+    return result
+
+
 def render_runtime_regions(source: str, pid: int,
                            regions: list[RuntimeRegion]) -> list[str]:
     result: list[str] = []
@@ -52,4 +117,18 @@ def render_runtime_regions(source: str, pid: int,
                       + str(region.end) + " kind=" + region.kind
                       + " confidence=" + region.confidence
                       + " path=" + region.pathname)
+    return result
+
+
+def render_runtime_aliases(source: str, pid: int,
+                           aliases: list[RuntimeAlias]) -> list[str]:
+    result: list[str] = []
+    result.append("source=" + source + " pid=" + str(pid)
+                  + " runtime_aliases=" + str(len(aliases)))
+    for alias in aliases:
+        result.append("alias=exec:" + str(alias.executable_start)
+                      + " writable:" + str(alias.writable_start)
+                      + " size=" + str(alias.size)
+                      + " confidence=" + alias.confidence
+                      + " path=" + alias.pathname)
     return result

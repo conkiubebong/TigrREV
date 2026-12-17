@@ -8,7 +8,8 @@ system-wide RAM scanner.
 
 `engine/memory.tg` defines:
 
-- `MemoryRange`: mapped address interval, permissions, file offset, and path;
+- `MemoryRange`: mapped address interval, permissions, file offset, device,
+  inode, and path;
 - `RegisterSnapshot`: architecture name plus named register values;
 - `can_read`: verifies that a requested address range is fully inside a
   readable mapping before a backend syscall is attempted;
@@ -60,6 +61,12 @@ The three frontends share the bounded renderers in `engine/memory.tg` for read
 status, bytes, register values, and map ranges. Output retains source
 platform, PID/TID, address, requested length, transfer count, and native error
 so failed or partial reads are never presented as successful snapshots.
+
+The `regions PID` command also reports `alias=` records when a writable and an
+executable mapping share a proven device/inode and overlapping file-offset
+interval, or when one mapping is explicitly RWX. This is provenance evidence
+for JIT/unpacking analysis; it does not authorize reading outside the selected
+mapping.
 
 The Windows byte-reader is now present in `platform/windows_memory.tg`. It is
 explicitly PID-scoped, limits one read to 16 MiB, requests only query/read

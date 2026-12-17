@@ -15,6 +15,8 @@ def test_maps() -> None:
     assert not first.writable
     assert first.executable
     assert first.pathname == "/system/bin/sample"
+    assert first.device == "08:01"
+    assert first.inode == 123
 
     ranges: list[MemoryRange] = parse_maps(
         "00400000-00452000 r-xp 00000000 08:01 123 /system/bin/sample\n"

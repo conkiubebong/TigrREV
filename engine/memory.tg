@@ -9,6 +9,8 @@ class MemoryRange:
     writable: bool
     executable: bool
     pathname: str
+    device: str
+    inode: int
 
     def __init__(self) -> None:
         self.start = 0
@@ -18,6 +20,8 @@ class MemoryRange:
         self.writable = False
         self.executable = False
         self.pathname = ""
+        self.device = ""
+        self.inode = 0
 
 
 class RegisterValue:
@@ -97,6 +101,17 @@ def hex_digit(value: str) -> int:
     return -1
 
 
+def parse_decimal(text: str) -> int:
+    if text == "":
+        return -1
+    result: int = 0
+    for char in text:
+        if char < "0" or char > "9":
+            return -1
+        result = result * 10 + ord(char) - ord("0")
+    return result
+
+
 def parse_hex(text: str) -> int:
     if text == "":
         return -1
@@ -128,12 +143,15 @@ def parse_maps_line(line: str) -> MemoryRange:
     start: int = parse_hex(parts[0][:separator])
     end: int = parse_hex(parts[0][separator + 1:])
     file_offset: int = parse_hex(parts[2])
-    if start < 0 or end <= start or file_offset < 0:
+    inode: int = parse_decimal(parts[4])
+    if start < 0 or end <= start or file_offset < 0 or inode < 0:
         return result
     permissions: str = parts[1]
     result.start = start
     result.end = end
     result.file_offset = file_offset
+    result.device = parts[3]
+    result.inode = inode
     result.readable = permissions[0] == "r"
     result.writable = permissions[1] == "w"
     result.executable = permissions[2] == "x"

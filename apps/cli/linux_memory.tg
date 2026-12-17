@@ -8,7 +8,9 @@ from engine.memory import (render_memory_ranges, render_memory_read,
 from platform.linux_memory import ReadResult, read_process, readable_maps
 from platform.linux_registers import RegisterResult, read_thread_registers
 from engine.runtime_regions import (discover_runtime_regions,
-                                    render_runtime_regions)
+                                    render_runtime_regions,
+                                    discover_dual_mapped_aliases,
+                                    render_runtime_aliases)
 from engine.runtime_capture import (is_executable_capture,
                                     record_code_digest, record_code_region,
                                     set_image_range)
@@ -133,6 +135,9 @@ def main() -> None:
         regions = discover_runtime_regions(maps)
         lines = render_runtime_regions("linux", pid, regions)
         for line in lines:
+            print(line)
+        aliases = discover_dual_mapped_aliases(maps)
+        for line in render_runtime_aliases("linux", pid, aliases):
             print(line)
         return
     if (len(args) == base + 3 or len(args) == base + 4) \
