@@ -80,3 +80,10 @@ playbook for bounded raw code: AArch64 `svc`/`x8`, ARM32 `svc`/`r7`, RISC-V
 `ecall`/`x17`, and x86-64 `syscall`/`rax` are retained with ABI source and
 constant-number confidence. A missing constant is reported as unresolved
 rather than guessed from a nearby call.
+
+The `condition-flag-recovery` playbook covers condition-sensitive code such as
+AArch64 `cmp`, `cmn`, `tst`, `cset`, `csel` and conditional branches. It keeps
+the producer, consumer, flag mask and path constraints together in the SSA
+evidence. The decompiler may simplify a condition only when those facts are
+proven; an unsupported NZCV flag remains an explicit runtime-dependent
+condition and is not promoted to semantic equivalence.

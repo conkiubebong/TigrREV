@@ -133,6 +133,12 @@ def re_skills() -> list[ReSkill]:
         "correlate map ranges by offset/inode/path and preserve each alias before selecting a code capture",
         "map start/end, permissions, file offset, device/inode/path and matching runtime digest sequence",
         "anonymous or deleted mappings are evidence of provenance uncertainty, not permission to scan arbitrary memory"))
+    result.append(ReSkill(
+        "condition-flag-recovery",
+        "cmp/cmn/tst, conditional branches, cset/csel, or writes and reads of ARM64 NZCV",
+        "track flag producers to consumers through SSA, preserve unknown flags, and simplify a condition only when its inputs and flag semantics are proven",
+        "producer instruction, compared operands, flag mask, consumer condition, path constraints and confidence",
+        "do not treat a partial flag model as equivalent behavior; unsupported flags require a target-specific runtime adapter"))
     return result
 
 
