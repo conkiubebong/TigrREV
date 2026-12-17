@@ -13,7 +13,8 @@ from engine.functions import (FunctionInfo, add_function, add_symbol_functions,
                               discover_functions)
 from engine.ir import (IrInstruction, lift_arm32_block, lift_arm64_block,
                        lift_block, lift_riscv_block)
-from engine.ranges import FunctionRange, infer_ranges
+from engine.ranges import (FunctionRange, infer_ranges,
+                            infer_ranges_from_instructions)
 from engine.session import build_analysis_session
 from engine.pseudocode import render_function_typed_named_symbols
 from engine.structured import render_structured_function_named_symbols
@@ -452,41 +453,46 @@ def decompile_file(path: str, address_text: str,
         if probe_size > 4096:
             probe_size = 4096
         probe_offset: int = section_file_offset(info, selected.start)
+        probe_instructions: list[IrInstruction] = []
         if info.machine == "arm64":
             probe_count: int = probe_size // 4
             probe_decoded_arm64 = decode_arm64_block(data, probe_offset,
                                                        selected.start,
                                                        probe_count)
-            probe_lifted_arm64: list[IrInstruction] = lift_arm64_block(
+            probe_instructions = lift_arm64_block(
                 probe_decoded_arm64)
             merge_function_seeds(functions, discover_functions(
-                probe_lifted_arm64, info.sections, 0))
+                probe_instructions, info.sections, 0))
         elif info.machine == "arm":
             probe_count_arm32: int = probe_size // 4
             probe_decoded_arm32 = decode_arm32_block(data, probe_offset,
                                                        selected.start,
                                                        probe_count_arm32)
-            probe_lifted_arm32: list[IrInstruction] = lift_arm32_block(
+            probe_instructions = lift_arm32_block(
                 probe_decoded_arm32)
             merge_function_seeds(functions, discover_functions(
-                probe_lifted_arm32, info.sections, 0))
+                probe_instructions, info.sections, 0))
         elif info.machine == "riscv":
             probe_count_riscv: int = probe_size // 2
             probe_decoded_riscv = decode_riscv_block(data, probe_offset,
                                                        selected.start,
                                                        probe_count_riscv)
-            probe_lifted_riscv: list[IrInstruction] = lift_riscv_block(
+            probe_instructions = lift_riscv_block(
                 probe_decoded_riscv)
             merge_function_seeds(functions, discover_functions(
-                probe_lifted_riscv, info.sections, 0))
+                probe_instructions, info.sections, 0))
         elif info.machine == "x86-64":
             probe_decoded_x86: list[Instruction] = decode_block(
                 data, probe_offset, selected.start, probe_size)
-            probe_lifted_x86: list[IrInstruction] = lift_block(
+            probe_instructions = lift_block(
                 probe_decoded_x86)
             merge_function_seeds(functions, discover_functions(
-                probe_lifted_x86, info.sections, 0))
-        ranges = infer_ranges(functions, info.sections)
+                probe_instructions, info.sections, 0))
+        if len(probe_instructions) > 0:
+            ranges = infer_ranges_from_instructions(
+                functions, info.sections, probe_instructions)
+        else:
+            ranges = infer_ranges(functions, info.sections)
         selected = find_range(ranges, address)
         if selected.start == 0:
             print("function boundary could not be inferred")
