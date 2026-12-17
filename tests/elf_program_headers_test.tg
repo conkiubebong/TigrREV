@@ -1,0 +1,48 @@
+from engine.binary import inspect_bytes
+
+
+def put_u16(data: list[int], offset: int, value: int) -> None:
+    data[offset] = value & 255
+    data[offset + 1] = (value // 256) & 255
+
+
+def put_u32(data: list[int], offset: int, value: int) -> None:
+    for index in range(4):
+        data[offset + index] = (value // (256 ** index)) & 255
+
+
+def put_u64(data: list[int], offset: int, value: int) -> None:
+    for index in range(8):
+        data[offset + index] = (value // (256 ** index)) & 255
+
+
+def test_elf_without_section_headers_uses_load_segments() -> None:
+    data: list[int] = []
+    data.resize(256)
+    data[0] = 0x7F
+    data[1] = 0x45
+    data[2] = 0x4C
+    data[3] = 0x46
+    data[4] = 2
+    data[5] = 1
+    put_u16(data, 18, 183)
+    put_u64(data, 24, 0x1000)
+    put_u64(data, 32, 64)
+    put_u16(data, 54, 56)
+    put_u16(data, 56, 1)
+    put_u32(data, 64, 1)
+    put_u32(data, 68, 5)
+    put_u64(data, 72, 0)
+    put_u64(data, 80, 0x1000)
+    put_u64(data, 96, 128)
+    put_u64(data, 104, 128)
+    info = inspect_bytes(data)
+    assert info.format == "ELF"
+    assert info.machine == "arm64"
+    assert len(info.sections) == 1
+    assert info.sections[0].name == "LOAD#0"
+    assert info.sections[0].flags & 4 != 0
+
+
+test_elf_without_section_headers_uses_load_segments()
+print("ELF program-header tests: ok")

@@ -173,6 +173,12 @@ Inspect one with `tigrrev runtime-show TRACE` and compare original/rebuilt
 traces with `tigrrev trace-compare ORIGINAL_TRACE REBUILT_TRACE`. The command
 returns non-zero on missing, unexpected or reordered call/execute events.
 
+For the limited signed-64-bit ABI, `tigrrev package-candidate CANDIDATE
+FUNCTION ARITY PROJECT_DIR` creates a scratch `--lib` project. The helper
+`scripts\package-tigr-candidate.ps1` then builds the selected native target.
+This is an ABI packaging experiment, not proof that an arbitrary recovered
+function has the original shared-library ABI.
+
 Engine, TigrIL, plugin, project, and cache contract versions are reported by
 `tigrrev version` and documented in `docs\compatibility.md`.
 

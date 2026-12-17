@@ -57,3 +57,10 @@ cannot confuse a partial runtime snapshot with a complete shared library.
 `decompile-raw` continues from the same lift through SSA and emits a Tigr
 reconstruction candidate. The candidate must still be compiled and checked
 against runtime traces; it is not claimed to be the original source.
+
+For a function whose ABI is known to be signed `i64` with at most four
+arguments, `package-candidate` generates a temporary `[[lib]]` manifest and C
+callbacks. `scripts/package-tigr-candidate.ps1` builds it under an ignored
+scratch directory. Unknown JNI objects, pointers, structures, TLS and mutable
+buffers remain outside this narrow packaging contract until a dedicated ABI
+harness is available.

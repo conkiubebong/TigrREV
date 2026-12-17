@@ -1,0 +1,18 @@
+from engine.library_pack import (render_library_bridge,
+                                  render_library_manifest,
+                                  validate_library_contract)
+
+
+def test_library_pack_contract() -> None:
+    assert validate_library_contract("identity", 1) == ""
+    assert validate_library_contract("bad-name", 1) != ""
+    assert validate_library_contract("too_many", 5) != ""
+    manifest: str = render_library_manifest("runtime_candidate")
+    bridge: str = render_library_bridge("identity", 1)
+    assert manifest.find("[[lib]]") >= 0
+    assert bridge.find("tigr_i64_contract") >= 0
+    assert bridge.find("tigr_i64_call_0(arg0: int") >= 0
+
+
+test_library_pack_contract()
+print("library pack tests: ok")

@@ -46,6 +46,10 @@ evidence-driven quality on real, authorized binaries:
    optional bounded memory capture; permissions and pathname evidence must be
    explicit.
 
+9. Keep shared-library repackaging ABI-scoped. A candidate may be built and
+   called only when its exported signature is declared; unsupported Android
+   shared-library targets remain explicit toolchain gaps.
+
 Acceptance commands:
 
 ```powershell

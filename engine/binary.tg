@@ -169,6 +169,57 @@ def inspect_pe(data: list[int]) -> BinaryInfo:
     return BinaryInfo("PE", bits, machine, entry, sections)
 
 
+def elf_program_sections(data: list[int], bits: int, machine: str,
+                         entry: int) -> BinaryInfo:
+    """Recover loadable regions when a stripped ELF has no section table."""
+    program_offset: int = read_u64(data, 32) if bits == 64 \
+        else read_u32(data, 28)
+    program_entry_size: int = read_u16(data, 54) if bits == 64 \
+        else read_u16(data, 42)
+    program_count: int = read_u16(data, 56) if bits == 64 \
+        else read_u16(data, 44)
+    minimum_entry: int = 56 if bits == 64 else 32
+    if program_offset < 0 or program_entry_size < minimum_entry \
+            or program_count <= 0 or program_count > 512 \
+            or program_offset + program_entry_size * program_count > len(data):
+        return unknown()
+    sections: list[SectionInfo] = []
+    for index in range(program_count):
+        header: int = program_offset + index * program_entry_size
+        program_type: int = read_u32(data, header)
+        if program_type != 1:
+            continue
+        if bits == 64:
+            flags: int = read_u32(data, header + 4)
+            file_offset: int = read_u64(data, header + 8)
+            address: int = read_u64(data, header + 16)
+            file_size: int = read_u64(data, header + 32)
+            memory_size: int = read_u64(data, header + 40)
+        else:
+            file_offset = read_u32(data, header + 4)
+            address = read_u32(data, header + 8)
+            file_size = read_u32(data, header + 16)
+            memory_size = read_u32(data, header + 20)
+            flags = read_u32(data, header + 24)
+        if file_offset < 0 or file_size < 0 or memory_size < file_size \
+                or file_offset + file_size > len(data) \
+                or memory_size <= 0:
+            continue
+        mapped_flags: int = 0
+        if flags & 4 != 0:
+            mapped_flags = mapped_flags | 1
+        if flags & 2 != 0:
+            mapped_flags = mapped_flags | 2
+        if flags & 1 != 0:
+            mapped_flags = mapped_flags | 4
+        sections.append(SectionInfo("LOAD#" + str(index), address,
+                                    memory_size, file_offset, file_size,
+                                    mapped_flags))
+    if len(sections) == 0:
+        return unknown()
+    return BinaryInfo("ELF", bits, machine, entry, sections)
+
+
 def inspect_elf(data: list[int]) -> BinaryInfo:
     if len(data) < 20 or data[0] != 0x7F or data[1] != 0x45 or data[2] != 0x4C or data[3] != 0x46:
         return unknown()
@@ -196,10 +247,11 @@ def inspect_elf(data: list[int]) -> BinaryInfo:
     section_entry_size: int = read_u16(data, 58) if bits == 64 else read_u16(data, 46)
     section_count: int = read_u16(data, 60) if bits == 64 else read_u16(data, 48)
     string_table_index: int = read_u16(data, 62) if bits == 64 else read_u16(data, 50)
-    if section_offset < 0 or section_entry_size < 40 or section_count < 0:
+    if section_offset < 0 or section_count < 0:
         return unknown()
-    if section_offset + section_entry_size * section_count > len(data):
-        return unknown()
+    if section_count == 0 or section_entry_size < 40 \
+            or section_offset + section_entry_size * section_count > len(data):
+        return elf_program_sections(data, bits, machine, entry)
     string_offset: int = -1
     string_size: int = -1
     if string_table_index >= 0 and string_table_index < section_count:

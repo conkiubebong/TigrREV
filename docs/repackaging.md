@@ -1,0 +1,38 @@
+# Candidate shared-library packaging
+
+TigrRev now has a deliberately narrow packaging contract for reconstructed
+functions:
+
+```text
+tigrrev package-candidate CANDIDATE FUNCTION ARITY PROJECT_DIR
+scripts\package-tigr-candidate.ps1 \
+  -CandidatePath work\candidate.tg \
+  -FunctionName identity -Arity 0 \
+  -ProjectDir work\pack-identity \
+  -OutputPath work\identity.so -Target linux-x64
+```
+
+The generated scratch project contains `tigr.toml`, `port.tg` and
+`bridge.tg`; it is never created in the repository root. The current ABI is
+`tigrrev-i64/1`: one exported callback, zero to four signed integer arguments,
+and one signed integer result. It is useful for proving the packaging and
+call-boundary workflow, not for pretending that arbitrary JNI/native
+signatures are equivalent.
+
+The DaoMai toolchain currently reports that shared libraries are unsupported
+for `android-arm64`; the helper therefore defaults to `linux-x64`. Android
+candidate source can still be compiled as an executable, or packaged later
+when the toolchain gains Android shared-library support.
+
+For a Linux artifact, verify both the ABI symbol and an actual call from WSL:
+
+```text
+wsl nm -D /mnt/e/path/to/candidate.so
+wsl python3 <authorized-contract-harness>
+```
+
+The harness must check the contract string, return status, result value,
+errors and representative inputs. A successful `DYN` ELF or one passing call
+does not prove equivalence to the original `.so`; compare the original and
+candidate call/memory traces as described in
+[`llm-runtime-analysis.md`](llm-runtime-analysis.md).

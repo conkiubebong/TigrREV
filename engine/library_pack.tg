@@ -1,0 +1,74 @@
+"""Generate a small, explicit Tigr shared-library packaging contract."""
+
+
+def valid_identifier(text: str) -> bool:
+    if text == "":
+        return False
+    for index in range(len(text)):
+        character: str = text[index]
+        letter: bool = (character >= "a" and character <= "z") \
+            or (character >= "A" and character <= "Z")
+        digit: bool = character >= "0" and character <= "9"
+        if character != "_" and not letter and (index == 0 or not digit):
+            return False
+    return True
+
+
+def argument_names(arity: int) -> list[str]:
+    result: list[str] = []
+    for index in range(arity):
+        result.append("arg" + str(index))
+    return result
+
+
+def comma_join(values: list[str]) -> str:
+    result: str = ""
+    for value in values:
+        if result != "":
+            result = result + ", "
+        result = result + value
+    return result
+
+
+def render_library_manifest(name: str) -> str:
+    return "[package]\nname = \"" + name + "\"\nversion = \"0.1.0\"\n\n" \
+        + "[[lib]]\nname = \"" + name + "\"\npath = \"bridge.tg\"\n"
+
+
+def render_library_bridge(function_name: str, arity: int) -> str:
+    names: list[str] = argument_names(arity)
+    annotations: list[str] = []
+    for name in names:
+        annotations.append(name + ": int")
+    annotations.append("output: int")
+    annotations.append("capacity: int")
+    call_arguments: str = comma_join(names)
+    return "import mem\nfrom port import " + function_name \
+        + " as _tigr_candidate\n\n" \
+        + "_CONTRACT: str = \"tigrrev-i64/1:" + function_name \
+        + ":" + str(arity) + "\"\n\n" \
+        + "@callback(\"C\")\n" \
+        + "def tigr_i64_contract(output: int, capacity: int) -> int:\n" \
+        + "    if output == 0 or capacity < len(_CONTRACT):\n" \
+        + "        return -len(_CONTRACT)\n" \
+        + "    for index in range(len(_CONTRACT)):\n" \
+        + "        mem.write_u8(output + index, ord(_CONTRACT[index]))\n" \
+        + "    return len(_CONTRACT)\n\n" \
+        + "@callback(\"C\")\n" \
+        + "def tigr_i64_call_0(" + comma_join(annotations) + ") -> int:\n" \
+        + "    if output == 0 or capacity < 0 or capacity > 65536:\n" \
+        + "        return 255\n" \
+        + "    try:\n" \
+        + "        value: int = _tigr_candidate(" + call_arguments + ")\n" \
+        + "        mem.write_i64(output, value)\n" \
+        + "        return 0\n" \
+        + "    except Exception as error:\n" \
+        + "        return 1\n"
+
+
+def validate_library_contract(function_name: str, arity: int) -> str:
+    if not valid_identifier(function_name):
+        return "function name must be a Tigr identifier"
+    if arity < 0 or arity > 4:
+        return "i64 packaging supports arity 0..4"
+    return ""
