@@ -11,7 +11,10 @@ identifiers such as `x0_v1`. It retains type/operation provenance and writes
 explicit warning comments for unresolved control flow or unsupported machine
 operations. `complete=false` is expected for functions whose CFG still needs
 manual or future structured reconstruction; the exporter must not silently
-claim that such a file is ready to build.
+claim that such a file is ready to build. Proven simple CFG diamonds and
+back-edges are now emitted as Tigr `if`/`else`/`while` blocks using the same
+conservative structured pass as the pseudocode view. Irreducible or unresolved
+edges remain evidence comments with warnings.
 
 The emitted candidate includes small Tigr adapter stubs for bounded runtime
 operations such as `memory_read`, `memory_write`, register access, and indirect

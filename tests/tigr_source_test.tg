@@ -59,8 +59,34 @@ def test_abi_arguments_in_signature() -> None:
     assert output.source.find("def reconstructed(arg_x0: int) -> int:") >= 0
 
 
+def test_structured_branch_is_tigr_control_flow() -> None:
+    function: SsaFunction = SsaFunction(0x4000)
+    header = SsaBlock(0x4000)
+    branch = SsaInstruction(0x4000, "control.branch_zero")
+    branch.reads.append("x0#1")
+    branch.condition = "zero"
+    branch.target = 0x4030
+    header.instructions.append(branch)
+    then_block = SsaBlock(0x4010)
+    then_jump = SsaInstruction(0x4010, "control.jump")
+    then_jump.target = 0x4040
+    then_block.instructions.append(then_jump)
+    else_block = SsaBlock(0x4030)
+    else_jump = SsaInstruction(0x4030, "control.jump")
+    else_jump.target = 0x4040
+    else_block.instructions.append(else_jump)
+    join_block = SsaBlock(0x4040)
+    join_block.instructions.append(SsaInstruction(0x4040, "control.return"))
+    function.blocks = [header, then_block, else_block, join_block]
+    output = render_tigr_source(function)
+    assert output.source.find("if (x0_v1 == 0):") >= 0
+    assert output.source.find("else:") >= 0
+    assert output.source.find("evidence comment") < 0
+
+
 test_straight_line_source()
 test_control_warning()
 test_immediate_normalization()
 test_abi_arguments_in_signature()
+test_structured_branch_is_tigr_control_flow()
 print("Tigr source tests: ok")

@@ -2,6 +2,7 @@
 
 from engine.pseudocode import render_instruction_with_symbols, safe_function_name
 from engine.ssa import SsaFunction
+from engine.structured import render_structured_function_named_symbols
 from engine.symbols import SymbolInfo
 
 
@@ -69,6 +70,61 @@ def is_control_flow(opcode: str) -> bool:
         or opcode == "control.indirect_jump"
 
 
+def structured_tigr_lines(text: str, result: TigrSourceResult) \
+        -> list[str]:
+    """Translate conservative structured C-like output to Tigr syntax."""
+    source_lines: list[str] = text.split("\n")
+    output: list[str] = []
+    if len(source_lines) < 2:
+        return output
+    for index in range(1, len(source_lines) - 1):
+        raw: str = source_lines[index]
+        stripped: str = normalize_value(raw.strip())
+        if stripped == "":
+            continue
+        indent_count: int = 0
+        while indent_count < len(raw) and raw[indent_count] == " ":
+            indent_count = indent_count + 1
+        indent: str = raw[:indent_count]
+        if stripped.find("/*") >= 0:
+            comment: str = stripped.replace("/*", "#").replace("*/", "")
+            output.append(indent + comment)
+            continue
+        if stripped == "} else {":
+            output.append(indent + "else:")
+            next_line: str = ""
+            if index + 1 < len(source_lines):
+                next_line = normalize_value(source_lines[index + 1].strip())
+            if next_line == "}":
+                output.append(indent + "    pass")
+            continue
+        if stripped == "}":
+            continue
+        if stripped.endswith("{") and (stripped.startswith("if (")
+                or stripped.startswith("while (")):
+            output.append(indent + stripped[:len(stripped) - 1].rstrip() + ":")
+            next_line: str = ""
+            if index + 1 < len(source_lines):
+                next_line = normalize_value(source_lines[index + 1].strip())
+            if next_line == "}" or next_line == "} else {":
+                output.append(indent + "    pass")
+            continue
+        if stripped.startswith("block_") and stripped.endswith(":"):
+            output.append(indent + "# " + stripped)
+            continue
+        if stripped.startswith("goto ") or (stripped.startswith("if (")
+                and stripped.find(" goto ") >= 0):
+            add_warning(result,
+                        "unstructured control flow remains an evidence comment")
+            output.append(indent + "# evidence comment: " + stripped)
+            output.append(indent + "pass")
+            continue
+        converted: str = tigr_line(stripped)
+        if converted != "":
+            output.append(indent + converted)
+    return output
+
+
 def add_warning(result: TigrSourceResult, warning: str) -> None:
     for existing in result.warnings:
         if existing == warning:
@@ -129,6 +185,24 @@ def render_tigr_source_named_symbols(function: SsaFunction, name: str,
         "def compare(left: int, right: int) -> None:",
         "    pass",
         "",
+        "def compare_equal() -> bool:",
+        "    return False",
+        "",
+        "def compare_not_equal() -> bool:",
+        "    return False",
+        "",
+        "def compare_ge() -> bool:",
+        "    return False",
+        "",
+        "def compare_lt() -> bool:",
+        "    return False",
+        "",
+        "def compare_gt() -> bool:",
+        "    return False",
+        "",
+        "def compare_le() -> bool:",
+        "    return False",
+        "",
         "def stack_save() -> None:",
         "    pass",
         "",
@@ -145,13 +219,6 @@ def render_tigr_source_named_symbols(function: SsaFunction, name: str,
         + return_type + ":",
     ]
     for block in function.blocks:
-        lines.append("    # block_" + str(block.start))
-        for phi in block.phis:
-            incoming: list[str] = []
-            for value in phi.incoming:
-                incoming.append(normalize_value(value))
-            lines.append("    " + normalize_value(phi.result) + " = phi("
-                         + ", ".join(incoming) + ");")
         for instruction in block.instructions:
             rendered: str = render_instruction_with_symbols(instruction,
                                                             symbols)
@@ -160,24 +227,15 @@ def render_tigr_source_named_symbols(function: SsaFunction, name: str,
             if instruction.opcode == "memory.load" \
                     or instruction.opcode == "memory.store":
                 add_warning(result, "memory operations require a target runtime adapter")
-            if is_control_flow(instruction.opcode):
-                add_warning(result, "control flow at " + str(instruction.address)
-                            + " remains an evidence comment")
-                lines.append("    # " + normalize_value(rendered))
-                lines.append("    pass")
-            elif instruction.opcode == "control.return":
-                lines.append("    " + tigr_line(rendered))
-            elif instruction.opcode == "control.call":
-                lines.append("    " + tigr_line(rendered))
-            elif instruction.opcode == "unknown" \
+            if instruction.opcode == "unknown" \
                     or instruction.opcode == "data.byte" \
                     or instruction.opcode == "data.word":
                 add_warning(result, "unsupported operation at "
                             + str(instruction.address))
-                lines.append("    # " + normalize_value(rendered))
-                lines.append("    pass")
-            else:
-                lines.append("    " + tigr_line(rendered))
+    structured: str = render_structured_function_named_symbols(function,
+                                                               name, symbols)
+    structured_lines: list[str] = structured_tigr_lines(structured, result)
+    lines.extend(structured_lines)
     lines.append("")
     lines.append("# Warnings:")
     for warning in result.warnings:
