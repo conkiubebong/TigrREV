@@ -18,6 +18,10 @@ uncertainty:
   confidence edges when the slot address matches a named defined/import symbol;
   this covers evidence-backed IAT/GOT/PLT targets without guessing arbitrary
   pointers.
+- ARM64 register indirect calls can use a bounded backwards slice through
+  `address.make`, register-immediate arithmetic, and a memory load. The
+  resulting slot is resolved only when it matches a named defined/import
+  symbol.
 
 Vtable discovery and general pointer/data-flow based indirect-call recovery
 remain later evidence passes.

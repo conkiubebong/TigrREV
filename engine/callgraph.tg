@@ -70,11 +70,82 @@ def indirect_memory_target(slot: str) -> int:
     return int(slot[len(marker):end])
 
 
-def resolved_indirect_target(instruction: IrInstruction,
-                             symbols: list[SymbolInfo]) -> int:
-    if len(instruction.memory_reads) == 0:
+def decimal_text(text: str) -> bool:
+    if text == "":
+        return False
+    start: int = 1 if text[0] == "-" else 0
+    if start == len(text):
+        return False
+    for index in range(start, len(text)):
+        if text[index] < "0" or text[index] > "9":
+            return False
+    return True
+
+
+def memory_base_and_offset(slot: str) -> list[str]:
+    if not slot.startswith("memory[") or not slot.endswith("]"):
+        return []
+    body: str = slot[7:len(slot) - 1]
+    comma: int = body.find(",")
+    if comma < 0:
+        return [body, "0"]
+    base: str = body[:comma].strip()
+    displacement: str = body[comma + 1:].strip().replace("#", "")
+    if not decimal_text(displacement):
+        return []
+    return [base, displacement]
+
+
+def register_value_at(instructions: list[IrInstruction], index: int,
+                      register: str, depth: int = 0) -> int:
+    if depth > 8:
         return -1
-    target: int = indirect_memory_target(instruction.memory_reads[0])
+    for cursor in range(index - 1, -1, -1):
+        candidate: IrInstruction = instructions[cursor]
+        writes: bool = False
+        for written in candidate.writes:
+            if written == register:
+                writes = True
+        if not writes:
+            continue
+        if candidate.opcode == "address.make":
+            return candidate.immediate
+        if candidate.opcode == "reg.move":
+            if len(candidate.reads) > 0:
+                return register_value_at(instructions, cursor,
+                                         candidate.reads[0], depth + 1)
+            return candidate.immediate
+        if candidate.opcode == "reg.add_imm" or candidate.opcode == "reg.sub_imm":
+            if len(candidate.reads) == 0:
+                return -1
+            base: int = register_value_at(instructions, cursor,
+                                          candidate.reads[0], depth + 1)
+            if base < 0:
+                return -1
+            return base + candidate.immediate \
+                if candidate.opcode == "reg.add_imm" \
+                else base - candidate.immediate
+        if candidate.opcode == "memory.load" and len(candidate.memory_reads) > 0:
+            fields: list[str] = memory_base_and_offset(
+                candidate.memory_reads[0])
+            if len(fields) != 2:
+                return -1
+            base = register_value_at(instructions, cursor, fields[0], depth + 1)
+            if base < 0:
+                return -1
+            return base + int(fields[1])
+        return -1
+    return -1
+
+
+def resolved_indirect_target(instructions: list[IrInstruction], index: int,
+                             symbols: list[SymbolInfo]) -> int:
+    instruction: IrInstruction = instructions[index]
+    target: int = -1
+    if len(instruction.memory_reads) > 0:
+        target = indirect_memory_target(instruction.memory_reads[0])
+    elif len(instruction.reads) > 0:
+        target = register_value_at(instructions, index, instruction.reads[0])
     if target < 0:
         return -1
     for symbol in symbols:
@@ -88,12 +159,13 @@ def build_call_graph(instructions: list[IrInstruction],
                     functions: list[FunctionInfo],
                     symbols: list[SymbolInfo]) -> CallGraph:
     graph: CallGraph = CallGraph(functions)
-    for instruction in instructions:
+    for index in range(len(instructions)):
+        instruction: IrInstruction = instructions[index]
         caller: int = caller_for(functions, instruction.address)
         if instruction.opcode == "control.call":
             add_edge(graph, caller, instruction.target, "direct", "high")
         elif instruction.opcode == "control.indirect_call":
-            target: int = resolved_indirect_target(instruction, symbols)
+            target: int = resolved_indirect_target(instructions, index, symbols)
             if target >= 0:
                 add_edge(graph, caller, target, "indirect-resolved", "high")
             else:

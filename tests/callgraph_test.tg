@@ -41,6 +41,32 @@ def test_resolved_indirect_import() -> None:
     assert graph.edges[0].confidence == "high"
 
 
+def test_resolved_arm64_register_import() -> None:
+    page: IrInstruction = IrInstruction(0x3000, 4, "address.make")
+    page.writes.append("x16")
+    page.immediate = 0x4000
+    add: IrInstruction = IrInstruction(0x3004, 4, "reg.add_imm")
+    add.reads.append("x16")
+    add.writes.append("x16")
+    add.immediate = 16
+    load: IrInstruction = IrInstruction(0x3008, 4, "memory.load")
+    load.writes.append("x17")
+    load.memory_reads.append("memory[x16, #8]")
+    indirect: IrInstruction = IrInstruction(0x300C, 4,
+                                             "control.indirect_call")
+    indirect.reads.append("x17")
+    function: FunctionInfo = FunctionInfo(0x3000, "caller", "symbol", "high")
+    symbol: SymbolInfo = SymbolInfo("native_api", 0x4018, 8, "func",
+                                    "global", True)
+    graph: CallGraph = build_call_graph([page, add, load, indirect],
+                                        [function], [symbol])
+    assert len(graph.edges) == 1
+    assert graph.edges[0].callee == 0x4018
+    assert graph.edges[0].kind == "indirect-resolved"
+    assert graph.edges[0].confidence == "high"
+
+
 test_call_graph()
 test_resolved_indirect_import()
+test_resolved_arm64_register_import()
 print("call graph tests: ok")
