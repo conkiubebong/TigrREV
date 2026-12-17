@@ -23,6 +23,7 @@ class ShellState:
     call_lines: list[str]
     hex_lines: list[str]
     memory_lines: list[str]
+    runtime_lines: list[str]
     action: str
     tigr_source: str
     tigr_complete: bool
@@ -47,6 +48,7 @@ class ShellState:
         self.call_lines = []
         self.hex_lines = []
         self.memory_lines = []
+        self.runtime_lines = []
         self.action = ""
         self.tigr_source = ""
         self.tigr_complete = False
@@ -293,6 +295,12 @@ def shell_frame(ui: Ui, state: ShellState) -> int:
     if len(memory_lines) == 0:
         memory_lines.append("No memory snapshot")
     shell_panel(ui, "Memory / Registers", memory_lines)
+    runtime_lines: list[str] = []
+    for line in state.runtime_lines:
+        runtime_lines.append(line)
+    if len(runtime_lines) == 0:
+        runtime_lines.append("No runtime evidence")
+    shell_panel(ui, "Runtime Evidence", runtime_lines)
     ui.end_row()
     cfg_graph(ui, cfg_lines)
     call_graph(ui, call_lines)

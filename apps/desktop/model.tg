@@ -16,6 +16,9 @@ from engine.symbols import (SymbolInfo, parse_dex_method_names,
                             parse_elf_relocations, parse_symbols)
 from engine.strings import extract_strings
 from engine.xrefs import XrefInfo, build_xrefs
+from engine.runtime_trace import (parse_runtime_trace, render_runtime_trace,
+                                   runtime_call_sequence,
+                                   runtime_effect_sequence)
 from engine.dex_decompiler import render_dex_method
 from architectures.x86_64 import Instruction, decode_block
 from architectures.arm64 import decode_block as decode_arm64_block
@@ -43,6 +46,7 @@ class AnalysisSnapshot:
     call_lines: list[str]
     hex_lines: list[str]
     memory_lines: list[str]
+    runtime_lines: list[str]
     tigr_source: str
     tigr_complete: bool
     status: str
@@ -68,16 +72,49 @@ class AnalysisSnapshot:
             "Live process: not attached",
             "Use the platform memory reader to attach safely",
         ]
+        self.runtime_lines = [
+            "No runtime trace attached",
+            "Use --trace with a metadata-only trace file",
+        ]
         self.tigr_source = ""
         self.tigr_complete = False
         self.status = "Ready — analysis is read-only"
 
 
+def load_runtime_evidence(result: AnalysisSnapshot,
+                          runtime_trace_path: str) -> None:
+    if runtime_trace_path == "" or not fs.exists(runtime_trace_path):
+        return
+    trace_text: str = fs.read_text(runtime_trace_path)
+    trace = parse_runtime_trace(trace_text)
+    result.runtime_lines = []
+    result.runtime_lines.append("Trace: " + runtime_trace_path)
+    result.runtime_lines.append("observations=" + str(len(trace.observations)))
+    call_sequence: list[str] = runtime_call_sequence(trace)
+    effect_sequence: list[str] = runtime_effect_sequence(trace)
+    result.runtime_lines.append("calls=" + str(len(call_sequence)))
+    result.runtime_lines.append("effects=" + str(len(effect_sequence)))
+    if trace.image_start > 0:
+        result.runtime_lines.append("image_start=" + str(trace.image_start))
+    if trace.image_end > 0:
+        result.runtime_lines.append("image_end=" + str(trace.image_end))
+    rendered: list[str] = render_runtime_trace(trace).split("\n")
+    for line in rendered:
+        if line.startswith("event=") or line.startswith("edge="):
+            result.runtime_lines.append(line)
+        if len(result.runtime_lines) >= 80:
+            break
+    if len(trace.observations) == 0:
+        result.runtime_lines.append("No valid runtime observations")
+
+
 def snapshot_from_file(path: str, requested_address: int = 0,
                        requested_section: str = "",
-                       analysis_limit: int = 0) -> AnalysisSnapshot:
+                       analysis_limit: int = 0,
+                       runtime_trace_path: str = "") -> AnalysisSnapshot:
     result: AnalysisSnapshot = AnalysisSnapshot()
     result.file_name = path
+    load_runtime_evidence(result, runtime_trace_path)
     data: list[int] = fs.read_bytes(path)
     info: BinaryInfo = inspect_bytes(data)
     if info.format == "unknown":

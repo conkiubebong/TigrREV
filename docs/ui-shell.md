@@ -12,6 +12,7 @@ each frame:
 | Pseudocode | semantic SSA sample panel |
 | Hex | byte panel |
 | status bar | labels at the frame bottom |
+| Runtime Evidence | metadata-only trace panel |
 
 `apps/desktop/ui_smoke.tg` is the headless render check. `apps/desktop/main.tg`
 is the native Win32 entry point. The file/machine/section/function panels bind
@@ -23,6 +24,10 @@ positions and edge lines; the original text rows remain the model contract and
 fallback. Clicking a function in
 Function Explorer rebuilds the same model for that symbol. The Hex pane shows
 the first 64 bytes of the selected function range with virtual addresses.
+Launching the shell with `--trace TRACE` adds the trace's image range,
+call/execute events, normalized edges, and behavioral effects to the Runtime
+Evidence panel. It only consumes the stable trace metadata format and never
+stores captured RAM bytes.
 
 Asset triage for this shell is intentionally conservative: no proprietary
 brand images or fonts are vendored. DaoMaiUI's system/fallback font path is
