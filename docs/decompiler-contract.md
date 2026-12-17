@@ -40,7 +40,8 @@ quality improvement and must never override uncertainty in the evidence.
   call; later loads are rendered as unknown rather than reusing a pre-call
   value without a callee model or runtime trace.
 - Conditional-select/set operations retain a
-  `condition evaluation requires target flags/runtime adapter` warning. Their
+  `condition evaluation is partial; unsupported flags require target runtime
+  adapter` warning. Their
   condition names are emitted as valid literals, but TigrRev does not invent
   NZCV/flag state that was not recovered from the analyzed context.
 

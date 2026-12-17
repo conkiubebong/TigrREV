@@ -46,7 +46,10 @@ def test_condition_runtime_gap_is_explicit() -> None:
     function.blocks.append(block)
     output = render_tigr_source(function)
     assert output.source.find("condition(\"ne\")") >= 0
-    assert output.source.find("condition evaluation requires target flags/runtime adapter") >= 0
+    assert output.source.find(
+        "condition evaluation is partial; unsupported flags require target runtime adapter") >= 0
+    assert output.source.find("flag_z: int = 0") >= 0
+    assert output.source.find("def runtime_condition(name: str) -> int:") >= 0
 
 
 def test_control_warning() -> None:
