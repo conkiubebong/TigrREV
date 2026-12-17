@@ -42,6 +42,9 @@ def render_library_bridge(function_name: str, arity: int) -> str:
         annotations.append(name + ": int")
     annotations.append("output: int")
     annotations.append("capacity: int")
+    export_annotations: list[str] = []
+    for name in names:
+        export_annotations.append(name + ": int")
     call_arguments: str = comma_join(names)
     return "import mem\nfrom port import " + function_name \
         + " as _tigr_candidate\n\n" \
@@ -63,7 +66,11 @@ def render_library_bridge(function_name: str, arity: int) -> str:
         + "        mem.write_i64(output, value)\n" \
         + "        return 0\n" \
         + "    except Exception as error:\n" \
-        + "        return 1\n"
+        + "        return 1\n" \
+        + "\n@callback(\"C\")\n" \
+        + "def " + function_name + "(" + comma_join(export_annotations) \
+        + ") -> int:\n" \
+        + "    return _tigr_candidate(" + call_arguments + ")\n"
 
 
 def validate_library_contract(function_name: str, arity: int) -> str:
