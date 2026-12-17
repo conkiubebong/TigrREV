@@ -23,10 +23,10 @@ if ($NdkRoot -eq "") { $NdkRoot = $env:ANDROID_NDK_ROOT }
 if ($NdkRoot -eq "") {
     throw "NdkRoot is required (or set ANDROID_NDK_HOME/ANDROID_NDK_ROOT)"
 }
-$resolvedNdk = (Resolve-Path -LiteralPath $NdkRoot -ErrorAction Stop).Path
+$resolvedNdk = [System.IO.Path]::GetFullPath($NdkRoot)
 $llvmBin = Join-Path $resolvedNdk "toolchains\llvm\prebuilt\windows-x86_64\bin"
 $clang = Join-Path $llvmBin "clang.exe"
-if (-not (Test-Path -LiteralPath $clang -PathType Leaf)) {
+if (-not $DryRun -and -not (Test-Path -LiteralPath $clang -PathType Leaf)) {
     throw "Android NDK clang not found: $clang"
 }
 

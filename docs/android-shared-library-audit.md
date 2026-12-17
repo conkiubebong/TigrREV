@@ -92,7 +92,8 @@ For a verified C ABI shim, TigrRev provides a bounded NDK wrapper:
   -Abi arm64-v8a -Api 21
 ```
 
-Use `-DryRun` to inspect the exact target triple and Clang command. This
+Use `-DryRun` to inspect the exact target triple and Clang command even before
+the NDK is installed. This
 wrapper packages C ABI source only; it does not translate Tigr source and it
 does not establish behavioral equivalence to the original library.
 
