@@ -27,6 +27,28 @@ try {
     if ($LASTEXITCODE -ne 0) {
         exit $LASTEXITCODE
     }
+    if (-not (Test-Path -LiteralPath $OutputPath -PathType Leaf)) {
+        throw "candidate artifact was not produced: $OutputPath"
+    }
+    $artifactHash = (Get-FileHash -LiteralPath $OutputPath -Algorithm SHA256).Hash
+    $inspectOutput = & .\out\tigrrev.exe inspect $OutputPath 2>&1
+    $inspectExit = $LASTEXITCODE
+    if ($inspectExit -ne 0) {
+        throw "candidate artifact inspection failed: $OutputPath"
+    }
+    $inspectOutput | ForEach-Object { Write-Host $_ }
+    if (-not ($inspectOutput -match '^format=ELF$')) {
+        throw "candidate artifact is not an ELF shared-library image: $OutputPath"
+    }
+    $artifactManifest = $OutputPath + ".manifest.txt"
+    @(
+        "artifact=$OutputPath",
+        "sha256=$artifactHash",
+        "target=$Target",
+        "inspect_exit=$inspectExit"
+    ) | Set-Content -LiteralPath $artifactManifest -Encoding utf8
+    Write-Host ("artifact_sha256=" + $artifactHash)
+    Write-Host ("artifact_manifest=" + $artifactManifest)
     if ($OriginalTrace -ne "") {
         if (-not (Test-Path -LiteralPath $OriginalTrace -PathType Leaf)) {
             throw "original trace does not exist: $OriginalTrace"

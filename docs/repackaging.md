@@ -51,3 +51,7 @@ checkpoints:
   -OriginalTrace work\trace-original.txt `
   -RebuiltTrace work\trace-rebuilt.txt
 ```
+
+The validator also inspects the produced artifact as ELF, prints its SHA-256,
+and writes a sidecar `<output>.manifest.txt`. This proves artifact identity
+and format; it does not prove source-level or semantic equivalence.
