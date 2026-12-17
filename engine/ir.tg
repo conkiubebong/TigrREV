@@ -431,6 +431,24 @@ def lift_arm64_instruction(instruction: Arm64Instruction) -> IrInstruction:
                 ir.writes.append(parts[0])
             if is_register(parts[1]):
                 ir.writes.append(parts[1])
+    elif instruction.mnemonic == "ldarb":
+        ir.opcode = "memory.atomic_load"
+        ir.effects.append("read_memory")
+        ir.effects.append("acquire")
+        ir.effects.append("width=8")
+        if len(parts) >= 1 and is_register(parts[0]):
+            ir.writes.append(parts[0])
+        if len(parts) >= 2:
+            ir.memory_reads.append(memory_slot(parts[1]))
+    elif instruction.mnemonic == "stlrb":
+        ir.opcode = "memory.atomic_store"
+        ir.effects.append("write_memory")
+        ir.effects.append("release")
+        ir.effects.append("width=8")
+        if len(parts) >= 1 and is_register(parts[0]):
+            ir.reads.append(parts[0])
+        if len(parts) >= 2:
+            ir.memory_writes.append(memory_slot(parts[1]))
     elif instruction.mnemonic == "str" or instruction.mnemonic == "strb" \
             or instruction.mnemonic == "strh":
         ir.opcode = "memory.store"

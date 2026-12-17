@@ -844,6 +844,18 @@ def decode_one(data: list[int], offset: int, address: int) -> Instruction:
                            "x" + str(word & 0x1F) + ", q"
                            + str((word >> 5) & 0x1F) + ", lane #1")
 
+    # Acquire/release byte atomics used by lock-free initialization paths.
+    # Keep the ordering in the mnemonic so later lifting cannot silently
+    # reduce these operations to ordinary byte loads/stores.
+    if (word & 0xFFFFFC00) == 0x08DFFC00:
+        return Instruction(address, 4, "ldarb",
+                           "w" + str(word & 0x1F) + ", ["
+                           + reg_name((word >> 5) & 0x1F, True) + "]")
+    if (word & 0xFFFFFC00) == 0x089FFC00:
+        return Instruction(address, 4, "stlrb",
+                           "w" + str(word & 0x1F) + ", ["
+                           + reg_name((word >> 5) & 0x1F, True) + "]")
+
     # Register-offset byte/word/doubleword LDR/STR forms.
     vector_load_store: int = word & 0x3F000000
     if vector_load_store == 0x3D000000:

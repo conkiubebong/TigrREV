@@ -341,6 +341,12 @@ def render_instruction_with_symbols(instruction: SsaInstruction,
         return "stack_leave();"
     if instruction.opcode == "memory.store":
         return memory_name + "[" + memory_write + "] = " + source + ";"
+    if instruction.opcode == "memory.atomic_load":
+        return destination + " = atomic_load_u8_acquire(" \
+            + memory_read + ");"
+    if instruction.opcode == "memory.atomic_store":
+        return "atomic_store_u8_release(" + memory_write + ", " \
+            + source + ");"
     if instruction.opcode == "memory.load":
         if resolved_memory != "undef":
             if memory_name == "memory":

@@ -667,6 +667,28 @@ def test_fixture_vector_right_shift_and_zip() -> None:
     assert "vector_zip_low" in rendered
 
 
+def test_fixture_acquire_release_byte_atomics() -> None:
+    data: list[int] = []
+    # ldarb w8, [x0]; stlrb w1, [x9] from the external fixture.
+    put_u32(data, 0x08DFFC08)
+    put_u32(data, 0x089FFD21)
+    acquire = decode_one(data, 0, 0x16250C)
+    release = decode_one(data, 4, 0x16269C)
+    assert acquire.mnemonic == "ldarb"
+    assert acquire.operands == "w8, [x0]"
+    assert release.mnemonic == "stlrb"
+    assert release.operands == "w1, [x9]"
+    lifted = lift_arm64_block([acquire, release])
+    assert lifted[0].opcode == "memory.atomic_load"
+    assert "acquire" in lifted[0].effects
+    assert lifted[1].opcode == "memory.atomic_store"
+    assert "release" in lifted[1].effects
+    rendered: str = render_function(build_ssa(
+        build_cfg(lifted), lifted))
+    assert "atomic_load_u8_acquire" in rendered
+    assert "atomic_store_u8_release" in rendered
+
+
 test_fixture_words()
 test_fixture_pair_words()
 test_fixture_scalar_memory_and_mask()
@@ -698,4 +720,5 @@ test_fixture_vector_modified_immediate()
 test_fixture_variable_register_shifts()
 test_fixture_vector_table_and_narrowing()
 test_fixture_vector_right_shift_and_zip()
+test_fixture_acquire_release_byte_atomics()
 print("ARM64 fixture instruction tests: ok")

@@ -83,3 +83,6 @@ The fixture's single-table `tbl`, low-half `xtn`, and four-register interleaved
 forms remain explicit unknown words.
 The common vector `ushr` immediate and `zip1` interleave forms are lifted with
 their shift amount and both vector sources preserved.
+Acquire/release byte atomics (`ldarb` and `stlrb`) preserve their memory
+ordering in TigrIL and pseudocode instead of being treated as ordinary loads
+and stores.
