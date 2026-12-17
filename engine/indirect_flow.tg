@@ -1,0 +1,139 @@
+"""Evidence for table-driven and register-indirect control flow.
+
+Protected native code often uses an address materialization, a load through
+that address, and BR/BLR. This module records the evidence chain without
+pretending to recover the dispatcher target without backing bytes.
+"""
+
+from engine.ir import IrInstruction
+
+
+class IndirectFlowEvidence:
+    address: int
+    opcode: str
+    register: str
+    table_address: int
+    pattern: str
+    confidence: str
+    provenance: str
+
+    def __init__(self, address: int, opcode: str, register: str) -> None:
+        self.address = address
+        self.opcode = opcode
+        self.register = register
+        self.table_address = -1
+        self.pattern = "register-indirect"
+        self.confidence = "unknown"
+        self.provenance = "indirect branch preserved"
+
+
+def writes_register(instruction: IrInstruction, register: str) -> bool:
+    for written in instruction.writes:
+        if written == register:
+            return True
+    return False
+
+
+def parse_memory_slot(slot: str) -> list[str]:
+    if not slot.startswith("memory[") or not slot.endswith("]"):
+        return []
+    body: str = slot[7:len(slot) - 1]
+    comma: int = body.find(",")
+    if comma < 0:
+        return [body.strip(), "0"]
+    base: str = body[:comma].strip()
+    displacement: str = body[comma + 1:].strip().replace("#", "")
+    if displacement == "":
+        displacement = "0"
+    negative: bool = displacement.startswith("-")
+    digits: str = displacement[1:] if negative else displacement
+    if digits == "":
+        return []
+    for character in digits:
+        if character < "0" or character > "9":
+            return []
+    value: int = int(digits)
+    return [base, str(-value if negative else value)]
+
+
+def address_before(instructions: list[IrInstruction], index: int,
+                   register: str, depth: int = 0) -> int:
+    if depth > 8:
+        return -1
+    cursor: int = index - 1
+    while cursor >= 0:
+        candidate: IrInstruction = instructions[cursor]
+        if not writes_register(candidate, register):
+            cursor = cursor - 1
+            continue
+        if candidate.opcode == "address.make":
+            return candidate.immediate
+        if candidate.opcode == "reg.add_imm" and len(candidate.reads) > 0:
+            base: int = address_before(instructions, cursor,
+                                        candidate.reads[0], depth + 1)
+            if base >= 0:
+                return base + candidate.immediate
+        return -1
+    return -1
+
+
+def table_address_before(instructions: list[IrInstruction], index: int,
+                         register: str) -> int:
+    cursor: int = index - 1
+    while cursor >= 0 and index - cursor <= 8:
+        candidate: IrInstruction = instructions[cursor]
+        if writes_register(candidate, register):
+            if candidate.opcode != "memory.load" \
+                    or len(candidate.memory_reads) == 0:
+                return -1
+            fields: list[str] = parse_memory_slot(candidate.memory_reads[0])
+            if len(fields) != 2:
+                return -1
+            base: int = address_before(instructions, cursor, fields[0])
+            if base < 0:
+                return -1
+            return base + int(fields[1])
+        cursor = cursor - 1
+    return -1
+
+
+def detect_indirect_flow(instructions: list[IrInstruction]) \
+        -> list[IndirectFlowEvidence]:
+    result: list[IndirectFlowEvidence] = []
+    for index in range(len(instructions)):
+        instruction: IrInstruction = instructions[index]
+        if instruction.opcode != "control.indirect_jump" \
+                and instruction.opcode != "control.indirect_call":
+            continue
+        register: str = instruction.reads[0] \
+            if len(instruction.reads) > 0 else "unknown"
+        evidence = IndirectFlowEvidence(instruction.address,
+                                        instruction.opcode, register)
+        table: int = table_address_before(instructions, index, register)
+        if table >= 0:
+            evidence.table_address = table
+            evidence.pattern = "address-load-indirect"
+            evidence.confidence = "medium"
+            evidence.provenance = "address.make -> memory.load -> " \
+                + instruction.opcode
+        elif address_before(instructions, index, register) >= 0:
+            evidence.pattern = "computed-register-indirect"
+            evidence.confidence = "low"
+            evidence.provenance = "computed register -> " \
+                + instruction.opcode
+        result.append(evidence)
+    return result
+
+
+def render_indirect_flow(evidence: list[IndirectFlowEvidence]) -> str:
+    lines: list[str] = ["indirect_dispatches=" + str(len(evidence))]
+    for item in evidence:
+        line: str = "dispatch=" + str(item.address) \
+            + " opcode=" + item.opcode \
+            + " register=" + item.register \
+            + " pattern=" + item.pattern \
+            + " confidence=" + item.confidence \
+            + " table=" + str(item.table_address) \
+            + " provenance=" + item.provenance
+        lines.append(line)
+    return "\n".join(lines)

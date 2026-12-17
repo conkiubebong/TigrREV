@@ -1,0 +1,38 @@
+"""Table-driven indirect-control evidence tests."""
+
+from engine.indirect_flow import (detect_indirect_flow,
+                                  render_indirect_flow)
+from engine.ir import IrInstruction
+
+
+def test_arm64_dispatch_chain() -> None:
+    adrp: IrInstruction = IrInstruction(0x1000, 4, "address.make")
+    adrp.writes.append("x8")
+    adrp.immediate = 0x4000
+    load: IrInstruction = IrInstruction(0x1004, 4, "memory.load")
+    load.writes.append("x8")
+    load.memory_reads.append("memory[x8, #64]")
+    branch: IrInstruction = IrInstruction(0x1008, 4,
+                                           "control.indirect_jump")
+    branch.reads.append("x8")
+    evidence = detect_indirect_flow([adrp, load, branch])
+    assert len(evidence) == 1
+    assert evidence[0].table_address == 0x4040
+    assert evidence[0].pattern == "address-load-indirect"
+    assert evidence[0].confidence == "medium"
+
+
+def test_unknown_dispatch_is_preserved() -> None:
+    branch: IrInstruction = IrInstruction(0x2000, 4,
+                                           "control.indirect_call")
+    branch.reads.append("x9")
+    evidence = detect_indirect_flow([branch])
+    assert len(evidence) == 1
+    assert evidence[0].table_address == -1
+    assert evidence[0].confidence == "unknown"
+    assert render_indirect_flow(evidence).find("register=x9") >= 0
+
+
+test_arm64_dispatch_chain()
+test_unknown_dispatch_is_preserved()
+print("indirect flow tests: ok")

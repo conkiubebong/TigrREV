@@ -167,6 +167,13 @@ the snapshot a complete executable.
 candidate type, confidence and provenance. Unknown pointer/structure evidence
 remains unknown and must not be forced into the shared-library wrapper ABI.
 
+For protected AArch64 code that uses an indirect dispatcher,
+`dispatch-raw arm64 FILE ADDRESS COUNT` recognizes the bounded
+`address.make -> memory.load -> br/blr` chain and reports a candidate table
+address while preserving unresolved targets. This is evidence for later
+memory-aware resolution, not a claim that an obfuscated dispatcher has been
+fully decoded.
+
 `decompile-raw ARCH FILE ADDRESS COUNT OUTPUT` emits a bounded Tigr
 reconstruction candidate from that runtime region. It is rejected unless the
 output is in an ignored local-work path or an explicitly external absolute

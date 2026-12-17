@@ -49,6 +49,9 @@ evidence-driven quality on real, authorized binaries:
 9. Keep shared-library repackaging ABI-scoped. A candidate may be built and
    called only when its exported signature is declared; unsupported Android
    shared-library targets remain explicit toolchain gaps.
+10. Preserve table-driven indirect control flow. Report AArch64
+    `address.make -> memory.load -> br/blr` evidence and candidate table
+    addresses without inventing dispatcher targets.
 
 Acceptance commands:
 
