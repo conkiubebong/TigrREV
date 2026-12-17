@@ -8,6 +8,7 @@ from engine.diff import BinaryDiff, diff_bytes
 from engine.export_policy import is_export_path_allowed
 from sdk.plugin import PluginOutput, plugin_descriptors, run_plugin
 from engine.project import ProjectState, parse_project, serialize_project
+from engine.cache import CacheIndex, build_cache_index, parse_cache, serialize_cache
 from engine.cfg import build_cfg
 from engine.functions import (FunctionInfo, add_function, add_symbol_functions,
                               discover_functions)
@@ -51,6 +52,8 @@ def usage() -> None:
     print("       tigrrev plugin FILE NAME")
     print("       tigrrev project-save FILE PROJECT ADDRESS NAME [SECTION] [MAX_BYTES] [SHA256]")
     print("       tigrrev project-show PROJECT")
+    print("       tigrrev cache-build FILE CACHE [SHA256]")
+    print("       tigrrev cache-show CACHE")
 
 
 def project_save(binary_path: str, project_path: str,
@@ -81,6 +84,39 @@ def project_show(project_path: str) -> int:
     print("section=" + project.selected_section)
     print("analysis_limit=" + str(project.analysis_limit))
     print("input_sha256=" + project.input_sha256)
+    return 0
+
+
+def cache_build(binary_path: str, cache_path: str,
+                input_sha256: str = "") -> int:
+    data: list[int] = fs.read_bytes(binary_path)
+    info: BinaryInfo = inspect_bytes(data)
+    if info.format == "unknown":
+        print("invalid binary")
+        return 1
+    symbols: list[SymbolInfo] = parse_symbols(data)
+    index: CacheIndex = build_cache_index(binary_path, input_sha256,
+                                          info, symbols)
+    fs.write_text(cache_path, serialize_cache(index))
+    print("saved=" + cache_path)
+    print("sections=" + str(len(index.sections))
+          + " functions=" + str(len(index.functions)))
+    return 0
+
+
+def cache_show(cache_path: str) -> int:
+    index: CacheIndex = parse_cache(fs.read_text(cache_path))
+    if not index.valid:
+        print("invalid cache")
+        return 1
+    print("binary=" + index.binary_path)
+    print("input_sha256=" + index.input_sha256)
+    print("format=" + index.format)
+    print("machine=" + index.machine)
+    print("bits=" + str(index.bits))
+    print("entry=" + str(index.entry))
+    print("sections=" + str(len(index.sections)))
+    print("functions=" + str(len(index.functions)))
     return 0
 
 
@@ -701,6 +737,12 @@ def main() -> None:
                               args[base + 6], args[base + 7]))
     if count == 2 and args[base] == "project-show":
         sys.exit(project_show(args[base + 1]))
+    if count == 3 and args[base] == "cache-build":
+        sys.exit(cache_build(args[base + 1], args[base + 2]))
+    if count == 4 and args[base] == "cache-build":
+        sys.exit(cache_build(args[base + 1], args[base + 2], args[base + 3]))
+    if count == 2 and args[base] == "cache-show":
+        sys.exit(cache_show(args[base + 1]))
     usage()
     sys.exit(2)
 

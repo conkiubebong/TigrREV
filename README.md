@@ -152,6 +152,10 @@ and inspected with `tigrrev project-show PROJECT`. The helper
 `scripts\save-project.ps1` computes the input SHA-256 without copying the
 binary into the repository.
 
+Metadata-only indexes can be created with `tigrrev cache-build FILE CACHE
+[SHA256]` and inspected with `tigrrev cache-show CACHE`; keep both cache and
+manifest under ignored local-work paths.
+
 The first DaoMaiUI desktop shell is in `apps/desktop/`. Run its headless smoke
 frame with `daomai run --strict --path . apps\desktop\ui_smoke.tg`, or build the
 native Win32 shell with `daomai build --release apps\desktop\main.tg --path .

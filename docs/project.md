@@ -12,6 +12,8 @@ Commands:
 ```text
 tigrrev project-save FILE PROJECT ADDRESS NAME [SECTION] [MAX_BYTES] [SHA256]
 tigrrev project-show PROJECT
+tigrrev cache-build FILE CACHE [SHA256]
+tigrrev cache-show CACHE
 ```
 
 The helper computes the fingerprint without copying the input:
@@ -28,3 +30,8 @@ manifest's binary, section, selected virtual address, and byte limit before
 populating the Assembly, Pseudocode, CFG, Call Graph, and Hex panes. A limit
 only bounds the reopened analysis window; it never copies binary data into the
 project manifest.
+
+`cache-build` writes a metadata-only index containing format, sections, and
+bounded defined-function records. It stores the input path and optional
+SHA-256, but never executable bytes, memory snapshots, or pseudocode. Keep the
+cache under `work/`, `analysis/`, or another ignored local-work directory.

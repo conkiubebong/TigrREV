@@ -1,0 +1,116 @@
+"""Metadata-only analysis cache index.
+
+The index deliberately stores no executable bytes, RAM snapshots, or rendered
+pseudocode. It is safe to keep beside an ignored project manifest and can be
+discarded whenever the input fingerprint changes.
+"""
+
+from engine.binary import BinaryInfo, SectionInfo
+from engine.symbols import SymbolInfo
+
+
+class CacheIndex:
+    valid: bool
+    version: int
+    binary_path: str
+    input_sha256: str
+    format: str
+    machine: str
+    bits: int
+    entry: int
+    sections: list[str]
+    functions: list[str]
+
+    def __init__(self) -> None:
+        self.valid = False
+        self.version = 1
+        self.binary_path = ""
+        self.input_sha256 = ""
+        self.format = "unknown"
+        self.machine = "unknown"
+        self.bits = 0
+        self.entry = 0
+        self.sections = []
+        self.functions = []
+
+
+def section_record(section: SectionInfo) -> str:
+    return section.name + "|" + str(section.address) + "|" \
+        + str(section.size) + "|" + str(section.file_offset) + "|" \
+        + str(section.file_size) + "|" + str(section.flags)
+
+
+def symbol_record(symbol: SymbolInfo) -> str:
+    return str(symbol.address) + "|" + symbol.name + "|" \
+        + str(symbol.size) + "|" + symbol.kind + "|" \
+        + symbol.binding + "|" + ("1" if symbol.defined else "0")
+
+
+def build_cache_index(binary_path: str, input_sha256: str,
+                      info: BinaryInfo, symbols: list[SymbolInfo]) \
+        -> CacheIndex:
+    result: CacheIndex = CacheIndex()
+    result.valid = info.format != "unknown"
+    result.binary_path = binary_path
+    result.input_sha256 = input_sha256
+    result.format = info.format
+    result.machine = info.machine
+    result.bits = info.bits
+    result.entry = info.entry
+    for section in info.sections:
+        if section.size > 0:
+            result.sections.append(section_record(section))
+    for symbol in symbols:
+        if symbol.kind == "func" and symbol.defined and symbol.name != "":
+            result.functions.append(symbol_record(symbol))
+        if len(result.functions) >= 1024:
+            break
+    return result
+
+
+def serialize_cache(index: CacheIndex) -> str:
+    result: str = "TIGRREV_CACHE 1\n"
+    result = result + "binary=" + index.binary_path + "\n"
+    result = result + "input_sha256=" + index.input_sha256 + "\n"
+    result = result + "format=" + index.format + "\n"
+    result = result + "machine=" + index.machine + "\n"
+    result = result + "bits=" + str(index.bits) + "\n"
+    result = result + "entry=" + str(index.entry) + "\n"
+    for section in index.sections:
+        result = result + "section=" + section + "\n"
+    for function in index.functions:
+        result = result + "function=" + function + "\n"
+    return result
+
+
+def parse_cache(text: str) -> CacheIndex:
+    result: CacheIndex = CacheIndex()
+    lines: list[str] = text.split("\n")
+    if len(lines) == 0 or lines[0] != "TIGRREV_CACHE 1":
+        return result
+    result.valid = True
+    for line in lines:
+        separator: int = line.find("=")
+        if separator <= 0:
+            continue
+        key: str = line[:separator]
+        value: str = line[separator + 1:]
+        if key == "binary":
+            result.binary_path = value
+        elif key == "input_sha256":
+            result.input_sha256 = value
+        elif key == "format":
+            result.format = value
+        elif key == "machine":
+            result.machine = value
+        elif key == "bits":
+            result.bits = int(value)
+        elif key == "entry":
+            result.entry = int(value)
+        elif key == "section":
+            result.sections.append(value)
+        elif key == "function":
+            result.functions.append(value)
+    if result.binary_path == "":
+        result.valid = False
+    return result

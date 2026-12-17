@@ -1,0 +1,22 @@
+"""Metadata-only cache index tests."""
+
+from engine.binary import BinaryInfo, SectionInfo
+from engine.cache import (build_cache_index, parse_cache, serialize_cache)
+from engine.symbols import SymbolInfo
+
+
+info: BinaryInfo = BinaryInfo("ELF", 64, "AArch64", 4096, [
+    SectionInfo(".text", 4096, 64, 128, 64, 6)])
+symbols: list[SymbolInfo] = [
+    SymbolInfo("JNI_OnLoad", 4096, 16, "func", "global", True)]
+index = build_cache_index("work/external/lib.so", "ABC123", info, symbols)
+loaded = parse_cache(serialize_cache(index))
+assert loaded.valid
+assert loaded.binary_path == index.binary_path
+assert loaded.input_sha256 == "ABC123"
+assert loaded.format == "ELF"
+assert len(loaded.sections) == 1
+assert len(loaded.functions) == 1
+assert loaded.functions[0].find("JNI_OnLoad") >= 0
+assert not parse_cache("bad cache\n").valid
+print("cache tests: ok")
