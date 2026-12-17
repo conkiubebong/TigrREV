@@ -109,6 +109,8 @@ def test_known_jni_entrypoint_keeps_abi_arity() -> None:
     function.blocks.append(block)
     output = render_tigr_source_named_symbols(function, "JNI_OnLoad", [])
     assert output.source.find(
+        "ABI contract: JNI_OnLoad(JavaVM*, void*) -> jint") >= 0
+    assert output.source.find(
         "def JNI_OnLoad(arg_x0: int, arg_x1: int) -> None:") >= 0
 
 

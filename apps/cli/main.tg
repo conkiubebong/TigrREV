@@ -1744,8 +1744,10 @@ def export_tigr_index_file(path: str, output_index: str,
             abi_architecture: str = info.machine
             if info.machine == "arm":
                 abi_architecture = "arm32"
-            signature = render_abi_signature(infer_abi_signature(
-                abi_instructions, abi_architecture)).replace("\n", ";")
+            abi_result = infer_abi_signature(abi_instructions,
+                                             abi_architecture)
+            apply_known_abi_contract(abi_result, symbol.name)
+            signature = render_abi_signature(abi_result).replace("\n", ";")
             manifest = manifest + "abi_address=" + str(symbol.address) \
                 + " status=ok " + signature + "\n"
         fs.write_text(output_index, manifest)
