@@ -157,6 +157,18 @@ def test_structured_diamond_and_loop() -> None:
 test_structured_diamond_and_loop()
 
 
+def test_plt_call_preserves_unknown_prototype() -> None:
+    instruction = SsaInstruction(0x1200, "control.call")
+    instruction.target = 0x1020
+    instruction.call_arguments = ["rdi#1", "rsi#1", "undef"]
+    symbols: list[SymbolInfo] = [SymbolInfo("native_helper", 0x1020, 16, "import", "global", False, 0x4000)]
+    text: str = render_instruction_with_symbols(instruction, symbols)
+    assert "call native_helper();" in text
+    assert "x86-64 import thunk via GOT slot 16384" in text
+    assert "ABI prototype unresolved; register inputs rdi=rdi#1, rsi=rsi#1" in text
+
+
+test_plt_call_preserves_unknown_prototype()
 test_named_callee()
 test_known_direct_callee_arguments()
 test_call_result_flows_to_return()

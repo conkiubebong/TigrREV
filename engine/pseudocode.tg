@@ -4,6 +4,7 @@ from engine.ssa import SsaBlock, SsaFunction, SsaInstruction
 from engine.symbols import SymbolInfo
 from engine.types import TypeFact, infer_types
 from engine.import_prototypes import prototype_for, prototype_text
+from engine.abi import call_argument_registers
 
 
 def first(values: list[str], fallback: str) -> str:
@@ -140,6 +141,27 @@ def call_argument_text(instruction: SsaInstruction,
 def call_result_prefix(instruction: SsaInstruction) -> str:
     if instruction.call_result_used and len(instruction.writes) > 0:
         return instruction.writes[0] + " = "
+    return ""
+
+
+def plt_call_evidence(instruction: SsaInstruction, symbols: list[SymbolInfo], name: str) -> str:
+    for symbol in symbols:
+        if symbol.address != instruction.target or symbol.link_slot < 0:
+            continue
+        evidence: str = " /* x86-64 import thunk via GOT slot " + str(symbol.link_slot)
+        prototype = prototype_for(name)
+        if prototype.name != "":
+            return evidence + "; prototype=" + prototype_text(prototype) + " */"
+        registers: list[str] = call_argument_registers("x86-64")
+        values: list[str] = []
+        for index in range(min(len(registers), len(instruction.call_arguments))):
+            current: str = instruction.call_arguments[index]
+            if current != "undef":
+                values.append(registers[index] + "=" + current)
+        evidence = evidence + "; ABI prototype unresolved"
+        if len(values) > 0:
+            evidence = evidence + "; register inputs " + ", ".join(values)
+        return evidence + " */"
     return ""
 
 
@@ -684,7 +706,7 @@ def render_instruction_with_symbols(instruction: SsaInstruction,
         direct_name: str = callee_name(symbols, instruction.target)
         arguments: str = call_argument_text(instruction, symbols, direct_name)
         return call_result_prefix(instruction) + "call " + direct_name \
-            + "(" + arguments + ");"
+            + "(" + arguments + ");" + plt_call_evidence(instruction, symbols, direct_name)
     if instruction.opcode == "control.indirect_call":
         if instruction.indirect_target >= 0:
             for symbol in symbols:

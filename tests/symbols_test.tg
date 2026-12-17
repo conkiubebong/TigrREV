@@ -1,8 +1,9 @@
 """Synthetic ELF64 symbol-table parser tests."""
 
 from engine.symbols import (RelocationInfo, SymbolInfo, parse_elf_relocations,
-                            parse_symbols)
-from engine.binary import BinaryInfo, inspect_bytes
+                            parse_symbols, append_x86_plt_imports, parse_symbol_section,
+                            elf_sections)
+from engine.binary import BinaryInfo, SectionInfo, inspect_bytes
 
 
 def put_u16(data: list[int], offset: int, value: int) -> None:
@@ -73,12 +74,62 @@ def test_elf64_symbols() -> None:
     assert foo.defined
     assert foo.address == 0x1000
     assert foo.size == 12
+    # A duplicate raw entry still consumes a relocation symbol index.
+    for index in range(24):
+        image[80 + 48 + index] = image[80 + 24 + index]
+        image[80 + 72 + index] = image[80 + 24 + index]
+    put_u32(image, 80 + 72, 5)
+    image[69] = ord("b")
+    image[70] = ord("a")
+    image[71] = ord("r")
+    put_u64(image, 256 + 64 + 32, 9)
+    put_u64(image, 256 + 128 + 32, 96)
+    indexed: list[SymbolInfo] = []
+    sections = elf_sections(image, info)
+    parse_symbol_section(image, info, sections, 2, indexed, True)
+    assert len(indexed) == 4 and indexed[2].name == "foo" and indexed[3].name == "bar"
 
 
 def test_truncated_symbols() -> None:
     data: list[int] = [0x7F, 0x45, 0x4C, 0x46]
     symbols: list[SymbolInfo] = parse_symbols(data)
     assert len(symbols) == 0
+
+
+def test_x86_plt_follows_encoded_slot() -> None:
+    image: list[int] = []
+    for i in range(64):
+        image.append(0)
+    # Classic PLT jump and a CET stub with a BND-prefixed GOT jump.
+    image[0] = 0xFF
+    image[1] = 0x25
+    put_u32(image, 2, 0x3030 - 0x1006)
+    put_u32(image, 16, 0xFA1E0FF3)
+    image[20] = 0xF2
+    image[21] = 0xFF
+    image[22] = 0x25
+    put_u32(image, 23, 0x3000 - 0x101B)
+    # A relocation of the wrong type cannot name a jump stub.
+    image[32] = 0xFF
+    image[33] = 0x25
+    put_u32(image, 34, 0x3010 - 0x1026)
+    # Competing symbols at the same slot leave the target unresolved.
+    image[48] = 0xFF
+    image[49] = 0x25
+    put_u32(image, 50, 0x3020 - 0x1036)
+    relocations: list[RelocationInfo] = [RelocationInfo(0x3000, 6, "cet", 0, "symbol"),
+        RelocationInfo(0x3010, 8, "relative", 0, "symbol"),
+        RelocationInfo(0x3020, 7, "ambiguous_a", 0, "symbol"),
+        RelocationInfo(0x3020, 7, "ambiguous_b", 0, "symbol"),
+        RelocationInfo(0x3030, 7, "classic", 0, "symbol")]
+    symbols: list[SymbolInfo] = []
+    section: SectionInfo = SectionInfo(".plt.sec", 0x1000, 64, 0, 64, 4)
+    append_x86_plt_imports(image, section, 16, relocations, symbols)
+    assert len(symbols) == 2
+    assert symbols[0].name == "classic" and symbols[0].address == 0x1000
+    assert symbols[0].link_slot == 0x3030 and symbols[0].kind == "import" and not symbols[0].defined
+    assert symbols[1].name == "cet" and symbols[1].address == 0x1010
+    assert symbols[1].link_slot == 0x3000
 
 
 def test_sectionless_elf_dynamic_symbols() -> None:
@@ -251,5 +302,6 @@ def test_sectionless_elf_dynamic_symbols() -> None:
 
 test_elf64_symbols()
 test_truncated_symbols()
+test_x86_plt_follows_encoded_slot()
 test_sectionless_elf_dynamic_symbols()
 print("symbol tests: ok")

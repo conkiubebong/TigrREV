@@ -368,10 +368,11 @@ def symbols_file(path: str) -> int:
         return 1
     print("symbols=" + str(len(symbols)))
     for symbol in symbols:
+        link: str = " link_slot=" + str(symbol.link_slot) if symbol.link_slot >= 0 else ""
         print("symbol=" + symbol.name + " address=" + str(symbol.address)
               + " size=" + str(symbol.size) + " kind=" + symbol.kind
               + " binding=" + symbol.binding
-              + " defined=" + str(symbol.defined))
+              + " defined=" + str(symbol.defined) + link)
     return 0
 
 

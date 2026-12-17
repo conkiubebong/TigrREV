@@ -249,7 +249,15 @@ spills, `MOVSXD` reloads and multi-byte alignment NOP. The Tigr candidate
 uses four-byte memory adapter calls and preserves the sign extension to
 64 bits. All 15 instruction boundaries and mnemonics in the callback
 window matched GNU `objdump`. The callback still needs a memory adapter,
-resolution of the external call, and independent boundary validation.
+the external callee's ABI and implementation, and independent boundary validation.
+
+On x86-64, TigrRev verifies the encoded GOT jump in an import thunk
+against its ELF relocation. The `symbols` command prints `link_slot` for
+the verified thunk, and generated source preserves the destination name
+and ABI register values at the call site. The ELF relocation supplies
+the symbol identity. Argument count remains unresolved without a known
+prototype. In a sectionless ELF, decompilation checks direct-call targets
+against relocations recovered from `PT_DYNAMIC`.
 
 ### Export the package relationships as a diagram
 

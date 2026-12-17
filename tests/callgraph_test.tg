@@ -3,7 +3,7 @@
 from architectures.arm64 import decode_block
 from engine.binary import SectionInfo
 from engine.callgraph import (CallGraph, build_call_graph,
-                               indirect_memory_target)
+                               callee_label, indirect_memory_target)
 from engine.functions import FunctionInfo, discover_functions
 from engine.ir import IrInstruction, lift_arm64_block
 from engine.symbols import SymbolInfo
@@ -174,6 +174,18 @@ def test_malformed_indirect_memory_slot_is_unknown() -> None:
     assert indirect_memory_target("memory[rip+42]") == 42
 
 
+def test_x86_plt_import_edge_keeps_relocation_name() -> None:
+    instruction = IrInstruction(0x1100, 5, "control.call")
+    instruction.target = 0x1200
+    functions: list[FunctionInfo] = [FunctionInfo(0x1100, "caller", "symbol", "high"),
+        FunctionInfo(0x1200, "sub_4608", "direct-call", "high")]
+    symbols: list[SymbolInfo] = [SymbolInfo("native_helper", 0x1200, 16, "import", "global", False, 0x4000)]
+    sections: list[SectionInfo] = [SectionInfo(".text", 0x1100, 512, 0, 512, 4)]
+    graph: CallGraph = build_call_graph([instruction], functions, symbols, [], sections)
+    assert len(graph.edges) == 1 and graph.edges[0].kind == "direct-import"
+    assert callee_label(functions, graph.edges[0].callee, symbols) == "native_helper"
+
+
 test_call_graph()
 test_direct_target_outside_image_is_uncertain()
 test_caller_does_not_cross_executable_sections()
@@ -184,4 +196,5 @@ test_resolved_got_import_has_explicit_kind()
 test_relative_relocation_call_has_internal_target()
 test_indirect_tail_jump_preserves_dispatch_edge()
 test_malformed_indirect_memory_slot_is_unknown()
+test_x86_plt_import_edge_keeps_relocation_name()
 print("call graph tests: ok")

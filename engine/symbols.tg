@@ -11,19 +11,21 @@ class SymbolInfo:
     kind: str
     binding: str
     defined: bool
+    link_slot: int
 
     def __init__(self, name: str, address: int, size: int, kind: str,
-                 binding: str, defined: bool) -> None:
+                 binding: str, defined: bool, link_slot: int = -1) -> None:
         self.name = name
         self.address = address
         self.size = size
         self.kind = kind
         self.binding = binding
         self.defined = defined
+        self.link_slot = link_slot
 
     def copy(self) -> SymbolInfo:
         return SymbolInfo(self.name, self.address, self.size, self.kind,
-                          self.binding, self.defined)
+                          self.binding, self.defined, self.link_slot)
 
 
 class RelocationInfo:
@@ -164,7 +166,7 @@ def duplicate_symbol(symbols: list[SymbolInfo], candidate: SymbolInfo) -> bool:
 
 def parse_symbol_section(data: list[int], info: BinaryInfo,
                          sections: list[ElfSection], section_index: int,
-                         symbols: list[SymbolInfo]) -> None:
+                         symbols: list[SymbolInfo], indexed: bool = False) -> None:
     table: ElfSection = sections[section_index]
     if table.section_type != 2 and table.section_type != 11:
         return
@@ -198,6 +200,8 @@ def parse_symbol_section(data: list[int], info: BinaryInfo,
             section_index_value = read_u16(data, entry + 14)
         if name_offset < 0 or address < 0 or size < 0 \
                 or section_index_value < 0:
+            if indexed:
+                symbols.append(SymbolInfo("", 0, 0, "unknown", "", False))
             continue
         name: str = read_cstring(data, strings.offset + name_offset,
                                  strings.size - name_offset)
@@ -205,7 +209,7 @@ def parse_symbol_section(data: list[int], info: BinaryInfo,
                                             symbol_kind(kind_binding),
                                             symbol_binding(kind_binding),
                                             section_index_value != 0)
-        if not duplicate_symbol(symbols, candidate):
+        if indexed or not duplicate_symbol(symbols, candidate):
             symbols.append(candidate)
 
 
@@ -228,7 +232,7 @@ def elf_virtual_to_file(data: list[int], info: BinaryInfo, address: int,
 
 
 def parse_elf_dynamic_symbols(data: list[int], info: BinaryInfo,
-                              symbols: list[SymbolInfo]) -> None:
+                              symbols: list[SymbolInfo], indexed: bool = False) -> None:
     """Recover dynsym from PT_DYNAMIC when section headers were removed."""
     if info.format != "ELF" or len(info.sections) == 0:
         return
@@ -371,6 +375,8 @@ def parse_elf_dynamic_symbols(data: list[int], info: BinaryInfo,
             section_index_value = read_u16(data, entry + 14)
         if name_offset < 0 or name_offset >= string_size \
                 or address < 0 or size < 0 or section_index_value < 0:
+            if indexed:
+                symbols.append(SymbolInfo("", 0, 0, "unknown", "", False))
             continue
         name: str = read_cstring(data, strings_offset + name_offset,
                                  string_size - name_offset)
@@ -378,7 +384,7 @@ def parse_elf_dynamic_symbols(data: list[int], info: BinaryInfo,
                                             symbol_kind(kind_binding),
                                             symbol_binding(kind_binding),
                                             section_index_value != 0)
-        if not duplicate_symbol(symbols, candidate):
+        if indexed or not duplicate_symbol(symbols, candidate):
             symbols.append(candidate)
 
 
@@ -625,6 +631,77 @@ def parse_dex_method_names(data: list[int]) -> list[str]:
     return result
 
 
+def x86_import_slots(relocations: list[RelocationInfo]) -> dict[int, str]:
+    slots: dict[int, str] = {}
+    for relocation in relocations:
+        if (relocation.relocation_type != 6 and relocation.relocation_type != 7) \
+                or relocation.symbol_name == "" or relocation.addend != 0:
+            continue
+        slot: int = relocation.slot_address
+        if slot not in slots:
+            slots[slot] = relocation.symbol_name
+        elif slots[slot] != relocation.symbol_name:
+            slots[slot] = ""
+    return slots
+
+
+def append_x86_import_thunk(data: list[int], offset: int, stub: int, size: int,
+                            slots: dict[int, str], symbols: list[SymbolInfo]) -> None:
+    cursor: int = offset
+    end: int = offset + size
+    if size >= 4 and read_u32(data, cursor) == 0xFA1E0FF3:  # ENDBR64.
+        cursor = cursor + 4
+    if cursor < end and data[cursor] == 0xF2:  # Optional BND prefix.
+        cursor = cursor + 1
+    if cursor + 6 > end or data[cursor] != 0xFF or data[cursor + 1] != 0x25:
+        return
+    displacement: int = read_u32(data, cursor + 2)
+    if displacement >= 2147483648:
+        displacement = displacement - 4294967296
+    got: int = stub + cursor - offset + 6 + displacement
+    if got not in slots or slots[got] == "":
+        return
+    candidate: SymbolInfo = SymbolInfo(slots[got], stub, cursor + 6 - offset, "import", "global", False, got)
+    if not duplicate_symbol(symbols, candidate):
+        symbols.append(candidate)
+
+
+def append_x86_plt_imports(data: list[int], section: SectionInfo, entry_size: int,
+                           relocations: list[RelocationInfo], symbols: list[SymbolInfo]) -> None:
+    """Identify x86-64 PLT stubs by their encoded GOT jump and relocation."""
+    if (section.flags & 4) == 0 or section.file_offset < 0 or section.file_size < entry_size \
+            or section.file_size > len(data) - section.file_offset or (entry_size != 8 and entry_size != 16):
+        return
+    slots: dict[int, str] = x86_import_slots(relocations)
+    count: int = min(section.file_size, section.size) // entry_size
+    for index in range(count):
+        offset: int = section.file_offset + index * entry_size
+        stub: int = section.address + index * entry_size
+        append_x86_import_thunk(data, offset, stub, entry_size, slots, symbols)
+
+
+def append_sectionless_x86_imports(data: list[int], info: BinaryInfo, targets: list[int],
+                                   symbols: list[SymbolInfo]) -> None:
+    """Check only observed direct-call destinations when PLT sections are unavailable."""
+    if info.format != "ELF" or info.bits != 64 or info.machine != "x86-64" or len(targets) == 0:
+        return
+    sections: list[ElfSection] = elf_sections(data, info)
+    if len(sections) != 0:
+        return
+    relocations: list[RelocationInfo] = parse_elf_dynamic_relocations(data, info)
+    slots: dict[int, str] = x86_import_slots(relocations)
+    for target in targets:
+        for section in info.sections:
+            delta: int = target - section.address
+            if (section.flags & 4) == 0 or delta < 0 or delta >= section.file_size:
+                continue
+            size: int = min(16, section.file_size - delta)
+            offset: int = section.file_offset + delta
+            if offset >= 0 and offset + size <= len(data):
+                append_x86_import_thunk(data, offset, target, size, slots, symbols)
+            break
+
+
 def parse_elf_plt_symbols(data: list[int], symbols: list[SymbolInfo]) -> None:
     """Map bounded ELF PLT relocation slots to imported function names."""
     info: BinaryInfo = inspect_bytes(data)
@@ -633,6 +710,16 @@ def parse_elf_plt_symbols(data: list[int], symbols: list[SymbolInfo]) -> None:
         return
     sections: list[ElfSection] = elf_sections(data, info)
     if len(sections) != len(info.sections):
+        return
+    if info.machine == "x86-64":
+        relocations: list[RelocationInfo] = parse_elf_relocations(data)
+        for index in range(len(info.sections)):
+            section: SectionInfo = info.sections[index]
+            if section.name == ".plt" or section.name == ".plt.sec":
+                append_x86_plt_imports(data, section, 16, relocations, symbols)
+            elif section.name == ".plt.got":
+                entry_size: int = sections[index].entry_size
+                append_x86_plt_imports(data, section, entry_size if entry_size > 0 else 8, relocations, symbols)
         return
     plt_index: int = -1
     rela_index: int = -1
@@ -653,7 +740,7 @@ def parse_elf_plt_symbols(data: list[int], symbols: list[SymbolInfo]) -> None:
             or rela.offset + rela.size > len(data):
         return
     dyn_symbols: list[SymbolInfo] = []
-    parse_symbol_section(data, info, sections, dynsym_index, dyn_symbols)
+    parse_symbol_section(data, info, sections, dynsym_index, dyn_symbols, True)
     relocation_count: int = rela.size // rela.entry_size
     if relocation_count > 1000000:
         return
@@ -665,10 +752,8 @@ def parse_elf_plt_symbols(data: list[int], symbols: list[SymbolInfo]) -> None:
         imported: SymbolInfo = dyn_symbols[symbol_index]
         if imported.name == "" or imported.kind != "func":
             continue
-        # AArch64 reserves 32 bytes for the resolver. x86-64 reserves one
-        # 16-byte resolver entry. Both use 16-byte jump slots thereafter.
-        resolver_size: int = 32 if info.machine == "arm64" else 16
-        slot_address: int = plt.address + resolver_size + i * 16
+        # AArch64 reserves 32 bytes for the resolver before the 16-byte slots.
+        slot_address: int = plt.address + 32 + i * 16
         if slot_address < plt.address \
                 or slot_address + 16 > plt.address + plt.size:
             continue
@@ -698,7 +783,7 @@ def parse_elf_got_symbols(data: list[int], symbols: list[SymbolInfo]) -> None:
     if dynsym_index < 0 or len(relocation_indices) == 0:
         return
     dyn_symbols: list[SymbolInfo] = []
-    parse_symbol_section(data, info, sections, dynsym_index, dyn_symbols)
+    parse_symbol_section(data, info, sections, dynsym_index, dyn_symbols, True)
     for relocation_index in relocation_indices:
         rela: ElfSection = sections[relocation_index]
         if rela.entry_size < 24 or rela.size < rela.entry_size \
@@ -848,6 +933,7 @@ def parse_elf_dynamic_relocations(data: list[int], info: BinaryInfo) \
     rela_count: int = -1
     jump_rela_address: int = -1
     jump_rela_size: int = 0
+    jump_relocation_format: int = 7
     relr_address: int = -1
     relr_size: int = 0
     relr_entry_size: int = 8
@@ -872,6 +958,8 @@ def parse_elf_dynamic_relocations(data: list[int], info: BinaryInfo) \
             jump_rela_address = value
         elif tag == 2:
             jump_rela_size = value
+        elif tag == 20:
+            jump_relocation_format = value
         elif tag == 36:
             relr_address = value
         elif tag == 35:
@@ -885,14 +973,15 @@ def parse_elf_dynamic_relocations(data: list[int], info: BinaryInfo) \
             and rela_count > rela_size // rela_entry_size:
         return []
     dyn_symbols: list[SymbolInfo] = []
-    parse_elf_dynamic_symbols(data, info, dyn_symbols)
+    parse_elf_dynamic_symbols(data, info, dyn_symbols, True)
     result: list[RelocationInfo] = []
     append_dynamic_rela_table(data, info, rela_address, rela_size,
                               rela_entry_size,
                               dyn_symbols, result)
-    append_dynamic_rela_table(data, info, jump_rela_address, jump_rela_size,
-                              rela_entry_size,
-                              dyn_symbols, result)
+    if jump_relocation_format == 7:
+        append_dynamic_rela_table(data, info, jump_rela_address, jump_rela_size,
+                                  rela_entry_size,
+                                  dyn_symbols, result)
     if relr_entry_size == 8:
         append_dynamic_relr_table(data, info, relr_address, relr_size, result)
     return result
@@ -918,11 +1007,11 @@ def parse_elf_relocations(data: list[int]) -> list[RelocationInfo]:
             relocation_indices.append(i)
     dyn_symbols: list[SymbolInfo] = []
     if dynsym_index >= 0:
-        parse_symbol_section(data, info, sections, dynsym_index, dyn_symbols)
+        parse_symbol_section(data, info, sections, dynsym_index, dyn_symbols, True)
     result: list[RelocationInfo] = []
     for relocation_index in relocation_indices:
         rela: ElfSection = sections[relocation_index]
-        if rela.entry_size < 24 or rela.offset + rela.size > len(data):
+        if rela.section_type != 4 or rela.entry_size < 24 or rela.offset + rela.size > len(data):
             continue
         count: int = rela.size // rela.entry_size
         if count > 1000000:
@@ -936,7 +1025,7 @@ def parse_elf_relocations(data: list[int]) -> list[RelocationInfo]:
             if slot <= 0 or relocation_type < 0 or addend < 0:
                 continue
             symbol_name: str = ""
-            if symbol_index >= 0 and symbol_index < len(dyn_symbols):
+            if rela.link == dynsym_index and symbol_index >= 0 and symbol_index < len(dyn_symbols):
                 symbol_name = dyn_symbols[symbol_index].name
             kind: str = "relative" if relocation_type == 1027 \
                 else "symbol"

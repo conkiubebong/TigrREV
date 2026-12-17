@@ -12,7 +12,7 @@ from engine.ranges import FunctionRange, infer_ranges, infer_ranges_from_instruc
 from engine.session import build_analysis_session
 from engine.ssa import SsaFunction, build_ssa
 from engine.structured import render_structured_function_named_symbols
-from engine.symbols import SymbolInfo, parse_dex_method_names, parse_symbols
+from engine.symbols import SymbolInfo, append_sectionless_x86_imports, parse_dex_method_names, parse_symbols
 from engine.tigr_source import render_tigr_source_named_symbols
 from engine.unwind import parse_eh_frame_hdr
 from engine.wasm_decompiler import render_wasm_method
@@ -239,6 +239,11 @@ def decompile_binary(data: list[int], info: BinaryInfo, symbols: list[SymbolInfo
                                                        selected.start,
                                                        byte_size, byte_size)
         lifted_x86: list[IrInstruction] = lift_block(decoded_x86)
+        targets: list[int] = []
+        for instruction in lifted_x86:
+            if instruction.opcode == "control.call" and instruction.target not in targets:
+                targets.append(instruction.target)
+        append_sectionless_x86_imports(data, info, targets, symbols)
         function_ssa = build_ssa(build_cfg(lifted_x86), lifted_x86)
         final_session = build_analysis_session(lifted_x86, info, symbols,
                                                address, [], unwind_starts)

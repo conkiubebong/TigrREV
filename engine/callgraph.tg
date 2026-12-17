@@ -92,6 +92,9 @@ def executable_target(sections: list[SectionInfo], address: int) -> bool:
 
 def callee_label(functions: list[FunctionInfo], address: int,
                  symbols: list[SymbolInfo] = []) -> str:
+    for symbol in symbols:
+        if symbol.address == address and symbol.link_slot >= 0:
+            return symbol.name
     for function in functions:
         if function.address == address and function.name != "":
             return function.name
@@ -259,6 +262,8 @@ def build_call_graph(instructions: list[IrInstruction],
             if not executable_target(sections, instruction.target):
                 direct_kind = "direct-outside"
                 direct_confidence = "unknown"
+            elif is_import_symbol(symbols, instruction.target):
+                direct_kind = "direct-import"
             add_edge(graph, caller, instruction.target, direct_kind,
                      direct_confidence)
         elif instruction.opcode == "control.indirect_call":
