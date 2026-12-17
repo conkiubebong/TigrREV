@@ -19,6 +19,10 @@ state.call_lines = [
     "4096 -> 8192 [direct]",
     "8192 -> unknown [indirect]",
 ]
+state.memory_lines = [
+    "Live process: not attached",
+    "image .text @4096 size=256 file=512",
+]
 ui.begin_frame(inp)
 shell_frame(ui, state)
 ui.end_frame()

@@ -26,6 +26,7 @@ class AnalysisSnapshot:
     cfg_lines: list[str]
     call_lines: list[str]
     hex_lines: list[str]
+    memory_lines: list[str]
     status: str
 
     def __init__(self) -> None:
@@ -41,6 +42,10 @@ class AnalysisSnapshot:
         self.cfg_lines = []
         self.call_lines = []
         self.hex_lines = []
+        self.memory_lines = [
+            "Live process: not attached",
+            "Use the platform memory reader to attach safely",
+        ]
         self.status = "Ready — analysis is read-only"
 
 
@@ -59,6 +64,9 @@ def snapshot_from_file(path: str, requested_address: int = 0) -> AnalysisSnapsho
         if section.size > 0:
             result.section_lines.append(section.name + "  "
                 + str(section.address) + "  size=" + str(section.size))
+            result.memory_lines.append("image " + section.name + " @"
+                + str(section.address) + " size=" + str(section.size)
+                + " file=" + str(section.file_offset))
     symbols: list[SymbolInfo] = parse_symbols(data)
     for symbol in symbols:
         if symbol.kind == "func" and symbol.defined and symbol.name != "":

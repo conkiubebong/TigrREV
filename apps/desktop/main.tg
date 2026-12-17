@@ -31,6 +31,7 @@ else:
         state.cfg_lines = value.cfg_lines
         state.call_lines = value.call_lines
         state.hex_lines = value.hex_lines
+        state.memory_lines = value.memory_lines
         state.status = value.status
     args: list[str] = sys.argv
     if len(args) > 1:

@@ -17,6 +17,7 @@ class ShellState:
     cfg_lines: list[str]
     call_lines: list[str]
     hex_lines: list[str]
+    memory_lines: list[str]
 
     def __init__(self) -> None:
         self.file_name = "No binary opened"
@@ -32,6 +33,7 @@ class ShellState:
         self.cfg_lines = []
         self.call_lines = []
         self.hex_lines = []
+        self.memory_lines = []
 
 
 def shell_panel(ui: Ui, title: str, lines: list[str]) -> None:
@@ -216,6 +218,12 @@ def shell_frame(ui: Ui, state: ShellState) -> int:
         call_lines.append("No call edges")
     shell_panel(ui, "Call Graph", call_lines)
     shell_panel(ui, "Sections", section_lines)
+    memory_lines: list[str] = []
+    for line in state.memory_lines:
+        memory_lines.append(line)
+    if len(memory_lines) == 0:
+        memory_lines.append("No memory snapshot")
+    shell_panel(ui, "Memory / Registers", memory_lines)
     ui.end_row()
     cfg_graph(ui, cfg_lines)
     call_graph(ui, call_lines)

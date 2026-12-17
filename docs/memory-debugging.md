@@ -87,3 +87,8 @@ The target-specific CLI entry points expose the same read-only operations:
 `apps/cli/linux_memory.tg` and `apps/cli/android_memory.tg` support `read`,
 `maps`, and `regs`. Each command requires an explicit PID/TID, address, and
 length where applicable; none performs a system-wide memory scan.
+
+The DaoMaiUI workspace now exposes a `Memory / Registers` panel. It shows
+verified file-backed image ranges immediately and explicitly reports when no
+live process is attached; live reads remain delegated to the platform readers
+above rather than being silently simulated by the UI.
