@@ -2,7 +2,8 @@ param(
     [Parameter(Mandatory = $true)]
     [string]$InputPath,
     [string]$Symbol = "JNI_OnLoad",
-    [switch]$SkipBuild
+    [switch]$SkipBuild,
+    [string]$ManifestPath = ""
 )
 
 $repoRoot = Split-Path -Parent $PSScriptRoot
@@ -14,26 +15,55 @@ $safeSymbol = $Symbol -replace '[^A-Za-z0-9_.-]', '_'
 $sourcePath = Join-Path $workRoot ($safeSymbol + ".tg")
 $binaryPath = Join-Path $workRoot ($safeSymbol + ".exe")
 $hash = (Get-FileHash -LiteralPath $resolvedInput -Algorithm SHA256).Hash
+if ($ManifestPath -eq "") {
+    $ManifestPath = Join-Path $workRoot ($safeSymbol + ".manifest.txt")
+}
+$manifestLines = @(
+    "input=$resolvedInput",
+    "sha256=$hash",
+    "symbol=$Symbol",
+    "source=$sourcePath",
+    "candidate=$binaryPath",
+    "skip_build=$SkipBuild"
+)
+Set-Content -LiteralPath $ManifestPath -Value $manifestLines -Encoding utf8
 
 Push-Location $repoRoot
 try {
     Write-Host ("input=" + $resolvedInput)
     Write-Host ("sha256=" + $hash)
     Write-Host ("symbol=" + $Symbol)
-    & (Join-Path $repoRoot "out\tigrrev.exe") decompile-name `
-        $resolvedInput $Symbol $sourcePath
-    if ($LASTEXITCODE -ne 0) {
-        exit $LASTEXITCODE
+    $decompileOutput = & (Join-Path $repoRoot "out\tigrrev.exe") `
+        decompile-name $resolvedInput $Symbol $sourcePath 2>&1
+    $decompileExit = $LASTEXITCODE
+    $decompileOutput | ForEach-Object { Write-Host $_ }
+    Add-Content -LiteralPath $ManifestPath -Value "decompile_exit=$decompileExit"
+    $decompileOutput | ForEach-Object {
+        Add-Content -LiteralPath $ManifestPath -Value ("decompile=" + $_)
+    }
+    if ($decompileExit -ne 0) {
+        exit $decompileExit
     }
     Write-Host ("source=" + $sourcePath)
 
     if (-not $SkipBuild) {
-        & daomai build --strict $sourcePath --path $repoRoot -o $binaryPath
-        if ($LASTEXITCODE -ne 0) {
-            exit $LASTEXITCODE
+        $buildOutput = & daomai build --strict $sourcePath --path $repoRoot `
+            -o $binaryPath 2>&1
+        $buildExit = $LASTEXITCODE
+        $buildOutput | ForEach-Object { Write-Host $_ }
+        Add-Content -LiteralPath $ManifestPath -Value "build_exit=$buildExit"
+        $buildOutput | ForEach-Object {
+            Add-Content -LiteralPath $ManifestPath -Value ("build=" + $_)
+        }
+        if ($buildExit -ne 0) {
+            exit $buildExit
         }
         Write-Host ("candidate=" + $binaryPath)
+    } else {
+        Add-Content -LiteralPath $ManifestPath -Value "build=skipped"
     }
+    Add-Content -LiteralPath $ManifestPath -Value "workflow=ok"
+    Write-Host ("manifest=" + $ManifestPath)
     Write-Host "external fixture workflow: ok"
 }
 finally {
