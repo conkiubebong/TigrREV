@@ -17,6 +17,7 @@ def test_lift() -> None:
     assert lifted[3].opcode == "control.call"
     assert lifted[3].target == 4110
     assert lifted[4].opcode == "control.return"
+    assert lifted[4].reads[0] == "rax"
     indirect: list[IrInstruction] = lift_block(
         decode_block([0xFF, 0x15, 0, 0, 0, 0], 0, 0x1000, 1))
     assert indirect[0].opcode == "control.indirect_call"

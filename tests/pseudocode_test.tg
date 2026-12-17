@@ -19,7 +19,7 @@ def test_render() -> None:
     text: str = render_function(build_ssa(build_cfg(lifted), lifted))
     assert text.find("eax#1 = 1;") >= 0
     assert text.find("rsp#1 = undef + 8;") >= 0
-    assert text.find("return;") >= 0
+    assert text.find("return eax#1;") >= 0
     named: str = render_function_named(build_ssa(build_cfg(lifted), lifted),
                                        "JNI_OnLoad")
     assert named.find("void JNI_OnLoad()") >= 0

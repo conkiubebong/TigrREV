@@ -22,6 +22,7 @@ def test_arm64_lift() -> None:
     assert lifted[2].writes[0] == "x1"
     assert lifted[3].opcode == "control.call"
     assert lifted[4].opcode == "control.return"
+    assert lifted[4].reads[0] == "x0"
 
 
 test_arm64_lift()

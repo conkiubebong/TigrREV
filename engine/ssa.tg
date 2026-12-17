@@ -83,7 +83,7 @@ class MemoryState:
 
 
 def register_names() -> list[str]:
-    return ["rax", "rbx", "rcx", "rdx", "rsi", "rdi", "rsp", "rbp",
+    return ["rax", "rbx", "rcx", "rdx", "rsi", "rdi", "rsp", "rbp", "r0",
             "rip", "eax", "r8", "r9", "sp", "x0", "x1", "x2", "x3", "x4", "x5",
             "x6", "x7", "x8", "x9", "x10", "x11", "x12", "x13",
             "x14", "x15", "x16", "x17", "x18", "x19", "x20", "x21",
@@ -150,7 +150,20 @@ def value_of(state: RegisterState, name: str) -> str:
     if name == "zero":
         return "0"
     index: int = register_index(state, name)
-    return state.values[index] if index >= 0 else "undef"
+    if index >= 0 and state.values[index] != "undef":
+        return state.values[index]
+    # x86-64 writes to eax define the low 32 bits of rax, and callers observe
+    # that value through the ABI return register. Preserve that relationship
+    # without merging the architectural names into one display name.
+    if name == "rax":
+        alias_index: int = register_index(state, "eax")
+        if alias_index >= 0 and state.values[alias_index] != "undef":
+            return state.values[alias_index]
+    if name == "eax":
+        alias_rax: int = register_index(state, "rax")
+        if alias_rax >= 0 and state.values[alias_rax] != "undef":
+            return state.values[alias_rax]
+    return "undef"
 
 
 def set_value(state: RegisterState, name: str, value: str) -> None:
@@ -234,6 +247,27 @@ def incoming_state(graph: ControlFlowGraph, block: BasicBlock,
             if value != first:
                 differs = True
         if differs:
+            # A 32-bit x86 write to eax is observed through rax on return.
+            # Do not manufacture a second phi for the architectural alias;
+            # the eax phi below is the canonical value and value_of() will
+            # resolve rax through it.
+            if register == "rax":
+                alias_values: list[str] = []
+                for predecessor in block.predecessors:
+                    predecessor_index: int = block_index(graph, predecessor)
+                    alias_value: str = "undef"
+                    if predecessor_index >= 0:
+                        alias_value = value_of(outputs[predecessor_index],
+                                               "eax")
+                    alias_values.append(alias_value)
+                alias_differs: bool = False
+                alias_first: str = alias_values[0]
+                for alias_value in alias_values:
+                    if alias_value != alias_first:
+                        alias_differs = True
+                if alias_differs:
+                    set_value(state, register, "undef")
+                    continue
             phi: PhiNode = PhiNode(register, next_version(register, counters))
             phi.incoming = values
             phi_result: str = phi.result

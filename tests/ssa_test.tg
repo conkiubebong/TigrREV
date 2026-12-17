@@ -50,6 +50,18 @@ def test_loop_phi_refresh() -> None:
     assert loop_phi_found
 
 
+def test_x86_register_alias_for_return() -> None:
+    write: IrInstruction = IrInstruction(0x3000, 4, "reg.move")
+    write.writes.append("eax")
+    write.immediate = 7
+    returned: IrInstruction = IrInstruction(0x3004, 1, "control.return")
+    returned.reads.append("rax")
+    instructions: list[IrInstruction] = [write, returned]
+    function: SsaFunction = build_ssa(build_cfg(instructions), instructions)
+    assert function.blocks[0].instructions[1].reads[0] == "eax#1"
+
+
 test_versions_and_phi()
 test_loop_phi_refresh()
+test_x86_register_alias_for_return()
 print("SSA tests: ok")

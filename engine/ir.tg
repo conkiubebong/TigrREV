@@ -220,8 +220,8 @@ def lift_instruction(instruction: Instruction) -> IrInstruction:
     elif instruction.mnemonic == "ret":
         ir.opcode = "control.return"
         ir.effects.append("return")
-        if len(parts) == 1 and is_register(parts[0]):
-            ir.reads.append(parts[0])
+        # x86 RET pops the return address; SysV scalar results use rax.
+        ir.reads.append("rax")
     elif instruction.mnemonic == "leave":
         ir.opcode = "stack.leave"
         ir.effects.append("read_memory")
@@ -457,8 +457,9 @@ def lift_arm64_instruction(instruction: Arm64Instruction) -> IrInstruction:
     elif instruction.mnemonic == "ret":
         ir.opcode = "control.return"
         ir.effects.append("return")
-        if len(parts) == 1 and is_register(parts[0]):
-            ir.reads.append(parts[0])
+        # AArch64 RET x30 uses x30 as the return address; x0 carries the
+        # function result under AAPCS64.
+        ir.reads.append("x0")
     elif instruction.mnemonic == "nop":
         ir.opcode = "nop"
     elif instruction.mnemonic == "bti" or instruction.mnemonic == "paciasp" \
@@ -525,6 +526,7 @@ def lift_arm32_instruction(instruction: Arm32Instruction) -> IrInstruction:
         if len(parts) == 1 and parts[0] == "lr":
             ir.opcode = "control.return"
             ir.effects.append("return")
+            ir.reads.append("r0")
         else:
             ir.opcode = "control.indirect_jump"
             ir.effects.append("branch")
@@ -688,6 +690,8 @@ def lift_riscv_instruction(instruction: RiscvInstruction) -> IrInstruction:
     elif instruction.mnemonic == "ret":
         ir.opcode = "control.return"
         ir.effects.append("return")
+        # RISC-V ABI returns scalar values in x10 (a0).
+        ir.reads.append("x10")
     elif instruction.mnemonic == "nop":
         ir.opcode = "nop"
     elif instruction.mnemonic == "ecall":
