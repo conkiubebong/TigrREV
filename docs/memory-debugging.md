@@ -71,7 +71,8 @@ The Linux reader is in `platform/linux_memory.tg` and first verifies that the
 requested range is wholly contained in a readable `/proc/<pid>/maps` entry,
 then uses one explicit `process_vm_readv` request. If that syscall is denied,
 the backend retries the same bounded read through `/proc/<pid>/mem` after an
-explicit seek; both paths remain PID-scoped and report partial reads. Procfs maps are read through
+explicit seek; both paths remain PID-scoped and report partial reads. The
+procfs path is also directly exercised by the Linux native smoke test. Procfs maps are read through
 bounded native `open`/`read`/`close` calls because procfs does not expose a
 regular file size; native `calloc`/`free` buffers are used for ELF FFI calls.
 `platform/linux_registers.tg` attaches only to the

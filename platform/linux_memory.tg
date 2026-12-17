@@ -100,6 +100,40 @@ def readable_maps(pid: int) -> list[MemoryRange]:
     return parse_maps("".join(chars))
 
 
+def read_procfs(pid: int, address: int, length: int) -> ReadResult:
+    """Read one bounded range through the authorized procfs memory handle."""
+    result: ReadResult = ReadResult()
+    if pid <= 0 or address < 0 or length <= 0 or length > 16777216:
+        result.error = 22
+        return result
+    if not can_read(readable_maps(pid), address, length):
+        result.error = 14
+        return result
+    local_buffer: int = calloc(1, length)
+    path: int = c_string("/proc/" + str(pid) + "/mem")
+    fd: i32 = open_file(path, 0, 0)
+    if fd >= i32(0):
+        seek_result: int = seek_file(fd, address, i32(0))
+        if seek_result >= 0:
+            transferred: int = read_file(fd, local_buffer, length)
+            result.transferred = transferred if transferred > 0 else 0
+            if transferred == length:
+                result.data.resize(transferred)
+                for index in range(transferred):
+                    result.data[index] = int(mem.read_u8(local_buffer + index))
+                result.ok = True
+            elif transferred < 0:
+                result.error = int(mem.read_i32(errno_location()))
+        else:
+            result.error = int(mem.read_i32(errno_location()))
+        close_file(fd)
+    else:
+        result.error = int(mem.read_i32(errno_location()))
+    free(path)
+    free(local_buffer)
+    return result
+
+
 def read_process(pid: int, address: int, length: int) -> ReadResult:
     result: ReadResult = ReadResult()
     if pid <= 0 or address < 0 or length <= 0 or length > 16777216:
@@ -128,26 +162,10 @@ def read_process(pid: int, address: int, length: int) -> ReadResult:
     else:
         result.error = int(mem.read_i32(errno_location()))
         # Some hardened Linux environments deny process_vm_readv while still
-        # allowing an authorized debugger-style read through procfs. Keep the
-        # same bounded map check and use /proc/<pid>/mem only as a fallback.
-        path: int = c_string("/proc/" + str(pid) + "/mem")
-        fd: i32 = open_file(path, 0, 0)
-        if fd >= i32(0):
-            seek_result: int = seek_file(fd, address, i32(0))
-            if seek_result >= 0:
-                fallback_transferred: int = read_file(fd, local_buffer, length)
-                if fallback_transferred == length:
-                    result.transferred = fallback_transferred
-                    result.data.resize(fallback_transferred)
-                    for fallback_index in range(fallback_transferred):
-                        result.data[fallback_index] = int(
-                            mem.read_u8(local_buffer + fallback_index))
-                    result.ok = True
-                    result.error = 0
-                elif fallback_transferred > 0:
-                    result.transferred = fallback_transferred
-            close_file(fd)
-        free(path)
+        # allowing an authorized debugger-style read through procfs.
+        fallback: ReadResult = read_procfs(pid, address, length)
+        if fallback.ok or fallback.transferred > 0:
+            result = fallback
     free(remote_iov)
     free(local_iov)
     free(local_buffer)

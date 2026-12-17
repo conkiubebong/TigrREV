@@ -1,7 +1,8 @@
 """Linux native smoke test for process_vm_readv."""
 
 import mem
-from platform.linux_memory import ReadResult, current_pid, read_process
+from platform.linux_memory import (ReadResult, current_pid, read_process,
+                                   read_procfs)
 
 
 def main() -> None:
@@ -15,6 +16,11 @@ def main() -> None:
     assert result.transferred == 4
     assert result.data[0] == 0x54
     assert result.data[3] == 0x52
+    procfs_result: ReadResult = read_procfs(current_pid(), source, 4)
+    assert procfs_result.ok
+    assert procfs_result.transferred == 4
+    assert procfs_result.data[1] == 0x49
+    assert procfs_result.data[2] == 0x47
     mem.free(source)
     print("linux memory tests: ok")
 
