@@ -68,6 +68,8 @@ remain explicit future decoder scopes.
 window and reports deterministic function seeds from the entry point and
 direct calls that land in executable sections. The native TigrIL path covers
 x86-64, ARM32, ARM64, and RISC-V baseline instructions.
+For DEX, the same command reports bounded method symbols whose `code_off`
+falls inside the requested code-unit window.
 
 `tigrrev symbols FILE` lists bounded ELF symbol-table records from `.dynsym`
 and `.symtab`, PE named exports, Mach-O `LC_SYMTAB` entries, and DEX method

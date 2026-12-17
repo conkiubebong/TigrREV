@@ -243,6 +243,18 @@ def analyze_file(path: str, offset_text: str, count_text: str,
     data: list[int] = fs.read_bytes(path)
     info: BinaryInfo = inspect_bytes(data)
     symbols: list[SymbolInfo] = parse_symbols(data)
+    if info.machine == "dex":
+        window_end: int = offset + count * 2
+        printed_methods: int = 0
+        for symbol in symbols:
+            if symbol.kind == "func" and symbol.defined \
+                    and symbol.address >= offset \
+                    and symbol.address < window_end:
+                print("function=" + symbol.name + " code_off="
+                      + str(symbol.address) + " confidence=high")
+                printed_methods = printed_methods + 1
+        print("format=DEX methods=" + str(printed_methods))
+        return 0
     if info.machine == "arm64":
         decoded_arm64 = decode_arm64_block(data, offset, address, count)
         lifted_arm64: list[IrInstruction] = lift_arm64_block(decoded_arm64)

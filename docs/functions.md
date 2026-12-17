@@ -39,3 +39,7 @@ sizes are exact evidence. A defined symbol overrides a lower-confidence
 prologue/direct-call seed at the same address, preserving its name and known
 size. Ranges derived from neighboring seeds or section ends are labeled medium
 or low confidence.
+
+DEX analysis uses the same explicit range contract but reports method seeds by
+their file-relative `code_off`; it does not pretend that a DEX offset is a
+native executable address.
