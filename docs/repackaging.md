@@ -38,6 +38,22 @@ does not prove equivalence to the original `.so`; compare the original and
 candidate call/memory traces as described in
 [`llm-runtime-analysis.md`](llm-runtime-analysis.md).
 
+For the zero-argument `tigrrev-i64/1` smoke contract, the repository helper
+performs packaging plus a real WSL `ctypes` call:
+
+```powershell
+.\scripts\test-tigr-candidate-abi.ps1 `
+  -CandidatePath work\identity.tg `
+  -FunctionName identity -Arity 0 `
+  -ProjectDir work\pack-identity-current `
+  -OutputPath work\identity-current.so `
+  -ExpectedValue 7
+```
+
+It checks the exported function, contract string and callback result. This is
+an ABI smoke test, not a claim that the candidate matches an arbitrary
+original library.
+
 The combined helper performs packaging and, when both traces are provided,
 fails unless `trace-compare` reports matching calls, effects and ABI register
 checkpoints:
