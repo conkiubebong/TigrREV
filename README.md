@@ -98,6 +98,10 @@ To write a Tigr-shaped reconstruction candidate, use
 binaries belong under ignored local-work paths such as `work/` or
 `analysis/`; they are not repository fixtures.
 
+`tigrrev decompile-name FILE SYMBOL [OUTPUT]` resolves a defined function
+symbol such as `JNI_OnLoad` directly, then uses the same decompiler. Supplying
+`OUTPUT` writes reconstructed Tigr source to a local ignored work path.
+
 The Windows desktop can attach read-only to an authorized process with
 `--pid`, `--tid`, `--address`, and `--length`; its Memory / Registers panel
 reports the bounded result or the native error.

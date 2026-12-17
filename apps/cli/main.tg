@@ -35,6 +35,7 @@ def usage() -> None:
     print("       tigrrev analyze FILE OFFSET COUNT [ADDRESS]")
     print("       tigrrev analyze-section FILE SECTION [MAX_BYTES]")
     print("       tigrrev decompile FILE ADDRESS")
+    print("       tigrrev decompile-name FILE SYMBOL [OUTPUT]")
     print("       tigrrev export-tigr FILE ADDRESS OUTPUT")
     print("       tigrrev diff LEFT RIGHT")
     print("       tigrrev plugins")
@@ -509,12 +510,28 @@ def decompile_file(path: str, address_text: str,
     return 0
 
 
+def decompile_name_file(path: str, name: str,
+                        output_path: str = "") -> int:
+    data: list[int] = fs.read_bytes(path)
+    info: BinaryInfo = inspect_bytes(data)
+    if info.format == "unknown":
+        print("format=unknown")
+        return 1
+    symbols: list[SymbolInfo] = parse_symbols(data)
+    for symbol in symbols:
+        if symbol.name == name and symbol.defined and symbol.kind == "func":
+            return decompile_file(path, str(symbol.address), output_path)
+    print("function symbol not found=" + name)
+    return 1
+
+
 def main() -> None:
     args: list[str] = sys.argv
     base: int = 1
     if len(args) > 0 and (args[0] == "inspect" or args[0] == "symbols"
             or args[0] == "disasm" or args[0] == "analyze"
-            or args[0] == "analyze-section" or args[0] == "decompile"):
+            or args[0] == "analyze-section" or args[0] == "decompile"
+            or args[0] == "decompile-name"):
         base = 0
     count: int = len(args) - base
     if count == 2 and args[base] == "inspect":
@@ -539,6 +556,11 @@ def main() -> None:
     if count == 4 and args[base] == "export-tigr":
         sys.exit(decompile_file(args[base + 1], args[base + 2],
                                 args[base + 3]))
+    if count == 3 and args[base] == "decompile-name":
+        sys.exit(decompile_name_file(args[base + 1], args[base + 2]))
+    if count == 4 and args[base] == "decompile-name":
+        sys.exit(decompile_name_file(args[base + 1], args[base + 2],
+                                     args[base + 3]))
     if count == 3 and args[base] == "diff":
         sys.exit(diff_file(args[base + 1], args[base + 2]))
     if count == 1 and args[base] == "plugins":

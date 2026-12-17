@@ -4,6 +4,16 @@
 tigrrev decompile FILE ADDRESS
 ```
 
+When a defined symbol name is available, use:
+
+```text
+tigrrev decompile-name FILE SYMBOL [OUTPUT]
+```
+
+For example, `decompile-name lib.so JNI_OnLoad work/JNI_OnLoad.tg` resolves
+the symbol and writes reconstructed Tigr source to the ignored local work
+area. The input binary and generated source remain outside repository content.
+
 The command resolves the requested virtual address against defined ELF
 function symbols, maps it to a file offset through executable sections, and
 runs the architecture decoder, TigrIL lifter, CFG, SSA, and pseudocode
