@@ -9,7 +9,8 @@ from platform.linux_memory import ReadResult, read_process, readable_maps
 from platform.linux_registers import RegisterResult, read_thread_registers
 from engine.runtime_regions import (discover_runtime_regions,
                                     render_runtime_regions)
-from engine.runtime_capture import (record_code_digest, record_code_region,
+from engine.runtime_capture import (is_executable_capture,
+                                    record_code_digest, record_code_region,
                                     set_image_range)
 from engine.runtime_trace import RuntimeTrace, render_runtime_trace
 from platform.linux_trace import TraceResult, trace_calls
@@ -18,6 +19,7 @@ from platform.linux_trace import TraceResult, trace_calls
 def usage() -> None:
     print("usage: tigrrev-memory-linux read PID ADDRESS LENGTH")
     print("       tigrrev-memory-linux capture PID ADDRESS LENGTH OUTPUT")
+    print("       tigrrev-memory-linux capture-code PID ADDRESS LENGTH OUTPUT [TRACE] [PATH]")
     print("       tigrrev-memory-linux maps PID")
     print("       tigrrev-memory-linux regions PID")
     print("       tigrrev-memory-linux trace-regions PID OUTPUT [PATH]")
@@ -30,6 +32,7 @@ def main() -> None:
     args: list[str] = sys.argv
     base: int = 1
     if len(args) > 0 and (args[0] == "read" or args[0] == "capture"
+                          or args[0] == "capture-code"
                           or args[0] == "maps"
                           or args[0] == "regions" or args[0] == "regs"
                           or args[0] == "trace-regions"
@@ -70,6 +73,45 @@ def main() -> None:
             captured.append(value)
         fs.write_bytes(output_capture, captured)
         print("captured=" + output_capture + " bytes=" + str(len(captured)))
+        return
+    if (len(args) == base + 5 or len(args) == base + 6
+            or len(args) == base + 7) \
+            and args[base] == "capture-code":
+        pid_code: int = int(args[base + 1])
+        address_code: int = int(args[base + 2])
+        length_code: int = int(args[base + 3])
+        output_code: str = args[base + 4]
+        trace_code: str = args[base + 5] if len(args) >= base + 6 else ""
+        path_code: str = args[base + 6] if len(args) == base + 7 else ""
+        if not is_export_path_allowed(output_code) \
+                or (trace_code != "" and not is_export_path_allowed(trace_code)):
+            print("refusing capture outside ignored work path")
+            sys.exit(2)
+        maps_code = readable_maps(pid_code)
+        if not is_executable_capture(maps_code, address_code, length_code):
+            print("refusing capture outside readable/executable mapping")
+            sys.exit(1)
+        result_code: ReadResult = read_process(pid_code, address_code,
+                                               length_code)
+        if not result_code.ok:
+            print("code capture failed error=" + str(result_code.error))
+            sys.exit(1)
+        captured_code: list[int] = []
+        for value_code in result_code.data:
+            captured_code.append(value_code)
+        fs.write_bytes(output_code, captured_code)
+        if trace_code != "":
+            trace_capture: RuntimeTrace = RuntimeTrace()
+            set_image_range(trace_capture, maps_code, path_code)
+            record_code_region(trace_capture, address_code, length_code,
+                               0, path_code)
+            if not record_code_digest(trace_capture, maps_code, address_code,
+                                      result_code.data, 0, path_code):
+                print("code capture digest rejected")
+                sys.exit(1)
+            fs.write_text(trace_code, render_runtime_trace(trace_capture))
+        print("captured-code=" + output_code + " bytes="
+              + str(len(captured_code)) + " trace=" + trace_code)
         return
     if len(args) == base + 2 and args[base] == "maps":
         ranges = readable_maps(int(args[base + 1]))

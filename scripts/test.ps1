@@ -72,6 +72,10 @@ try {
         if ($LASTEXITCODE -ne 0) { $failed = $true }
         & daomai build --release apps\cli\main.tg --path . --target=android-arm64 -o out\tigrrev-android-arm64
         if ($LASTEXITCODE -ne 0) { $failed = $true }
+        & daomai build --release apps\cli\linux_memory.tg --path . --target=linux -o out\tigrrev-memory-linux
+        if ($LASTEXITCODE -ne 0) { $failed = $true }
+        & daomai build --release apps\cli\android_memory.tg --path . --target=android-arm64 -o out\tigrrev-memory-android-arm64
+        if ($LASTEXITCODE -ne 0) { $failed = $true }
         & daomai build --release apps\cli\main.tg --path . --target=android-armv7 -o out\tigrrev-android-armv7
         if ($LASTEXITCODE -ne 0) { $failed = $true }
         & daomai build --release apps\cli\main.tg --path . --target=macos-x64 -o out\tigrrev-macos-x64

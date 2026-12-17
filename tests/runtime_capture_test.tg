@@ -4,7 +4,8 @@ from engine.runtime_capture import (contains_range, record_code_region,
                                     record_register, record_return,
                                     record_code_digest,
                                     record_decrypt_write,
-                                    set_image_range)
+                                    set_image_range,
+                                    is_executable_capture)
 from engine.runtime_trace import RuntimeTrace, runtime_effect_sequence
 
 
@@ -29,6 +30,9 @@ jit: MemoryRange = mapped(0x6000, 0x7000, True, True, True, "[jit]")
 ranges.append(jit)
 trace: RuntimeTrace = RuntimeTrace()
 assert contains_range(ranges, 0x1100, 4, executable=True)
+assert is_executable_capture(ranges, 0x1100, 4)
+assert not is_executable_capture(ranges, 0x3100, 4)
+assert not is_executable_capture(ranges, 0x1ffc, 8)
 assert not contains_range(ranges, 0x2100, 4, executable=True)
 assert set_image_range(trace, ranges, "/lib/x.so")
 assert trace.image_start == 0x1000

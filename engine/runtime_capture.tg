@@ -58,6 +58,13 @@ def record_code_region(trace: RuntimeTrace, start: int, size: int,
     return True
 
 
+def is_executable_capture(ranges: list[MemoryRange], start: int,
+                          size: int) -> bool:
+    """Allow raw capture only from a proven readable/executable mapping."""
+    return contains_range(ranges, start, size, readable=True,
+                          executable=True)
+
+
 def code_digest(data: list[int]) -> int:
     """Stable bounded FNV-1a-style digest; bytes are not retained."""
     value: int = 2166136261

@@ -5,7 +5,7 @@ from engine.memory import RegisterSnapshot, RegisterValue
 
 
 @extern("C", dll="libc.so.6", name="ptrace")
-def ptrace(request: u64, thread_id: i32, address: int, data: int) -> int:
+def ptrace(request: u64, thread_id: i32, address: int, data: int) -> i64:
     pass
 
 
@@ -53,8 +53,8 @@ def read_thread_registers(thread_id: int) -> RegisterResult:
     if thread_id <= 0:
         result.error = 22
         return result
-    attached: int = ptrace(u64(PTRACE_ATTACH), i32(thread_id), 0, 0)
-    if attached != 0:
+    attached: i64 = ptrace(u64(PTRACE_ATTACH), i32(thread_id), 0, 0)
+    if attached != i64(0):
         result.error = int(mem.read_i32(errno_location()))
         return result
     status: int = calloc(1, 4)
@@ -65,8 +65,8 @@ def read_thread_registers(thread_id: int) -> RegisterResult:
         free(status)
         return result
     regs: int = calloc(1, 216)
-    read_ok: int = ptrace(u64(PTRACE_GETREGS), i32(thread_id), 0, regs)
-    if read_ok == 0:
+    read_ok: i64 = ptrace(u64(PTRACE_GETREGS), i32(thread_id), 0, regs)
+    if read_ok == i64(0):
         result.snapshot.values.append(RegisterValue("rax", int(mem.read_u64(regs + 80))))
         result.snapshot.values.append(RegisterValue("rbx", int(mem.read_u64(regs + 40))))
         result.snapshot.values.append(RegisterValue("rcx", int(mem.read_u64(regs + 88))))

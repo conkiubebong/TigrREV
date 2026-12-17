@@ -105,6 +105,17 @@ This intentionally requires the architecture and runtime base address. It
 prevents a raw memory blob from being mistaken for a complete ELF/PE file and
 does not invent symbols or function boundaries.
 
+The Linux and Android target CLIs provide the same capture workflow with an
+executable-map guard:
+
+```text
+tigrrev-memory-linux capture-code PID ADDRESS LENGTH work\runtime-code.bin work\runtime-code.trace [PATH]
+tigrrev-memory-android capture-code PID ADDRESS LENGTH work\runtime-code.bin work\runtime-code.trace [PATH]
+```
+
+The trace contains only region/digest metadata; the raw bytes stay in the
+ignored local work file and are explicitly fed to the raw decoder afterward.
+
 `analyze-raw` runs the same bounded lift, CFG seed and call-graph path over the
 raw region. It labels the input `RAW` and `.runtime`, so downstream consumers
 cannot confuse a partial runtime snapshot with a complete shared library.

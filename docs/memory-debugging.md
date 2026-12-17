@@ -139,6 +139,19 @@ or an explicitly external absolute path, and the complete mapped range is
 validated before reading. A capture is evidence for a later decoder pass, not
 proof that the region is safe or semantically equivalent to the original file.
 
+For runtime-unpacked or JIT code, use the stricter `capture-code` form:
+
+```text
+tigrrev-memory-linux capture-code PID ADDRESS LENGTH RAW_OUTPUT [TRACE] [PATH]
+tigrrev-memory-android capture-code PID ADDRESS LENGTH RAW_OUTPUT [TRACE] [PATH]
+```
+
+It refuses ranges that are not simultaneously readable and executable. When
+`TRACE` is supplied, it records the executable region and its digest while the
+raw bytes remain only in `RAW_OUTPUT`; `PATH` optionally identifies the
+file-backed image used for ASLR normalization. Feed the raw output to
+`disasm-raw`, `analyze-raw`, or `decompile-raw` with the runtime base address.
+
 The core CLI can join such a capture with the original image and a saved maps
 listing using `dispatch-runtime`. The join maps runtime pointers through the
 captured address range and file-backed map offsets. It does not infer a target
