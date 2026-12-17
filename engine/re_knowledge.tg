@@ -121,6 +121,18 @@ def re_skills() -> list[ReSkill]:
         "keep each observation path separate and compare results before assigning a verdict dependency",
         "path kind, syscall number or symbol, input, result, permission error and execution context",
         "do not collapse different observation paths into one generalized device claim"))
+    result.append(ReSkill(
+        "runtime-code-identity",
+        "runtime executable bytes differ from the file-backed section or appear only after initialization",
+        "capture a bounded readable/executable region, record its digest, then decode it with the proven runtime base",
+        "image SHA-256, map pathname/offset, runtime address, length, digest and capture timestamp",
+        "a digest mismatch proves byte difference, not malicious intent or full semantic recovery"))
+    result.append(ReSkill(
+        "dual-mapped-jit-code",
+        "the same code is represented by RW/RX aliases, memfd/deleted mappings, or JIT/anonymous executable regions",
+        "correlate map ranges by offset/inode/path and preserve each alias before selecting a code capture",
+        "map start/end, permissions, file offset, device/inode/path and matching runtime digest sequence",
+        "anonymous or deleted mappings are evidence of provenance uncertainty, not permission to scan arbitrary memory"))
     return result
 
 

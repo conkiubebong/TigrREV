@@ -57,6 +57,13 @@ wrapper, vDSO, file and hardware observations separate. These playbooks guide
 measurement and attribution; they do not instruct the analyst to bypass a
 protection or modify the target environment.
 
+For runtime-unpacked libraries, the knowledge pack also distinguishes
+`runtime-code-identity` from `dual-mapped-jit-code`. The former requires a
+bounded runtime digest and a file/map identity record before comparing bytes;
+the latter correlates RW/RX aliases, file offsets, inode/path and deleted or
+anonymous mappings. Neither signal authorizes an unbounded memory scan or
+turns a digest difference into a semantic verdict.
+
 The `syscalls-raw` CLI implements the first part of the syscall-vs-wrapper
 playbook for bounded raw code: AArch64 `svc`/`x8`, ARM32 `svc`/`r7`, RISC-V
 `ecall`/`x17`, and x86-64 `syscall`/`rax` are retained with ABI source and
