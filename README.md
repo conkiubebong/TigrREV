@@ -133,6 +133,8 @@ from the same engine extractor as the CLI, plus Imports, Exports, and direct
 Cross-references from the selected function's lifted TigrIL. Its native
 analysis model covers x86-64, AArch64, ARM A32, Thumb, and RISC-V functions;
 an ARM symbol with bit zero set is treated as an explicit Thumb-mode hint.
+For DEX inputs it selects a bounded method by `code_off` and displays the
+Dalvik pseudocode renderer in the same workspace.
 
 `tigrrev diff LEFT RIGHT` compares defined named ELF symbols and reports
 added, removed, changed, and unchanged address/size records deterministically.
