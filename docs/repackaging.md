@@ -48,6 +48,7 @@ checkpoints:
   -FunctionName identity -Arity 0 `
   -ProjectDir work\pack-identity `
   -OutputPath work\identity.so `
+  -OriginalBinary work\original.so `
   -OriginalTrace work\trace-original.txt `
   -RebuiltTrace work\trace-rebuilt.txt `
   -RequireTrace

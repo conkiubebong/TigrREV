@@ -6,6 +6,7 @@ param(
     [Parameter(Mandatory = $true)][string]$OutputPath,
     [string]$OriginalTrace = "",
     [string]$RebuiltTrace = "",
+    [string]$OriginalBinary = "",
     [string]$Target = "linux-x64",
     [switch]$RequireTrace
 )
@@ -16,6 +17,9 @@ if (($OriginalTrace -eq "") -ne ($RebuiltTrace -eq "")) {
 }
 if ($RequireTrace -and $OriginalTrace -eq "") {
     throw "RequireTrace needs both OriginalTrace and RebuiltTrace"
+}
+if ($OriginalBinary -ne "" -and $OriginalTrace -eq "") {
+    throw "OriginalBinary needs both OriginalTrace and RebuiltTrace"
 }
 
 $repoRoot = Split-Path -Parent $PSScriptRoot
@@ -53,6 +57,17 @@ try {
     ) | Set-Content -LiteralPath $artifactManifest -Encoding utf8
     Write-Host ("artifact_sha256=" + $artifactHash)
     Write-Host ("artifact_manifest=" + $artifactManifest)
+    if ($OriginalBinary -ne "") {
+        if (-not (Test-Path -LiteralPath $OriginalBinary -PathType Leaf)) {
+            throw "original binary does not exist: $OriginalBinary"
+        }
+        & .\out\tigrrev.exe validate-reconstruction `
+            $OriginalBinary $OutputPath $OriginalTrace $RebuiltTrace
+        if ($LASTEXITCODE -ne 0) {
+            throw "full reconstruction validation failed"
+        }
+        Write-Host "full reconstruction validation: exact metadata gate passed"
+    }
     if ($OriginalTrace -ne "") {
         if (-not (Test-Path -LiteralPath $OriginalTrace -PathType Leaf)) {
             throw "original trace does not exist: $OriginalTrace"
