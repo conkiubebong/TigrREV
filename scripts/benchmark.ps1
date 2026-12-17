@@ -31,8 +31,12 @@ if ($IncludeCallgraph) {
     $commands += ,@("callgraph", $resolvedInput, [string]$graphLimit)
 }
 if ($Section -ne "") {
-    $limit = if ($AnalysisLimit -gt 0) { $AnalysisLimit } else { 0 }
-    $commands += ,@("analyze-section", $resolvedInput, $Section, $limit)
+    if ($AnalysisLimit -gt 0) {
+        $commands += ,@("analyze-section", $resolvedInput, $Section,
+                        [string]$AnalysisLimit)
+    } else {
+        $commands += ,@("analyze-section", $resolvedInput, $Section)
+    }
 }
 
 $rows = @()

@@ -1,7 +1,9 @@
 """TigrIL lifting tests for the x86-64 decoder baseline."""
 
 from architectures.x86_64 import decode_block
-from engine.ir import IrInstruction, lift_block
+from architectures.arm64 import Instruction as Arm64Instruction
+from engine.ir import (IrInstruction, lift_arm64_instruction, lift_block,
+                       parse_ir_number)
 
 
 def test_lift() -> None:
@@ -31,6 +33,15 @@ def test_lea_address_semantics() -> None:
     assert "address_of=stack-8" in lifted[0].effects
 
 
+def test_unknown_raw_word_operand_is_nonfatal() -> None:
+    assert parse_ir_number("w11, [x4, x12]") == -1
+    lifted = lift_arm64_instruction(
+        Arm64Instruction(0x3000, 4, "word", "w11, [x4, x12]"))
+    assert lifted.opcode == "data.word"
+    assert lifted.immediate == 0
+
+
 test_lift()
 test_lea_address_semantics()
+test_unknown_raw_word_operand_is_nonfatal()
 print("TigrIL tests: ok")

@@ -33,6 +33,23 @@ class IrInstruction:
         self.target = 0
 
 
+def parse_ir_number(text: str) -> int:
+    """Parse a signed decimal operand without throwing on unknown words."""
+    if text == "":
+        return -1
+    negative: bool = text[0] == "-"
+    start: int = 1 if negative else 0
+    if start == len(text):
+        return -1
+    result: int = 0
+    for index in range(start, len(text)):
+        char: str = text[index]
+        if char < "0" or char > "9":
+            return -1
+        result = result * 10 + ord(char) - ord("0")
+    return -result if negative else result
+
+
 def operand_parts(text: str) -> list[str]:
     result: list[str] = []
     current: str = ""
@@ -296,7 +313,9 @@ def lift_instruction(instruction: Instruction) -> IrInstruction:
         ir.writes.append("rbp")
     elif instruction.mnemonic == "db":
         ir.opcode = "data.byte"
-        ir.immediate = int(instruction.operands)
+        parsed_byte: int = parse_ir_number(instruction.operands)
+        if parsed_byte >= 0:
+            ir.immediate = parsed_byte
     return ir
 
 
@@ -1148,7 +1167,9 @@ def lift_arm64_instruction(instruction: Arm64Instruction) -> IrInstruction:
             ir.reads.append(parts[1])
     elif instruction.mnemonic == "word":
         ir.opcode = "data.word"
-        ir.immediate = int(instruction.operands)
+        parsed_word: int = parse_ir_number(instruction.operands)
+        if parsed_word >= 0:
+            ir.immediate = parsed_word
     normalized_reads: list[str] = []
     for read in ir.reads:
         if read == "xzr" or read == "wzr":
@@ -1258,7 +1279,9 @@ def lift_arm32_instruction(instruction: Arm32Instruction) -> IrInstruction:
             ir.reads.append(parts[0])
     elif mnemonic == "word":
         ir.opcode = "data.word"
-        ir.immediate = int(instruction.operands)
+        parsed_word_arm32: int = parse_ir_number(instruction.operands)
+        if parsed_word_arm32 >= 0:
+            ir.immediate = parsed_word_arm32
     return ir
 
 
@@ -1381,7 +1404,9 @@ def lift_riscv_instruction(instruction: RiscvInstruction) -> IrInstruction:
         ir.reads.append("x17")
     elif instruction.mnemonic == "word" or instruction.mnemonic == "c.half":
         ir.opcode = "data.word"
-        ir.immediate = int(instruction.operands)
+        parsed_word_riscv: int = parse_ir_number(instruction.operands)
+        if parsed_word_riscv >= 0:
+            ir.immediate = parsed_word_riscv
     return ir
 
 
