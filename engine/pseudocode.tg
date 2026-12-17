@@ -810,8 +810,17 @@ def safe_function_name(name: str) -> str:
     return result
 
 
+def c_function_header(name: str) -> str:
+    safe_name: str = safe_function_name(name)
+    if name == "JNI_OnLoad":
+        return "int " + safe_name + "(void* vm, void* reserved) {"
+    if name == "JNI_OnUnload":
+        return "void " + safe_name + "(void* vm, void* reserved) {"
+    return "void " + safe_name + "() {"
+
+
 def render_function_named(function: SsaFunction, name: str) -> str:
-    lines: list[str] = ["void " + safe_function_name(name) + "() {"]
+    lines: list[str] = [c_function_header(name)]
     for block in function.blocks:
         render_block(block, lines)
     lines.append("}")
@@ -828,7 +837,7 @@ def render_function_typed_named(function: SsaFunction, name: str) -> str:
 
 def render_function_typed_named_symbols(function: SsaFunction, name: str,
                                         symbols: list[SymbolInfo]) -> str:
-    lines: list[str] = ["void " + safe_function_name(name) + "() {"]
+    lines: list[str] = [c_function_header(name)]
     facts: list[TypeFact] = infer_types(function)
     type_count: int = 0
     for fact in facts:

@@ -22,7 +22,7 @@ def test_render() -> None:
     assert text.find("return eax#1;") >= 0
     named: str = render_function_named(build_ssa(build_cfg(lifted), lifted),
                                        "JNI_OnLoad")
-    assert named.find("void JNI_OnLoad()") >= 0
+    assert named.find("int JNI_OnLoad(void* vm, void* reserved)") >= 0
     sanitized: str = render_function_named(
         build_ssa(build_cfg(lifted), lifted), "foo@Base.1")
     assert sanitized.find("void foo_Base_1()") >= 0

@@ -3,7 +3,7 @@
 from engine.pseudocode import (comparison_operands, comparison_operator, first,
                                infer_types, render_branch_with_comparison,
                                render_instruction_with_symbols,
-                               safe_function_name)
+                               c_function_header)
 from engine.ssa import SsaBlock, SsaFunction, SsaInstruction
 from engine.symbols import SymbolInfo
 
@@ -143,7 +143,7 @@ def render_fallback_block(block: SsaBlock, lines: list[str],
 
 def render_structured_function_named_symbols(function: SsaFunction, name: str,
                                              symbols: list[SymbolInfo]) -> str:
-    lines: list[str] = ["void " + safe_function_name(name) + "() {"]
+    lines: list[str] = [c_function_header(name)]
     facts = infer_types(function)
     fact_count: int = 0
     for fact in facts:
