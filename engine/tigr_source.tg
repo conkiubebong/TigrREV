@@ -6,6 +6,7 @@ from engine.structured import render_structured_function_named_symbols
 from engine.symbols import SymbolInfo
 from engine.import_prototypes import prototype_for
 from engine.abi import argument_value, call_argument_registers
+from architectures.x86_64 import full_register_for_dword
 
 
 class TigrSourceResult:
@@ -243,6 +244,15 @@ def add_warning(result: TigrSourceResult, warning: str) -> None:
     result.warnings.append(warning)
 
 
+def legacy_x86_dword_value(values: list[str]) -> bool:
+    for value in values:
+        version: int = value.find("#")
+        name: str = value[:version] if version >= 0 else value
+        if full_register_for_dword(name) != name:
+            return True
+    return False
+
+
 def discovered_arguments(function: SsaFunction) -> list[str]:
     result: list[str] = []
     for block in function.blocks:
@@ -308,6 +318,8 @@ def render_tigr_source_named_symbols(function: SsaFunction, name: str,
     result: TigrSourceResult = TigrSourceResult()
     return_type: str = "None"
     has_wrapped_subtraction: bool = False
+    has_sign_extension: bool = False
+    has_x86_dword_memory: bool = False
     for block_return in function.blocks:
         for instruction_return in block_return.instructions:
             if instruction_return.opcode == "control.return" \
@@ -315,6 +327,12 @@ def render_tigr_source_named_symbols(function: SsaFunction, name: str,
                 return_type = "int"
             if "wrap_sub_i64" in instruction_return.effects:
                 has_wrapped_subtraction = True
+            if "x86_dword" in instruction_return.effects:
+                has_x86_dword_memory = True
+                if "sign_extend" in instruction_return.effects:
+                    has_sign_extension = True
+            if instruction_return.opcode == "reg.sxtw":
+                has_sign_extension = True
     arguments: list[str] = known_abi_arguments(name)
     discovered: list[str] = discovered_arguments(function)
     for argument in discovered:
@@ -342,6 +360,18 @@ def render_tigr_source_named_symbols(function: SsaFunction, name: str,
         lines.append("    low: int = (left & mask) - (right & mask)")
         lines.append("    sign: int = (left ^ right ^ low) & (-9223372036854775807 - 1)")
         lines.append("    return (low & mask) | sign")
+    if has_sign_extension:
+        lines.append("")
+        lines.append("def sign_extend_i32(value: int) -> int:")
+        lines.append("    return (value & 2147483647) - (value & 2147483648)")
+    if has_x86_dword_memory:
+        lines.append("")
+        lines.append("# Read or write exactly four bytes through a runtime adapter.")
+        lines.append("def memory_read_u32_slot(slot: str) -> int:")
+        lines.append("    return 0")
+        lines.append("")
+        lines.append("def memory_write_u32_slot(slot: str, value: int) -> None:")
+        lines.append("    pass")
     support_lines: list[str] = [
         "# Symbolic incoming stack base; concrete value requires a runtime adapter.",
         "stack_entry: int = 0",
@@ -474,7 +504,8 @@ def render_tigr_source_named_symbols(function: SsaFunction, name: str,
         lines.append(support_line)
     built_in_stubs: list[str] = [
         "memory_read", "memory_write", "memory_read_slot",
-        "memory_write_slot", "system_register", "address", "call_indirect",
+        "memory_write_slot", "memory_read_u32_slot", "memory_write_u32_slot", "sign_extend_i32",
+        "system_register", "address", "call_indirect",
         "goto_indirect",
         "compare", "compare_equal", "compare_not_equal", "compare_ge",
         "compare_lt", "compare_gt", "compare_le", "stack_save",
@@ -510,6 +541,9 @@ def render_tigr_source_named_symbols(function: SsaFunction, name: str,
         add_warning(result, "external call stub requires a target runtime adapter")
     for block in function.blocks:
         for instruction in block.instructions:
+            if function.architecture == "x86-64" and (has_x86_dword_memory or has_sign_extension) \
+                    and (legacy_x86_dword_value(instruction.reads) or legacy_x86_dword_value(instruction.writes)):
+                add_warning(result, "mixed x86 register aliases require a complete subregister model")
             rendered: str = render_instruction_with_symbols(instruction,
                                                             symbols)
             if rendered.find("undef") >= 0:

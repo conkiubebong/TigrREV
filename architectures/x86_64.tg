@@ -98,6 +98,71 @@ def register32_extended(index: int) -> str:
     return "r" + str(index) + "d"
 
 
+def full_register_for_dword(name: str) -> str:
+    for index in range(16):
+        if register32_extended(index) == name:
+            return register64_extended(index)
+    return name
+
+
+class ModRmMemory:
+    size: int
+    operand: str
+
+    def __init__(self, size: int, operand: str) -> None:
+        self.size = size
+        self.operand = operand
+
+
+def modrm_memory(data: list[int], offset: int, address: int,
+                 bytes_before_modrm: int, rex: int) -> ModRmMemory:
+    modrm: int = byte_at(data, offset)
+    if modrm < 0 or (modrm >> 6) == 3:
+        return ModRmMemory(0, "")
+    mode: int = modrm >> 6
+    base_field: int = modrm & 7
+    base_extension: int = 8 if (rex & 1) != 0 else 0
+    size: int = 1
+    base: str = register64_extended(base_field + base_extension)
+    index_name: str = ""
+    scale: int = 1
+    rip_relative: bool = mode == 0 and base_field == 5
+    if base_field == 4:
+        sib: int = byte_at(data, offset + size)
+        if sib < 0:
+            return ModRmMemory(0, "")
+        size = size + 1
+        base_field = sib & 7
+        base = "" if mode == 0 and base_field == 5 else register64_extended(base_field + base_extension)
+        index_field: int = (sib >> 3) & 7
+        index_extension: int = 8 if (rex & 2) != 0 else 0
+        if index_field != 4 or index_extension != 0:
+            index_name = register64_extended(index_field + index_extension)
+            scale = 1 << (sib >> 6)
+    displacement: int = 0
+    if mode == 1:
+        displacement_byte: int = byte_at(data, offset + size)
+        if displacement_byte < 0:
+            return ModRmMemory(0, "")
+        displacement = signed8(displacement_byte)
+        size = size + 1
+    elif mode == 2 or rip_relative or base == "":
+        displacement_word: int = u32(data, offset + size)
+        if displacement_word < 0:
+            return ModRmMemory(0, "")
+        displacement = signed32(displacement_word)
+        size = size + 4
+    if rip_relative:
+        return ModRmMemory(size, memory_operand("rip", address + bytes_before_modrm + size + displacement))
+    if base == "":
+        if index_name == "":
+            return ModRmMemory(size, "[" + str(displacement) + "]")
+        return ModRmMemory(size, memory_operand(index_name + "*" + str(scale), displacement))
+    if index_name != "":
+        return ModRmMemory(size, scaled_memory_operand(base, index_name, scale, displacement))
+    return ModRmMemory(size, memory_operand(base, displacement))
+
+
 def register8(index: int) -> str:
     names: list[str] = ["al", "cl", "dl", "bl", "ah", "ch", "dh", "bh"]
     if index >= 0 and index < len(names):
@@ -126,6 +191,18 @@ def decode_one(data: list[int], offset: int, address: int) -> Instruction:
         rex_op: int = byte_at(data, offset + 1)
         if rex_op < 0:
             return invalid(address)
+        if rex_w and rex_op == 0x63:
+            extend_modrm: int = byte_at(data, offset + 2)
+            if extend_modrm < 0:
+                return invalid(address)
+            destination: str = register64_extended(((extend_modrm >> 3) & 7) + rex_r)
+            if (extend_modrm >> 6) == 3:
+                source_register: str = register32_extended((extend_modrm & 7) + rex_b)
+                return Instruction(address, 3, "movsxd", destination + ", " + source_register, 32)
+            source_memory: ModRmMemory = modrm_memory(data, offset + 2, address, 2, op)
+            if source_memory.size == 0:
+                return invalid(address)
+            return Instruction(address, 2 + source_memory.size, "movsxd", destination + ", " + source_memory.operand, 32)
         if (op == 0x4C or op == 0x4D) and rex_op == 0x8B \
                 and byte_at(data, offset + 2) == 0x4D:
             rex_frame_disp: int = byte_at(data, offset + 3)
@@ -417,20 +494,18 @@ def decode_one(data: list[int], offset: int, address: int) -> Instruction:
             + signed32(increment_displacement)
         return Instruction(address, 6, "incl",
                            memory_operand("rip", increment_target))
-    if op == 0x8B:
-        indexed_modrm: int = byte_at(data, offset + 1)
-        indexed_mode: int = (indexed_modrm >> 6) & 0x3
-        indexed_sib: int = byte_at(data, offset + 2) if \
-            (indexed_modrm & 0x7) == 4 else -1
-        if indexed_mode == 0 and indexed_sib >= 0 \
-                and (indexed_sib & 0x7) != 5:
-            indexed_scale: int = 1 << ((indexed_sib >> 6) & 0x3)
-            indexed_index: str = register64((indexed_sib >> 3) & 0x7)
-            indexed_base: str = register64(indexed_sib & 0x7)
-            return Instruction(address, 3, "mov",
-                register32_extended((indexed_modrm >> 3) & 0x7) + ", "
-                + scaled_memory_operand(indexed_base, indexed_index,
-                                         indexed_scale))
+    if op == 0x89 or op == 0x8B:
+        move_modrm: int = byte_at(data, offset + 1)
+        if move_modrm < 0:
+            return invalid(address)
+        if (move_modrm >> 6) != 3:
+            move_memory: ModRmMemory = modrm_memory(data, offset + 1, address, 1, 0)
+            if move_memory.size == 0:
+                return invalid(address)
+            move_register: str = register32_extended((move_modrm >> 3) & 7)
+            move_operands: str = move_memory.operand + ", " + move_register if op == 0x89 \
+                else move_register + ", " + move_memory.operand
+            return Instruction(address, 1 + move_memory.size, "mov", move_operands, 32)
     if op >= 0x50 and op <= 0x57:
         return Instruction(address, 1, "push", register64(op - 0x50))
     if op >= 0x58 and op <= 0x5F:
@@ -485,6 +560,17 @@ def decode_one(data: list[int], offset: int, address: int) -> Instruction:
         return Instruction(address, 2, jcc_name(op - 0x70), str(target8))
     if op == 0x0F:
         branch: int = byte_at(data, offset + 1)
+        if branch == 0x1F:
+            nop_modrm: int = byte_at(data, offset + 2)
+            if nop_modrm < 0:
+                return invalid(address)
+            if (nop_modrm & 0x38) == 0:
+                if (nop_modrm >> 6) == 3:
+                    return Instruction(address, 3, "nop", "")
+                padding: ModRmMemory = modrm_memory(data, offset + 2, address, 2, 0)
+                if padding.size == 0:
+                    return invalid(address)
+                return Instruction(address, 2 + padding.size, "nop", "")
         if branch == 0x05:
             return Instruction(address, 2, "syscall", "")
         if branch == 0x28 or branch == 0x29:

@@ -176,7 +176,8 @@ try {
         }
         if ($Architecture -eq "x86-64") {
             $aliasMatch = $aliasMatch -or (($tigrRows[$index].Mnemonic -eq "call_indirect" -or $tigrRows[$index].Mnemonic -eq "jmp_indirect") -and ($objdumpRows[$index].Mnemonic -eq "call" -or $objdumpRows[$index].Mnemonic -eq "jmp")) -or ($tigrRows[$index].Mnemonic -eq "cmp" -and ($objdumpRows[$index].Mnemonic -eq "cmpl" -or $objdumpRows[$index].Mnemonic -eq "cmpq" -or $objdumpRows[$index].Mnemonic -eq "cmpw" -or $objdumpRows[$index].Mnemonic -eq "cmpb"))
-            $x86BaseMnemonics = @("mov", "add", "sub", "lea", "cmp", "test", "and", "or", "xor", "push", "pop", "imul", "shl", "shr", "sar")
+            $aliasMatch = $aliasMatch -or ($tigrRows[$index].Mnemonic -eq "movsxd" -and $objdumpRows[$index].Mnemonic -eq "movslq")
+            $x86BaseMnemonics = @("mov", "add", "sub", "lea", "cmp", "test", "and", "or", "xor", "push", "pop", "imul", "shl", "shr", "sar", "nop")
             foreach ($x86BaseMnemonic in $x86BaseMnemonics) {
                 if ($tigrRows[$index].Mnemonic -eq $x86BaseMnemonic -and $objdumpRows[$index].Mnemonic -match ("^" + $x86BaseMnemonic + "[bwlq]$")) {
                     $aliasMatch = $true

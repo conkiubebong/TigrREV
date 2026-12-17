@@ -1,6 +1,6 @@
 """TigrIL machine-level instructions and the first x86-64 lifting pass."""
 
-from architectures.x86_64 import Instruction
+from architectures.x86_64 import Instruction, full_register_for_dword
 from architectures.arm64 import Instruction as Arm64Instruction
 from architectures.arm32 import Instruction as Arm32Instruction
 from architectures.riscv import Instruction as RiscvInstruction
@@ -152,6 +152,10 @@ def memory_slot(text: str) -> str:
         end_r: int = text.find("]", start_r)
         if end_r >= 0:
             return "memory" + text[start_r:end_r + 1]
+    start_memory: int = text.find("[")
+    end_memory: int = text.find("]", start_memory)
+    if start_memory >= 0 and end_memory > start_memory:
+        return "memory" + text[start_memory:end_memory + 1]
     return "memory"
 
 
@@ -178,10 +182,20 @@ def add_arm64_memory_base(ir: IrInstruction, text: str) -> None:
         ir.effects.append("writeback=pre")
 
 
+def add_x86_address_registers(ir: IrInstruction, operand: str) -> None:
+    components: list[str] = operand[1:-1].replace("-", "+").replace("*", "+").split("+")
+    for component in components:
+        if is_register(component) and component != "rip":
+            ir.reads.append(component)
+
+
 def lift_instruction(instruction: Instruction) -> IrInstruction:
     ir: IrInstruction = IrInstruction(instruction.address, instruction.size, "unknown")
+    ir.architecture = "x86-64"
     parts: list[str] = operand_parts(instruction.operands)
-    if instruction.mnemonic == "push":
+    if instruction.mnemonic == "nop":
+        ir.opcode = "nop"
+    elif instruction.mnemonic == "push":
         ir.opcode = "stack.push"
         ir.effects.append("write_memory")
         if len(parts) == 1 and is_register(parts[0]):
@@ -191,6 +205,19 @@ def lift_instruction(instruction: Instruction) -> IrInstruction:
         ir.effects.append("read_memory")
         if len(parts) == 1 and is_register(parts[0]):
             ir.writes.append(parts[0])
+    elif instruction.mnemonic == "movsxd" and len(parts) == 2:
+        ir.writes.append(parts[0])
+        ir.effects.append("sign_extend")
+        ir.effects.append("width=32")
+        if parts[1].startswith("["):
+            ir.opcode = "memory.load"
+            ir.memory_reads.append(memory_slot(parts[1]))
+            ir.effects.append("read_memory")
+            ir.effects.append("x86_dword")
+            add_x86_address_registers(ir, parts[1])
+        else:
+            ir.opcode = "reg.sxtw"
+            ir.reads.append(full_register_for_dword(parts[1]))
     elif instruction.mnemonic == "mov":
         ir.opcode = "reg.move"
         if len(parts) == 2:
@@ -199,20 +226,26 @@ def lift_instruction(instruction: Instruction) -> IrInstruction:
                 ir.memory_writes.append(memory_slot(parts[0]))
                 ir.effects.append("write_memory")
             elif is_register(parts[0]):
-                ir.writes.append(parts[0])
+                ir.writes.append(full_register_for_dword(parts[0]) if instruction.operand_bits == 32 else parts[0])
             if "[" in parts[1]:
                 ir.opcode = "memory.load"
                 ir.memory_reads.append(memory_slot(parts[1]))
                 ir.effects.append("read_memory")
             elif is_register(parts[1]):
-                ir.reads.append(parts[1])
+                ir.reads.append(full_register_for_dword(parts[1]) if instruction.operand_bits == 32 else parts[1])
             else:
                 if "[" in parts[1]:
                     ir.effects.append("read_memory")
                 else:
                     ir.immediate = int(parts[1])
-            if ir.opcode == "memory.store" and is_register(parts[1]):
-                ir.reads.append(parts[1])
+            if instruction.operand_bits == 32 and (ir.opcode == "memory.load" or ir.opcode == "memory.store"):
+                ir.effects.append("width=32")
+                ir.effects.append("x86_dword")
+                if ir.opcode == "memory.load":
+                    ir.effects.append("zero_extend")
+                    add_x86_address_registers(ir, parts[1])
+                else:
+                    add_x86_address_registers(ir, parts[0])
     elif instruction.mnemonic == "mvn":
         ir.opcode = "reg.mvn"
         if len(parts) >= 1 and is_register(parts[0]):

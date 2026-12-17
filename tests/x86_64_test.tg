@@ -299,6 +299,56 @@ def test_register_subtraction_and_byte_window() -> None:
     assert alternate.mnemonic == "sub" and alternate.operands == "r9, r8"
 
 
+def test_dword_callback_instructions() -> None:
+    code: list[int] = [
+        0x89, 0x55, 0xEC,                         # mov dword [rbp-20], edx
+        0x48, 0x63, 0x7D, 0xEC,                   # movsxd rdi, dword [rbp-20]
+        0x8B, 0x45, 0xEC,                         # mov eax, dword [rbp-20]
+        0x0F, 0x1F, 0x80, 0, 0, 0, 0,             # seven-byte NOP
+        0xC3,
+    ]
+    decoded = decode_block(code, 0, 0xC50, 5)
+    assert decoded[0].operands == "[rbp-20], edx" and decoded[0].operand_bits == 32
+    assert decoded[1].mnemonic == "movsxd" and decoded[1].operands == "rdi, [rbp-20]"
+    assert decoded[2].operands == "eax, [rbp-20]" and decoded[2].operand_bits == 32
+    assert decoded[3].mnemonic == "nop" and decoded[3].size == 7
+    assert decoded[4].address == 0xC61 and decoded[4].mnemonic == "ret"
+    ir = lift_block(decoded)
+    assert ir[0].opcode == "memory.store" and len(ir[0].reads) == 2
+    assert ir[0].reads[0] == "rdx" and ir[0].reads[1] == "rbp"
+    assert ir[0].memory_writes[0] == "stack-20" and "width=32" in ir[0].effects
+    assert ir[1].opcode == "memory.load" and ir[1].memory_reads[0] == "stack-20"
+    assert "width=32" in ir[1].effects and "sign_extend" in ir[1].effects
+    assert ir[2].writes[0] == "rax" and "zero_extend" in ir[2].effects
+    assert ir[3].opcode == "nop" and len(ir[3].memory_reads) == 0
+    assert len(ir[3].reads) == 0 and len(ir[3].writes) == 0
+    candidate = render_tigr_source(build_ssa(build_cfg(ir), ir))
+    assert not candidate.complete
+    assert 'memory_write_u32_slot("stack-20", (arg_rdx & 4294967295))' in candidate.source
+    assert 'sign_extend_i32(memory_read_u32_slot("stack-20"))' in candidate.source
+    assert '(memory_read_u32_slot("stack-20") & 4294967295)' in candidate.source
+
+    alternate = decode_one([0x4F, 0x63, 0x4C, 0x94, 0xF8], 0, 0x1000)
+    assert alternate.operands == "r9, [r12+r10*4-8]" and alternate.size == 5
+    assert decode_one([0x48, 0x63, 0x7D], 0, 0x1000).size == 0
+    assert decode_one([0x0F, 0x1F, 0x80, 0], 0, 0x1000).size == 0
+    assert decode_one([0x0F, 0x1F, 0x88, 0, 0, 0, 0], 0, 0x1000).mnemonic != "nop"
+
+
+def test_register_dword_sign_extension() -> None:
+    decoded = decode_block([0x48, 0x63, 0xC7, 0xC3], 0, 0x1000, 2)
+    assert decoded[0].operands == "rax, edi"
+    ir = lift_block(decoded)
+    assert ir[0].opcode == "reg.sxtw" and ir[0].reads[0] == "rdi"
+    candidate = render_tigr_source(build_ssa(build_cfg(ir), ir))
+    assert candidate.complete and "sign_extend_i32(arg_rdi)" in candidate.source
+    mixed = decode_block([0xB8, 0, 0, 0, 0x80, 0x48, 0x63, 0xC0, 0xC3], 0, 0x1000, 3)
+    mixed_ir = lift_block(mixed)
+    mixed_candidate = render_tigr_source(build_ssa(build_cfg(mixed_ir), mixed_ir))
+    assert not mixed_candidate.complete
+    assert "mixed x86 register aliases require a complete subregister model" in mixed_candidate.warnings
+
+
 test_prologue()
 test_unknown_and_truncated()
 test_memory_operands()
@@ -322,4 +372,6 @@ test_rip_relative_increment()
 test_short_jump_and_rex_32bit_move()
 test_byte_store_and_rip_compare()
 test_register_subtraction_and_byte_window()
+test_dword_callback_instructions()
+test_register_dword_sign_extension()
 print("x86-64 tests: ok")

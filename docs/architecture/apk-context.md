@@ -244,6 +244,13 @@ both callback addresses from ART. It checks that callback export preserves
 the inferred range warning. The separate sectionless AArch64 fixture
 checks a scalar callback result with a host-native build.
 
+For the x86-64 `subtract(II)I` bridge, the decoder recognizes the dword
+spills, `MOVSXD` reloads and multi-byte alignment NOP. The Tigr candidate
+uses four-byte memory adapter calls and preserves the sign extension to
+64 bits. All 15 instruction boundaries and mnemonics in the callback
+window matched GNU `objdump`. The callback still needs a memory adapter,
+resolution of the external call, and independent boundary validation.
+
 ### Export the package relationships as a diagram
 
 `graph-dot` emits a Graphviz DOT graph on standard output. Pass the same

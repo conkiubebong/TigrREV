@@ -574,6 +574,8 @@ def render_instruction_with_symbols(instruction: SsaInstruction,
     if instruction.opcode == "stack.leave":
         return "stack_leave();"
     if instruction.opcode == "memory.store":
+        if "x86_dword" in instruction.effects:
+            return "memory_write_u32_slot(\"" + memory_write + "\", (" + source + " & 4294967295));"
         return memory_name + "[" + memory_write + "] = " + source + ";"
     if instruction.opcode == "memory.exclusive_load":
         exclusive_load_name: str = "exclusive_load_u32"
@@ -651,6 +653,13 @@ def render_instruction_with_symbols(instruction: SsaInstruction,
         return atomic_store_name + "(" + memory_write + ", " \
             + source + ");"
     if instruction.opcode == "memory.load":
+        if "x86_dword" in instruction.effects:
+            value: str = "memory_read_u32_slot(\"" + memory_read + "\")"
+            if "sign_extend" in instruction.effects:
+                value = "sign_extend_i32(" + value + ")"
+            else:
+                value = "(" + value + " & 4294967295)"
+            return destination + " = " + value + ";"
         if resolved_memory.startswith("memory_phi_"):
             return destination + " = memory_read(0); /* uncertain memory join: " \
                 + memory_read + " */"
