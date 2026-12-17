@@ -2,7 +2,9 @@
 
 from engine.binary import SectionInfo
 from engine.functions import FunctionInfo
-from engine.ranges import FunctionRange, infer_ranges
+from engine.ir import IrInstruction
+from engine.ranges import (FunctionRange, infer_ranges,
+                            infer_ranges_from_instructions)
 
 
 def test_symbol_and_inferred_ranges() -> None:
@@ -36,6 +38,23 @@ def test_nested_inferred_seed_is_suppressed() -> None:
     assert ranges[0].end == 0x2040
 
 
+def test_return_evidence_closes_unsized_range() -> None:
+    function: FunctionInfo = FunctionInfo(0x3000, "sub_12288",
+                                          "prologue", "medium")
+    functions: list[FunctionInfo] = [function]
+    sections: list[SectionInfo] = [SectionInfo(".text", 0x3000, 0x100,
+                                               0, 0x100, 0x6)]
+    instructions: list[IrInstruction] = [
+        IrInstruction(0x3000, 4, "stack.save"),
+        IrInstruction(0x3010, 4, "control.return"),
+    ]
+    ranges = infer_ranges_from_instructions(functions, sections, instructions)
+    assert len(ranges) == 1
+    assert ranges[0].end == 0x3014
+    assert ranges[0].confidence == "medium"
+
+
 test_symbol_and_inferred_ranges()
 test_nested_inferred_seed_is_suppressed()
+test_return_evidence_closes_unsized_range()
 print("function range tests: ok")

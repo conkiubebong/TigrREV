@@ -3,6 +3,7 @@
 from engine.binary import SectionInfo
 from engine.functions import (FunctionInfo, contains_address, executable_address,
                                is_executable)
+from engine.ir import IrInstruction
 
 
 class FunctionRange:
@@ -75,4 +76,36 @@ def infer_ranges(functions: list[FunctionInfo],
             result.append(FunctionRange(function.address, section_end,
                                          function.name, function.source,
                                          "low"))
+    return result
+
+
+def last_return_end(instructions: list[IrInstruction], start: int,
+                    limit: int) -> int:
+    """Return the end of the last observed return before a seed boundary."""
+    result: int = 0
+    for instruction in instructions:
+        if instruction.address >= start and instruction.address < limit \
+                and instruction.opcode == "control.return":
+            candidate: int = instruction.address + instruction.size
+            if candidate > result:
+                result = candidate
+    return result
+
+
+def infer_ranges_from_instructions(functions: list[FunctionInfo],
+                                   sections: list[SectionInfo],
+                                   instructions: list[IrInstruction]) \
+        -> list[FunctionRange]:
+    """Refine unsized ranges only when decoded return evidence is bounded."""
+    result: list[FunctionRange] = infer_ranges(functions, sections)
+    for function_range in result:
+        if function_range.confidence != "low":
+            continue
+        return_end: int = last_return_end(instructions,
+                                          function_range.start,
+                                          function_range.end)
+        if return_end > function_range.start \
+                and return_end < function_range.end:
+            function_range.end = return_end
+            function_range.confidence = "medium"
     return result

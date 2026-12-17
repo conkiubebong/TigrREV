@@ -7,6 +7,9 @@
   confidence;
 - the last seed in an executable section ends at that section boundary with
   low confidence;
+- when decoded IR contains a bounded `control.return`, an unsized final range
+  may be shortened to the end of its last observed return with medium
+  confidence;
 - seeds outside executable sections are discarded.
 
 The range is an analysis boundary, not a claim that compiler-level function
