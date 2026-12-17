@@ -857,7 +857,7 @@ def decode_one_core(data: list[int], offset: int, address: int) -> Instruction:
         vector_unscaled_memory: str = memory(
             reg_name((word >> 5) & 0x1F, True), vector_unscaled_offset)
         return Instruction(address, 4,
-                           "ldr" if vector_unscaled_load else "str",
+                           "ldur" if vector_unscaled_load else "stur",
                            vector_reg_name(word & 0x1F) + ", "
                            + vector_unscaled_memory)
     vector_pair_class: int = word & 0x3FC00000

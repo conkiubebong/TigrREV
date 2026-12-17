@@ -134,3 +134,5 @@ Scalar unscaled byte/halfword/word/doubleword transfers (`ldurb`, `ldurh`,
 `ldursb`, `ldursh`, `ldursw`, `ldur`, `sturb`, `sturh`, and `stur`) preserve
 their addressing form. Atomic `swpal` is excluded from that family and keeps
 its atomic semantics.
+Vector unscaled transfers retain the `ldur`/`stur` mnemonic as well, including
+the 128-bit Q-register form.

@@ -467,7 +467,7 @@ def test_fixture_vector_memory_initialization() -> None:
     unscaled = decode_one(data, 0, 0x148864)
     pair = decode_one(data, 4, 0x148884)
     zero = decode_one(data, 8, 0x1488A8)
-    assert unscaled.mnemonic == "ldr"
+    assert unscaled.mnemonic == "ldur"
     assert unscaled.operands == "q0, [x12, #168]"
     assert pair.mnemonic == "ldp"
     assert pair.operands == "q2, q0, [x24]"
