@@ -7,6 +7,7 @@ param(
     [int]$EndOffset,
     [int]$Step = 50000,
     [int]$InstructionCount = 8,
+    [int64]$AddressBias = 0,
     [ValidateSet("arm32", "arm32-thumb", "arm64", "riscv", "x86-64")]
     [string]$Architecture = "arm64",
     [switch]$StopOnMismatch
@@ -32,7 +33,7 @@ for ($offset = $StartOffset; $offset -lt $EndOffset; $offset += $Step) {
     $sampleCount += 1
     try {
         & $compareScript -InputPath $InputPath -FileOffset $offset `
-            -Address $offset -InstructionCount $InstructionCount `
+            -Address ($offset + $AddressBias) -InstructionCount $InstructionCount `
             -Architecture $Architecture *> $null
         if ($LASTEXITCODE -ne 0) {
             throw "comparison exited with code $LASTEXITCODE"

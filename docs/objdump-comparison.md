@@ -47,6 +47,12 @@ For repeatable sampling across a large executable section, use:
   -Step 50000 -InstructionCount 8 -Architecture arm64
 ```
 
+When the ELF virtual address differs from the file offset, pass the explicit
+delta with `-AddressBias` (for example, an ELF text mapping at file offset
+`43236160` and virtual address `43252544` uses `-AddressBias 16384`). The
+sampler always retains the separate file offset and virtual address when
+calling the comparator.
+
 For ARM32, sampled offsets must be A32 instruction boundaries. RISC-V samples
 may start at either a 16-bit compressed or 32-bit instruction boundary; the
 comparator uses an upper-bound stop window and checks the emitted addresses.
