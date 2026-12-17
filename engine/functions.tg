@@ -39,6 +39,16 @@ def executable_address(sections: list[SectionInfo], address: int) -> bool:
     return False
 
 
+def same_executable_section(sections: list[SectionInfo], left: int,
+                            right: int) -> bool:
+    """Keep inferred boundaries inside one executable image section."""
+    for section in sections:
+        if is_executable(section) and contains_address(section, left) \
+                and contains_address(section, right):
+            return True
+    return False
+
+
 def contains_function(functions: list[FunctionInfo], address: int) -> bool:
     for function in functions:
         if function.address == address:
@@ -128,23 +138,41 @@ def add_unwind_functions(functions: list[FunctionInfo],
                          unwind_starts: list[int],
                          sections: list[SectionInfo]) -> None:
     """Add sized, medium-confidence function ranges from unwind starts."""
-    initial_count: int = len(functions)
-    for unwind_index in range(len(unwind_starts)):
-        unwind_start: int = unwind_starts[unwind_index]
-        if not executable_address(sections, unwind_start):
+    ordered: list[int] = []
+    for candidate in unwind_starts:
+        if candidate <= 0:
             continue
+        insert_at: int = len(ordered)
         duplicate: bool = False
-        for existing_index in range(initial_count):
-            if functions[existing_index].address == unwind_start:
+        for index in range(len(ordered)):
+            if candidate == ordered[index]:
                 duplicate = True
                 break
+            if candidate < ordered[index]:
+                insert_at = index
+                break
         if duplicate:
+            continue
+        if insert_at == len(ordered):
+            ordered.append(candidate)
+        else:
+            ordered.append(0)
+            for shift in range(len(ordered) - 1, insert_at, -1):
+                ordered[shift] = ordered[shift - 1]
+            ordered[insert_at] = candidate
+    for unwind_index in range(len(ordered)):
+        unwind_start: int = ordered[unwind_index]
+        if not executable_address(sections, unwind_start):
+            continue
+        if contains_function(functions, unwind_start):
             continue
         function: FunctionInfo = FunctionInfo(
             unwind_start, "sub_" + str(unwind_start), "unwind", "medium")
         next_start: int = 0
-        if unwind_index + 1 < len(unwind_starts):
-            next_start = unwind_starts[unwind_index + 1]
+        if unwind_index + 1 < len(ordered) \
+                and same_executable_section(sections, unwind_start,
+                                             ordered[unwind_index + 1]):
+            next_start = ordered[unwind_index + 1]
         for section in sections:
             if is_executable(section) and contains_address(section,
                                                              unwind_start):
@@ -169,7 +197,10 @@ def add_symbol_functions(functions: list[FunctionInfo],
         next_address: int = 0
         for other in symbols:
             if other.kind != "func" or not other.defined \
-                    or other.address <= symbol.address:
+                    or other.address <= symbol.address \
+                    or not same_executable_section(sections,
+                                                    symbol.address,
+                                                    other.address):
                 continue
             if not executable_address(sections, other.address):
                 continue

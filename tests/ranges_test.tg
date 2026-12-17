@@ -54,7 +54,22 @@ def test_return_evidence_closes_unsized_range() -> None:
     assert ranges[0].confidence == "medium"
 
 
+def test_inferred_boundary_stays_inside_section() -> None:
+    first: FunctionInfo = FunctionInfo(0x4100, "text_fn", "prologue",
+                                       "medium")
+    second: FunctionInfo = FunctionInfo(0x5000, "init_fn", "prologue",
+                                        "medium")
+    sections: list[SectionInfo] = [
+        SectionInfo(".text", 0x4100, 0x20, 0, 0x20, 0x6),
+        SectionInfo(".init", 0x5000, 0x20, 0x20, 0x20, 0x6)]
+    ranges = infer_ranges([first, second], sections)
+    assert len(ranges) == 2
+    assert ranges[0].end == 0x4120
+    assert ranges[0].confidence == "low"
+
+
 test_symbol_and_inferred_ranges()
 test_nested_inferred_seed_is_suppressed()
 test_return_evidence_closes_unsized_range()
+test_inferred_boundary_stays_inside_section()
 print("function range tests: ok")

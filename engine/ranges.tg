@@ -2,7 +2,7 @@
 
 from engine.binary import SectionInfo
 from engine.functions import (FunctionInfo, contains_address, executable_address,
-                               is_executable)
+                               is_executable, same_executable_section)
 from engine.ir import IrInstruction
 
 
@@ -22,10 +22,13 @@ class FunctionRange:
         self.confidence = confidence
 
 
-def next_function_start(functions: list[FunctionInfo], address: int) -> int:
+def next_function_start(functions: list[FunctionInfo], address: int,
+                         sections: list[SectionInfo]) -> int:
     next_address: int = 0
     for function in functions:
         if function.address > address \
+                and same_executable_section(sections, address,
+                                            function.address) \
                 and (next_address == 0 or function.address < next_address):
             next_address = function.address
     return next_address
@@ -65,7 +68,8 @@ def infer_ranges(functions: list[FunctionInfo],
                                          function.name, function.source,
                                          "high"))
             continue
-        following: int = next_function_start(functions, function.address)
+        following: int = next_function_start(functions, function.address,
+                                              sections)
         if following > function.address:
             result.append(FunctionRange(function.address, following,
                                          function.name, function.source,

@@ -78,6 +78,30 @@ def test_zero_sized_symbols_use_next_function_boundary() -> None:
     assert functions[1].size == 0
 
 
+def test_zero_sized_symbol_does_not_cross_executable_sections() -> None:
+    sections: list[SectionInfo] = [
+        SectionInfo(".text", 0x6100, 0x20, 0, 0x20, 0x6),
+        SectionInfo(".init", 0x7000, 0x20, 0x20, 0x20, 0x6)]
+    functions: list[FunctionInfo] = []
+    symbols: list[SymbolInfo] = [
+        SymbolInfo("text_fn", 0x6108, 0, "func", "global", True),
+        SymbolInfo("init_fn", 0x7004, 0, "func", "global", True)]
+    add_symbol_functions(functions, symbols, sections)
+    assert functions[0].size == 0
+
+
+def test_unwind_starts_are_sorted_and_deduplicated() -> None:
+    functions: list[FunctionInfo] = []
+    sections: list[SectionInfo] = [SectionInfo(".text", 0x8000, 0x100,
+                                               0, 0x100, 0x6)]
+    add_unwind_functions(functions, [0x8040, 0x8010, 0x8040, 0x8020],
+                         sections)
+    assert len(functions) == 3
+    assert functions[0].address == 0x8010
+    assert functions[0].size == 0x10
+    assert functions[1].address == 0x8020
+
+
 def test_prologue_seed() -> None:
     hint: IrInstruction = IrInstruction(0x4000, 4, "hint")
     functions: list[FunctionInfo] = discover_functions(
@@ -128,6 +152,8 @@ test_outside_executable_section()
 test_named_symbol_seed()
 test_symbol_overrides_inferred_seed()
 test_zero_sized_symbols_use_next_function_boundary()
+test_zero_sized_symbol_does_not_cross_executable_sections()
+test_unwind_starts_are_sorted_and_deduplicated()
 test_prologue_seed()
 test_adjacent_prologue_stores_do_not_split_function()
 test_unwind_seed_is_limited_to_decoded_window()

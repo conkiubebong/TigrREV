@@ -3,8 +3,8 @@
 `engine/ranges.tg` turns function seeds into address ranges:
 
 - a symbol with non-zero `st_size` gets a high-confidence exact end;
-- a seed without size ends at the next discovered function start with medium
-  confidence;
+- a seed without size ends at the next discovered function start in the same
+  executable section with medium confidence;
 - the last seed in an executable section ends at that section boundary with
   low confidence;
 - when decoded IR contains a bounded `control.return`, an unsized final range
@@ -12,5 +12,8 @@
   confidence;
 - seeds outside executable sections are discarded.
 
-The range is an analysis boundary, not a claim that compiler-level function
-boundaries survived optimization or stripping.
+Unwind starts are normalized into ascending, duplicate-free order before sized
+ranges are inferred. A symbol or unwind seed in another executable section is
+never used as a boundary for the current section. The range is an analysis
+boundary, not a claim that compiler-level function boundaries survived
+optimization or stripping.
