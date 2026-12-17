@@ -716,12 +716,109 @@ def parse_elf_got_symbols(data: list[int], symbols: list[SymbolInfo]) -> None:
                 symbols.append(candidate)
 
 
+def append_dynamic_rela_table(data: list[int], info: BinaryInfo,
+                              virtual_address: int, table_size: int,
+                              dyn_symbols: list[SymbolInfo],
+                              result: list[RelocationInfo]) -> None:
+    if virtual_address < 0 or table_size <= 0:
+        return
+    offset: int = elf_virtual_to_file(data, info, virtual_address,
+                                      table_size)
+    if offset < 0 or table_size < 24 or table_size % 24 != 0:
+        return
+    count: int = table_size // 24
+    if count > 1000000:
+        count = 1000000
+    for index in range(count):
+        entry: int = offset + index * 24
+        slot_address: int = read_u64(data, entry)
+        relocation_type: int = read_u32(data, entry + 8)
+        symbol_index: int = read_u32(data, entry + 12)
+        addend: int = read_u64(data, entry + 16)
+        if slot_address <= 0 or relocation_type < 0 or addend < 0:
+            continue
+        symbol_name: str = ""
+        if symbol_index >= 0 and symbol_index < len(dyn_symbols):
+            symbol_name = dyn_symbols[symbol_index].name
+        kind: str = "relative" if relocation_type == 1027 else "symbol"
+        duplicate: bool = False
+        for existing in result:
+            if existing.slot_address == slot_address \
+                    and existing.relocation_type == relocation_type:
+                duplicate = True
+                break
+        if not duplicate:
+            result.append(RelocationInfo(slot_address, relocation_type,
+                                         symbol_name, addend, kind))
+
+
+def parse_elf_dynamic_relocations(data: list[int], info: BinaryInfo) \
+        -> list[RelocationInfo]:
+    """Read dynamic RELA tables when an ELF has no section table."""
+    if info.format != "ELF" or info.bits != 64 or len(info.sections) == 0:
+        return []
+    program_offset: int = read_u64(data, 32)
+    entry_size: int = read_u16(data, 54)
+    count: int = read_u16(data, 56)
+    if program_offset < 0 or entry_size < 56 or count <= 0 \
+            or count > 512 \
+            or program_offset + entry_size * count > len(data):
+        return []
+    dynamic_offset: int = -1
+    dynamic_size: int = 0
+    for index in range(count):
+        header: int = program_offset + index * entry_size
+        if read_u32(data, header) != 2:
+            continue
+        file_offset: int = read_u64(data, header + 8)
+        file_size: int = read_u64(data, header + 32)
+        if file_offset >= 0 and file_size > 0 \
+                and file_offset + file_size <= len(data):
+            dynamic_offset = file_offset
+            dynamic_size = file_size
+            break
+    if dynamic_offset < 0 or dynamic_size < 16:
+        return []
+    rela_address: int = -1
+    rela_size: int = 0
+    jump_rela_address: int = -1
+    jump_rela_size: int = 0
+    cursor: int = dynamic_offset
+    limit: int = dynamic_offset + dynamic_size
+    while cursor + 16 <= limit:
+        tag: int = read_u64(data, cursor)
+        value: int = read_u64(data, cursor + 8)
+        if tag < 0 or value < 0:
+            return []
+        if tag == 0:
+            break
+        if tag == 7:
+            rela_address = value
+        elif tag == 8:
+            rela_size = value
+        elif tag == 23:
+            jump_rela_address = value
+        elif tag == 2:
+            jump_rela_size = value
+        cursor = cursor + 16
+    dyn_symbols: list[SymbolInfo] = []
+    parse_elf_dynamic_symbols(data, info, dyn_symbols)
+    result: list[RelocationInfo] = []
+    append_dynamic_rela_table(data, info, rela_address, rela_size,
+                              dyn_symbols, result)
+    append_dynamic_rela_table(data, info, jump_rela_address, jump_rela_size,
+                              dyn_symbols, result)
+    return result
+
+
 def parse_elf_relocations(data: list[int]) -> list[RelocationInfo]:
     """Return bounded ELF RELA entries, including internal relative addends."""
     info: BinaryInfo = inspect_bytes(data)
     if info.format != "ELF" or info.bits != 64:
         return []
     sections: list[ElfSection] = elf_sections(data, info)
+    if len(sections) == 0:
+        return parse_elf_dynamic_relocations(data, info)
     if len(sections) != len(info.sections):
         return []
     dynsym_index: int = -1

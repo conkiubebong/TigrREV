@@ -1,6 +1,7 @@
 """Synthetic ELF64 symbol-table parser tests."""
 
-from engine.symbols import SymbolInfo, parse_symbols
+from engine.symbols import (RelocationInfo, SymbolInfo, parse_elf_relocations,
+                            parse_symbols)
 from engine.binary import BinaryInfo, inspect_bytes
 
 
@@ -163,6 +164,26 @@ def test_sectionless_elf_dynamic_symbols() -> None:
     bar = find_symbol(symbols, "bar")
     assert foo.address == 0x1000
     assert bar.address == 0x1010
+    # Add a sectionless DT_RELA table and recover its image-relative entry.
+    put_u64(image, dynamic + 80, 7)
+    put_u64(image, dynamic + 88, 700)
+    put_u64(image, dynamic + 96, 8)
+    put_u64(image, dynamic + 104, 24)
+    put_u64(image, dynamic + 112, 9)
+    put_u64(image, dynamic + 120, 24)
+    put_u64(image, dynamic + 128, 0)
+    put_u64(image, dynamic + 136, 0)
+    put_u64(image, 120 + 32, 144)
+    put_u64(image, 700, 0x1018)
+    put_u32(image, 708, 1027)
+    put_u32(image, 712, 0)
+    put_u64(image, 716, 0x1020)
+    relocations: list[RelocationInfo] = parse_elf_relocations(image)
+    assert len(relocations) == 1
+    assert relocations[0].slot_address == 0x1018
+    assert relocations[0].relocation_type == 1027
+    assert relocations[0].kind == "relative"
+    assert relocations[0].addend == 0x1020
 
 
 test_elf64_symbols()
