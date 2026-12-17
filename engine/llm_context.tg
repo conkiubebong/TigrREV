@@ -56,6 +56,13 @@ def edge_label(graph: CallGraph, address: int) -> str:
     return "unknown_" + str(address)
 
 
+def context_edge_label(graph: CallGraph, address: int) -> str:
+    """Keep the unknown graph node visible instead of dropping its edge."""
+    if address == 0:
+        return "unknown"
+    return edge_label(graph, address)
+
+
 def build_llm_context(instructions: list[IrInstruction], graph: CallGraph,
                       address: int, architecture: str, start: int,
                       end: int, runtime: RuntimeTrace = None) \
@@ -73,10 +80,10 @@ def build_llm_context(instructions: list[IrInstruction], graph: CallGraph,
             context.instructions.append(copy)
     for edge in graph.edges:
         if edge.callee == address:
-            context.callers.append(edge_label(graph, edge.caller)
+            context.callers.append(context_edge_label(graph, edge.caller)
                                     + " [" + edge.kind + "]")
-        if edge.caller == address and edge.callee > 0:
-            context.callees.append(edge_label(graph, edge.callee)
+        if edge.caller == address:
+            context.callees.append(context_edge_label(graph, edge.callee)
                                     + " [" + edge.kind + "]")
     if runtime != None:
         context.runtime_edges = runtime_edge_keys(runtime)

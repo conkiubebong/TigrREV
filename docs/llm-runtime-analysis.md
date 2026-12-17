@@ -6,6 +6,12 @@ machine-code evidence. `engine/llm_context.tg` creates a bounded context that
 includes function boundaries, graph relationships, TigrIL operations and
 runtime observations.
 
+Unknown indirect and tail-dispatch edges remain in the context as
+`unknown [kind]` callees. They are not silently omitted, so a flattened or
+obfuscated dispatcher remains visible to DaoMaiUI/LLM consumers as an
+unresolved relationship rather than looking like a function with no outgoing
+edge.
+
 When an authorized `.so` decrypts or generates code only after startup, a
 platform adapter may feed metadata into `engine/runtime_trace.tg`:
 

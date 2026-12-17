@@ -42,6 +42,20 @@ def test_llm_context_keeps_graph_and_runtime_evidence() -> None:
     assert rendered.find("reconstruct behavior only from supplied evidence") >= 0
 
 
+def test_llm_context_keeps_unknown_dispatch_edges() -> None:
+    dispatcher_address: int = 0x2000
+    dispatcher: FunctionInfo = FunctionInfo(dispatcher_address, "dispatcher",
+                                             "symbol", "high")
+    functions: list[FunctionInfo] = [dispatcher]
+    graph: CallGraph = CallGraph(functions)
+    add_edge(graph, dispatcher_address, 0, "tail-indirect", "unknown")
+    context = build_llm_context([], graph, dispatcher_address, "arm64",
+                                dispatcher_address, dispatcher_address + 4)
+    rendered: str = render_llm_context(context)
+    assert rendered.find("callees=unknown [tail-indirect]") >= 0
+
+
 test_runtime_trace_is_metadata_only()
 test_llm_context_keeps_graph_and_runtime_evidence()
+test_llm_context_keeps_unknown_dispatch_edges()
 print("llm context tests: ok")
