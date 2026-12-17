@@ -116,7 +116,9 @@ requires the matching runtime or Android device. The target gate covers both
 Android ARM64 and ARMv7 builds. With WSL available,
 `.\scripts\test.ps1 -IncludeTargetSpecific -RunLinuxTarget` also executes the
 Linux memory/register binaries inside WSL. The same target-specific run also
-cross-builds the main CLI for Linux and Android ARM64.
+cross-builds the main CLI for Linux, Android, and macOS x64/ARM64, plus the
+WASM decoder/decompiler tests. The filesystem CLI is intentionally not built
+for `wasm32`; it requires the host APIs of `tigr_web`.
 
 ## Repository layout
 

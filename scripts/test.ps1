@@ -58,6 +58,14 @@ try {
         if ($LASTEXITCODE -ne 0) { $failed = $true }
         & daomai build --release main.tg --path . --target=android-armv7 -o out\tigrrev-android-armv7
         if ($LASTEXITCODE -ne 0) { $failed = $true }
+        & daomai build --release main.tg --path . --target=macos-x64 -o out\tigrrev-macos-x64
+        if ($LASTEXITCODE -ne 0) { $failed = $true }
+        & daomai build --release main.tg --path . --target=macos-arm64 -o out\tigrrev-macos-arm64
+        if ($LASTEXITCODE -ne 0) { $failed = $true }
+        & daomai build --strict --target=wasm32 tests\wasm_test.tg --path . -o out\wasm_test
+        if ($LASTEXITCODE -ne 0) { $failed = $true }
+        & daomai build --strict --target=wasm32 tests\wasm_decompile_test.tg --path . -o out\wasm_decompile_test
+        if ($LASTEXITCODE -ne 0) { $failed = $true }
         foreach ($androidTestName in @("android_memory_compile_test.tg", "android_register_compile_test.tg")) {
             $androidTestPath = "tests\" + $androidTestName
             $androidTestOutput = "out\target-armv7-" + [System.IO.Path]::GetFileNameWithoutExtension($androidTestName)
