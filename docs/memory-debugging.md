@@ -135,6 +135,13 @@ for a later authorized runtime unpacking trace. Each command requires an
 explicit PID/TID, address, and length where applicable; none performs a
 system-wide memory scan.
 
+The target-specific Linux gate was run successfully on 2026-12-18 with a
+TigrRev-owned child process: memory read, register attach/getregset, and
+single-step trace cleanup all passed. The trace fixture reported
+`observed_calls=266` within the bounded `steps=500` limit. This is runtime
+evidence for the Linux PC backend only; Android remains compile-gated until an
+authorized debuggable device or emulator is available.
+
 They additionally support `trace-regions PID OUTPUT [PATH]`. This writes a
 local ignored metadata trace containing executable map regions and, when `PATH`
 is provided, the proven file-backed image span. It does not claim that a region
