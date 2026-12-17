@@ -8,7 +8,8 @@ explicit markers such as
 `compare_not_equal`, `stack_push`, and `unknown` when the decoded evidence is
 not enough to recover high-level source structure. `cbz`/`cbnz` conditions
 retain their compared SSA value, while `cmp` plus conditional branch retains
-the condition code.
+the condition code. When a lifter supplies a return operand, the renderer
+preserves it as `return value;`; otherwise it emits a valueless return.
 
 This output is a semantic reconstruction artifact, not a claim that it is the
 original source. Future passes can replace SSA names with inferred locals,

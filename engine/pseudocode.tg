@@ -135,6 +135,8 @@ def render_instruction_with_symbols(instruction: SsaInstruction,
         return "if (compare_" + instruction.condition + ") goto block_" \
             + str(instruction.target) + ";"
     if instruction.opcode == "control.return":
+        if len(instruction.reads) > 0:
+            return "return " + instruction.reads[0] + ";"
         return "return;"
     if instruction.opcode == "flags.compare":
         return "compare(" + source + ", " \

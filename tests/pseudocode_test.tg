@@ -4,9 +4,10 @@ from architectures.x86_64 import decode_block
 from engine.cfg import build_cfg
 from engine.ir import IrInstruction, lift_block
 from engine.pseudocode import (render_function, render_function_named,
+                               render_instruction,
                                render_function_typed_named_symbols)
 from engine.symbols import SymbolInfo
-from engine.ssa import build_ssa
+from engine.ssa import SsaInstruction, build_ssa
 
 
 def test_render() -> None:
@@ -23,6 +24,9 @@ def test_render() -> None:
     sanitized: str = render_function_named(
         build_ssa(build_cfg(lifted), lifted), "foo@Base.1")
     assert sanitized.find("void foo_Base_1()") >= 0
+    return_value: SsaInstruction = SsaInstruction(0x2000, "control.return")
+    return_value.reads.append("x0#3")
+    assert render_instruction(return_value) == "return x0#3;"
 
 
 def test_named_callee() -> None:
