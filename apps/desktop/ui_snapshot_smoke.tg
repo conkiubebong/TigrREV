@@ -15,6 +15,8 @@ state = ShellState()
 state.tab_paths = ["snapshot-fixture.so"]
 state.cfg_lines = ["block_4096 -> 4120"]
 state.call_lines = ["4096 -> 8192 [direct confidence=high]"]
+state.abi_lines = ["architecture=arm64",
+                   "argument=x0 type=ptr confidence=high"]
 state.memory_lines = ["Live process: not attached"]
 state.knowledge_lines = ["static-triage -> inspect bounded format and section evidence"]
 ui.begin_frame(inp)
@@ -25,5 +27,7 @@ assert snapshot.find('"widgets"') >= 0
 assert snapshot.find('"texts"') >= 0
 assert snapshot.find("Function Explorer") >= 0
 assert snapshot.find("RE Skills") >= 0
+assert snapshot.find("ABI Evidence") >= 0
+assert snapshot.find("argument=x0 type=ptr") >= 0
 assert len(ui.draw.cmds) > 0
 print("TigrRev DaoMaiUI snapshot smoke: ok")
