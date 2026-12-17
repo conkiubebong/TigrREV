@@ -1,0 +1,28 @@
+# Public compatibility contracts
+
+The public contract versions are centralized in `sdk/version.tg` and are
+reported by:
+
+```text
+tigrrev version
+```
+
+Current versions:
+
+| Contract | Version | Compatibility rule |
+| --- | --- | --- |
+| Engine API | `1.0` | Public engine records keep field meaning within the 1.x line. |
+| TigrIL | `0.1` | Unknown operations and evidence fields remain explicit. |
+| Plugin SDK | `1.0` | Hosts require the same major SDK version and inspect capabilities. |
+| Project manifest | `3` | Readers accept v1/v2 and write v3. |
+| Cache index | `1` | Readers reject unknown formats; cache is regenerated on mismatch. |
+
+Versioning does not imply recovered source equivalence. Decoder coverage,
+type recovery, control-flow reconstruction, and platform privileges remain
+bounded and are reported through explicit unknown records, confidence values,
+or warnings.
+
+Project manifests and cache indexes contain metadata and an optional input
+SHA-256 only. They must not contain executable bytes, APKs, shared libraries,
+RAM captures, or generated candidate source; keep those work products under
+ignored local paths.

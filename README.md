@@ -147,6 +147,9 @@ The versioned read-only plugin contract is in `sdk/plugin.tg`. Built-in Tigr
 plugins can be listed with `tigrrev plugins` (including SDK version and
 capabilities) and run with `tigrrev plugin FILE NAME`.
 
+Engine, TigrIL, plugin, project, and cache contract versions are reported by
+`tigrrev version` and documented in `docs\compatibility.md`.
+
 Analysis state can be saved as a portable manifest with
 `tigrrev project-save FILE PROJECT ADDRESS NAME [SECTION] [MAX_BYTES] [SHA256]`
 and inspected with `tigrrev project-show PROJECT`. The helper

@@ -1,5 +1,7 @@
 """Bounded, human-readable TigrRev analysis project manifest."""
 
+from sdk.version import PROJECT_FORMAT_VERSION
+
 
 class ProjectState:
     valid: bool
@@ -23,7 +25,7 @@ class ProjectState:
 
 
 def serialize_project(project: ProjectState) -> str:
-    return "TIGRREV_PROJECT 3\n" \
+    return "TIGRREV_PROJECT " + str(PROJECT_FORMAT_VERSION) + "\n" \
         + "binary=" + project.binary_path + "\n" \
         + "address=" + str(project.selected_address) + "\n" \
         + "name=" + project.selected_name + "\n" \
@@ -37,9 +39,11 @@ def parse_project(text: str) -> ProjectState:
     lines: list[str] = text.split("\n")
     if len(lines) == 0 or (lines[0] != "TIGRREV_PROJECT 1"
             and lines[0] != "TIGRREV_PROJECT 2"
-            and lines[0] != "TIGRREV_PROJECT 3"):
+            and lines[0] != "TIGRREV_PROJECT "
+            + str(PROJECT_FORMAT_VERSION)):
         return result
-    result.version = 3 if lines[0] == "TIGRREV_PROJECT 3" \
+    result.version = PROJECT_FORMAT_VERSION if lines[0] \
+        == "TIGRREV_PROJECT " + str(PROJECT_FORMAT_VERSION) \
         else (2 if lines[0] == "TIGRREV_PROJECT 2" else 1)
     result.valid = True
     for line in lines:

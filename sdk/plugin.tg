@@ -4,9 +4,7 @@ from engine.binary import inspect_bytes
 from plugins.sections import section_lines
 from plugins.strings import extract_strings
 from plugins.symbols import symbol_lines
-
-
-PLUGIN_SDK_VERSION: str = "1.0"
+from sdk.version import PLUGIN_SDK_VERSION
 
 
 class PluginDescriptor:

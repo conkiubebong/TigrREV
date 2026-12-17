@@ -7,6 +7,7 @@ discarded whenever the input fingerprint changes.
 
 from engine.binary import BinaryInfo, SectionInfo
 from engine.symbols import SymbolInfo
+from sdk.version import CACHE_FORMAT_VERSION
 
 
 class CacheIndex:
@@ -69,7 +70,7 @@ def build_cache_index(binary_path: str, input_sha256: str,
 
 
 def serialize_cache(index: CacheIndex) -> str:
-    result: str = "TIGRREV_CACHE 1\n"
+    result: str = "TIGRREV_CACHE " + str(CACHE_FORMAT_VERSION) + "\n"
     result = result + "binary=" + index.binary_path + "\n"
     result = result + "input_sha256=" + index.input_sha256 + "\n"
     result = result + "format=" + index.format + "\n"
@@ -86,7 +87,8 @@ def serialize_cache(index: CacheIndex) -> str:
 def parse_cache(text: str) -> CacheIndex:
     result: CacheIndex = CacheIndex()
     lines: list[str] = text.split("\n")
-    if len(lines) == 0 or lines[0] != "TIGRREV_CACHE 1":
+    if len(lines) == 0 \
+            or lines[0] != "TIGRREV_CACHE " + str(CACHE_FORMAT_VERSION):
         return result
     result.valid = True
     for line in lines:

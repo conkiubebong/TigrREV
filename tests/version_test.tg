@@ -1,0 +1,16 @@
+"""Public contract version tests."""
+
+from sdk.version import (CACHE_FORMAT_VERSION, ENGINE_API_VERSION,
+                         PLUGIN_SDK_VERSION, PROJECT_FORMAT_VERSION,
+                         TIGRIL_VERSION, compatibility_summary)
+
+
+assert ENGINE_API_VERSION == "1.0"
+assert TIGRIL_VERSION == "0.1"
+assert PLUGIN_SDK_VERSION == "1.0"
+assert PROJECT_FORMAT_VERSION == 3
+assert CACHE_FORMAT_VERSION == 1
+summary = compatibility_summary()
+assert summary[0] == "engine=1.0"
+assert summary[2] == "plugin_sdk=1.0"
+print("version contract tests: ok")

@@ -8,6 +8,7 @@ from engine.diff import BinaryDiff, diff_bytes
 from engine.export_policy import is_export_path_allowed
 from sdk.plugin import (PLUGIN_SDK_VERSION, PluginOutput, plugin_descriptors,
                         run_plugin)
+from sdk.version import compatibility_summary
 from engine.project import ProjectState, parse_project, serialize_project
 from engine.cache import CacheIndex, build_cache_index, parse_cache, serialize_cache
 from engine.cfg import build_cfg
@@ -55,6 +56,7 @@ def usage() -> None:
     print("       tigrrev project-show PROJECT")
     print("       tigrrev cache-build FILE CACHE [SHA256]")
     print("       tigrrev cache-show CACHE")
+    print("       tigrrev version")
 
 
 def project_save(binary_path: str, project_path: str,
@@ -118,6 +120,12 @@ def cache_show(cache_path: str) -> int:
     print("entry=" + str(index.entry))
     print("sections=" + str(len(index.sections)))
     print("functions=" + str(len(index.functions)))
+    return 0
+
+
+def print_version() -> int:
+    for line in compatibility_summary():
+        print(line)
     return 0
 
 
@@ -748,6 +756,8 @@ def main() -> None:
         sys.exit(cache_build(args[base + 1], args[base + 2], args[base + 3]))
     if count == 2 and args[base] == "cache-show":
         sys.exit(cache_show(args[base + 1]))
+    if count == 1 and args[base] == "version":
+        sys.exit(print_version())
     usage()
     sys.exit(2)
 

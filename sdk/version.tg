@@ -1,0 +1,18 @@
+"""Versioned public TigrRev engine and artifact contracts."""
+
+
+ENGINE_API_VERSION: str = "1.0"
+TIGRIL_VERSION: str = "0.1"
+PLUGIN_SDK_VERSION: str = "1.0"
+PROJECT_FORMAT_VERSION: int = 3
+CACHE_FORMAT_VERSION: int = 1
+
+
+def compatibility_summary() -> list[str]:
+    return [
+        "engine=" + ENGINE_API_VERSION,
+        "tigril=" + TIGRIL_VERSION,
+        "plugin_sdk=" + PLUGIN_SDK_VERSION,
+        "project_format=" + str(PROJECT_FORMAT_VERSION),
+        "cache_format=" + str(CACHE_FORMAT_VERSION),
+    ]
