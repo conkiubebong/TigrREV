@@ -258,6 +258,10 @@ Linux and Android ptrace tracers also record ABI register checkpoints at
 observed call/return boundaries (`rax/rdi/rsi/rdx/rsp/rbp` on x86-64 and
 `x0-x3/x29/x30/sp` on AArch64). `trace-compare` reports register sequence and
 set mismatches separately from call and memory-effect mismatches.
+The Windows memory CLI now also supports `tigrrev-memory-windows regions PID`
+to inspect committed `VirtualQueryEx` ranges before a bounded read or code
+capture. This is metadata-only; it does not dump memory bytes.
+
 For a single evidence grade across rebuilt binaries and traces, use
 `tigrrev validate-reconstruction ORIGINAL REBUILT ORIGINAL_TRACE
 REBUILT_TRACE`. It requires known matching format/architecture/word size and

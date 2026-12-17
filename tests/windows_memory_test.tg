@@ -3,7 +3,7 @@
 import mem
 from platform.windows_memory import (ReadResult, current_pid,
                                      executable_process_range, read_process,
-                                     OpenProcess, CloseHandle)
+                                     readable_maps, OpenProcess, CloseHandle)
 
 
 def main() -> None:
@@ -21,6 +21,15 @@ def main() -> None:
                                u32(current_pid()))
     assert process != 0
     assert not executable_process_range(process, source, 4)
+    ranges = readable_maps(current_pid())
+    assert len(ranges) > 0
+    found_source: bool = False
+    for item in ranges:
+        if source >= item.start and source + 4 <= item.end:
+            found_source = True
+            assert item.readable
+            break
+    assert found_source
     CloseHandle(process)
     mem.free(source)
     print("windows memory tests: ok")

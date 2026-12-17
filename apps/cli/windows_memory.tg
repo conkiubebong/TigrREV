@@ -3,13 +3,14 @@
 import sys
 import fs
 from engine.export_policy import is_export_path_allowed
-from engine.memory import normalize_cli_argument
+from engine.memory import normalize_cli_argument, render_memory_ranges
 from engine.memory import render_memory_read, render_register_read
 from engine.runtime_capture import (record_code_digest, record_code_region)
 from engine.runtime_trace import RuntimeTrace, render_runtime_trace
 from engine.memory import MemoryRange
 from platform.windows_memory import (ReadResult, executable_process_range,
-                                     read_process, OpenProcess, CloseHandle)
+                                     read_process, readable_maps, OpenProcess,
+                                     CloseHandle)
 from platform.windows_memory import RegisterResult, read_thread_registers
 
 
@@ -24,6 +25,7 @@ def usage() -> None:
     print("       tigrrev-memory-windows capture-code PID ADDRESS LENGTH OUTPUT [TRACE]")
     print("       tigrrev-memory-windows code-digest PID ADDRESS LENGTH OUTPUT")
     print("       tigrrev-memory-windows watch-code PID ADDRESS LENGTH SAMPLES INTERVAL_US OUTPUT")
+    print("       tigrrev-memory-windows regions PID")
     print("       tigrrev-memory-windows regs TID")
 
 
@@ -48,6 +50,7 @@ def main() -> None:
                           or args[0] == "capture-code"
                           or args[0] == "code-digest"
                           or args[0] == "watch-code"
+                          or args[0] == "regions"
                           or args[0] == "regs"):
         base = 0
     if len(args) == base + 4 and args[base] == "read":
@@ -194,6 +197,14 @@ def main() -> None:
             "windows", int(args[base + 1]), register_result.ok,
             register_result.error, register_result.snapshot)
         for line in register_lines:
+            print(line)
+        return
+    if len(args) == base + 2 and args[base] == "regions":
+        pid_regions: int = int(args[base + 1])
+        ranges_regions = readable_maps(pid_regions)
+        range_lines = render_memory_ranges("windows", pid_regions,
+                                           ranges_regions)
+        for line in range_lines:
             print(line)
         return
     usage()

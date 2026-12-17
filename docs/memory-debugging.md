@@ -78,7 +78,12 @@ handle, and has a native self-buffer smoke test in
 now present as well; it returns named
 general-purpose registers and `rip`, and reports an explicit error when the
 thread cannot be opened, suspended, or queried. Its invalid-thread smoke test
-is `tests/windows_register_test.tg`.
+is `tests/windows_register_test.tg`. The Windows backend also exposes
+`regions PID`, backed by bounded `VirtualQueryEx` enumeration. It reports only
+committed regions and preserves readable/writable/executable protection flags,
+so PC memory capture can use the same range guards as Linux and Android. The
+enumerator never reads region bytes and stops on malformed/non-progressing
+query results or its explicit range bound.
 
 The Linux reader is in `platform/linux_memory.tg` and first verifies that the
 requested range is wholly contained in a readable `/proc/<pid>/maps` entry,

@@ -1,7 +1,7 @@
 """Explicit Windows process-memory reader for authorized debugging."""
 
 import mem
-from engine.memory import RegisterSnapshot, RegisterValue
+from engine.memory import MemoryRange, RegisterSnapshot, RegisterValue
 
 
 @extern("C", dll="kernel32.dll")
@@ -100,6 +100,75 @@ class RegisterResult:
 
 def current_pid() -> int:
     return int(GetCurrentProcessId())
+
+
+def _query_protection_flags(protect: int) -> list[bool]:
+    """Translate VirtualQueryEx protection into the portable range model."""
+    basic: int = protect & 0xFF
+    blocked: bool = basic == PAGE_NOACCESS or (protect & PAGE_GUARD) != 0
+    readable: bool = not blocked
+    writable: bool = basic == PAGE_EXECUTE_READWRITE \
+        or basic == PAGE_EXECUTE_WRITECOPY \
+        or basic == 0x04 or basic == 0x08
+    executable: bool = basic == PAGE_EXECUTE \
+        or basic == PAGE_EXECUTE_READ \
+        or basic == PAGE_EXECUTE_READWRITE \
+        or basic == PAGE_EXECUTE_WRITECOPY
+    return [readable, writable, executable]
+
+
+def query_process_ranges(process: int, max_ranges: int = 65536) \
+        -> list[MemoryRange]:
+    """Enumerate committed process regions through bounded VirtualQueryEx."""
+    result: list[MemoryRange] = []
+    if process == 0 or max_ranges <= 0 or max_ranges > 1048576:
+        return result
+    address: int = 0
+    max_address: int = 9223372036854775807
+    while address < max_address and len(result) < max_ranges:
+        query: int = mem.alloc(MEMORY_BASIC_INFORMATION_SIZE)
+        queried: int = VirtualQueryEx(process, address, query,
+                                      MEMORY_BASIC_INFORMATION_SIZE)
+        if queried == 0:
+            mem.free(query)
+            break
+        base: int = int(mem.read_u64(query))
+        region_size: int = int(mem.read_u64(query + 24))
+        state: int = int(mem.read_u32(query + 32))
+        protect: int = int(mem.read_u32(query + 36))
+        mem.free(query)
+        if base < address or region_size <= 0 \
+                or base > max_address - region_size:
+            break
+        end: int = base + region_size
+        if state == MEM_COMMIT:
+            flags: list[bool] = _query_protection_flags(protect)
+            item: MemoryRange = MemoryRange()
+            item.start = base
+            item.end = end
+            item.readable = flags[0]
+            item.writable = flags[1]
+            item.executable = flags[2]
+            item.pathname = "<VirtualQueryEx>"
+            result.append(item)
+        if end <= address:
+            break
+        address = end
+    return result
+
+
+def readable_maps(pid: int, max_ranges: int = 65536) \
+        -> list[MemoryRange]:
+    """Return committed Windows ranges for a process under the read contract."""
+    if pid <= 0:
+        return []
+    process: int = OpenProcess(u32(PROCESS_VM_READ + PROCESS_QUERY_INFORMATION),
+                               i32(0), u32(pid))
+    if process == 0:
+        return []
+    result = query_process_ranges(process, max_ranges)
+    CloseHandle(process)
+    return result
 
 
 def readable_process_range(process: int, address: int, length: int) -> bool:
