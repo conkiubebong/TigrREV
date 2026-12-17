@@ -13,6 +13,10 @@ operations. `complete=false` is expected for functions whose CFG still needs
 manual or future structured reconstruction; the exporter must not silently
 claim that such a file is ready to build.
 
+Proven entry arguments such as `arg_x0` and `arg_rdi` are emitted as typed
+parameters in the generated function signature. Their names are ABI evidence,
+not recovered source-level names.
+
 Use a path under `work/`, `analysis/`, or `artifacts/` for generated output.
 These paths, together with common native binary and memory-dump extensions,
 are ignored by Git. Original `.so`, APK, dump, and similar inputs must remain

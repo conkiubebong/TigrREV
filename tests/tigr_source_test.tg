@@ -41,7 +41,23 @@ def test_immediate_normalization() -> None:
     assert normalize_value("x0#3") == "x0_v3"
 
 
+def test_abi_arguments_in_signature() -> None:
+    function: SsaFunction = SsaFunction(0x3000)
+    block = SsaBlock(0x3000)
+    move = SsaInstruction(0x3000, "reg.move")
+    move.reads.append("arg_x0")
+    move.writes.append("x0#1")
+    returned = SsaInstruction(0x3004, "control.return")
+    returned.reads.append("x0#1")
+    block.instructions.append(move)
+    block.instructions.append(returned)
+    function.blocks.append(block)
+    output = render_tigr_source(function)
+    assert output.source.find("def reconstructed(arg_x0: int) -> int:") >= 0
+
+
 test_straight_line_source()
 test_control_warning()
 test_immediate_normalization()
+test_abi_arguments_in_signature()
 print("Tigr source tests: ok")
