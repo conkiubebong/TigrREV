@@ -2,7 +2,8 @@
 
 import mem
 from platform.linux_memory import (ReadResult, current_pid, read_process,
-                                   read_procfs)
+                                   read_procfs, readable_maps)
+from engine.runtime_capture import is_executable_capture
 
 
 def main() -> None:
@@ -21,6 +22,19 @@ def main() -> None:
     assert procfs_result.transferred == 4
     assert procfs_result.data[1] == 0x49
     assert procfs_result.data[2] == 0x47
+    executable_found: bool = False
+    current_maps = readable_maps(current_pid())
+    for item in current_maps:
+        if item.readable and item.executable and item.end - item.start >= 4:
+            code_address: int = item.start
+            assert is_executable_capture(current_maps, code_address, 4)
+            code_result: ReadResult = read_process(current_pid(),
+                                                   code_address, 4)
+            assert code_result.ok
+            assert code_result.transferred == 4
+            executable_found = True
+            break
+    assert executable_found
     mem.free(source)
     print("linux memory tests: ok")
 
