@@ -1,0 +1,63 @@
+"""Focused tests for conservative ELF/AArch64 JNI evidence."""
+
+from engine.binary import BinaryInfo, SectionInfo
+from engine.jni_evidence import analyze_jni_evidence
+from engine.symbols import RelocationInfo, SymbolInfo
+
+
+def put_u64(data: list[int], offset: int, value: int) -> None:
+    for index in range(8):
+        data[offset + index] = (value >> (8 * index)) & 255
+
+
+def put_ascii(data: list[int], offset: int, value: str) -> None:
+    for index in range(len(value)):
+        data[offset + index] = ord(value[index])
+    data[offset + len(value)] = 0
+
+
+def test_jni_registration_evidence() -> None:
+    image: list[int] = []
+    for _i in range(320):
+        image.append(0)
+    # BL from 0x1000 to the defined RegisterNatives target at 0x1100.
+    branch: int = 0x94000040
+    for index in range(4):
+        image[index] = (branch >> (8 * index)) & 255
+    # One JNINativeMethod { name*, signature*, fn* } at 0x2020.
+    put_u64(image, 96, 0x2040)
+    put_u64(image, 104, 0x2050)
+    put_u64(image, 112, 0x1100)
+    put_ascii(image, 128, "nativeEntry")
+    put_ascii(image, 144, "(I)I")
+    sections: list[SectionInfo] = [
+        SectionInfo(".text", 0x1000, 64, 0, 64, 4),
+        SectionInfo(".rodata", 0x2000, 256, 64, 256, 2)]
+    info: BinaryInfo = BinaryInfo("ELF", 64, "arm64", 0x1000, sections)
+    symbols: list[SymbolInfo] = [
+        SymbolInfo("JNI_OnLoad", 0x1000, 32, "func", "global", True),
+        SymbolInfo("RegisterNatives", 0x1100, 32, "func", "global", True),
+        SymbolInfo("RegisterNatives", 0x3000, 8, "import", "global", False)]
+    result = analyze_jni_evidence(image, info, symbols, [
+        RelocationInfo(0x3000, 1026, "RegisterNatives", 0, "symbol")])
+    assert result.supported
+    assert len(result.jni_onload) == 1
+    assert len(result.register_natives_imports) == 1
+    assert len(result.call_sites) == 1
+    assert result.call_sites[0].address == 0x1000
+    assert len(result.native_methods) == 1
+    assert result.native_methods[0].name == "nativeEntry"
+    assert result.native_methods[0].signature == "(I)I"
+    assert result.native_methods[0].target == 0x1100
+
+
+def test_jni_unsupported_input_is_explicit() -> None:
+    info: BinaryInfo = BinaryInfo("PE", 64, "x86-64", 0, [])
+    result = analyze_jni_evidence([], info, [])
+    assert not result.supported
+    assert len(result.warnings) == 1
+
+
+test_jni_registration_evidence()
+test_jni_unsupported_input_is_explicit()
+print("JNI evidence tests: ok")

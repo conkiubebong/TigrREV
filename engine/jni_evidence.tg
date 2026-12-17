@@ -1,0 +1,240 @@
+"""Conservative JNI registration evidence for ELF/AArch64 images.
+
+This pass reports only relationships that are directly supported by symbols,
+decoded direct branches, or a bounded pointer-table scan. It does not execute,
+decrypt, unpack, or infer Java semantics from opaque data.
+"""
+
+from engine.binary import BinaryInfo, SectionInfo, read_u64
+from architectures.arm64 import decode_block
+from engine.symbols import (RelocationInfo, SymbolInfo, elf_virtual_to_file,
+                             read_cstring)
+from engine.functions import is_executable
+
+
+class JniCallSite:
+    address: int
+    target: int
+    symbol: str
+    confidence: str
+
+    def __init__(self, address: int, target: int, symbol: str,
+                 confidence: str) -> None:
+        self.address = address
+        self.target = target
+        self.symbol = symbol
+        self.confidence = confidence
+
+
+class JniNativeMethodEvidence:
+    table_address: int
+    name: str
+    signature: str
+    target: int
+    confidence: str
+
+    def __init__(self, table_address: int, name: str, signature: str,
+                 target: int, confidence: str) -> None:
+        self.table_address = table_address
+        self.name = name
+        self.signature = signature
+        self.target = target
+        self.confidence = confidence
+
+
+class JniEvidence:
+    supported: bool
+    jni_onload: list[int]
+    register_natives_imports: list[str]
+    call_sites: list[JniCallSite]
+    native_methods: list[JniNativeMethodEvidence]
+    warnings: list[str]
+
+    def __init__(self) -> None:
+        self.supported = False
+        self.jni_onload = []
+        self.register_natives_imports = []
+        self.call_sites = []
+        self.native_methods = []
+        self.warnings = []
+
+
+def printable_method_name(value: str) -> bool:
+    if value == "" or len(value) > 128:
+        return False
+    for character in value:
+        if character == " " or character == "\t" or character == "\n":
+            return False
+    return True
+
+
+def jni_signature(value: str) -> bool:
+    if len(value) < 3 or len(value) > 256 or value[0] != "(":
+        return False
+    close: int = value.find(")")
+    if close <= 1 or close + 1 >= len(value):
+        return False
+    return value[close + 1] in "VZBCSIJFDL["
+
+
+def unique_method(result: list[JniNativeMethodEvidence],
+                  candidate: JniNativeMethodEvidence) -> bool:
+    for existing in result:
+        if existing.table_address == candidate.table_address \
+                and existing.name == candidate.name \
+                and existing.signature == candidate.signature \
+                and existing.target == candidate.target:
+            return False
+    return True
+
+
+def add_call_site(result: list[JniCallSite], candidate: JniCallSite) -> None:
+    for existing in result:
+        if existing.address == candidate.address \
+                and existing.symbol == candidate.symbol:
+            return
+    result.append(JniCallSite(candidate.address, candidate.target,
+                              candidate.symbol, candidate.confidence))
+
+
+def method_pointer(data: list[int], info: BinaryInfo, address: int) -> int:
+    offset: int = elf_virtual_to_file(data, info, address, 1)
+    if offset < 0 or offset >= len(data):
+        return -1
+    return offset
+
+
+def method_string(data: list[int], info: BinaryInfo, address: int) -> str:
+    offset: int = method_pointer(data, info, address)
+    if offset < 0:
+        return ""
+    return read_cstring(data, offset, 256)
+
+
+def scan_native_method_tables(data: list[int], info: BinaryInfo,
+                              result: list[JniNativeMethodEvidence]) -> None:
+    """Scan non-executable mapped data for bounded JNINativeMethod triples."""
+    scanned: int = 0
+    for section in info.sections:
+        if is_executable(section) or section.file_size < 24 \
+                or section.file_offset < 0 \
+                or section.file_offset + section.file_size > len(data):
+            continue
+        limit: int = section.file_size - 24
+        if limit > 8 * 1024 * 1024:
+            limit = 8 * 1024 * 1024
+        cursor: int = 0
+        while cursor <= limit and scanned < 250000:
+            entry: int = section.file_offset + cursor
+            name_address: int = read_u64(data, entry)
+            signature_address: int = read_u64(data, entry + 8)
+            target: int = read_u64(data, entry + 16)
+            name: str = method_string(data, info, name_address)
+            signature: str = method_string(data, info, signature_address)
+            if printable_method_name(name) and jni_signature(signature) \
+                    and target > 0:
+                candidate: JniNativeMethodEvidence = JniNativeMethodEvidence(
+                    section.address + cursor, name, signature, target,
+                    "medium")
+                if unique_method(result, candidate):
+                    result.append(JniNativeMethodEvidence(
+                        candidate.table_address, candidate.name,
+                        candidate.signature, candidate.target,
+                        candidate.confidence))
+            cursor = cursor + 8
+            scanned = scanned + 1
+
+
+def scan_direct_registration_calls(data: list[int], info: BinaryInfo,
+                                   symbols: list[SymbolInfo],
+                                   result: list[JniCallSite]) -> None:
+    """Find direct BL instructions whose target is a defined RegisterNatives."""
+    targets: list[int] = []
+    for symbol in symbols:
+        if symbol.name != "RegisterNatives":
+            continue
+        if symbol.defined and symbol.address > 0:
+            targets.append(symbol.address)
+    if len(targets) == 0:
+        return
+    for section in info.sections:
+        if not is_executable(section) or section.file_offset < 0 \
+                or section.file_size < 4 \
+                or section.file_offset + section.file_size > len(data):
+            continue
+        count: int = section.file_size // 4
+        if count > 1000000:
+            count = 1000000
+        instructions = decode_block(data, section.file_offset,
+                                    section.address, count)
+        for instruction in instructions:
+            if instruction.mnemonic != "bl":
+                continue
+            target: int = int(instruction.operands)
+            for symbol_address in targets:
+                if target == symbol_address:
+                    add_call_site(result, JniCallSite(
+                        instruction.address, target, "RegisterNatives", "high"))
+
+
+def analyze_jni_evidence(data: list[int], info: BinaryInfo,
+                         symbols: list[SymbolInfo],
+                         relocations: list[RelocationInfo] = []) \
+        -> JniEvidence:
+    result: JniEvidence = JniEvidence()
+    if info.format != "ELF" or info.bits != 64 or info.machine != "arm64":
+        result.warnings.append("supported input is ELF64 AArch64")
+        return result
+    result.supported = True
+    for symbol in symbols:
+        if symbol.name != "JNI_OnLoad":
+            continue
+        if symbol.defined and symbol.address > 0:
+            result.jni_onload.append(symbol.address)
+    for symbol in symbols:
+        if symbol.name != "RegisterNatives":
+            continue
+        if symbol.kind == "import" or not symbol.defined:
+            if symbol.name not in result.register_natives_imports:
+                result.register_natives_imports.append(symbol.name)
+    for relocation in relocations:
+        if relocation.symbol_name == "RegisterNatives" \
+                and "RegisterNatives" not in result.register_natives_imports:
+            result.register_natives_imports.append("RegisterNatives")
+    scan_direct_registration_calls(data, info, symbols, result.call_sites)
+    scan_native_method_tables(data, info, result.native_methods)
+    if len(result.register_natives_imports) > 0 \
+            and len(result.call_sites) == 0:
+        result.warnings.append(
+            "RegisterNatives import found but no direct AArch64 BL target was proven")
+    if len(result.native_methods) == 0:
+        result.warnings.append(
+            "no conservative name/signature/function table association found")
+    return result
+
+
+def render_jni_evidence(result: JniEvidence) -> str:
+    lines: list[str] = []
+    lines.append("supported=" + str(result.supported))
+    lines.append("jni_onload=" + str(len(result.jni_onload)))
+    for address in result.jni_onload:
+        lines.append("jni_onload_address=" + str(address))
+    lines.append("register_natives_imports=" +
+                 str(len(result.register_natives_imports)))
+    for name in result.register_natives_imports:
+        lines.append("register_natives_import=" + name)
+    lines.append("register_natives_call_sites=" + str(len(result.call_sites)))
+    for call in result.call_sites:
+        lines.append("register_natives_call=address:" + str(call.address)
+                     + " target:" + str(call.target)
+                     + " symbol:" + call.symbol
+                     + " confidence:" + call.confidence)
+    lines.append("native_methods=" + str(len(result.native_methods)))
+    for method in result.native_methods:
+        lines.append("native_method=table:" + str(method.table_address)
+                     + " name:" + method.name + " signature:"
+                     + method.signature + " target:" + str(method.target)
+                     + " confidence:" + method.confidence)
+    for warning in result.warnings:
+        lines.append("warning=" + warning)
+    return "\n".join(lines)

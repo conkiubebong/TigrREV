@@ -48,6 +48,7 @@ from engine.structs import infer_struct_fields, render_struct_fields
 from engine.syscall_surface import infer_syscalls, render_syscalls
 from engine.symbols import (RelocationInfo, SymbolInfo, parse_dex_method_names,
                             parse_elf_relocations, parse_symbols)
+from engine.jni_evidence import analyze_jni_evidence, render_jni_evidence
 from engine.unwind import parse_eh_frame_hdr
 from engine.strings import extract_strings
 from architectures.x86_64 import Instruction, decode_block
@@ -63,6 +64,7 @@ def usage() -> None:
     print("usage: tigrrev inspect FILE")
     print("       tigrrev symbols FILE")
     print("       tigrrev relocations FILE")
+    print("       tigrrev jni FILE")
     print("       tigrrev unwind FILE")
     print("       tigrrev strings FILE [MIN_LENGTH]")
     print("       tigrrev disasm FILE OFFSET COUNT [ADDRESS]")
@@ -341,6 +343,19 @@ def relocations_file(path: str) -> int:
               + " symbol=" + relocation.symbol_name
               + " addend=" + str(relocation.addend)
               + " kind=" + relocation.kind)
+    return 0
+
+
+def jni_file(path: str) -> int:
+    data: list[int] = fs.read_bytes(path)
+    info: BinaryInfo = inspect_bytes(data)
+    if info.format == "unknown":
+        print("format=unknown")
+        return 1
+    symbols: list[SymbolInfo] = parse_symbols(data)
+    relocations: list[RelocationInfo] = parse_elf_relocations(data)
+    print(render_jni_evidence(analyze_jni_evidence(
+        data, info, symbols, relocations)))
     return 0
 
 
@@ -1307,6 +1322,7 @@ def main() -> None:
     base: int = 1
     if len(args) > 0 and (args[0] == "inspect" or args[0] == "symbols"
             or args[0] == "relocations"
+            or args[0] == "jni"
             or args[0] == "unwind"
             or args[0] == "strings"
             or args[0] == "disasm" or args[0] == "analyze"
@@ -1337,6 +1353,8 @@ def main() -> None:
         sys.exit(symbols_file(args[base + 1]))
     if count == 2 and args[base] == "relocations":
         sys.exit(relocations_file(args[base + 1]))
+    if count == 2 and args[base] == "jni":
+        sys.exit(jni_file(args[base + 1]))
     if count == 2 and args[base] == "unwind":
         sys.exit(unwind_file(args[base + 1]))
     if count == 2 and args[base] == "strings":
