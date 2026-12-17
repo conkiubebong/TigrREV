@@ -8,6 +8,9 @@ param(
     [string]$RebuiltTrace = "",
     [string]$OriginalBinary = "",
     [string]$Target = "linux-x64",
+    [string]$AbiArguments = "",
+    [int64]$ExpectedValue = 7,
+    [switch]$RunAbiSmoke,
     [switch]$RequireTrace
 )
 
@@ -57,6 +60,20 @@ try {
     ) | Set-Content -LiteralPath $artifactManifest -Encoding utf8
     Write-Host ("artifact_sha256=" + $artifactHash)
     Write-Host ("artifact_manifest=" + $artifactManifest)
+    if ($RunAbiSmoke) {
+        & .\scripts\test-tigr-candidate-abi.ps1 `
+            -CandidatePath $CandidatePath `
+            -FunctionName $FunctionName `
+            -Arity $Arity `
+            -ProjectDir $ProjectDir `
+            -OutputPath $OutputPath `
+            -Arguments $AbiArguments `
+            -ExpectedValue $ExpectedValue
+        if ($LASTEXITCODE -ne 0) {
+            throw "candidate ABI smoke failed"
+        }
+        Write-Host "candidate ABI smoke: ok"
+    }
     if ($OriginalBinary -ne "") {
         if (-not (Test-Path -LiteralPath $OriginalBinary -PathType Leaf)) {
             throw "original binary does not exist: $OriginalBinary"

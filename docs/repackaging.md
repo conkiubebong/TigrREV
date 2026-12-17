@@ -77,3 +77,8 @@ and writes a sidecar `<output>.manifest.txt`. This proves artifact identity
 and format. `-RequireTrace` makes omission of the original/rebuilt trace a
 hard failure; matching metadata still does not prove source-level or semantic
 equivalence.
+
+Add `-RunAbiSmoke` to the validator to run the WSL export/callback check in the
+same workflow. Supply `-AbiArguments "41" -ExpectedValue 42` for the
+one-argument `add_one` example. The ABI smoke is intentionally separate from
+the trace-equivalence gate.
