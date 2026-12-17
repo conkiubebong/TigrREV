@@ -4,7 +4,8 @@ import fs
 from engine.binary import BinaryInfo, inspect_bytes
 from engine.callgraph import callee_label
 from engine.cfg import build_cfg
-from engine.ir import IrInstruction, lift_arm64_block, lift_block
+from engine.ir import (IrInstruction, lift_arm32_block, lift_arm64_block,
+                       lift_block)
 from engine.pseudocode import render_function_typed_named_symbols
 from engine.ssa import SsaFunction, build_ssa
 from engine.session import build_analysis_session
@@ -13,6 +14,8 @@ from engine.strings import extract_strings
 from engine.xrefs import XrefInfo, build_xrefs
 from architectures.x86_64 import Instruction, decode_block
 from architectures.arm64 import decode_block as decode_arm64_block
+from architectures.arm32 import decode_block as decode_arm32_block
+from architectures.arm32_thumb import decode_block as decode_thumb_block
 
 
 class AnalysisSnapshot:
@@ -137,11 +140,17 @@ def snapshot_from_file(path: str, requested_address: int = 0,
     if requested_section != "":
         result.status = "Ready — section " + requested_section \
             + " (read-only)"
+    decode_address: int = selected_address
+    thumb_mode: bool = False
+    if info.machine == "arm" and (selected_address & 1) != 0:
+        # ELF/COFF ARM symbols may carry the Thumb mode bit in bit zero.
+        decode_address = selected_address - 1
+        thumb_mode = True
     file_offset: int = -1
     for section in info.sections:
-        if selected_address >= section.address \
-                and selected_address < section.address + section.size:
-            delta: int = selected_address - section.address
+        if decode_address >= section.address \
+                and decode_address < section.address + section.size:
+            delta: int = decode_address - section.address
             if delta < section.file_size:
                 file_offset = section.file_offset + delta
     if file_offset >= 0 and selected_size > 0 \
@@ -151,7 +160,7 @@ def snapshot_from_file(path: str, requested_address: int = 0,
             hex_count = 64
         hex_cursor: int = 0
         while hex_cursor < hex_count:
-            hex_text: str = str(selected_address + hex_cursor) + ": "
+            hex_text: str = str(decode_address + hex_cursor) + ": "
             column: int = 0
             while column < 16 and hex_cursor + column < hex_count:
                 byte_value: int = data[file_offset + hex_cursor + column]
@@ -166,7 +175,7 @@ def snapshot_from_file(path: str, requested_address: int = 0,
             hex_cursor = hex_cursor + 16
         if info.machine == "arm64":
             decoded_arm64 = decode_arm64_block(data, file_offset,
-                                               selected_address,
+                                               decode_address,
                                                selected_size // 4)
             lifted_arm64: list[IrInstruction] = lift_arm64_block(
                 decoded_arm64)
@@ -184,6 +193,31 @@ def snapshot_from_file(path: str, requested_address: int = 0,
                 if arm_instruction.operands != "":
                     arm_text = arm_text + " " + arm_instruction.operands
                 result.assembly_lines.append(arm_text)
+        elif info.machine == "arm":
+            arm_count: int = selected_size // (2 if thumb_mode else 4)
+            if thumb_mode:
+                decoded_arm32 = decode_thumb_block(data, file_offset,
+                                                   decode_address, arm_count)
+            else:
+                decoded_arm32 = decode_arm32_block(data, file_offset,
+                                                   decode_address, arm_count)
+            lifted_arm32: list[IrInstruction] = lift_arm32_block(
+                decoded_arm32)
+            graph = build_cfg(lifted_arm32)
+            session = build_analysis_session(lifted_arm32, info, symbols)
+            arm32_xrefs: list[XrefInfo] = build_xrefs(lifted_arm32)
+            for xref in arm32_xrefs:
+                result.xref_lines.append(str(xref.source) + " -> "
+                                         + str(xref.target) + " ["
+                                         + xref.kind + "]")
+            function_ssa = build_ssa(graph, lifted_arm32)
+            for arm32_instruction in decoded_arm32:
+                arm32_text: str = str(arm32_instruction.address) + ": " \
+                    + arm32_instruction.mnemonic
+                if arm32_instruction.operands != "":
+                    arm32_text = arm32_text + " " \
+                        + arm32_instruction.operands
+                result.assembly_lines.append(arm32_text)
         else:
             decoded_x86: list[Instruction] = decode_block(data, file_offset,
                                                            selected_address,
