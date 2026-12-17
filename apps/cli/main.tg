@@ -921,9 +921,36 @@ def print_function_seeds(instructions: list[IrInstruction],
                          info: BinaryInfo,
                          symbols: list[SymbolInfo],
                          relocations: list[RelocationInfo] = [],
-                         unwind_starts: list[int] = []) -> None:
-    session = build_analysis_session(instructions, info, symbols, 0,
-                                     relocations, unwind_starts)
+                         unwind_starts: list[int] = [],
+                         infer_symbol_sizes: bool = True) -> None:
+    session_symbols: list[SymbolInfo] = symbols
+    session_relocations: list[RelocationInfo] = relocations
+    session_unwind_starts: list[int] = unwind_starts
+    if not infer_symbol_sizes and len(instructions) > 0:
+        window_start: int = instructions[0].address
+        window_end: int = instructions[len(instructions) - 1].address
+        window_end = window_end + instructions[len(instructions) - 1].size
+        bounded_symbols: list[SymbolInfo] = []
+        for symbol in symbols:
+            if symbol.address >= window_start and symbol.address < window_end:
+                bounded_symbols.append(symbol)
+        session_symbols = bounded_symbols
+        bounded_relocations: list[RelocationInfo] = []
+        for relocation in relocations:
+            if (relocation.slot_address >= window_start
+                    and relocation.slot_address < window_end) \
+                    or (relocation.addend >= window_start
+                        and relocation.addend < window_end):
+                bounded_relocations.append(relocation)
+        session_relocations = bounded_relocations
+        bounded_unwind_starts: list[int] = []
+        for unwind_start in unwind_starts:
+            if unwind_start >= window_start and unwind_start < window_end:
+                bounded_unwind_starts.append(unwind_start)
+        session_unwind_starts = bounded_unwind_starts
+    session = build_analysis_session(instructions, info, session_symbols, 0,
+                                     session_relocations, session_unwind_starts,
+                                     infer_symbol_sizes)
     functions: list[FunctionInfo] = session.functions
     print("functions=" + str(len(functions)))
     for function in functions:
@@ -977,7 +1004,7 @@ def analyze_file(path: str, offset_text: str, count_text: str,
         decoded_arm64 = decode_arm64_block(data, offset, address, count)
         lifted_arm64: list[IrInstruction] = lift_arm64_block(decoded_arm64)
         print_function_seeds(lifted_arm64, info, symbols, relocations,
-                             unwind_starts)
+                             unwind_starts, False)
         return 0
     if info.machine == "arm":
         if thumb_mode:
@@ -986,20 +1013,20 @@ def analyze_file(path: str, offset_text: str, count_text: str,
             decoded_arm32 = decode_arm32_block(data, offset, address, count)
         lifted_arm32: list[IrInstruction] = lift_arm32_block(decoded_arm32)
         print_function_seeds(lifted_arm32, info, symbols, relocations,
-                             unwind_starts)
+                             unwind_starts, False)
         return 0
     if info.machine == "riscv":
         decoded_riscv = decode_riscv_block(data, offset, address, count)
         lifted_riscv: list[IrInstruction] = lift_riscv_block(decoded_riscv)
         print_function_seeds(lifted_riscv, info, symbols, relocations,
-                             unwind_starts)
+                             unwind_starts, False)
         return 0
     if info.machine == "x86-64":
         decoded_x86: list[Instruction] = decode_block(data, offset, address,
                                                        count)
         lifted_x86: list[IrInstruction] = lift_block(decoded_x86)
         print_function_seeds(lifted_x86, info, symbols, relocations,
-                             unwind_starts)
+                             unwind_starts, False)
         return 0
     print("unsupported machine=" + info.machine)
     return 1

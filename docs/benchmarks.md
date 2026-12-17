@@ -77,3 +77,22 @@ with two iterations, `-IncludeCallgraph`, `-Section .text`, and an
 
 The CSV remains local at `work\benchmarks\libnzxkjmfw-20261218.csv` and is
 ignored by Git.
+
+## 2026-12-18 bounded `libmediapage.so` baseline
+
+Using the authorized ARM64 input with SHA-256
+`BE7BF7F56309CF6109A6574C5E5FCDC60AC5FD141B0D79771715F83016F938AC`, one
+iteration, `-Section .text`, and `-AnalysisLimit 4096` produced:
+
+| Command | Average ms |
+| --- | ---: |
+| inspect | 87.026 |
+| symbols | 134.263 |
+| strings | 128.223 |
+| jni | 255.559 |
+| analyze-section | 320.817 |
+
+The callgraph command is intentionally not included in this bounded baseline;
+its whole-file symbol/relocation scan has a separate cost profile. The CSV is
+local at `work\benchmarks\libmediapage-static-20261218.csv` and is ignored by
+Git.

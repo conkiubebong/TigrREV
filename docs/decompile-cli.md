@@ -22,6 +22,11 @@ runs the architecture decoder, TigrIL lifter, CFG, SSA, and pseudocode
 renderer. A symbol `st_size` is used as the exact byte range; inferred ranges
 retain their confidence in the output.
 
+Bounded `analyze-section` windows do not infer missing sizes by comparing every
+symbol in the whole library. They retain declared symbol sizes and local
+instruction evidence, and filter relocation/unwind seeds to the selected
+window. Full export indexing still performs the broader boundary inference.
+
 When a symbol name is available, the pseudocode header retains a sanitized
 version of that name; generated names are used only when no usable symbol is
 present.
