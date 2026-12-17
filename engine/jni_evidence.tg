@@ -42,11 +42,24 @@ class JniNativeMethodEvidence:
         self.confidence = confidence
 
 
+class JniIndirectCallSite:
+    address: int
+    load_operands: str
+    confidence: str
+
+    def __init__(self, address: int, load_operands: str,
+                 confidence: str) -> None:
+        self.address = address
+        self.load_operands = load_operands
+        self.confidence = confidence
+
+
 class JniEvidence:
     supported: bool
     jni_onload: list[int]
     register_natives_imports: list[str]
     call_sites: list[JniCallSite]
+    indirect_call_sites: list[JniIndirectCallSite]
     native_methods: list[JniNativeMethodEvidence]
     warnings: list[str]
 
@@ -55,6 +68,7 @@ class JniEvidence:
         self.jni_onload = []
         self.register_natives_imports = []
         self.call_sites = []
+        self.indirect_call_sites = []
         self.native_methods = []
         self.warnings = []
 
@@ -95,6 +109,16 @@ def add_call_site(result: list[JniCallSite], candidate: JniCallSite) -> None:
             return
     result.append(JniCallSite(candidate.address, candidate.target,
                               candidate.symbol, candidate.confidence))
+
+
+def add_indirect_call_site(result: list[JniIndirectCallSite],
+                           candidate: JniIndirectCallSite) -> None:
+    for existing in result:
+        if existing.address == candidate.address:
+            return
+    result.append(JniIndirectCallSite(candidate.address,
+                                      candidate.load_operands,
+                                      candidate.confidence))
 
 
 def method_pointer(data: list[int], info: BinaryInfo, address: int) -> int:
@@ -206,6 +230,46 @@ def scan_direct_registration_calls(data: list[int], info: BinaryInfo,
             cursor = cursor + chunk_count
 
 
+def scan_jni_indirect_calls(data: list[int], info: BinaryInfo,
+                            symbols: list[SymbolInfo],
+                            result: list[JniIndirectCallSite]) -> None:
+    """Report adjacent load/BLR pairs inside JNI_OnLoad only.
+
+    This is generic evidence of a callback or vtable dispatch, not proof that
+    the slot is RegisterNatives. A later runtime/ABI pass may refine it.
+    """
+    for symbol in symbols:
+        if symbol.name != "JNI_OnLoad" or not symbol.defined \
+                or symbol.address <= 0:
+            continue
+        size: int = symbol.size if symbol.size > 0 else 4096
+        if size > 16384:
+            size = 16384
+        for section in info.sections:
+            if not is_executable(section) or symbol.address < section.address \
+                    or symbol.address >= section.address + section.file_size:
+                continue
+            relative: int = symbol.address - section.address
+            offset: int = section.file_offset + relative
+            available: int = section.file_size - relative
+            count: int = size // 4
+            if count > available // 4:
+                count = available // 4
+            if count <= 1:
+                continue
+            instructions = decode_block(data, offset, symbol.address, count)
+            previous_mnemonic: str = ""
+            previous_operands: str = ""
+            for instruction in instructions:
+                if instruction.mnemonic == "blr" \
+                        and previous_mnemonic == "ldr":
+                    add_indirect_call_site(result, JniIndirectCallSite(
+                        instruction.address, previous_operands, "low"))
+                previous_mnemonic = instruction.mnemonic
+                previous_operands = instruction.operands
+            break
+
+
 def analyze_jni_evidence(data: list[int], info: BinaryInfo,
                          symbols: list[SymbolInfo],
                          relocations: list[RelocationInfo] = []) \
@@ -231,6 +295,7 @@ def analyze_jni_evidence(data: list[int], info: BinaryInfo,
                 and "RegisterNatives" not in result.register_natives_imports:
             result.register_natives_imports.append("RegisterNatives")
     scan_direct_registration_calls(data, info, symbols, result.call_sites)
+    scan_jni_indirect_calls(data, info, symbols, result.indirect_call_sites)
     scan_native_method_tables(data, info, result.native_methods)
     if len(result.register_natives_imports) > 0 \
             and len(result.call_sites) == 0:
@@ -258,6 +323,13 @@ def render_jni_evidence(result: JniEvidence) -> str:
                      + " target:" + str(call.target)
                      + " symbol:" + call.symbol
                      + " confidence:" + call.confidence)
+    lines.append("jni_indirect_call_sites=" +
+                 str(len(result.indirect_call_sites)))
+    for indirect_call in result.indirect_call_sites:
+        lines.append("jni_indirect_call=address:" +
+                     str(indirect_call.address)
+                     + " load:" + indirect_call.load_operands
+                     + " confidence:" + indirect_call.confidence)
     lines.append("native_methods=" + str(len(result.native_methods)))
     for method in result.native_methods:
         lines.append("native_method=table:" + str(method.table_address)

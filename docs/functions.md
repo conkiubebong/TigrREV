@@ -63,6 +63,17 @@ The command preserves dynamic RELA and compressed `DT_RELR` entries from
 sectionless ELF images and labels relative addends as image-relative evidence
 rather than runtime addresses.
 
+For conservative JNI evidence on ELF64 AArch64 images, use:
+
+```text
+tigrrev jni FILE
+```
+
+The command reports `JNI_OnLoad`, direct `RegisterNatives` evidence, bounded
+`JNINativeMethod` name/signature/function triples, and low-confidence adjacent
+load/`blr` dispatches inside `JNI_OnLoad`. An indirect dispatch is not labeled
+as `RegisterNatives` without symbol, ABI, or runtime evidence.
+
 `analyze` also prints inferred function ranges and their confidence. Symbol
 sizes are exact evidence. A defined symbol overrides a lower-confidence
 prologue/direct-call seed at the same address, preserving its name and known

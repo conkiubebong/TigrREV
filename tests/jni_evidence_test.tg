@@ -45,6 +45,7 @@ def test_jni_registration_evidence() -> None:
     assert len(result.register_natives_imports) == 1
     assert len(result.call_sites) == 1
     assert result.call_sites[0].address == 0x1000
+    assert len(result.indirect_call_sites) == 0
     assert len(result.native_methods) == 1
     assert result.native_methods[0].name == "nativeEntry"
     assert result.native_methods[0].signature == "(I)I"

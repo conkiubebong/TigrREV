@@ -104,6 +104,12 @@ also reads `PT_DYNAMIC` tables when section headers have been stripped,
 including compressed `DT_RELR` direct/bitmap entries, so it can replace a
 common `readelf -r`/`objdump -R` inspection step for packed ELF fixtures.
 
+`tigrrev jni FILE` reports conservative JNI evidence for ELF64 AArch64 files:
+`JNI_OnLoad`, direct `RegisterNatives` references, bounded native-method
+tables, and low-confidence indirect load/`blr` dispatches inside
+`JNI_OnLoad`. The latter is generic dispatch evidence and is not proof of a
+specific JNI API.
+
 For ELF images carrying a GNU-compatible `.eh_frame_hdr`,
 `tigrrev unwind FILE` reports bounded executable function-start evidence from
 the unwind table. These are medium-confidence boundaries, not source-level
