@@ -218,6 +218,32 @@ edge links evidence supplied by the trace producer to the inspected APK.
 The hash checks artifact identity. Trust in the observed registration
 depends on the trace producer.
 
+### Reconstruct a callback from a JNI registration trace
+
+```powershell
+.\out\tigrrev-apk.exe decompile-jni work\RUN\rebuilt\fixture.apk `
+    work\RUN\rebuilt\apk-jni.trace 'Lorg/tigrrev/jnifixture/Example;' subtract '(II)I' `
+    work\jni-callback.tg
+```
+
+The command selects a callback by the exact DEX owner, method and
+descriptor. It checks the APK SHA-256, a unique DEX declaration, the
+member's declared ABI and the file-backed executable RVA. Repeated trace
+rows for the same callback are accepted. Conflicting callbacks for the
+same tuple prevent export. The APK and function budgets match
+`decompile-native`, with a bounded scan of DEX declarations to establish
+uniqueness.
+
+The trace supplies the entry address. Function ranges use the available
+symbol, unwind and decoding evidence. A later matched callback in the
+same executable section bounds an otherwise unsized range. An export with an inferred end is
+marked `complete=False` and includes a boundary warning. ABI adaptation
+and unresolved operations also appear in the candidate warnings. The
+installed replay strips local symbols from the JNI bridge and captures
+both callback addresses from ART. It checks that callback export preserves
+the inferred range warning. The separate sectionless AArch64 fixture
+checks a scalar callback result with a host-native build.
+
 ### Export the package relationships as a diagram
 
 `graph-dot` emits a Graphviz DOT graph on standard output. Pass the same

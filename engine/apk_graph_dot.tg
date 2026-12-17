@@ -8,11 +8,13 @@ def dot_label(value: str) -> str:
 
 class ApkGraphOutput:
     dot: bool
+    quiet: bool
     nodes: dict[str, int]
     edges: dict[str, bool]
 
-    def __init__(self, dot: bool) -> None:
+    def __init__(self, dot: bool, quiet: bool = False) -> None:
         self.dot = dot
+        self.quiet = quiet
         self.nodes = {}
         self.edges = {}
 
@@ -34,7 +36,7 @@ class ApkGraphOutput:
             print("}")
 
     def say(self, line: str) -> None:
-        if not self.dot:
+        if not self.dot and not self.quiet:
             print(line)
 
     def node(self, kind: str, label: str) -> int:

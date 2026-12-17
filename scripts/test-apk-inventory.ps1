@@ -273,6 +273,7 @@ try {
             "LExample;|call|(I)I|lib/arm64-v8a/libmain.so|$rva",
             'LExample;|call|(J)I|lib/arm64-v8a/libsupport.so|999999999999',
             "LExample;|call|()I|lib/arm64-v8a/libmain.so|$rva",
+            "LExample;|call|(J)I|lib/arm64-v8a/libmain.so|$($rva + 1)",
             "LExample;|call|(I)I|lib/x86_64/libsupport.so|$rva"
         ))
         $runtimeGraph = @(& $cli analyze-runtime $nativeApk $tracePath)
@@ -283,6 +284,7 @@ try {
                 "edge=JNI_REGISTER owner=LExample; name=call signature=(I)I to=lib/arm64-v8a/libmain.so rva=$rva status=trace_matched from=classes.dex",
                 'edge=JNI_REGISTER owner=LExample; name=call signature=(J)I to=lib/arm64-v8a/libsupport.so rva=999999999999 status=target_unverified',
                 "edge=JNI_REGISTER owner=LExample; name=call signature=()I to=lib/arm64-v8a/libmain.so rva=$rva status=declaration_missing",
+                "edge=JNI_REGISTER owner=LExample; name=call signature=(J)I to=lib/arm64-v8a/libmain.so rva=$($rva + 1) status=target_unverified",
                 "edge=JNI_REGISTER owner=LExample; name=call signature=(I)I to=lib/x86_64/libsupport.so rva=$rva status=target_unverified")) {
             if ($runtimeGraph -cnotcontains $expected) { throw "missing trace graph line: $expected" }
         }
@@ -359,6 +361,68 @@ try {
         if (Compare-Object $expectedEdges $actualEdges) {
             throw "stripping section headers changed the JNI candidates"
         }
+
+        $hidden = & wsl.exe -- aarch64-linux-gnu-nm --defined-only "$wslWork/libmain.so" |
+            Where-Object { $_ -cmatch '^([0-9a-f]+) t Java_Example_call__J$' }
+        if ($LASTEXITCODE -ne 0 -or $hidden -cnotmatch '^([0-9a-f]+) t Java_Example_call__J$') {
+            throw 'could not locate the fixture callback before stripping'
+        }
+        $hiddenRva = [Convert]::ToInt64($Matches[1], 16)
+        $local = & wsl.exe -- aarch64-linux-gnu-nm --defined-only "$wslWork/libmain.so" |
+            Where-Object { $_ -cmatch '^([0-9a-f]+) t fixture_local_callback$' }
+        if ($LASTEXITCODE -ne 0 -or $local -cnotmatch '^([0-9a-f]+) t fixture_local_callback$') {
+            throw 'could not locate the first local fixture callback before stripping'
+        }
+        $localRva = [Convert]::ToInt64($Matches[1], 16)
+        $sectionlessHash = (Get-FileHash -LiteralPath $sectionlessApk).Hash.ToLowerInvariant()
+        $sectionlessTrace = Join-Path $work 'sectionless-callback.trace'
+        $sectionlessRows = @('TIGRSTUDIO_APK_JNI_TRACE/1', $sectionlessHash,
+            "LExample;|call|(I)I|lib/arm64-v8a/libmain.so|$localRva",
+            "LExample;|call|(J)I|lib/arm64-v8a/libmain.so|$hiddenRva")
+        [IO.File]::WriteAllLines($sectionlessTrace, [string[]]$sectionlessRows)
+        $callbackCandidate = Join-Path $work 'sectionless-callback.tg'
+        $export = @(& $cli decompile-jni $sectionlessApk $sectionlessTrace 'LExample;' call '(J)I' $callbackCandidate)
+        if ($LASTEXITCODE -ne 0 -or $export -cnotcontains
+                "jni_callback owner=LExample; name=call signature=(J)I from=classes.dex rva=$hiddenRva apk_sha256=$sectionlessHash" -or
+                -not ($export -cmatch '^exported=.* complete=False warnings=[1-9][0-9]*$') -or
+                -not ($export -cmatch '^warning=JNI trace identifies the entry address;')) {
+            throw "sectionless callback reconstruction did not record the inferred boundary: $export"
+        }
+        Add-Content -LiteralPath $callbackCandidate -Value "`nassert jni_callback_$hiddenRva() == 2" -Encoding ASCII
+        $callbackExe = Join-Path $work 'sectionless-callback.exe'
+        & daomai build --strict --release $callbackCandidate -o $callbackExe
+        if ($LASTEXITCODE -ne 0) { throw 'sectionless callback candidate failed native build' }
+        & $callbackExe
+        if ($LASTEXITCODE -ne 0) { throw 'sectionless callback did not preserve the selected function result' }
+
+        $neighbor = Join-Path $work 'sectionless-neighbor.tg'
+        $neighbors = @(& $cli decompile-jni $sectionlessApk $sectionlessTrace 'LExample;' call '(I)I' $neighbor)
+        if ($LASTEXITCODE -ne 0 -or -not ($neighbors -cmatch "^function=.* start=$localRva end=$hiddenRva ") -or
+                -not ($neighbors -cmatch 'function end is inferred from the next observed JNI callback$')) {
+            throw 'a preceding sectionless callback export overlapped the next observed callback'
+        }
+
+        $conflictingTrace = Join-Path $work 'conflicting-callback.trace'
+        [IO.File]::WriteAllLines($conflictingTrace, [string[]]($sectionlessRows +
+            "LExample;|call|(J)I|lib/arm64-v8a/libmain.so|$rva"))
+        $conflict = @(& $cli decompile-jni $sectionlessApk $conflictingTrace 'LExample;' call '(J)I' $refused)
+        if ($LASTEXITCODE -ne 1 -or (Test-Path -LiteralPath $refused) -or
+                -not ($conflict -cmatch '^JNI trace records conflicting callbacks')) {
+            throw 'conflicting JNI callbacks were accepted for reconstruction'
+        }
+        $badTargetTrace = Join-Path $work 'unaligned-callback.trace'
+        [IO.File]::WriteAllLines($badTargetTrace, [string[]]@('TIGRSTUDIO_APK_JNI_TRACE/1',
+            $nativeBefore.ToLowerInvariant(), "LExample;|call|(J)I|lib/arm64-v8a/libmain.so|$($rva + 1)"))
+        $badTarget = @(& $cli decompile-jni $nativeApk $badTargetTrace 'LExample;' call '(J)I' $refused)
+        if ($LASTEXITCODE -ne 1 -or (Test-Path -LiteralPath $refused) -or
+                -not ($badTarget -cmatch '^JNI export blocked status=target_unverified')) {
+            throw 'a misaligned callback was accepted for reconstruction'
+        }
+        $null = & $cli decompile-jni $nativeApk $sectionlessTrace 'LExample;' call '(J)I' $refused
+        if ($LASTEXITCODE -ne 1 -or (Test-Path -LiteralPath $refused)) {
+            throw 'a different APK accepted the sectionless callback trace'
+        }
+        Write-Host 'APK JNI callback reconstruction: ok (sectionless export, inferred boundary and rejection checks)'
 
         $ambiguousApk = Join-Path $work "native-ambiguous.apk"
         [IO.File]::Copy($nativeApk, $ambiguousApk)

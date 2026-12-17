@@ -73,7 +73,15 @@ def read_apk_jni_trace(raw: list[int]) -> ApkJniTrace:
 def apk_jni_rva_is_executable(data: list[int], wide: bool, rva: int) -> bool:
     # Trace addresses are relative to the image base, with the file header
     # mapped at virtual address zero. Resolve the address against PT_LOAD.
-    if read_u16(data, 16) != 3:
+    if read_u16(data, 16) != 3 or rva <= 0:
+        return False
+    machine: int = read_u16(data, 18)
+    thumb: bool = machine == 40 and (rva & 1) != 0
+    if thumb:
+        rva = rva - 1
+    elif (machine == 40 or machine == 183) and (rva & 3) != 0:
+        return False
+    elif machine == 243 and (rva & 1) != 0:
         return False
     layout: ElfDynamicSegment = read_elf_dynamic_segment(data, wide)
     if layout.status != "ok":

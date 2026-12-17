@@ -6,7 +6,7 @@ from engine.cfg import build_cfg
 from engine.dex_decompiler import render_dex_method
 from engine.export_policy import is_export_path_allowed
 from engine.functions import (FunctionInfo, add_function, add_symbol_functions,
-                              discover_functions, executable_address)
+                              discover_functions, executable_address, same_executable_section)
 from engine.ir import IrInstruction, lift_arm32_block, lift_arm64_block, lift_block, lift_riscv_block
 from engine.ranges import FunctionRange, infer_ranges, infer_ranges_from_instructions
 from engine.session import build_analysis_session
@@ -71,7 +71,8 @@ def decompile_output_allowed(output_path: str) -> bool:
 def decompile_binary(data: list[int], info: BinaryInfo, symbols: list[SymbolInfo],
                      address: int, output_path: str, thumb_mode: bool,
                      analysis_limit: int = 0, reject_oversize: bool = False,
-                     output_symbol: str = "") -> int:
+                     output_symbol: str = "", trace_entry: bool = False,
+                     next_trace_address: int = 0) -> int:
     if thumb_mode and (address & 1) != 0:
         address = address - 1
     if info.format == "unknown":
@@ -110,10 +111,20 @@ def decompile_binary(data: list[int], info: BinaryInfo, symbols: list[SymbolInfo
         return 0
     functions: list[FunctionInfo] = []
     add_symbol_functions(functions, symbols, info.sections)
+    if next_trace_address > address and same_executable_section(info.sections, address, next_trace_address):
+        add_function(functions, next_trace_address, "runtime-registration", "medium")
+    following_unwind: int = 0
     for unwind_start in unwind_starts:
         if unwind_start == address:
             add_function(functions, address, "unwind", "medium")
-            break
+            if not trace_entry:
+                break
+        if trace_entry and unwind_start > address \
+                and (following_unwind == 0 or unwind_start < following_unwind) \
+                and same_executable_section(info.sections, address, unwind_start):
+            following_unwind = unwind_start
+    if following_unwind != 0:
+        add_function(functions, following_unwind, "unwind", "medium")
     requested_known: bool = False
     for function in functions:
         if function.address == address:
@@ -146,8 +157,6 @@ def decompile_binary(data: list[int], info: BinaryInfo, symbols: list[SymbolInfo
                                                        probe_count)
             probe_instructions = lift_arm64_block(
                 probe_decoded_arm64)
-            merge_function_seeds(functions, discover_functions(
-                probe_instructions, info.sections, 0, [], unwind_starts))
         elif info.machine == "arm":
             probe_count_arm32: int = probe_size // (2 if thumb_mode else 4)
             if thumb_mode:
@@ -158,8 +167,6 @@ def decompile_binary(data: list[int], info: BinaryInfo, symbols: list[SymbolInfo
                     data, probe_offset, selected.start, probe_count_arm32)
             probe_instructions = lift_arm32_block(
                 probe_decoded_arm32)
-            merge_function_seeds(functions, discover_functions(
-                probe_instructions, info.sections, 0, [], unwind_starts))
         elif info.machine == "riscv":
             probe_count_riscv: int = probe_size // 2
             probe_decoded_riscv = decode_riscv_block(data, probe_offset,
@@ -168,13 +175,12 @@ def decompile_binary(data: list[int], info: BinaryInfo, symbols: list[SymbolInfo
                                                        probe_size)
             probe_instructions = lift_riscv_block(
                 probe_decoded_riscv)
-            merge_function_seeds(functions, discover_functions(
-                probe_instructions, info.sections, 0, [], unwind_starts))
         elif info.machine == "x86-64":
             probe_decoded_x86: list[Instruction] = decode_block(
                 data, probe_offset, selected.start, probe_size, probe_size)
             probe_instructions = lift_block(
                 probe_decoded_x86)
+        if not trace_entry and len(probe_instructions) > 0:
             merge_function_seeds(functions, discover_functions(
                 probe_instructions, info.sections, 0, [], unwind_starts))
         if len(probe_instructions) > 0:
@@ -240,7 +246,7 @@ def decompile_binary(data: list[int], info: BinaryInfo, symbols: list[SymbolInfo
         print("unsupported machine=" + info.machine)
         return 1
     final_selected: FunctionRange = find_range(final_session.ranges, address)
-    if final_selected.start == address:
+    if final_selected.start == address and not trace_entry:
         if analysis_limit > 0 \
                 and final_selected.end > final_selected.start + analysis_limit:
             final_selected.end = final_selected.start + analysis_limit
@@ -253,6 +259,15 @@ def decompile_binary(data: list[int], info: BinaryInfo, symbols: list[SymbolInfo
     if output_path != "":
         source = render_tigr_source_named_symbols(function_ssa,
                                                   display_name, symbols)
+        if trace_entry and not exact_symbol:
+            boundary: str = selected.end_source
+            if selected.end == next_trace_address and selected.end_source == "next-seed":
+                boundary = "the next observed JNI callback"
+            warning: str = "JNI trace identifies the entry address; the function end is inferred from " \
+                + boundary
+            source.source = source.source + "\n# " + warning + "\n"
+            source.complete = False
+            source.warnings.append(warning)
         fs.write_text(output_path, source.source)
         print("exported=" + output_path + " complete="
               + str(source.complete) + " warnings="
@@ -263,6 +278,16 @@ def decompile_binary(data: list[int], info: BinaryInfo, symbols: list[SymbolInfo
     print(render_structured_function_named_symbols(function_ssa, display_name,
                                                    symbols))
     return 0
+
+
+def decompile_trace_entry(data: list[int], info: BinaryInfo, address: int,
+                          output_path: str, analysis_limit: int, next_rva: int) -> int:
+    symbols: list[SymbolInfo] = parse_symbols(data)
+    thumb_mode: bool = info.machine == "arm" and (address & 1) != 0
+    start: int = address - 1 if thumb_mode else address
+    next_address: int = next_rva & -2 if info.machine == "arm" else next_rva
+    return decompile_binary(data, info, symbols, address, output_path, thumb_mode,
+                            analysis_limit, True, "jni_callback_" + str(start), True, next_address)
 
 
 def decompile_file(path: str, address_text: str,

@@ -148,6 +148,10 @@ try {
             '-shared', '-fPIC', '-Wall', '-Wextra', '-Werror',
             '-o', "$wslWork/original/libjni-bridge.so", "$fixtures/jni-bridge.c",
             "-L$wslWork/original", '-Wl,-z,defs', '-ljni-logic', '-ldl')
+        if ($WslAndroidJar) {
+            $strip = "$WslNdkRoot/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip"
+            Invoke-ReplayCommand wsl.exe @('--', $strip, '--strip-unneeded', "$wslWork/original/libjni-bridge.so")
+        }
     } else {
         Invoke-ReplayCommand wsl.exe @("--", "gcc", "-shared", "-nostdlib",
             "-Wl,-soname,libjni-logic.so", "-o", "$wslWork/original/libjni-logic.so",
@@ -247,6 +251,28 @@ try {
                 $installedReplay = Invoke-InstalledReplay $variant "org.tigrrev.jnifixture.r$runId.$variant"
                 $traces[$variant] = $installedReplay.trace
                 $loaderPaths[$variant] = $installedReplay.helper
+            }
+            $callbackRanges = @()
+            foreach ($signature in @('(II)I', '(JJ)J')) {
+                $suffix = if ($signature -ceq '(II)I') { 'int' } else { 'long' }
+                $callback = "$work/rebuilt/jni-callback-$suffix.tg"
+                $callbackExport = @(Invoke-ReplayCommand $apkCli @('decompile-jni', "$work/rebuilt/fixture.apk",
+                    "$work/rebuilt/apk-jni.trace", 'Lorg/tigrrev/jnifixture/Example;', 'subtract', $signature, $callback))
+                if (-not ($callbackExport -cmatch '^exported=.* complete=False warnings=[1-9][0-9]*$') -or
+                        -not ($callbackExport -cmatch '^warning=JNI trace identifies the entry address;')) {
+                    throw "stripped JNI callback $signature did not preserve its boundary uncertainty"
+                }
+                $range = @($callbackExport -cmatch '^function=\S+ start=[0-9]+ end=[0-9]+ confidence=')
+                if ($range.Count -ne 1 -or $range[0] -cnotmatch ' start=([0-9]+) end=([0-9]+) ') {
+                    throw "stripped JNI callback $signature did not report one range"
+                }
+                $callbackRanges += [pscustomobject]@{ Start = [int64]$Matches[1]; End = [int64]$Matches[2] }
+                [IO.File]::WriteAllLines((Join-Path $repoRoot "$work/rebuilt/jni-callback-$suffix.txt"),
+                    [string[]]$callbackExport)
+            }
+            $ordered = @($callbackRanges | Sort-Object Start)
+            if ($ordered[0].End -gt $ordered[1].Start) {
+                throw 'stripped APK reconstruction exceeded the next observed callback address'
             }
         } else {
             $remote = "/data/local/tmp/tigr-jni-replay-$runId"

@@ -4,7 +4,7 @@ import sys
 from zip_file import ZipFile
 from zip_sys import sys_open_read, sys_size, sys_read_at, sys_close
 from sha2 import Hasher, new_sha256, sha256_hex
-from apps.cli.decompile import decompile_named_bytes, decompile_output_allowed
+from apps.cli.decompile import decompile_named_bytes, decompile_output_allowed, decompile_trace_entry
 from engine.binary import BinaryInfo, inspect_bytes, read_u16
 from engine.dex_native import (DexNativeInventory, read_dex_native_declarations,
                                render_dex_native_declaration)
@@ -13,7 +13,7 @@ from engine.elf_jni_exports import ElfJniExports, read_elf_jni_exports
 from engine.jni_names import jni_short_name, jni_long_name
 from engine.android_manifest import ManifestMetadata, read_android_manifest
 from engine.apk_graph_dot import ApkGraphOutput
-from engine.apk_jni_trace import (ApkJniTrace, read_apk_jni_trace,
+from engine.apk_jni_trace import (ApkJniTrace, ApkJniRegistration, read_apk_jni_trace,
                                   apk_jni_rva_is_executable, jni_method_fields)
 
 
@@ -192,15 +192,7 @@ class ApkJniIndex:
             prefix: str = "edge=JNI_REGISTER " + observation.method + " to=" + observation.member \
                 + " rva=" + str(observation.rva)
             path: str = self.dex_paths[observation.method] if observation.method in self.dex_paths else ""
-            status: str = "trace_matched"
-            if not self.dex_complete:
-                status = "incomplete_dex"
-            elif path == "":
-                status = "declaration_missing"
-            elif self.dex_counts[observation.method] != 1:
-                status = "declaration_ambiguous"
-            elif not observation.executable:
-                status = "target_unverified"
+            status: str = self.registration_status(observation)
             if status == "trace_matched":
                 graph.say(prefix + " status=" + status + " from=" + path)
                 method: int = graph.declaration(observation.method, path)
@@ -211,6 +203,17 @@ class ApkJniIndex:
                 graph.say(prefix + " status=" + status)
                 origin: int = graph.node("Runtime claim", observation.method)
                 graph.unresolved(origin, "JNI_REGISTER", status, observation.member + " RVA " + str(observation.rva))
+
+    def registration_status(self, observation: ApkJniRegistration) -> str:
+        if not self.dex_complete:
+            return "incomplete_dex"
+        if observation.method not in self.dex_counts:
+            return "declaration_missing"
+        if self.dex_counts[observation.method] != 1:
+            return "declaration_ambiguous"
+        if not observation.executable:
+            return "target_unverified"
+        return "trace_matched"
 
 
 def analyze_member(archive: ZipFile, index: int, path: str, abi: str,
@@ -245,16 +248,18 @@ def analyze_member(archive: ZipFile, index: int, path: str, abi: str,
                 graph.say("dex_native path=" + path + " status=" + dex.status
                       + " declarations=" + str(len(dex.declarations)))
                 for method in dex.declarations:
+                    fields: str = jni_method_fields(method.owner, method.name, method.signature)
+                    if trace.digest != "":
+                        jni.add_dex_method(fields, path)
+                    if graph.quiet:
+                        continue
                     graph.say("declaration=native path=" + path + " "
                           + render_dex_native_declaration(method))
                     short: str = jni_short_name(method)
-                    fields: str = jni_method_fields(method.owner, method.name, method.signature)
                     declaration: int = graph.declaration(fields, path)
                     graph.link(member, declaration, "declares")
                     jni.add_declaration("from=" + path + " " + fields, short,
                                         jni_long_name(method, short), declaration)
-                    if trace.digest != "":
-                        jni.add_dex_method(fields, path)
             return
         elf: ElfDependencies = read_elf_dependencies(data)
         abi_check: str = abi_status(abi, elf.bits, elf.machine) if elf.bits > 0 else "unknown"
@@ -266,6 +271,8 @@ def analyze_member(archive: ZipFile, index: int, path: str, abi: str,
             for observation in trace.registrations:
                 if observation.member == path:
                     observation.executable = apk_jni_rva_is_executable(data, elf.bits == 64, observation.rva)
+            if graph.quiet:
+                return
             exports: ElfJniExports = read_elf_jni_exports(data, elf.bits == 64)
             graph.say("jni_exports path=" + path + " status=" + exports.status
                   + " source=" + exports.source
@@ -303,11 +310,10 @@ def analyze_member(archive: ZipFile, index: int, path: str, abi: str,
 
 
 def analyze_contents(archive: ZipFile, membership: dict[str, int], trace: ApkJniTrace,
-                     graph: ApkGraphOutput) -> None:
+                     graph: ApkGraphOutput, jni: ApkJniIndex) -> None:
     remaining: int = 32 * 1024 * 1024
     attempts: int = 0
     skipped: int = 0
-    jni: ApkJniIndex = ApkJniIndex()
     for index in range(len(archive.entries)):
         entry = archive.entries[index]
         path: str = entry.name
@@ -331,8 +337,9 @@ def analyze_contents(archive: ZipFile, membership: dict[str, int], trace: ApkJni
         attempts = attempts + 1
         remaining = remaining - cost
         analyze_member(archive, index, path, native_abi(path), membership, limit, jni, trace, graph)
-    jni.report(graph)
-    jni.report_runtime(trace, graph)
+    if not graph.quiet:
+        jni.report(graph)
+        jni.report_runtime(trace, graph)
     graph.say("content_attempts=" + str(attempts) + " content_skipped=" + str(skipped))
     if graph.dot and skipped != 0:
         graph.node("Analysis budget", "Skipped or ambiguous members: " + str(skipped))
@@ -392,7 +399,8 @@ def inspect_apk(path: str, analyze: bool = False, trace_path: str = "", dot: boo
               + " asset_members=" + str(asset_count)
               + " resource_members=" + str(resource_count))
         if analyze:
-            analyze_contents(archive, membership, trace, graph)
+            jni: ApkJniIndex = ApkJniIndex()
+            analyze_contents(archive, membership, trace, graph, jni)
             graph.finish()
         archive.close()
         return 0
@@ -401,58 +409,134 @@ def inspect_apk(path: str, analyze: bool = False, trace_path: str = "", dot: boo
         return 1
 
 
-def decompile_apk_member(path: str, member: str, symbol: str, output: str) -> int:
+def apk_export_member(archive: ZipFile, member: str) -> list[int]:
+    selected_index: int = -1
+    member_count: int = 0
+    manifest_count: int = 0
+    for index in range(len(archive.entries)):
+        entry = archive.entries[index]
+        if entry.name == "AndroidManifest.xml" and entry.is_regular():
+            manifest_count = manifest_count + 1
+        if entry.name == member:
+            member_count = member_count + 1
+            if entry.is_regular():
+                selected_index = index
+    if manifest_count != 1 or member_count != 1 or selected_index < 0:
+        print("APK export requires one manifest and one regular member=" + member)
+        return []
+    selected = archive.entries[selected_index]
+    if selected.size > APK_NATIVE_MEMBER_LIMIT or selected.comp_size > APK_NATIVE_MEMBER_LIMIT:
+        print("APK member exceeds export budget bytes=" + str(APK_NATIVE_MEMBER_LIMIT))
+        return []
+    try:
+        data: list[int] = archive.read(selected_index, APK_NATIVE_MEMBER_LIMIT)
+        return data
+    except Exception as error:
+        print("APK member is unreadable=" + member)
+        return []
+
+
+def decompile_apk_bytes(data: list[int], member: str, symbol: str, output: str,
+                        rva: int = -1, next_rva: int = 0) -> int:
+    if len(data) == 0:
+        return 1
     abi: str = native_abi(member)
-    if abi == "" or symbol == "" or not output.endswith(".tg"):
+    info: BinaryInfo = inspect_bytes(data)
+    if info.format != "ELF" or read_u16(data, 16) != 3 \
+            or abi_status(abi, info.bits, read_u16(data, 18)) != "match":
+        print("APK member is not an ELF shared library matching its declared ABI=" + abi)
+        return 1
+    print("apk_member=" + member + " abi=" + abi + " member_sha256=" + sha256_hex(data))
+    if rva >= 0:
+        return decompile_trace_entry(data, info, rva, output, APK_FUNCTION_EXPORT_LIMIT, next_rva)
+    else:
+        return decompile_named_bytes(data, info, symbol, output, APK_FUNCTION_EXPORT_LIMIT, True)
+
+
+def decompile_apk_member(path: str, member: str, symbol: str, output: str) -> int:
+    if native_abi(member) == "" or symbol == "" or not output.endswith(".tg"):
         print("expected a lib/<abi>/<library>.so member, a symbol and a .tg destination")
         return 2
     if path == output or not decompile_output_allowed(output):
         return 2
     try:
         archive: ZipFile = ZipFile(path)
-        selected_index: int = -1
-        member_count: int = 0
-        manifest_count: int = 0
-        for index in range(len(archive.entries)):
-            entry = archive.entries[index]
-            if entry.name == "AndroidManifest.xml" and entry.is_regular():
-                manifest_count = manifest_count + 1
-            if entry.name == member:
-                member_count = member_count + 1
-                if entry.is_regular():
-                    selected_index = index
-        if manifest_count != 1 or member_count != 1 or selected_index < 0:
-            archive.close()
-            print("APK export requires one manifest and one regular member=" + member)
-            return 1
-        selected = archive.entries[selected_index]
-        if selected.size > APK_NATIVE_MEMBER_LIMIT or selected.comp_size > APK_NATIVE_MEMBER_LIMIT:
-            archive.close()
-            print("APK member exceeds export budget bytes=" + str(APK_NATIVE_MEMBER_LIMIT))
-            return 1
-        data: list[int] = []
-        try:
-            data = archive.read(selected_index, APK_NATIVE_MEMBER_LIMIT)
-        except Exception as error:
-            archive.close()
-            print("APK member is unreadable=" + member)
-            return 1
+        data: list[int] = apk_export_member(archive, member)
         archive.close()
-        info: BinaryInfo = inspect_bytes(data)
-        if info.format != "ELF" or read_u16(data, 16) != 3 \
-                or abi_status(abi, info.bits, read_u16(data, 18)) != "match":
-            print("APK member is not an ELF shared library matching its declared ABI=" + abi)
-            return 1
-        print("apk_member=" + member + " abi=" + abi + " member_sha256=" + sha256_hex(data))
-        return decompile_named_bytes(data, info, symbol, output, APK_FUNCTION_EXPORT_LIMIT, True)
+        return decompile_apk_bytes(data, member, symbol, output)
     except Exception as error:
         print("APK export error: could not read the archive or write the candidate")
+        return 1
+
+
+def decompile_apk_jni(path: str, trace_path: str, method: str, output: str) -> int:
+    if path == output or trace_path == output or not output.endswith(".tg") \
+            or not decompile_output_allowed(output):
+        print("JNI export requires a separate .tg destination")
+        return 2
+    try:
+        trace: ApkJniTrace = read_runtime_trace(trace_path)
+        archive: ZipFile = ZipFile(path)
+        if trace.digest == "" or archive_digest(archive) != trace.digest:
+            archive.close()
+            print("apk JNI trace error: invalid trace or APK SHA-256 mismatch")
+            return 1
+        selected: int = -1
+        for index in range(len(trace.registrations)):
+            record: ApkJniRegistration = trace.registrations[index]
+            if record.method != method:
+                continue
+            if selected >= 0 and (record.member != trace.registrations[selected].member \
+                    or record.rva != trace.registrations[selected].rva):
+                archive.close()
+                print("JNI trace records conflicting callbacks for " + method)
+                return 1
+            selected = index
+        if selected < 0:
+            archive.close()
+            print("JNI trace has no matching registration for " + method)
+            return 1
+        observation: ApkJniRegistration = trace.registrations[selected]
+        member: str = observation.member
+        if native_abi(member) == "":
+            archive.close()
+            print("JNI callback is outside a canonical APK library path")
+            return 1
+        membership: dict[str, int] = {}
+        for entry in archive.entries:
+            name: str = entry.name
+            if name == member or is_dex_member(name):
+                membership[name] = membership[name] + 1 if name in membership else 1
+        graph: ApkGraphOutput = ApkGraphOutput(False, True)
+        jni: ApkJniIndex = ApkJniIndex()
+        analyze_contents(archive, membership, trace, graph, jni)
+        status: str = jni.registration_status(observation)
+        if status != "trace_matched":
+            archive.close()
+            print("JNI export blocked status=" + status + " " + method)
+            return 1
+        data: list[int] = apk_export_member(archive, member)
+        archive.close()
+        next_rva: int = 0
+        for registered in trace.registrations:
+            if registered.member == member and registered.rva > observation.rva \
+                    and (next_rva == 0 or registered.rva < next_rva) \
+                    and jni.registration_status(registered) == "trace_matched":
+                next_rva = registered.rva
+        print("jni_callback " + method + " from=" + jni.dex_paths[method]
+              + " rva=" + str(observation.rva) + " apk_sha256=" + trace.digest)
+        return decompile_apk_bytes(data, member, "", output, observation.rva, next_rva)
+    except Exception as error:
+        print("JNI export error: could not read the archive or write the candidate")
         return 1
 
 
 def main() -> None:
     arguments: list[str] = sys.argv
     count: int = len(arguments)
+    if (count == 7 or count == 8) and arguments[count - 7] == "decompile-jni":
+        method: str = jni_method_fields(arguments[count - 4], arguments[count - 3], arguments[count - 2])
+        sys.exit(decompile_apk_jni(arguments[count - 6], arguments[count - 5], method, arguments[count - 1]))
     if (count == 5 or count == 6) and arguments[count - 5] == "decompile-native":
         sys.exit(decompile_apk_member(arguments[count - 4], arguments[count - 3],
                                       arguments[count - 2], arguments[count - 1]))
@@ -471,6 +555,7 @@ def main() -> None:
     print("       tigrrev-apk analyze-runtime APK TRACE")
     print("       tigrrev-apk graph-dot APK [TRACE]")
     print("       tigrrev-apk decompile-native APK MEMBER SYMBOL OUTPUT.tg")
+    print("       tigrrev-apk decompile-jni APK TRACE OWNER METHOD DESCRIPTOR OUTPUT.tg")
     sys.exit(2)
 
 

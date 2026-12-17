@@ -12,6 +12,12 @@ Java_Example_call__I:
     ret
 .size Java_Example_call__I, .-Java_Example_call__I
 
+.type fixture_local_callback, %function
+fixture_local_callback:
+    mov x0, #1
+    ret
+.size fixture_local_callback, .-fixture_local_callback
+
 .global Java_Example_call__J
 .hidden Java_Example_call__J
 .type Java_Example_call__J, %function
