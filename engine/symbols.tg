@@ -786,20 +786,23 @@ def append_dynamic_relr_table(data: list[int], info: BinaryInfo,
         count = 1000000
     base: int = 0
     for index in range(count):
-        entry: int = read_u64(data, offset + index * 8)
-        if entry < 0:
+        entry_offset: int = offset + index * 8
+        entry_low: int = read_u32(data, entry_offset)
+        entry_high: int = read_u32(data, entry_offset + 4)
+        if entry_low < 0 or entry_high < 0:
             continue
-        if (entry & 1) == 0:
-            append_relr_entry(data, info, entry, result)
-            base = entry + 8
+        if (entry_low & 1) == 0:
+            direct_address: int = entry_low + entry_high * 4294967296
+            append_relr_entry(data, info, direct_address, result)
+            base = direct_address + 8
             continue
-        bitmap: int = entry
-        # DaoMai's signed integer ABI cannot represent 1<<63; the ELF reader
-        # already rejects such unsigned u64 values, so keep the bounded
-        # representable bitmap range explicit instead of overflowing.
-        for bit in range(1, 63):
-            if (bitmap & (1 << bit)) != 0:
+        for bit in range(1, 32):
+            if (entry_low & (2 ** bit)) != 0:
                 append_relr_entry(data, info, base + bit * 8, result)
+        for high_bit in range(0, 32):
+            if (entry_high & (2 ** high_bit)) != 0:
+                append_relr_entry(data, info, base + (high_bit + 32) * 8,
+                                  result)
         base = base + 63 * 8
 
 

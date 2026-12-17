@@ -194,16 +194,20 @@ def test_sectionless_elf_dynamic_symbols() -> None:
     put_u64(image, dynamic + 128, 0)
     put_u64(image, dynamic + 136, 0)
     put_u64(image, 700, 0x1018)
-    put_u64(image, 708, 3)
+    put_u32(image, 708, 3)
+    put_u32(image, 712, 0x80000000)
     put_u64(image, 0x1018, 0x1020)
     put_u64(image, 0x1028, 0x1030)
+    put_u64(image, 0x1218, 0x1220)
     relocations = parse_elf_relocations(image)
-    assert len(relocations) == 2
+    assert len(relocations) == 3
     assert relocations[0].relocation_type == 0x10000
     assert relocations[0].slot_address == 0x1018
     assert relocations[0].addend == 0x1020
     assert relocations[1].slot_address == 0x1028
     assert relocations[1].addend == 0x1030
+    assert relocations[2].slot_address == 0x1218
+    assert relocations[2].addend == 0x1220
 
 
 test_elf64_symbols()
