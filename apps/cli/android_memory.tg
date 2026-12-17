@@ -1,6 +1,8 @@
 """Android ARM64 process inspector CLI for authorized debug targets."""
 
 import sys
+import fs
+from engine.export_policy import is_export_path_allowed
 from engine.memory import (render_memory_ranges, render_memory_read,
                             render_register_read)
 from platform.android_memory import ReadResult, read_process, readable_maps
@@ -11,6 +13,7 @@ from engine.runtime_regions import (discover_runtime_regions,
 
 def usage() -> None:
     print("usage: tigrrev-memory-android read PID ADDRESS LENGTH")
+    print("       tigrrev-memory-android capture PID ADDRESS LENGTH OUTPUT")
     print("       tigrrev-memory-android maps PID")
     print("       tigrrev-memory-android regions PID")
     print("       tigrrev-memory-android regs TID")
@@ -19,7 +22,8 @@ def usage() -> None:
 def main() -> None:
     args: list[str] = sys.argv
     base: int = 1
-    if len(args) > 0 and (args[0] == "read" or args[0] == "maps"
+    if len(args) > 0 and (args[0] == "read" or args[0] == "capture"
+                          or args[0] == "maps"
                           or args[0] == "regions" or args[0] == "regs"):
         base = 0
     if len(args) == base + 4 and args[base] == "read":
@@ -31,6 +35,31 @@ def main() -> None:
                                         read_result.error, read_result.data)
         for line in read_lines:
             print(line)
+        return
+    if len(args) == base + 5 and args[base] == "capture":
+        pid_capture: int = int(args[base + 1])
+        address_capture: int = int(args[base + 2])
+        length_capture: int = int(args[base + 3])
+        output_capture: str = args[base + 4]
+        if not is_export_path_allowed(output_capture):
+            print("refusing capture outside ignored work path: "
+                  + output_capture)
+            sys.exit(2)
+        capture_result: ReadResult = read_process(
+            pid_capture, address_capture, length_capture)
+        capture_lines = render_memory_read(
+            "android", pid_capture, address_capture, length_capture,
+            capture_result.ok, capture_result.transferred,
+            capture_result.error, capture_result.data)
+        for line in capture_lines:
+            print(line)
+        if not capture_result.ok:
+            sys.exit(1)
+        captured: list[int] = []
+        for value in capture_result.data:
+            captured.append(value)
+        fs.write_bytes(output_capture, captured)
+        print("captured=" + output_capture + " bytes=" + str(len(captured)))
         return
     if len(args) == base + 2 and args[base] == "maps":
         ranges = readable_maps(int(args[base + 1]))

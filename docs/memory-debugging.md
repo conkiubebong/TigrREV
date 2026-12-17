@@ -110,6 +110,12 @@ for a later authorized runtime unpacking trace. Each command requires an
 explicit PID/TID, address, and length where applicable; none performs a
 system-wide memory scan.
 
+For an explicitly authorized target, `capture PID ADDRESS LENGTH OUTPUT` adds
+one bounded byte snapshot. The output must be under an ignored local-work path
+or an explicitly external absolute path, and the complete mapped range is
+validated before reading. A capture is evidence for a later decoder pass, not
+proof that the region is safe or semantically equivalent to the original file.
+
 The DaoMaiUI workspace now exposes a `Memory / Registers` panel. It shows
 verified file-backed image ranges immediately and explicitly reports when no
 live process is attached; live reads remain delegated to the platform readers
