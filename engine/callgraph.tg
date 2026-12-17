@@ -212,4 +212,18 @@ def build_call_graph(instructions: list[IrInstruction],
                 add_edge(graph, caller, target, edge_kind, edge_confidence)
             else:
                 add_edge(graph, caller, 0, "indirect", "unknown")
+        elif instruction.opcode == "control.indirect_jump":
+            target: int = resolved_indirect_target(instructions, index,
+                                                   symbols, relocations)
+            if target >= 0:
+                edge_kind: str = "tail-indirect-relocation" \
+                    if relative_relocation_target(
+                        relocations,
+                        indirect_slot_target(instructions, index)) >= 0 \
+                    else "tail-indirect-resolved"
+                edge_confidence: str = "medium" \
+                    if edge_kind == "tail-indirect-relocation" else "high"
+                add_edge(graph, caller, target, edge_kind, edge_confidence)
+            else:
+                add_edge(graph, caller, 0, "tail-indirect", "unknown")
     return graph

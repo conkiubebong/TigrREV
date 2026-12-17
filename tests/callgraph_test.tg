@@ -104,9 +104,32 @@ def test_relative_relocation_call_has_internal_target() -> None:
     assert graph.edges[0].confidence == "medium"
 
 
+def test_indirect_tail_jump_preserves_dispatch_edge() -> None:
+    function: FunctionInfo = FunctionInfo(0x7000, "dispatcher", "test",
+                                           "high")
+    page: IrInstruction = IrInstruction(0x7000, 4, "address.make")
+    page.writes.append("x8")
+    page.immediate = 0x8000
+    load: IrInstruction = IrInstruction(0x7004, 4, "memory.load")
+    load.writes.append("x8")
+    load.memory_reads.append("memory[x8]")
+    jump: IrInstruction = IrInstruction(0x7008, 4,
+                                        "control.indirect_jump")
+    jump.reads.append("x8")
+    relocations: list[RelocationInfo] = [RelocationInfo(0x8000, 1027, "",
+                                                         0x7010, "relative")]
+    graph: CallGraph = build_call_graph([page, load, jump], [function], [],
+                                        relocations)
+    assert len(graph.edges) == 1
+    assert graph.edges[0].callee == 0x7010
+    assert graph.edges[0].kind == "tail-indirect-relocation"
+    assert graph.edges[0].confidence == "medium"
+
+
 test_call_graph()
 test_resolved_indirect_import()
 test_resolved_arm64_register_import()
 test_resolved_got_import_has_explicit_kind()
 test_relative_relocation_call_has_internal_target()
+test_indirect_tail_jump_preserves_dispatch_edge()
 print("call graph tests: ok")

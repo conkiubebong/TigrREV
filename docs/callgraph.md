@@ -40,6 +40,11 @@ uncertainty:
 - AArch64 `R_AARCH64_RELATIVE` slots retain their ELF addend as an internal
   static target. The addend is evidence for the image-relative target, not a
   runtime pointer until the load bias/capture is observed.
+- `br`/indirect tail-dispatch edges are retained as `tail-indirect` when the
+  target is unknown, or `tail-indirect-relocation`/`tail-indirect-resolved`
+  when the bounded slot slice has evidence. This keeps control-flow-flattened
+  function relationships visible without turning every unresolved branch into
+  a guessed function.
 
 Vtable discovery and general pointer/data-flow based indirect-call recovery
 remain later evidence passes.
