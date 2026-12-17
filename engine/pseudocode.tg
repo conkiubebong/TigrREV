@@ -726,6 +726,16 @@ def render_instruction_with_symbols(instruction: SsaInstruction,
         return atomic_store_name + "(" + memory_write + ", " \
             + source + ");"
     if instruction.opcode == "memory.load":
+        if "word_load_at" in instruction.effects:
+            address_width: str = "32" if "address_width=32" in instruction.effects else "64"
+            value_at: str = "memory_read_u32_at(" + source + ", " \
+                + str(instruction.immediate) + ", " + address_width + ")"
+            if len(instruction.writes) == 0:
+                return value_at + ";"
+            value_at = result_expression(instruction, value_at) \
+                if "sign_extend_i32_result" in instruction.effects \
+                else "(" + value_at + " & 4294967295)"
+            return destination + " = " + value_at + ";"
         if "x86_dword" in instruction.effects:
             value: str = "memory_read_u32_slot(\"" + memory_read + "\")"
             if "sign_extend" in instruction.effects:

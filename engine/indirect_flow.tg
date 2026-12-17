@@ -96,8 +96,9 @@ def table_address_before(instructions: list[IrInstruction], index: int,
     while cursor >= 0 and index - cursor <= 8:
         candidate: IrInstruction = instructions[cursor]
         if writes_register(candidate, register):
-            if candidate.opcode != "memory.load" \
-                    or len(candidate.memory_reads) == 0:
+            if candidate.opcode != "memory.load" or len(candidate.memory_reads) == 0:
+                return -1
+            if "word_load_at" in candidate.effects and "address_width=32" not in candidate.effects:
                 return -1
             fields: list[str] = parse_memory_slot(candidate.memory_reads[0])
             if len(fields) != 2:

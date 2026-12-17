@@ -321,6 +321,7 @@ def render_tigr_source_named_symbols(function: SsaFunction, name: str,
     has_wrapped_subtraction: bool = False
     has_sign_extension: bool = False
     has_x86_dword_memory: bool = False
+    has_word_load_at: bool = False
     for block_return in function.blocks:
         for instruction_return in block_return.instructions:
             if instruction_return.opcode == "control.return" \
@@ -335,6 +336,8 @@ def render_tigr_source_named_symbols(function: SsaFunction, name: str,
             if instruction_return.opcode == "reg.sxtw" \
                     or "sign_extend_i32_result" in instruction_return.effects:
                 has_sign_extension = True
+            if "word_load_at" in instruction_return.effects:
+                has_word_load_at = True
     arguments: list[str] = known_abi_arguments(name)
     discovered: list[str] = discovered_arguments(function)
     for argument in discovered:
@@ -374,6 +377,11 @@ def render_tigr_source_named_symbols(function: SsaFunction, name: str,
         lines.append("")
         lines.append("def memory_write_u32_slot(slot: str, value: int) -> None:")
         lines.append("    pass")
+    if has_word_load_at:
+        lines.append("")
+        lines.append("# Supply a four-byte little-endian read at base + displacement, modulo address_bits.")
+        lines.append("def memory_read_u32_at(base: int, displacement: int, address_bits: int) -> int:")
+        lines.append("    return 0")
     support_lines: list[str] = [
         "# Symbolic incoming stack base; concrete value requires a runtime adapter.",
         "stack_entry: int = 0",
@@ -515,7 +523,8 @@ def render_tigr_source_named_symbols(function: SsaFunction, name: str,
         lines.append(support_line)
     built_in_stubs: list[str] = [
         "memory_read", "memory_write", "memory_read_slot",
-        "memory_write_slot", "memory_read_u32_slot", "memory_write_u32_slot", "sign_extend_i32",
+        "memory_write_slot", "memory_read_u32_slot", "memory_write_u32_slot",
+        "memory_read_u32_at", "sign_extend_i32",
         "system_register", "address", "call_indirect",
         "goto_indirect",
         "compare", "compare_equal", "compare_not_equal", "compare_ge",

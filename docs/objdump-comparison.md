@@ -214,8 +214,11 @@ default to RV64. TigrIL covers compressed branches, full-width logical
 operations, stack adjustments and doubleword spills. Word arithmetic,
 including the compressed forms, truncates the result to 32 bits and
 sign-extends it to 64 bits. XOR-immediate and immediate shifts also lift to
-TigrIL. Shifts distinguish RV32, RV64 and RV64 word forms. Narrow compressed
-loads currently have decoder coverage only.
+TigrIL. Shifts distinguish RV32, RV64 and RV64 word forms. `LW`, `C.LW`
+and `C.LWSP` emit an address-based, four-byte little-endian read with RV64
+sign extension. The emitted code reports a runtime adapter requirement
+until the caller supplies the reader. Narrow compressed stores currently
+have decoder coverage only.
 
 The exported `arithmetic` function returns the same signed 64-bit value as
 the original RV64GC function on all 1,073 input pairs. The reference runner
@@ -236,6 +239,36 @@ qemu-riscv64 work/compiler-decoder/rv64-original > work/compiler-decoder/rv64-re
 python3 tests/fixtures/verify-compiler-arithmetic.py rv64 work/compiler-decoder/rv64-results.bin \
   work/compiler-decoder/rv64-arithmetic.so
 ```
+
+### Verify the RV64 indexed load with fixture memory
+
+`indexed_load` from the same compiler fixture uses `C.LW` after two
+compressed shifts and an address addition. Its generated Tigr code passes
+the current SSA base value, displacement and address width to
+`memory_read_u32_at`. Compare the generated candidate to the RV64
+original with a bounded reader over a fixture-owned buffer.
+
+```powershell
+.\out\tigrrev.exe decompile-name work\compiler-decoder\rv64.elf indexed_load work\compiler-decoder\rv64-indexed-load.tg
+wsl.exe -- python3 tests/fixtures/verify-rv64-indexed-load.py bind `
+  work/compiler-decoder/rv64-indexed-load.tg work/compiler-decoder/rv64-indexed-bound.tg
+.\scripts\package-tigr-candidate.ps1 -CandidatePath work\compiler-decoder\rv64-indexed-bound.tg `
+  -FunctionName indexed_load -Arity 2 -ProjectDir work\compiler-decoder\rv64-indexed-project `
+  -OutputPath work\compiler-decoder\rv64-indexed.so
+```
+
+```sh
+"$clang" --target=riscv64-linux-gnu -march=rv64gc -O2 -ffreestanding \
+  -nostdlib -static -fuse-ld=lld -DTEST_INDEXED_LOAD tests/fixtures/acceptance-compiler.c \
+  tests/fixtures/acceptance-compiler-runner.c -o work/compiler-decoder/rv64-indexed-original
+qemu-riscv64 work/compiler-decoder/rv64-indexed-original > work/compiler-decoder/rv64-indexed-results.bin
+python3 tests/fixtures/verify-rv64-indexed-load.py verify work/compiler-decoder/rv64-indexed-results.bin \
+  work/compiler-decoder/rv64-indexed.so
+```
+
+The Tigr library matched the original's full return register for all 256
+base/index pairs, including values that exercise sign extension and
+overflow. The bound adapter also rejected a read past its buffer.
 
 ## RISC-V reconstruction
 

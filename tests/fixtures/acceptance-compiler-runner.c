@@ -2,6 +2,14 @@ typedef unsigned int u32;
 
 #if defined(__riscv) && __riscv_xlen == 64
 typedef long result_register;
+#if defined(TEST_INDEXED_LOAD)
+extern result_register indexed_load_register(const volatile u32 *words, u32 index);
+__asm__(".text\n"
+        ".globl indexed_load_register\n"
+        ".type indexed_load_register, @function\n"
+        "indexed_load_register:\n"
+        "tail indexed_load\n");
+#else
 extern result_register arithmetic_register(u32 left, u32 right);
 // The assembly entry forwards the call while exposing the whole a0 register.
 __asm__(".text\n"
@@ -9,6 +17,7 @@ __asm__(".text\n"
         ".type arithmetic_register, @function\n"
         "arithmetic_register:\n"
         "tail arithmetic\n");
+#endif
 #define ARG0 "a0"
 #define ARG1 "a1"
 #define ARG2 "a2"
@@ -37,15 +46,31 @@ struct case_result {
     result_register result;
 };
 
+static const u32 edges[] = {0, 1, 0x7fffffffu, 0x80000000u,
+                            0x80000001u, 0xfffffffeu, 0xffffffffu};
+
+#if defined(TEST_INDEXED_LOAD)
+static struct case_result results[16 * 16];
+static volatile u32 words[32];
+
+static void fill_results(void) {
+    for (unsigned index = 0; index < 32; ++index)
+        words[index] = index < 7 ? edges[index] : (index * 0x9e3779b9u) ^ 0x80ff0100u;
+    for (unsigned base = 0; base < 16; ++base) {
+        for (unsigned index = 0; index < 16; ++index)
+            results[base * 16 + index] = (struct case_result){
+                base, index, indexed_load_register(words + base, index)
+            };
+    }
+}
+#else
 static struct case_result results[1073];
 
 static u32 next_value(u32 state) {
     return state * 1664525u + 1013904223u;
 }
 
-void _start(void) {
-    static const u32 edges[] = {0, 1, 0x7fffffffu, 0x80000000u,
-                                0x80000001u, 0xfffffffeu, 0xffffffffu};
+static void fill_results(void) {
     unsigned index = 0;
     for (unsigned left = 0; left < 7; ++left) {
         for (unsigned right = 0; right < 7; ++right) {
@@ -60,7 +85,11 @@ void _start(void) {
         state = next_value(left);
         results[index] = (struct case_result){left, state, arithmetic_register(left, state)};
     }
+}
+#endif
 
+void _start(void) {
+    fill_results();
     // Linux write(stdout, results, size) and exit(status).
     const char *bytes = (const char *)results;
     unsigned remaining = sizeof results;

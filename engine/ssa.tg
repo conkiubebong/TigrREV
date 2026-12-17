@@ -504,8 +504,11 @@ def build_ssa(graph: ControlFlowGraph, instructions: list[IrInstruction],
                 ssa_instruction.effects.append(effect)
             for memory_read in instruction.memory_reads:
                 ssa_instruction.memory_reads.append(memory_read)
-                ssa_instruction.memory_values.append(
-                    memory_value(memory_state, memory_read))
+                # A slot spelling does not prove two effective addresses alias
+                # when the base register can change between accesses.
+                if "word_load_at" not in instruction.effects:
+                    ssa_instruction.memory_values.append(
+                        memory_value(memory_state, memory_read))
             for memory_write in instruction.memory_writes:
                 ssa_instruction.memory_writes.append(memory_write)
                 stored_value: str = "const_" + str(instruction.immediate)

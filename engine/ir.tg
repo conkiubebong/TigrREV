@@ -1467,7 +1467,7 @@ def lift_riscv_instruction(instruction: RiscvInstruction) -> IrInstruction:
             or mnemonic == "c.slli" or mnemonic == "c.srli" or mnemonic == "c.srai":
         compressed: bool = mnemonic.startswith("c.")
         word_shift: bool = mnemonic.endswith("w")
-        width: int = instruction.shift_width
+        width: int = 32 if word_shift else instruction.register_width
         if (compressed and len(parts) == 2) or (not compressed and len(parts) == 3):
             amount: int = riscv_immediate(parts[len(parts) - 1])
             if parts[0] == "x0":
@@ -1481,7 +1481,27 @@ def lift_riscv_instruction(instruction: RiscvInstruction) -> IrInstruction:
                 ir.effects.append("riscv_shift32" if width == 32 else "riscv_shift64")
                 if word_shift:
                     ir.effects.append("sign_extend_i32_result")
-    elif mnemonic == "ld" or mnemonic == "lw" or mnemonic == "lb" \
+    elif mnemonic == "lw" or mnemonic == "c.lw" or mnemonic == "c.lwsp":
+        if len(parts) == 2 and is_register(parts[0]):
+            base: str = memory_base_register(parts[1])
+            offset_at: int = parts[1].find("#")
+            width = instruction.register_width
+            if base != "" and offset_at >= 0 and (width == 32 or width == 64):
+                ir.opcode = "memory.load"
+                ir.effects.append("read_memory")
+                ir.effects.append("width=32")
+                ir.effects.append("word_load_at")
+                ir.reads.append(base)
+                ir.immediate = riscv_immediate(parts[1][offset_at:-1])
+                ir.memory_reads.append(memory_slot(parts[1]))
+                if width == 64:
+                    ir.effects.append("sign_extend_i32_result")
+                else:
+                    ir.effects.append("address_width=32")
+                # A load into x0 still accesses memory and can fault.
+                if parts[0] != "x0":
+                    ir.writes.append(parts[0])
+    elif mnemonic == "ld" or mnemonic == "lb" \
             or mnemonic == "c.ld" or mnemonic == "c.ldsp":
         ir.opcode = "memory.load"
         ir.effects.append("read_memory")

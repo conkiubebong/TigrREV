@@ -196,6 +196,8 @@ def register_value_at(instructions: list[IrInstruction], index: int,
                 if candidate.opcode == "reg.add_imm" \
                 else base - candidate.immediate
         if candidate.opcode == "memory.load" and len(candidate.memory_reads) > 0:
+            if "word_load_at" in candidate.effects and "address_width=32" not in candidate.effects:
+                return -1
             fields: list[str] = memory_base_and_offset(
                 candidate.memory_reads[0])
             if len(fields) != 2:

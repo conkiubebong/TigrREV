@@ -125,9 +125,9 @@ def test_immediate_shift_widths() -> None:
         0x82, 0x80,              # ret
     ]
     rows = decode_block(code, 0, 0, 4)
-    assert rows[0].mnemonic == "slli" and rows[0].shift_width == 64
+    assert rows[0].mnemonic == "slli" and rows[0].register_width == 64
     assert rows[1].mnemonic == "srai" and rows[1].operands == "x10, x10, #63"
-    assert rows[2].mnemonic == "srliw" and rows[2].shift_width == 32
+    assert rows[2].mnemonic == "srliw" and rows[2].register_width == 64
     assert decode_one(code, 0, 0, 32).mnemonic == "word"
     assert decode_one(code, 4, 4, 32).mnemonic == "word"
     assert decode_one(code, 8, 8, 32).mnemonic == "word"
@@ -164,6 +164,48 @@ def test_word_arithmetic_does_not_inherit_a_full_width_address() -> None:
     assert indirect_slot_target(narrowed, 3) == -1
     conservative = detect_indirect_flow(narrowed)
     assert conservative[0].table_address == -1
+
+
+def test_word_load_uses_current_ssa_address() -> None:
+    code: list[int] = [
+        0x13, 0x05, 0x45, 0x00,  # addi a0, a0, 4
+        0x08, 0x41,              # c.lw a0, 0(a0)
+        0x82, 0x80,              # ret
+    ]
+    lifted = lift_riscv_block(decode_block(code, 0, 0, 3))
+    assert lifted[1].opcode == "memory.load"
+    assert lifted[1].reads[0] == "x10"
+    assert "width=32" in lifted[1].effects
+    result = render_tigr_source(build_ssa(build_cfg(lifted), lifted))
+    assert not result.complete and len(result.warnings) == 1
+    assert result.warnings[0] == "memory operations require a target runtime adapter"
+    assert result.source.find("sign_extend_i32(memory_read_u32_at(x10_v1, 0, 64))") >= 0
+
+    stack_load = lift_riscv_block(decode_block([0x12, 0x45], 0, 0, 1))
+    assert stack_load[0].opcode == "memory.load" and stack_load[0].reads[0] == "x2"
+    assert stack_load[0].immediate == 4
+
+    # RV32 preserves the loaded low 32 bits, RV64 extends the loaded sign.
+    rv32 = lift_riscv_block(decode_block(code, 0, 0, 3, -1, 32))
+    rv32_source = render_tigr_source(build_ssa(build_cfg(rv32), rv32))
+    assert rv32_source.source.find("(memory_read_u32_at(x10_v1, 0, 32) & 4294967295)") >= 0
+
+    discard: list[int] = [0x03, 0x20, 0xC5, 0xFF, 0x82, 0x80]  # lw x0, -4(a0); ret
+    discarded = lift_riscv_block(decode_block(discard, 0, 0, 2))
+    assert len(discarded[0].writes) == 0 and discarded[0].immediate == -4
+    discard_source = render_tigr_source(build_ssa(build_cfg(discarded), discarded))
+    assert discard_source.source.find("\n    memory_read_u32_at(arg_x10, -4, 64)\n") >= 0
+
+    # A narrow read must never be reported as an RV64 pointer-sized slot.
+    call: list[int] = [0x17, 0x05, 0x00, 0x00, 0x08, 0x41, 0xE7, 0x00, 0x05, 0x00]
+    rv64_call = lift_riscv_block(decode_block(call, 0, 0x1000, 3))
+    assert indirect_slot_target(rv64_call, 2) == -1
+    rv64_flow = detect_indirect_flow(rv64_call)
+    assert rv64_flow[0].table_address == -1
+    rv32_call = lift_riscv_block(decode_block(call, 0, 0x1000, 3, -1, 32))
+    assert indirect_slot_target(rv32_call, 2) == 0
+    rv32_flow = detect_indirect_flow(rv32_call)
+    assert rv32_flow[0].table_address == 0
 
 
 def test_compressed_branch_export() -> None:
@@ -321,6 +363,7 @@ test_compiler_compressed_instructions()
 test_word_arithmetic_export()
 test_immediate_shift_widths()
 test_word_arithmetic_does_not_inherit_a_full_width_address()
+test_word_load_uses_current_ssa_address()
 test_compressed_branch_export()
 test_mixed_width_data_flow()
 test_sparse_argument_slots()
