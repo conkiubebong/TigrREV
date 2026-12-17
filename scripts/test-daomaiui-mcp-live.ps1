@@ -88,17 +88,17 @@ try {
         Assert-HttpStatus "http://127.0.0.1:18765/snapshot" "POST" @{ Authorization = "Bearer tigrrev-test" } 405
         Write-Host "DaoMaiUI HTTP auth/method guards: ok"
 
-        foreach ($tool in @("ui.inspect_tree", "ui.accessibility_tree")) {
+        foreach ($tool in @("ui.inspect_tree", "ui_snapshot", "ui.accessibility_tree")) {
             $payload = "{""jsonrpc"":""2.0"",""id"":1,""method"":""initialize"",""params"":{""protocolVersion"":""2025-06-18""}}`n"
             $payload += "{""jsonrpc"":""2.0"",""id"":2,""method"":""tools/list"",""params"":{}}`n"
             $payload += "{""jsonrpc"":""2.0"",""id"":3,""method"":""tools/call"",""params"":{""name"":""$tool"",""arguments"":{}}}`n"
             $result = Invoke-McpStdio (Join-Path $repoRoot $mcpOut) $payload
             $text = $result.Text
             $errorText = $result.Error
-            if ($text -notmatch '"serverInfo"' -or $text -notmatch [regex]::Escape($tool)) {
+            if ($text -notmatch '"serverInfo"' -or $text -notmatch [regex]::Escape($tool) -or $text -notmatch 'readOnlyHint') {
                 throw "MCP tools/call failed for ${tool}: $errorText output=$text"
             }
-            if ($tool -eq "ui.inspect_tree" -and $text -notmatch 'widgets') {
+            if (($tool -eq "ui.inspect_tree" -or $tool -eq "ui_snapshot") -and $text -notmatch 'widgets') {
                 throw "snapshot tools/call did not return widgets: $text"
             }
             if ($tool -eq "ui.accessibility_tree" -and $text -notmatch 'tigr-ui-accessibility/1') {

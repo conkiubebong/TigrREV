@@ -39,9 +39,10 @@ For the full app-attached gate, including real `tools/call` requests, run:
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts/test-daomaiui-mcp-live.ps1
 ```
 
-It starts the debug shell, calls both `ui.inspect_tree` and
-`ui.accessibility_tree` through the native stdio adapter, and checks the
-returned snapshot/accessibility payloads. It also verifies the HTTP read-only
+It starts the debug shell, calls `ui.inspect_tree`, the legacy `ui_snapshot`
+alias, and `ui.accessibility_tree` through the native stdio adapter, and checks
+the returned snapshot/accessibility payloads and `readOnlyHint` annotations. It
+also verifies the HTTP read-only
 guards: wrong bearer token (`401`), non-loopback host (`403`), and non-GET
 method (`405`). It also rejects unknown tools, malformed JSON-RPC, and a
 frame larger than the 64 KiB input budget.
