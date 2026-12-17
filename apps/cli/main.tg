@@ -27,6 +27,7 @@ from engine.strings import extract_strings
 from architectures.x86_64 import Instruction, decode_block
 from architectures.arm64 import decode_block as decode_arm64_block
 from architectures.arm32 import decode_block as decode_arm32_block
+from architectures.arm32_thumb import decode_block as decode_thumb_block
 from architectures.dex import decode_block as decode_dex_block
 from architectures.riscv import decode_block as decode_riscv_block
 from architectures.wasm import decode_block as decode_wasm_block
@@ -37,6 +38,7 @@ def usage() -> None:
     print("       tigrrev symbols FILE")
     print("       tigrrev strings FILE [MIN_LENGTH]")
     print("       tigrrev disasm FILE OFFSET COUNT [ADDRESS]")
+    print("       tigrrev disasm-thumb FILE OFFSET COUNT [ADDRESS]")
     print("       tigrrev analyze FILE OFFSET COUNT [ADDRESS]")
     print("       tigrrev analyze-section FILE SECTION [MAX_BYTES]")
     print("       tigrrev decompile FILE ADDRESS")
@@ -232,6 +234,24 @@ def disasm_file(path: str, offset_text: str, count_text: str,
         print("unsupported machine=" + info.machine)
         return 1
     instructions: list[Instruction] = decode_block(data, offset, address, count)
+    for instruction in instructions:
+        text: str = str(instruction.address) + ": " + instruction.mnemonic
+        if instruction.operands != "":
+            text = text + " " + instruction.operands
+        print(text)
+    return 0
+
+
+def disasm_thumb_file(path: str, offset_text: str, count_text: str,
+                      address_text: str) -> int:
+    offset: int = int(offset_text)
+    count: int = int(count_text)
+    address: int = offset if address_text == "" else int(address_text)
+    if offset < 0 or count < 0:
+        print("offset and count must be non-negative")
+        return 2
+    data: list[int] = fs.read_bytes(path)
+    instructions = decode_thumb_block(data, offset, address, count)
     for instruction in instructions:
         text: str = str(instruction.address) + ": " + instruction.mnemonic
         if instruction.operands != "":
@@ -578,6 +598,7 @@ def main() -> None:
     if len(args) > 0 and (args[0] == "inspect" or args[0] == "symbols"
             or args[0] == "strings"
             or args[0] == "disasm" or args[0] == "analyze"
+            or args[0] == "disasm-thumb"
             or args[0] == "analyze-section" or args[0] == "decompile"
             or args[0] == "decompile-name"):
         base = 0
@@ -594,6 +615,10 @@ def main() -> None:
         sys.exit(disasm_file(args[base + 1], args[base + 2], args[base + 3], ""))
     if count == 5 and args[base] == "disasm":
         sys.exit(disasm_file(args[base + 1], args[base + 2], args[base + 3], args[base + 4]))
+    if count == 4 and args[base] == "disasm-thumb":
+        sys.exit(disasm_thumb_file(args[base + 1], args[base + 2], args[base + 3], ""))
+    if count == 5 and args[base] == "disasm-thumb":
+        sys.exit(disasm_thumb_file(args[base + 1], args[base + 2], args[base + 3], args[base + 4]))
     if count == 4 and args[base] == "analyze":
         sys.exit(analyze_file(args[base + 1], args[base + 2], args[base + 3], ""))
     if count == 5 and args[base] == "analyze":

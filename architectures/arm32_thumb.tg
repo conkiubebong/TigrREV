@@ -1,0 +1,181 @@
+"""Bounded ARMv7 Thumb-1/Thumb-2 baseline decoder.
+
+Thumb mode is selected explicitly by the caller.  The decoder keeps unknown
+halfwords as ``word`` records and never reads past the supplied byte window.
+"""
+
+from architectures.arm32 import Instruction
+
+
+def invalid(address: int) -> Instruction:
+    return Instruction(address, 0, "invalid", "")
+
+
+def u16(data: list[int], offset: int) -> int:
+    if offset < 0 or offset + 2 > len(data):
+        return -1
+    return data[offset] + (data[offset + 1] << 8)
+
+
+def signed_bits(value: int, bits: int) -> int:
+    sign: int = 1 << (bits - 1)
+    return value - (1 << bits) if value & sign != 0 else value
+
+
+def reg_name(number: int) -> str:
+    if number == 13:
+        return "sp"
+    if number == 14:
+        return "lr"
+    if number == 15:
+        return "pc"
+    return "r" + str(number)
+
+
+def condition_name(value: int) -> str:
+    names: list[str] = ["eq", "ne", "cs", "cc", "mi", "pl", "vs", "vc",
+                        "hi", "ls", "ge", "lt", "gt", "le", "", "nv"]
+    return names[value] if value >= 0 and value < len(names) else ""
+
+
+def decode_one(data: list[int], offset: int, address: int) -> Instruction:
+    half: int = u16(data, offset)
+    if half < 0:
+        return invalid(address)
+
+    # Thumb-2 BL: two little-endian halfwords, PC is address + 4.
+    if (half & 0xF800) == 0xF000:
+        second: int = u16(data, offset + 2)
+        if second >= 0 and (second & 0xF800) == 0xF800:
+            sign: int = (half >> 10) & 1
+            imm10: int = half & 0x03FF
+            j1: int = (second >> 13) & 1
+            j2: int = (second >> 11) & 1
+            imm11: int = second & 0x07FF
+            i1: int = 1 ^ (j1 ^ sign)
+            i2: int = 1 ^ (j2 ^ sign)
+            encoded: int = (sign << 24) | (i1 << 23) | (i2 << 22) \
+                | (imm10 << 12) | (imm11 << 1)
+            target: int = address + 4 + signed_bits(encoded, 25)
+            return Instruction(address, 4, "bl", str(target))
+
+    if half == 0xBF00:
+        return Instruction(address, 2, "nop", "")
+    if (half & 0xFF00) == 0xDF00:
+        return Instruction(address, 2, "svc", "")
+
+    # Shift by immediate: lsl/lsr/asr Rd, Rm, #imm5.
+    shift_opcode: int = (half >> 11) & 0x3
+    if shift_opcode < 3 and (half & 0xE000) == 0:
+        names: list[str] = ["lsl", "lsr", "asr"]
+        amount: int = (half >> 6) & 0x1F
+        if shift_opcode != 0 or amount != 0:
+            return Instruction(address, 2, names[shift_opcode],
+                               reg_name(half & 7) + ", "
+                               + reg_name((half >> 3) & 7) + ", #"
+                               + str(amount))
+
+    # Add/subtract register or 3-bit immediate.
+    if (half & 0xF800) == 0x1800:
+        immediate: bool = (half & 0x0200) != 0
+        subtract: bool = (half & 0x0100) != 0
+        name: str = "sub" if subtract else "add"
+        rd: str = reg_name(half & 7)
+        rn: str = reg_name((half >> 3) & 7)
+        third: str = "#" + str((half >> 6) & 7) if immediate \
+            else reg_name((half >> 6) & 7)
+        return Instruction(address, 2, name, rd + ", " + rn + ", " + third)
+
+    # mov/cmp/add/sub with an 8-bit immediate.
+    immediate_opcode: int = (half >> 11) & 3
+    if (half & 0xE000) == 0x2000:
+        names: list[str] = ["mov", "cmp", "add", "sub"]
+        return Instruction(address, 2, names[immediate_opcode],
+                           reg_name((half >> 8) & 7) + ", #"
+                           + str(half & 0xFF))
+
+    # High-register operations and BX/BLX.
+    if (half & 0xFC00) == 0x4400:
+        operation: int = (half >> 8) & 3
+        left: int = ((half >> 4) & 8) | ((half >> 3) & 7)
+        right: int = half & 0xF
+        if operation == 3:
+            name = "blx" if (half & 0x0080) != 0 else "bx"
+            return Instruction(address, 2, name, reg_name(right))
+        names = ["add", "cmp", "mov"]
+        return Instruction(address, 2, names[operation], reg_name(left)
+                           + ", " + reg_name(right))
+
+    # PC-relative and SP-relative word loads.
+    if (half & 0xF800) == 0x4800:
+        target: int = (address + 4) & ~3
+        target = target + ((half & 0xFF) << 2)
+        return Instruction(address, 2, "ldr", reg_name((half >> 8) & 7)
+                           + ", [pc, #" + str(target - address) + "]")
+    if (half & 0xF000) == 0x9000:
+        load: bool = (half & 0x0800) != 0
+        name = "ldr" if load else "str"
+        return Instruction(address, 2, name, reg_name((half >> 8) & 7)
+                           + ", [sp, #" + str((half & 0xFF) << 2) + "]")
+
+    # Register/immediate-offset loads and stores.
+    if (half & 0xE000) == 0x6000:
+        byte: bool = (half & 0x1000) != 0
+        load = (half & 0x0800) != 0
+        name = ("ldrb" if load else "strb") if byte \
+            else ("ldr" if load else "str")
+        scale: int = 1 if byte else 4
+        return Instruction(address, 2, name, reg_name(half & 7) + ", ["
+                           + reg_name((half >> 3) & 7) + ", #"
+                           + str(((half >> 6) & 0x1F) * scale) + "]")
+
+    # Push/pop register list (including LR/PC).
+    if (half & 0xFE00) == 0xB400:
+        registers: str = ""
+        for index in range(8):
+            if (half & (1 << index)) != 0:
+                if registers != "":
+                    registers = registers + ", "
+                registers = registers + reg_name(index)
+        if (half & 0x0100) != 0:
+            registers = registers + (", " if registers != "" else "") + "lr"
+        return Instruction(address, 2, "push", "{" + registers + "}")
+    if (half & 0xFE00) == 0xBC00:
+        registers = ""
+        for index in range(8):
+            if (half & (1 << index)) != 0:
+                if registers != "":
+                    registers = registers + ", "
+                registers = registers + reg_name(index)
+        if (half & 0x0100) != 0:
+            registers = registers + (", " if registers != "" else "") + "pc"
+        return Instruction(address, 2, "pop", "{" + registers + "}")
+
+    # Conditional branch and unconditional branch.
+    if (half & 0xF000) == 0xD000 and (half & 0x0F00) != 0x0F00:
+        displacement: int = signed_bits(half & 0xFF, 8) << 1
+        target = address + 4 + displacement
+        return Instruction(address, 2, "b." + condition_name((half >> 8) & 0xF),
+                           str(target))
+    if (half & 0xF800) == 0xE000:
+        displacement = signed_bits(half & 0x7FF, 11) << 1
+        target = address + 4 + displacement
+        return Instruction(address, 2, "b", str(target))
+
+    return Instruction(address, 2, "word", str(half))
+
+
+def decode_block(data: list[int], offset: int, address: int,
+                 count: int) -> list[Instruction]:
+    result: list[Instruction] = []
+    cursor: int = offset
+    pc: int = address
+    for _i in range(count):
+        instruction: Instruction = decode_one(data, cursor, pc)
+        if instruction.size == 0:
+            break
+        step: int = instruction.size
+        result.append(instruction)
+        cursor = cursor + step
+        pc = pc + step
+    return result

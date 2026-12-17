@@ -62,8 +62,12 @@ comments, resolves bounded `method_ids` names for virtual calls, and rejects
 truncated or over-sized code items.
 
 An ARMv7/A32 baseline is also available for common immediate data-processing,
-load/store, branch, `bx`/`blx`, `svc`, and `nop` instructions. Thumb and NEON
-remain explicit future decoder scopes.
+load/store, branch, `bx`/`blx`, `svc`, and `nop` instructions. Thumb-1 and
+bounded Thumb-2 `bl` are
+available through `tigrrev disasm-thumb FILE OFFSET COUNT [ADDRESS]`; the mode
+is explicit because an ARM binary does not reliably encode the instruction
+mode for every function in its file header. NEON remains an explicit future
+decoder scope.
 
 `tigrrev analyze FILE OFFSET COUNT [ADDRESS]` lifts the selected instruction
 window and reports deterministic function seeds from the entry point and

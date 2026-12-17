@@ -1,0 +1,43 @@
+"""ARMv7 Thumb decoder tests."""
+
+from architectures.arm32_thumb import decode_block, decode_one
+from engine.ir import lift_arm32_block
+
+
+def test_thumb_baseline() -> None:
+    code: list[int] = [
+        0x01, 0x20,       # movs r0, #1
+        0x03, 0x30,       # adds r0, #3
+        0x00, 0x60,       # str r0, [r0, #0]
+        0x00, 0x68,       # ldr r0, [r0, #0]
+        0x00, 0x28,       # cmp r0, #0
+        0x01, 0xD0,       # beq +2
+        0x00, 0xE0,       # b +0
+        0x00, 0xBD,       # pop {pc}
+    ]
+    instructions = decode_block(code, 0, 0x1000, 8)
+    assert len(instructions) == 8
+    assert instructions[0].mnemonic == "mov"
+    assert instructions[1].operands == "r0, #3"
+    assert instructions[2].mnemonic == "str"
+    assert instructions[4].mnemonic == "cmp"
+    assert instructions[5].mnemonic == "b.eq"
+    assert instructions[5].operands == "4112"
+    assert instructions[7].operands == "{pc}"
+    lifted = lift_arm32_block(instructions)
+    assert lifted[0].opcode == "reg.move"
+    assert lifted[5].opcode == "control.branch_condition"
+
+
+def test_thumb_bl_and_bounds() -> None:
+    # bl +0: f000 f800 in little-endian halfwords.
+    instruction = decode_one([0x00, 0xF0, 0x00, 0xF8], 0, 0x2000)
+    assert instruction.size == 4
+    assert instruction.mnemonic == "bl"
+    assert instruction.operands == "8196"
+    assert decode_one([0x00], 0, 0x2000).size == 0
+
+
+test_thumb_baseline()
+test_thumb_bl_and_bounds()
+print("arm32 Thumb tests: ok")
