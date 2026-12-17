@@ -24,6 +24,7 @@ $commands = @()
 $commands += ,@("inspect", $resolvedInput)
 $commands += ,@("symbols", $resolvedInput)
 $commands += ,@("strings", $resolvedInput, "5")
+$commands += ,@("jni", $resolvedInput)
 if ($Section -ne "") {
     $limit = if ($AnalysisLimit -gt 0) { $AnalysisLimit } else { 0 }
     $commands += ,@("analyze-section", $resolvedInput, $Section, $limit)
