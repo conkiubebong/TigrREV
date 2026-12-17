@@ -1483,6 +1483,7 @@ def export_tigr_index_file(path: str, output_index: str,
         return 1
     symbols: list[SymbolInfo] = parse_symbols(data)
     candidates: list[SymbolInfo] = []
+    candidate_sources: list[str] = []
     seen_addresses: list[int] = []
     for symbol in symbols:
         if not symbol.defined or symbol.kind != "func":
@@ -1496,8 +1497,28 @@ def export_tigr_index_file(path: str, output_index: str,
             continue
         seen_addresses.append(symbol.address)
         candidates.append(symbol)
+        candidate_sources.append("symbol")
         if len(candidates) >= max_functions:
             break
+    if len(candidates) < max_functions and info.format == "ELF":
+        unwind_starts: list[int] = parse_eh_frame_hdr(data, info)
+        for unwind_start in unwind_starts:
+            if len(candidates) >= max_functions:
+                break
+            if not executable_address(info.sections, unwind_start):
+                continue
+            already_seen: bool = False
+            for address in seen_addresses:
+                if address == unwind_start:
+                    already_seen = True
+                    break
+            if already_seen:
+                continue
+            seen_addresses.append(unwind_start)
+            candidates.append(SymbolInfo("sub_" + str(unwind_start),
+                                         unwind_start, 0, "func", "unwind",
+                                         True))
+            candidate_sources.append("unwind")
     if len(candidates) == 0:
         print("no defined native function symbols")
         return 1
@@ -1523,6 +1544,7 @@ def export_tigr_index_file(path: str, output_index: str,
         manifest = manifest + "function=" + str(index) \
             + " address=" + str(symbol.address) \
             + " symbol=" + symbol.name \
+            + " source=" + candidate_sources[index] \
             + " output=" + output_path \
             + " status=" + status + "\n"
         fs.write_text(output_index, manifest)
