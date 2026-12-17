@@ -8,7 +8,7 @@ from engine.runtime_trace import RuntimeTrace, add_observation
 
 
 @extern("C", dll="libc.so", name="ptrace")
-def ptrace(request: u64, thread_id: i32, address: int, data: int) -> int:
+def ptrace(request: u64, thread_id: i32, address: int, data: int) -> i64:
     pass
 
 
@@ -56,13 +56,14 @@ class TraceResult:
 def read_pc(thread_id: int, regs: int, iov: int) -> int:
     mem.write_u64(iov, regs)
     mem.write_u64(iov + 8, 272)
-    if ptrace(u64(PTRACE_GETREGSET), i32(thread_id), NT_PRSTATUS, iov) != 0:
+    if ptrace(u64(PTRACE_GETREGSET), i32(thread_id), NT_PRSTATUS, iov) \
+            != i64(0):
         return -1
     # Linux/Android AArch64 user_pt_regs.pc is at byte offset 256.
     return int(mem.read_u64(regs + 256))
 
 
-def code_word(thread_id: int, address: int) -> int:
+def code_word(thread_id: int, address: int) -> i64:
     aligned: int = address - (address % 8)
     return ptrace(u64(PTRACE_PEEKDATA), i32(thread_id), aligned, 0)
 
@@ -110,7 +111,7 @@ def trace_calls_arm64(thread_id: int, ranges: list[MemoryRange],
         result.error = 22
         return result
     set_image_range(result.trace, ranges)
-    if ptrace(u64(PTRACE_ATTACH), i32(thread_id), 0, 0) != 0:
+    if ptrace(u64(PTRACE_ATTACH), i32(thread_id), 0, 0) != i64(0):
         result.error = int(mem.read_i32(errno_location()))
         return result
     status: int = calloc(1, 4)
@@ -126,12 +127,16 @@ def trace_calls_arm64(thread_id: int, ranges: list[MemoryRange],
             if pc <= 0 or not _contains_executable(ranges, pc):
                 result.error = 14
                 break
-            word: int = code_word(thread_id, pc)
-            if word < 0:
+            word: i64 = code_word(thread_id, pc)
+            if word == i64(-1):
                 result.error = int(mem.read_i32(errno_location()))
                 break
-            data: list[int] = [(word & 255), ((word >> 8) & 255),
-                               ((word >> 16) & 255), ((word >> 24) & 255)]
+            # AArch64 instructions are 32-bit; narrow only after the wide
+            # ptrace result has been checked, then use the native int shifts.
+            word32: int = int(word)
+            data: list[int] = [(word32 & 255), ((word32 >> 8) & 255),
+                               ((word32 >> 16) & 255),
+                               ((word32 >> 24) & 255)]
             instruction = decode_one(data, 0, pc)
             is_call: bool = instruction.mnemonic == "bl" \
                 or instruction.mnemonic == "blr"
@@ -140,7 +145,8 @@ def trace_calls_arm64(thread_id: int, ranges: list[MemoryRange],
             register_target: int = register_value(regs,
                                                    instruction.operands) \
                 if instruction.mnemonic == "blr" else -1
-            if ptrace(u64(PTRACE_SINGLESTEP), i32(thread_id), 0, 0) != 0:
+            if ptrace(u64(PTRACE_SINGLESTEP), i32(thread_id), 0, 0) \
+                    != i64(0):
                 result.error = int(mem.read_i32(errno_location()))
                 break
             waited = waitpid(i32(thread_id), status, i32(0))
