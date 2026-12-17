@@ -109,8 +109,10 @@ Run the portable strict suite and native build with:
 .\out\tigrrev.exe inspect path\to\program.exe
 ```
 
-The Linux/Android process-memory tests require their matching runtime and can
-be included explicitly with `.\scripts\test.ps1 -IncludeTargetSpecific`.
+The Linux/Android process-memory tests can be included explicitly with
+`.\scripts\test.ps1 -IncludeTargetSpecific`; this cross-builds them for
+`linux-x64` and `android-arm64`. Executing the resulting binaries still
+requires the matching runtime or Android device.
 
 ## Repository layout
 

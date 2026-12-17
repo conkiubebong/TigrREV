@@ -11,6 +11,12 @@ try {
         "android_memory_compile_test.tg",
         "android_register_compile_test.tg"
     )
+    $crossTargets = @{
+        "linux_memory_test.tg" = "linux"
+        "linux_register_compile_test.tg" = "linux"
+        "android_memory_compile_test.tg" = "android-arm64"
+        "android_register_compile_test.tg" = "android-arm64"
+    }
     $failed = $false
     $testFiles = Get-ChildItem tests\*.tg | Sort-Object Name
     foreach ($testFile in $testFiles) {
@@ -18,7 +24,14 @@ try {
             continue
         }
         Write-Host ("[test] " + $testFile.Name)
-        & daomai run --strict --path . $testFile.FullName
+        if ($IncludeTargetSpecific -and $crossTargets.ContainsKey($testFile.Name)) {
+            $target = $crossTargets[$testFile.Name]
+            $output = "out\target-" + $testFile.BaseName
+            Write-Host ("[target=" + $target + "] " + $testFile.Name)
+            & daomai build --strict --target=$target $testFile.FullName --path . -o $output
+        } else {
+            & daomai run --strict --path . $testFile.FullName
+        }
         if ($LASTEXITCODE -ne 0) {
             $failed = $true
         }
