@@ -206,7 +206,10 @@ def runtime_join_file(image_path: str, trace_path: str,
     trace = parse_runtime_trace(fs.read_text(trace_path))
     ranges = parse_maps(fs.read_text(maps_path))
     symbols: list[SymbolInfo] = parse_symbols(data)
-    matches = join_runtime_calls(trace, info.sections, ranges, [], symbols)
+    functions: list[FunctionInfo] = []
+    add_symbol_functions(functions, symbols, info.sections)
+    matches = join_runtime_calls(trace, info.sections, ranges, functions,
+                                 symbols)
     print("image=" + image_path + " trace=" + trace_path
           + " maps=" + maps_path)
     print(render_runtime_call_matches(matches))

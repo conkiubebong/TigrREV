@@ -20,6 +20,8 @@ add_observation(trace, "call", 0x7104, 0x900000, 0, 4)
 functions: list[FunctionInfo] = [
     FunctionInfo(0x1100, "caller", "test", "high"),
     FunctionInfo(0x1200, "callee", "test", "high")]
+functions[0].size = 0x20
+functions[1].size = 0x20
 symbols: list[SymbolInfo] = []
 sections: list[SectionInfo] = [section]
 ranges: list[MemoryRange] = [mapped]
@@ -31,4 +33,5 @@ assert matches[0].confidence == "high"
 assert matches[1].static_target < 0
 assert matches[1].confidence == "medium"
 assert render_runtime_call_matches(matches).find("target=unknown") >= 0
+assert matches[1].caller_label == "caller"
 print("runtime graph tests: ok")

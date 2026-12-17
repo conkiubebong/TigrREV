@@ -32,8 +32,18 @@ def function_label(functions: list[FunctionInfo],
     for function in functions:
         if function.address == address and function.name != "":
             return function.name
+    for function in functions:
+        if function.size > 0 and address >= function.address \
+                and address < function.address + function.size \
+                and function.name != "":
+            return function.name
     for symbol in symbols:
         if symbol.address == address and symbol.name != "":
+            return symbol.name
+    for symbol in symbols:
+        if symbol.size > 0 and address >= symbol.address \
+                and address < symbol.address + symbol.size \
+                and symbol.name != "":
             return symbol.name
     if address >= 0:
         return "sub_" + str(address)

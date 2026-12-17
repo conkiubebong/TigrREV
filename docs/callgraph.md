@@ -11,6 +11,8 @@ uncertainty:
 - CLI and desktop output annotate resolved direct targets with their symbol
   name when the function table contains one, including bounded AArch64 and
   x86-64 PLT mappings;
+- runtime call joins resolve a call-site inside a sized function to its owning
+  static function while preserving unknown labels for unmapped code;
 - when no discovered function contains the call site, `caller=0` represents an
   unknown caller rather than a fabricated function;
 - duplicate edges are removed deterministically.
