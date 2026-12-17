@@ -107,3 +107,6 @@ classified as lane loads.
 Exclusive `ldxr`/`ldaxr` and `stxr`/`stlxr` primitives retain the exclusive
 transaction, acquire/release ordering, transfer width, and store-status
 register so lock-free Android code is not reduced to ordinary loads/stores.
+Compare-and-swap (`casl`/`casal`) and acquire-release swap (`swpal`) retain
+both memory effects and the observed-value destination register in the same
+semantic model.

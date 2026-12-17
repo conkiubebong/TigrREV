@@ -970,6 +970,38 @@ def test_fixture_exclusive_atomics() -> None:
     assert "exclusive_store_u64" in rendered
 
 
+def test_fixture_compare_exchange_and_swap() -> None:
+    data: list[int] = []
+    # casal, casl, and swpal from the external Android fixture.
+    put_u32(data, 0x88E0FC41)
+    put_u32(data, 0xC8A0FC41)
+    put_u32(data, 0xF8E08020)
+    acquire_cas = decode_one(data, 0, 0xBAA1F0)
+    release_cas = decode_one(data, 4, 0xBAA790)
+    swap = decode_one(data, 8, 0xBAA810)
+    assert acquire_cas.mnemonic == "casal"
+    assert acquire_cas.operands == "w0, w1, [x2]"
+    assert release_cas.mnemonic == "casl"
+    assert release_cas.operands == "x0, x1, [x2]"
+    assert swap.mnemonic == "swpal"
+    assert swap.operands == "x0, x0, [x1]"
+    lifted = lift_arm64_block([acquire_cas, release_cas, swap])
+    assert lifted[0].opcode == "memory.atomic_compare_exchange"
+    assert "acquire" in lifted[0].effects
+    assert "release" in lifted[0].effects
+    assert "width=32" in lifted[0].effects
+    assert lifted[1].opcode == "memory.atomic_compare_exchange"
+    assert "width=64" in lifted[1].effects
+    assert lifted[2].opcode == "memory.atomic_swap"
+    assert "acquire" in lifted[2].effects
+    assert "release" in lifted[2].effects
+    rendered: str = render_function(build_ssa(
+        build_cfg(lifted), lifted))
+    assert "atomic_cas_u32_release_acquire" in rendered
+    assert "atomic_cas_u64_release" in rendered
+    assert "atomic_swap_u64_acquire_release" in rendered
+
+
 test_fixture_words()
 test_fixture_pair_words()
 test_fixture_scalar_memory_and_mask()
@@ -1010,4 +1042,5 @@ test_fixture_signed_divide_and_bit_reverse()
 test_fixture_vector_high_half_and_pairwise_ops()
 test_fixture_vector_lane_loads()
 test_fixture_exclusive_atomics()
+test_fixture_compare_exchange_and_swap()
 print("ARM64 fixture instruction tests: ok")

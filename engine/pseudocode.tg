@@ -464,6 +464,23 @@ def render_instruction_with_symbols(instruction: SsaInstruction,
             exclusive_store_name = exclusive_store_name + "_release"
         return destination + " = " + exclusive_store_name + "(" \
             + memory_write + ", " + source + ");"
+    if instruction.opcode == "memory.atomic_compare_exchange":
+        compare_exchange_name: str = "atomic_cas_u32_release"
+        compare_exchange_acquire: bool = False
+        for compare_exchange_effect in instruction.effects:
+            if compare_exchange_effect == "width=64":
+                compare_exchange_name = "atomic_cas_u64_release"
+            elif compare_exchange_effect == "acquire":
+                compare_exchange_acquire = True
+        if compare_exchange_acquire:
+            compare_exchange_name = compare_exchange_name + "_acquire"
+        return destination + " = " + compare_exchange_name + "(" \
+            + memory_read + ", " + source + ", " \
+            + second(instruction.reads, "unknown") + ");"
+    if instruction.opcode == "memory.atomic_swap":
+        swap_name: str = "atomic_swap_u64_acquire_release"
+        return destination + " = " + swap_name + "(" + memory_write \
+            + ", " + second(instruction.reads, "unknown") + ");"
     if instruction.opcode == "memory.atomic_load":
         atomic_load_name: str = "atomic_load_u8_acquire"
         for atomic_load_effect in instruction.effects:

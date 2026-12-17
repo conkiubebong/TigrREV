@@ -1094,6 +1094,30 @@ def decode_one(data: list[int], offset: int, address: int) -> Instruction:
                                              exclusive_store_is64) + ", ["
                            + reg_name((word >> 5) & 0x1F, True) + "]")
 
+    # Compare-and-swap and swap primitives. CAS writes the observed memory
+    # value back to the compare register; the second register is the desired
+    # value. Keep ordering in the mnemonic for the semantic lift.
+    cas_is64: bool = (word & 0x40000000) != 0
+    if (word & 0xFFE0FC00) == 0x88A0FC00 \
+            or (word & 0xFFE0FC00) == 0xC8A0FC00:
+        return Instruction(address, 4, "casl",
+                           reg_name_width((word >> 16) & 0x1F, cas_is64)
+                           + ", " + reg_name_width(word & 0x1F, cas_is64)
+                           + ", [" + reg_name((word >> 5) & 0x1F, True)
+                           + "]")
+    if (word & 0xFFE0FC00) == 0x88E0FC00 \
+            or (word & 0xFFE0FC00) == 0xC8E0FC00:
+        return Instruction(address, 4, "casal",
+                           reg_name_width((word >> 16) & 0x1F, cas_is64)
+                           + ", " + reg_name_width(word & 0x1F, cas_is64)
+                           + ", [" + reg_name((word >> 5) & 0x1F, True)
+                           + "]")
+    if (word & 0xFFE0FC00) == 0xF8E08000:
+        return Instruction(address, 4, "swpal",
+                           "x" + str((word >> 16) & 0x1F) + ", x"
+                           + str(word & 0x1F) + ", ["
+                           + reg_name((word >> 5) & 0x1F, True) + "]")
+
     # Register-offset byte/word/doubleword LDR/STR forms.
     vector_load_store: int = word & 0x3F000000
     if vector_load_store == 0x3D000000:
