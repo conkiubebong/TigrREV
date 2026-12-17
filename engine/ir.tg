@@ -295,9 +295,11 @@ def lift_arm64_instruction(instruction: Arm64Instruction) -> IrInstruction:
                 ir.writes.append(parts[0])
             if is_register(parts[1]):
                 ir.reads.append(parts[1])
-    elif instruction.mnemonic == "uxtl":
-        ir.opcode = "vector.uxtl"
+    elif instruction.mnemonic == "uxtl" or instruction.mnemonic == "uxtl2":
+        ir.opcode = "vector." + instruction.mnemonic
         ir.effects.append("widen_32_to_64")
+        if instruction.mnemonic == "uxtl2":
+            ir.effects.append("high_half")
         if len(parts) >= 1 and is_register(parts[0]):
             ir.writes.append(parts[0])
         if len(parts) >= 2 and is_register(parts[1]):
@@ -382,8 +384,9 @@ def lift_arm64_instruction(instruction: Arm64Instruction) -> IrInstruction:
             ir.reads.append(parts[1])
         if parts[2].startswith("#"):
             ir.effects.append("shift=" + parts[2][1:])
-    elif instruction.mnemonic == "zip1" and len(parts) == 3:
-        ir.opcode = "vector.zip1"
+    elif (instruction.mnemonic == "zip1" or instruction.mnemonic == "zip2") \
+            and len(parts) == 3:
+        ir.opcode = "vector." + instruction.mnemonic
         if is_register(parts[0]):
             ir.writes.append(parts[0])
         if is_register(parts[1]):
@@ -407,6 +410,18 @@ def lift_arm64_instruction(instruction: Arm64Instruction) -> IrInstruction:
             ir.reads.append(parts[1])
         if is_register(parts[2]):
             ir.reads.append(parts[2])
+    elif instruction.mnemonic == "rev64" and len(parts) == 2:
+        ir.opcode = "vector.rev64"
+        if is_register(parts[0]):
+            ir.writes.append(parts[0])
+        if is_register(parts[1]):
+            ir.reads.append(parts[1])
+    elif instruction.mnemonic == "addp" and len(parts) == 2:
+        ir.opcode = "vector.addp"
+        if is_register(parts[0]):
+            ir.writes.append(parts[0])
+        if is_register(parts[1]):
+            ir.reads.append(parts[1])
     elif instruction.mnemonic == "ext" and len(parts) == 4:
         ir.opcode = "vector.ext"
         if is_register(parts[0]):

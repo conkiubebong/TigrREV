@@ -872,6 +872,25 @@ def decode_one(data: list[int], offset: int, address: int) -> Instruction:
         return Instruction(address, 4, "uxtl",
                            "q" + str(word & 0x1F) + ", q"
                            + str((word >> 5) & 0x1F))
+    if (word & 0xFFB0FC00) == 0x6F20A400:
+        return Instruction(address, 4, "uxtl2",
+                           "q" + str(word & 0x1F) + ", q"
+                           + str((word >> 5) & 0x1F))
+    if (word & 0xFF20FC00) == 0x0E200800 \
+            or (word & 0xFF20FC00) == 0x4E200800:
+        return Instruction(address, 4, "rev64",
+                           "q" + str(word & 0x1F) + ", q"
+                           + str((word >> 5) & 0x1F))
+    if (word & 0xFF20FC00) == 0x0E007800 \
+            or (word & 0xFF20FC00) == 0x4E007800:
+        return Instruction(address, 4, "zip2",
+                           "q" + str(word & 0x1F) + ", q"
+                           + str((word >> 5) & 0x1F) + ", q"
+                           + str((word >> 16) & 0x1F))
+    if (word & 0xFF3FFC00) == 0x5E31B800:
+        return Instruction(address, 4, "addp",
+                           "d" + str(word & 0x1F) + ", q"
+                           + str((word >> 5) & 0x1F))
     if (word & 0xFFB0FC00) == 0x4EA0A800:
         return Instruction(address, 4, "cmlt",
                            "q" + str(word & 0x1F) + ", q"

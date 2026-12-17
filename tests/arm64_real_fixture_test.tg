@@ -876,6 +876,38 @@ def test_fixture_signed_divide_and_bit_reverse() -> None:
     assert "byte_reverse16" in rendered
 
 
+def test_fixture_vector_high_half_and_pairwise_ops() -> None:
+    data: list[int] = []
+    # uxtl2, rev64, zip2, and addp from the external Android fixture.
+    put_u32(data, 0x6F20A400)
+    put_u32(data, 0x0EA008D0)
+    put_u32(data, 0x0E8478C5)
+    put_u32(data, 0x5EF1B800)
+    widen_high = decode_one(data, 0, 0x2D4D64)
+    reverse = decode_one(data, 4, 0x2F502C)
+    zip_high = decode_one(data, 8, 0x2F5178)
+    pairwise = decode_one(data, 12, 0x76BDDC)
+    assert widen_high.mnemonic == "uxtl2"
+    assert widen_high.operands == "q0, q0"
+    assert reverse.mnemonic == "rev64"
+    assert reverse.operands == "q16, q6"
+    assert zip_high.mnemonic == "zip2"
+    assert zip_high.operands == "q5, q6, q4"
+    assert pairwise.mnemonic == "addp"
+    assert pairwise.operands == "d0, q0"
+    lifted = lift_arm64_block([widen_high, reverse, zip_high, pairwise])
+    assert lifted[0].opcode == "vector.uxtl2"
+    assert lifted[1].opcode == "vector.rev64"
+    assert lifted[2].opcode == "vector.zip2"
+    assert lifted[3].opcode == "vector.addp"
+    rendered: str = render_function(build_ssa(
+        build_cfg(lifted), lifted))
+    assert "vector_widen_high_32_to_64" in rendered
+    assert "vector_reverse_64" in rendered
+    assert "vector_zip_high" in rendered
+    assert "vector_pairwise_add" in rendered
+
+
 test_fixture_words()
 test_fixture_pair_words()
 test_fixture_scalar_memory_and_mask()
@@ -913,4 +945,5 @@ test_fixture_integer_high_products_and_vector_masks()
 test_fixture_signed_bitfield_aliases()
 test_fixture_scalar_aliases_and_vector_bif()
 test_fixture_signed_divide_and_bit_reverse()
+test_fixture_vector_high_half_and_pairwise_ops()
 print("ARM64 fixture instruction tests: ok")

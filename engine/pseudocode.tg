@@ -132,6 +132,8 @@ def render_instruction_with_symbols(instruction: SsaInstruction,
             + lane_dup + ");"
     if instruction.opcode == "vector.uxtl":
         return destination + " = vector_widen_low_32_to_64(" + source + ");"
+    if instruction.opcode == "vector.uxtl2":
+        return destination + " = vector_widen_high_32_to_64(" + source + ");"
     if instruction.opcode == "vector.cmlt":
         return destination + " = vector_compare_less_zero(" + source + ");"
     if instruction.opcode == "vector.xtn":
@@ -189,6 +191,13 @@ def render_instruction_with_symbols(instruction: SsaInstruction,
     if instruction.opcode == "vector.zip1":
         return destination + " = vector_zip_low(" + source + ", " \
             + second(instruction.reads, "unknown") + ");"
+    if instruction.opcode == "vector.zip2":
+        return destination + " = vector_zip_high(" + source + ", " \
+            + second(instruction.reads, "unknown") + ");"
+    if instruction.opcode == "vector.rev64":
+        return destination + " = vector_reverse_64(" + source + ");"
+    if instruction.opcode == "vector.addp":
+        return destination + " = vector_pairwise_add(" + source + ");"
     if instruction.opcode == "vector.add" or instruction.opcode == "vector.sub":
         vector_rhs: str = second(instruction.reads, "unknown")
         return destination + " = vector_" + instruction.opcode[7:] \

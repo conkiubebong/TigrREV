@@ -98,3 +98,6 @@ the overlapping `mvni`/`ushr` encoding classes ordered by their architectural
 Signed division (`sdiv`) and bit/byte-reversal aliases (`rbit`, `rev16`) now
 retain their register width and semantic operation through TigrIL and
 pseudocode.
+The vector set now also retains high-half widening (`uxtl2`), 64-bit lane
+reversal (`rev64`), high-half interleave (`zip2`), and pairwise addition
+(`addp`) as explicit vector IR operations.
