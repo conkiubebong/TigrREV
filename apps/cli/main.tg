@@ -501,27 +501,38 @@ def decompile_file(path: str, address_text: str,
         lifted_arm64: list[IrInstruction] = lift_arm64_block(decoded_arm64)
         function_ssa: SsaFunction = build_ssa(build_cfg(lifted_arm64),
                                               lifted_arm64)
+        final_session = build_analysis_session(lifted_arm64, info, symbols,
+                                               address)
     elif info.machine == "arm":
         count_arm32: int = byte_size // 4
         decoded_arm32 = decode_arm32_block(data, offset, selected.start,
                                            count_arm32)
         lifted_arm32: list[IrInstruction] = lift_arm32_block(decoded_arm32)
         function_ssa = build_ssa(build_cfg(lifted_arm32), lifted_arm32)
+        final_session = build_analysis_session(lifted_arm32, info, symbols,
+                                               address)
     elif info.machine == "riscv":
         count_riscv: int = byte_size // 2
         decoded_riscv = decode_riscv_block(data, offset, selected.start,
                                            count_riscv)
         lifted_riscv: list[IrInstruction] = lift_riscv_block(decoded_riscv)
         function_ssa = build_ssa(build_cfg(lifted_riscv), lifted_riscv)
+        final_session = build_analysis_session(lifted_riscv, info, symbols,
+                                               address)
     elif info.machine == "x86-64":
         decoded_x86: list[Instruction] = decode_block(data, offset,
                                                        selected.start,
                                                        byte_size)
         lifted_x86: list[IrInstruction] = lift_block(decoded_x86)
         function_ssa = build_ssa(build_cfg(lifted_x86), lifted_x86)
+        final_session = build_analysis_session(lifted_x86, info, symbols,
+                                               address)
     else:
         print("unsupported machine=" + info.machine)
         return 1
+    final_selected: FunctionRange = find_range(final_session.ranges, address)
+    if final_selected.start == address:
+        selected = final_selected
     print("function=" + selected.name + " start=" + str(selected.start)
           + " end=" + str(selected.end) + " confidence="
           + selected.confidence)

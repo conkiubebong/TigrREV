@@ -11,6 +11,9 @@ steps:
 4. build direct and indirect call-graph edges.
 
 This keeps displayed function lists, ranges and call-graph evidence aligned.
+The decompile CLI also rebuilds its final selected range through this session
+after architecture-specific lifting, while preserving an explicit requested
+address when symbol/range evidence is otherwise sparse.
 The session contains analysis metadata only. Input binaries, memory captures,
 and generated pseudocode remain local work products and are excluded by the
 repository hygiene rules.
