@@ -6,7 +6,7 @@ param(
     [Parameter(Mandatory = $true)]
     [int64]$Address,
     [int]$InstructionCount = 128,
-    [ValidateSet("arm32", "arm64", "riscv", "x86-64")]
+    [ValidateSet("arm32", "arm32-thumb", "arm64", "riscv", "x86-64")]
     [string]$Architecture = "arm64"
 )
 
@@ -48,6 +48,10 @@ $objdumpTool = switch ($Architecture) {
         (& wsl.exe bash -lc `
             "if command -v arm-linux-gnueabihf-objdump >/dev/null; then command -v arm-linux-gnueabihf-objdump; elif command -v arm-none-eabi-objdump >/dev/null; then command -v arm-none-eabi-objdump; else command -v objdump; fi").Trim()
     }
+    "arm32-thumb" {
+        (& wsl.exe bash -lc `
+            "if command -v arm-linux-gnueabihf-objdump >/dev/null; then command -v arm-linux-gnueabihf-objdump; elif command -v arm-none-eabi-objdump >/dev/null; then command -v arm-none-eabi-objdump; else command -v objdump; fi").Trim()
+    }
     "riscv" {
         (& wsl.exe bash -lc `
             "if command -v riscv64-linux-gnu-objdump >/dev/null; then command -v riscv64-linux-gnu-objdump; elif command -v riscv64-unknown-elf-objdump >/dev/null; then command -v riscv64-unknown-elf-objdump; else command -v objdump; fi").Trim()
@@ -60,16 +64,21 @@ if ($LASTEXITCODE -ne 0 -or $objdumpTool -eq "") {
 
 Push-Location $repoRoot
 try {
-    & (Join-Path $repoRoot "out\tigrrev.exe") disasm $resolvedInput `
+    $tigrCommand = if ($Architecture -eq "arm32-thumb") { "disasm-thumb" } else { "disasm" }
+    & (Join-Path $repoRoot "out\tigrrev.exe") $tigrCommand $resolvedInput `
         $FileOffset $InstructionCount $Address | Out-File `
         -LiteralPath $tigrOutput -Encoding utf8
     if ($LASTEXITCODE -ne 0) {
         exit $LASTEXITCODE
     }
 
-    & wsl.exe $objdumpTool -d --section=.text `
-        ("--start-address=" + $Address) `
-        ("--stop-address=" + $stopAddress) -- $wslInput | Out-File `
+    $objdumpArgs = @("-d", "--section=.text")
+    if ($Architecture -eq "arm32-thumb") {
+        $objdumpArgs += @("-M", "force-thumb")
+    }
+    $objdumpArgs += @(("--start-address=" + $Address),
+                      ("--stop-address=" + $stopAddress), "--", $wslInput)
+    & wsl.exe $objdumpTool @objdumpArgs | Out-File `
         -LiteralPath $objdumpOutput -Encoding utf8
     if ($LASTEXITCODE -ne 0) {
         exit $LASTEXITCODE
@@ -90,7 +99,7 @@ try {
     $objdumpRows = @()
     foreach ($line in (Get-Content -LiteralPath $objdumpOutput)) {
         $objdumpMatch = $false
-        if (($Architecture -eq "arm32" -or $Architecture -eq "arm64" -or $Architecture -eq "riscv") -and $line -match '^\s*([0-9a-fA-F]+):\s+(?:(?=[0-9a-fA-F]*[0-9])[0-9a-fA-F]{2,8}\s+)+(\S+)(?:\s+(.*))?$') {
+        if (($Architecture -eq "arm32" -or $Architecture -eq "arm32-thumb" -or $Architecture -eq "arm64" -or $Architecture -eq "riscv") -and $line -match '^\s*([0-9a-fA-F]+):\s+(?:(?=[0-9a-fA-F]*[0-9])[0-9a-fA-F]{2,8}\s+)+(\S+)(?:\s+(.*))?$') {
             $objdumpMatch = $true
         } elseif ($Architecture -eq "x86-64" -and $line -match '^\s*([0-9a-fA-F]+):\s+(?:(?:[0-9a-fA-F]{2})\s+)+(\S+)(?:\s+(.*))?$') {
             $candidateMnemonic = $matches[2]
@@ -126,7 +135,7 @@ try {
             throw ("address mismatch at index " + $index + ": tigrrev=" + $tigrRows[$index].Address + " objdump=" + $objdumpRows[$index].Address)
         }
         $aliasMatch = ($tigrRows[$index].Mnemonic -eq "movz" -and $objdumpRows[$index].Mnemonic -eq "mov") -or ($tigrRows[$index].Mnemonic -eq "mov" -and $objdumpRows[$index].Mnemonic -eq "movz") -or ($tigrRows[$index].Mnemonic -eq "movn" -and $objdumpRows[$index].Mnemonic -eq "mov") -or ($tigrRows[$index].Mnemonic -eq "mov" -and $objdumpRows[$index].Mnemonic -eq "movn") -or ($tigrRows[$index].Mnemonic -eq "word" -and $objdumpRows[$index].Mnemonic -eq ".inst")
-        if ($Architecture -eq "arm32") {
+        if ($Architecture -eq "arm32" -or $Architecture -eq "arm32-thumb") {
             # GNU objdump decorates conditional ARM mnemonics (beq, blxne),
             # while the baseline decoder keeps the condition in operands.
             $arm32TigrMnemonic = $tigrRows[$index].Mnemonic

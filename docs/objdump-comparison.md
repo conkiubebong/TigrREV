@@ -1,7 +1,7 @@
 # Independent objdump comparison
 
 TigrRev does not depend on GNU binutils at runtime. For decoder acceptance,
-`scripts\compare-objdump.ps1` can run the same ARM32, ARM64, RISC-V, or x86-64 window through
+`scripts\compare-objdump.ps1` can run the same ARM32, ARM32 Thumb, ARM64, RISC-V, or x86-64 window through
 the native TigrRev decoder and WSL GNU `objdump`:
 
 ```powershell
@@ -12,7 +12,7 @@ the native TigrRev decoder and WSL GNU `objdump`:
   -InstructionCount 49
 ```
 
-For ARM32, RISC-V, or x86-64, pass the matching `-Architecture` value; the file offset and address must be
+For ARM32, ARM32 Thumb, RISC-V, or x86-64, pass the matching `-Architecture` value; the file offset and address must be
 the same address space used by the ELF/PE loader:
 
 ```powershell
@@ -33,7 +33,7 @@ and `movn`/`mov` aliases, plus `word`/`.inst` for an unsupported raw encoding,
 while the TigrRev fixture still checks register width and move-wide semantics.
 
 The script prefers `aarch64-linux-gnu-objdump` when available (needed by the
-Android ARM64 fixture). ARM32 and RISC-V similarly prefer their GNU cross
+Android ARM64 fixture). ARM32, ARM32 Thumb, and RISC-V similarly prefer their GNU cross
 objdump binaries, then fall back to `objdump`. It is an optional
 developer acceptance tool. It does not execute the input binary or make GNU
 objdump a product dependency.
@@ -50,6 +50,8 @@ For repeatable sampling across a large executable section, use:
 For ARM32, sampled offsets must be A32 instruction boundaries. RISC-V samples
 may start at either a 16-bit compressed or 32-bit instruction boundary; the
 comparator uses an upper-bound stop window and checks the emitted addresses.
+For `arm32-thumb`, use halfword-aligned Thumb boundaries; the comparator passes
+`-M force-thumb` to GNU objdump and uses the explicit `disasm-thumb` CLI path.
 
 The sampler passes the same external path to `compare-objdump.ps1`, reports
 only mismatch summaries, and leaves detailed comparison files under the

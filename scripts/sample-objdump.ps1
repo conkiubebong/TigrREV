@@ -7,7 +7,7 @@ param(
     [int]$EndOffset,
     [int]$Step = 50000,
     [int]$InstructionCount = 8,
-    [ValidateSet("arm32", "arm64", "riscv", "x86-64")]
+    [ValidateSet("arm32", "arm32-thumb", "arm64", "riscv", "x86-64")]
     [string]$Architecture = "arm64",
     [switch]$StopOnMismatch
 )
