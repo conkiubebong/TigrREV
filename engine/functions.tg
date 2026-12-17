@@ -159,10 +159,13 @@ def add_unwind_functions(functions: list[FunctionInfo],
 
 def add_symbol_functions(functions: list[FunctionInfo],
                          symbols: list[SymbolInfo],
-                         sections: list[SectionInfo]) -> None:
+                         sections: list[SectionInfo],
+                         infer_missing_sizes: bool = True) -> None:
     def inferred_size(symbol: SymbolInfo) -> int:
         if symbol.size > 0:
             return symbol.size
+        if not infer_missing_sizes:
+            return 0
         next_address: int = 0
         for other in symbols:
             if other.kind != "func" or not other.defined \

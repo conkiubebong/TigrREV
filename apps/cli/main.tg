@@ -3,7 +3,7 @@
 import sys
 import fs
 from engine.binary import BinaryInfo, SectionInfo, inspect_bytes
-from engine.callgraph import callee_label
+from engine.callgraph import callee_label, indirect_slot_target
 from engine.diff import BinaryDiff, diff_bytes
 from engine.export_policy import is_export_path_allowed
 from sdk.plugin import (PLUGIN_SDK_VERSION, PluginOutput, plugin_descriptors,
@@ -1109,8 +1109,8 @@ def callgraph_file(path: str, max_bytes_text: str = "",
     symbols: list[SymbolInfo] = parse_symbols(data)
     if info.machine == "arm":
         normalize_thumb_symbols(symbols)
-    relocations = parse_elf_relocations(data)
-    unwind_starts = parse_eh_frame_hdr(data, info)
+    relocations: list[RelocationInfo] = []
+    unwind_starts: list[int] = []
     instructions: list[IrInstruction] = []
     scanned_sections: list[SectionInfo] = []
     consumed: int = 0
@@ -1158,6 +1158,14 @@ def callgraph_file(path: str, max_bytes_text: str = "",
     if len(instructions) == 0:
         print("no executable file sections")
         return 1
+    has_indirect: bool = False
+    for instruction in instructions:
+        if instruction.opcode == "control.indirect_call" \
+                or instruction.opcode == "control.indirect_jump":
+            has_indirect = True
+            break
+    if has_indirect:
+        relocations = parse_elf_relocations(data)
     graph_symbols: list[SymbolInfo] = []
     for symbol in symbols:
         if symbol.kind == "import" or (symbol.kind == "func"
@@ -1165,14 +1173,23 @@ def callgraph_file(path: str, max_bytes_text: str = "",
                 and executable_address(scanned_sections, symbol.address)):
             graph_symbols.append(symbol)
     graph_relocations: list[RelocationInfo] = []
+    candidate_slots: list[int] = []
+    for index in range(len(instructions)):
+        instruction: IrInstruction = instructions[index]
+        if instruction.opcode == "control.indirect_call" \
+                or instruction.opcode == "control.indirect_jump":
+            slot: int = indirect_slot_target(instructions, index)
+            if slot >= 0 and slot not in candidate_slots:
+                candidate_slots.append(slot)
     for relocation in relocations:
         if relocation.kind == "relative" \
                 and executable_address(scanned_sections, relocation.addend):
             graph_relocations.append(relocation)
-        elif relocation.kind == "symbol":
+        elif relocation.kind == "symbol" \
+                and relocation.slot_address in candidate_slots:
             graph_relocations.append(relocation)
     session = build_analysis_session(instructions, info, graph_symbols, 0,
-                                     graph_relocations, unwind_starts)
+                                     graph_relocations, unwind_starts, False)
     mode_suffix: str = ""
     if info.machine == "arm":
         mode_suffix = " mode=" + ("thumb" if thumb_mode else "arm")

@@ -35,7 +35,8 @@ def build_analysis_session(instructions: list[IrInstruction],
                            symbols: list[SymbolInfo],
                            requested_address: int = 0,
                            relocations: list[RelocationInfo] = [],
-                           unwind_starts: list[int] = []) \
+                           unwind_starts: list[int] = [],
+                           infer_symbol_sizes: bool = True) \
         -> AnalysisSession:
     """Build one shared analysis index from lifted instructions and metadata."""
     functions: list[FunctionInfo] = discover_functions(instructions,
@@ -43,7 +44,8 @@ def build_analysis_session(instructions: list[IrInstruction],
                                                         info.entry,
                                                         relocations,
                                                         unwind_starts)
-    add_symbol_functions(functions, symbols, info.sections)
+    add_symbol_functions(functions, symbols, info.sections,
+                         infer_symbol_sizes)
     if requested_address > 0 and not contains_function(functions,
                                                         requested_address):
         add_function(functions, requested_address, "requested", "low")

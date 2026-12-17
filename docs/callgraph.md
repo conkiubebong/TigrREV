@@ -69,6 +69,11 @@ function seeds and edges with
 `callee=unknown`. The input file and any captured runtime data remain local
 work products.
 
+For large images, relocation parsing is lazy and is performed only when the
+scanned instructions contain an indirect call or jump. The callgraph command
+does not parse the complete unwind table; use `tigrrev unwind FILE` separately
+when unwind-derived function seeds are required.
+
 For ARM32, the command defaults to the A32 decoder. Pass `thumb` to select
 the Thumb decoder for a Thumb region; a mixed ARM/Thumb image still needs
 separate region analyses because the binary does not provide one universal

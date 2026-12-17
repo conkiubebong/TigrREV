@@ -4,6 +4,7 @@ param(
     [int]$Iterations = 3,
     [string]$Section = "",
     [int]$AnalysisLimit = 0,
+    [switch]$IncludeCallgraph,
     [string]$OutputPath = ""
 )
 
@@ -25,6 +26,10 @@ $commands += ,@("inspect", $resolvedInput)
 $commands += ,@("symbols", $resolvedInput)
 $commands += ,@("strings", $resolvedInput, "5")
 $commands += ,@("jni", $resolvedInput)
+if ($IncludeCallgraph) {
+    $graphLimit = if ($AnalysisLimit -gt 0) { $AnalysisLimit } else { 8388608 }
+    $commands += ,@("callgraph", $resolvedInput, [string]$graphLimit)
+}
 if ($Section -ne "") {
     $limit = if ($AnalysisLimit -gt 0) { $AnalysisLimit } else { 0 }
     $commands += ,@("analyze-section", $resolvedInput, $Section, $limit)
