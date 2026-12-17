@@ -4,6 +4,7 @@ from daomaiui.core.context import Ui
 from daomaiui.core.types import UiInput
 from daomaiui.platform.win32 import UiWindow
 from daomaiui.render.raster import UiFramebuffer
+import dialog_win as dialog
 import fs
 from apps.desktop.shell import ShellState, shell_frame
 from apps.desktop.model import AnalysisSnapshot, snapshot_from_file
@@ -87,6 +88,15 @@ else:
         state.hex_lines = value.hex_lines
         state.memory_lines = value.memory_lines
         state.status = value.status
+
+    def load_snapshot(path: str) -> AnalysisSnapshot:
+        project_section = ""
+        project_analysis_limit = 0
+        requested_address: int = 0
+        snapshot: AnalysisSnapshot = snapshot_from_file(
+            path, requested_address, project_section,
+            project_analysis_limit)
+        return snapshot
     args: list[str] = sys.argv
     live_pid: int = 0
     live_tid: int = 0
@@ -126,6 +136,17 @@ else:
         inp.frame_done()
         win.apply(ui.out)
         win.render_and_present(fb, ui.draw)
+        if state.action == "open":
+            chosen_path: str = dialog.open_file(
+                title="Open binary or Android artifact",
+                filter=["Native binaries", "*.exe;*.dll;*.so;*.dylib;*.elf",
+                        "Android packages", "*.apk;*.dex",
+                        "All files", "*.*"])
+            if chosen_path != "":
+                binary_path = chosen_path
+                apply_snapshot(load_snapshot(chosen_path))
+            else:
+                state.status = "Open cancelled"
         if requested_address != 0 and binary_path != "":
             selected: AnalysisSnapshot = snapshot_from_file(binary_path,
                                                             requested_address)

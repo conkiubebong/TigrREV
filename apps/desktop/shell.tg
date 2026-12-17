@@ -22,6 +22,7 @@ class ShellState:
     call_lines: list[str]
     hex_lines: list[str]
     memory_lines: list[str]
+    action: str
 
     def __init__(self) -> None:
         self.file_name = "No binary opened"
@@ -42,6 +43,7 @@ class ShellState:
         self.call_lines = []
         self.hex_lines = []
         self.memory_lines = []
+        self.action = ""
 
 
 def shell_panel(ui: Ui, title: str, lines: list[str]) -> None:
@@ -168,10 +170,12 @@ def call_graph(ui: Ui, lines: list[str]) -> None:
 
 
 def shell_frame(ui: Ui, state: ShellState) -> int:
+    state.action = ""
     ui.label("TigrRev  |  Native Reverse Engineering Workspace")
     ui.begin_row()
     if ui.button("Open binary"):
-        state.status = "Open command is ready for the project controller"
+        state.action = "open"
+        state.status = "Opening native file dialog"
     if ui.button("Analyze"):
         state.status = "Analysis requested"
     if ui.button("Export pseudocode"):
