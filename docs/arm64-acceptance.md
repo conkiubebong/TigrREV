@@ -33,6 +33,35 @@ The same 49-instruction window also passed the strict multi-architecture
 acceptance validator on 2026-12-18. It matched GNU `objdump` boundaries,
 mnemonics, and system-register operands for the SHA-256 recorded above.
 
+## Obfuscated ARM64 fixture
+
+The authorized `libmediapage.so` fixture provides a larger acceptance window
+around its exported `JNI_OnLoad` symbol:
+
+```text
+E:\REA_APP\workspace\comx\libmediapage.so
+SHA-256: BE7BF7F56309CF6109A6574C5E5FCDC60AC5FD141B0D79771715F83016F938AC
+JNI_OnLoad: address/file offset 5932748 (0x5a86cc)
+size: 3748 bytes / 937 ARM64 instructions
+```
+
+The independently reproducible command is:
+
+```text
+aarch64-linux-gnu-objdump -d -j .text \
+  --start-address=0x5a86cc --stop-address=0x5a95a0 \
+  libmediapage.so
+```
+
+On 2026-12-18, `scripts\analyze-external-fixture.ps1` ran TigrRev's bounded
+decompilation and strict comparator against this complete symbol window. The
+result was `instructions=937`, `boundaries and mnemonics: match`, and
+`system-register operands: match`. The generated decompilation still reports
+four conservative warnings (external runtime calls, memory effects, undefined
+SSA input, and unstructured control flow); decoder agreement is not a claim
+that the obfuscated function has been reconstructed to source-level semantic
+equivalence.
+
 The fixture also contains optimized 32-bit register sequences. Regression
 coverage in `tests/arm64_real_fixture_test.tg` verifies `str w`, `ldr w`,
 `add w`, `lsr w`, `mov w`, and W-register `stp/ldp` encodings observed in the
