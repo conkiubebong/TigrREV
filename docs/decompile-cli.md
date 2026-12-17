@@ -31,19 +31,22 @@ macros, templates, or source structure were recovered.
 
 ## Batch export index
 
-For a bounded batch of defined native function symbols, use:
+For a bounded batch of native function candidates, use:
 
 ```text
 tigrrev export-tigr-index FILE OUTPUT_INDEX [MAX_FUNCTIONS]
 ```
 
-The default limit is 256 functions and the accepted range is 1--2048. For
-each selected function the CLI writes a candidate beside the index using the
-names `<OUTPUT_INDEX>.0.tg`, `<OUTPUT_INDEX>.1.tg`, and so on. The index is a
-plain text manifest containing the input format, machine, address, symbol,
-candidate path, and per-function status. Duplicate symbols at the same
-address are emitted once. A failed function does not stop later functions;
-the command returns a non-zero status and records the failure in the index.
+The default limit is 256 functions and the accepted range is 1--2048. Defined
+native symbols are selected first; ELF files then use `.eh_frame_hdr` starts
+to fill remaining slots, which allows a stripped binary to retain additional
+function-boundary evidence. For each selected function the CLI writes a
+candidate beside the index using the names `<OUTPUT_INDEX>.0.tg`,
+`<OUTPUT_INDEX>.1.tg`, and so on. The index is a plain text manifest
+containing the input format, machine, address, symbol, evidence source,
+candidate path, and per-function status. Duplicate addresses are emitted
+once. A failed function does not stop later functions; the command returns a
+non-zero status and records the failure in the index.
 
 Example:
 

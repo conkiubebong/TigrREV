@@ -47,8 +47,10 @@ An absolute path is accepted when the result is intentionally stored outside
 the repository.
 
 For a bounded multi-function export, `export-tigr-index` writes one candidate
-per selected defined native symbol and a text manifest that maps each address
-and symbol to its candidate file. It is an evidence index, not a claim that
-all functions were recovered or that the generated candidates are
-behaviorally equivalent. The default batch limit is 256 functions (maximum
-2048), and output stays beside the caller-provided index path.
+per selected native symbol and, for ELF files, per additional `.eh_frame_hdr`
+function start when the symbol list does not fill the bound. The text
+manifest maps each address and symbol to its candidate file and records the
+evidence source. It is an evidence index, not a claim that all functions were
+recovered or that the generated candidates are behaviorally equivalent. The
+default batch limit is 256 functions (maximum 2048), and output stays beside
+the caller-provided index path.
