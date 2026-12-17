@@ -56,6 +56,29 @@ def add_function(functions: list[FunctionInfo], address: int, source: str,
     functions.append(FunctionInfo(address, name, source, confidence))
 
 
+def has_recent_prologue(instructions: list[IrInstruction],
+                        index: int) -> bool:
+    """Reject repeated callee-save stores inside one function prologue.
+
+    AArch64 commonly emits several adjacent ``stp`` instructions to save
+    callee-saved registers.  They are all lifted as ``stack.save`` but only
+    the first one is useful as a function-boundary hint.  Keep this heuristic
+    deliberately local so a later function can still be discovered when a
+    compiler omits a conventional return or when the binary is fragmented.
+    """
+    start: int = index - 4
+    if start < 0:
+        start = 0
+    for previous in range(start, index):
+        opcode: str = instructions[previous].opcode
+        if opcode == "stack.save" or opcode == "stack.push":
+            return True
+        if opcode == "reg.sub_imm" \
+                and contains_value(instructions[previous].writes, "sp"):
+            return True
+    return False
+
+
 def discover_functions(instructions: list[IrInstruction],
                        sections: list[SectionInfo], entry: int,
                        relocations: list[RelocationInfo] = []) \
@@ -63,18 +86,21 @@ def discover_functions(instructions: list[IrInstruction],
     result: list[FunctionInfo] = []
     if entry > 0 and executable_address(sections, entry):
         add_function(result, entry, "entry", "high")
-    for instruction in instructions:
+    for index in range(0, len(instructions)):
+        instruction: IrInstruction = instructions[index]
         if instruction.opcode == "control.call" and instruction.target > 0 \
                 and executable_address(sections, instruction.target):
             add_function(result, instruction.target, "direct-call", "high")
         elif instruction.opcode == "stack.save" \
                 or instruction.opcode == "stack.push" \
                 or instruction.opcode == "hint":
-            if executable_address(sections, instruction.address):
+            if executable_address(sections, instruction.address) \
+                    and not has_recent_prologue(instructions, index):
                 add_function(result, instruction.address, "prologue", "medium")
         elif instruction.opcode == "reg.sub_imm" \
                 and contains_value(instruction.writes, "sp"):
-            if executable_address(sections, instruction.address):
+            if executable_address(sections, instruction.address) \
+                    and not has_recent_prologue(instructions, index):
                 add_function(result, instruction.address, "prologue", "medium")
     for relocation in relocations:
         if relocation.kind == "relative" and relocation.addend > 0 \
