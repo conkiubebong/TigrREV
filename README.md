@@ -86,6 +86,11 @@ diamonds and back-edges are rendered as `if/else` and `while`; uncertain graphs
 retain explicit blocks and gotos. DEX `code_off`
 methods use the bounded Dalvik renderer described above.
 
+To write a Tigr-shaped reconstruction candidate, use
+`tigrrev export-tigr FILE ADDRESS OUTPUT.tg`. Generated source and analyzed
+binaries belong under ignored local-work paths such as `work/` or
+`analysis/`; they are not repository fixtures.
+
 The Windows desktop can attach read-only to an authorized process with
 `--pid`, `--tid`, `--address`, and `--length`; its Memory / Registers panel
 reports the bounded result or the native error.

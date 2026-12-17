@@ -16,6 +16,23 @@ modules/
 .tigrrev/
 *.tigrrev-project
 
+# Local reverse-engineering inputs and generated analysis artifacts
+artifacts/
+analysis/
+fixtures-local/
+*.so
+*.dylib
+*.a
+*.elf
+*.apk
+*.ipa
+*.core
+*.dump
+*.mem
+*.hex
+*.i64
+*.idb
+
 # Editor and OS files
 .vscode/
 .idea/

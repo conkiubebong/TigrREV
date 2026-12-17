@@ -15,6 +15,7 @@ from engine.ir import (IrInstruction, lift_arm32_block, lift_arm64_block,
 from engine.ranges import FunctionRange, infer_ranges
 from engine.pseudocode import render_function_typed_named_symbols
 from engine.structured import render_structured_function_named_symbols
+from engine.tigr_source import render_tigr_source_named_symbols
 from engine.dex_decompiler import render_dex_method
 from engine.wasm_decompiler import render_wasm_method
 from engine.ssa import SsaFunction, build_ssa
@@ -33,6 +34,7 @@ def usage() -> None:
     print("       tigrrev disasm FILE OFFSET COUNT [ADDRESS]")
     print("       tigrrev analyze FILE OFFSET COUNT [ADDRESS]")
     print("       tigrrev decompile FILE ADDRESS")
+    print("       tigrrev export-tigr FILE ADDRESS OUTPUT")
     print("       tigrrev diff LEFT RIGHT")
     print("       tigrrev plugins")
     print("       tigrrev plugin FILE NAME")
@@ -311,12 +313,16 @@ def merge_function_seeds(functions: list[FunctionInfo],
                      candidate.confidence)
 
 
-def decompile_file(path: str, address_text: str) -> int:
+def decompile_file(path: str, address_text: str,
+                   output_path: str = "") -> int:
     address: int = int(address_text)
     data: list[int] = fs.read_bytes(path)
     info: BinaryInfo = inspect_bytes(data)
     if info.format == "unknown":
         print("format=unknown")
+        return 1
+    if output_path != "" and (info.format == "DEX" or info.format == "WASM"):
+        print("export-tigr currently supports native machine functions only")
         return 1
     symbols: list[SymbolInfo] = parse_symbols(data)
     if info.format == "DEX":
@@ -443,6 +449,16 @@ def decompile_file(path: str, address_text: str) -> int:
     print("function=" + selected.name + " start=" + str(selected.start)
           + " end=" + str(selected.end) + " confidence="
           + selected.confidence)
+    if output_path != "":
+        source = render_tigr_source_named_symbols(function_ssa,
+                                                  selected.name, symbols)
+        fs.write_text(output_path, source.source)
+        print("exported=" + output_path + " complete="
+              + str(source.complete) + " warnings="
+              + str(len(source.warnings)))
+        for warning in source.warnings:
+            print("warning=" + warning)
+        return 0
     print(render_structured_function_named_symbols(function_ssa, selected.name,
                                                    symbols))
     return 0
@@ -470,6 +486,9 @@ def main() -> None:
         sys.exit(analyze_file(args[base + 1], args[base + 2], args[base + 3], args[base + 4]))
     if count == 3 and args[base] == "decompile":
         sys.exit(decompile_file(args[base + 1], args[base + 2]))
+    if count == 4 and args[base] == "export-tigr":
+        sys.exit(decompile_file(args[base + 1], args[base + 2],
+                                args[base + 3]))
     if count == 3 and args[base] == "diff":
         sys.exit(diff_file(args[base + 1], args[base + 2]))
     if count == 1 and args[base] == "plugins":

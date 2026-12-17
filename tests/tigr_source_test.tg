@@ -1,0 +1,47 @@
+"""Tigr source candidate emission tests."""
+
+from engine.ssa import SsaBlock, SsaFunction, SsaInstruction
+from engine.tigr_source import normalize_value, render_tigr_source
+
+
+def test_straight_line_source() -> None:
+    function: SsaFunction = SsaFunction(0x1000)
+    block = SsaBlock(0x1000)
+    move = SsaInstruction(0x1000, "reg.move")
+    move.writes.append("x0#1")
+    move.immediate = 7
+    returned = SsaInstruction(0x1004, "control.return")
+    returned.reads.append("x0#1")
+    block.instructions.append(move)
+    block.instructions.append(returned)
+    function.blocks.append(block)
+    output = render_tigr_source(function)
+    assert output.source.find("x0_v1 = 7;") < 0
+    assert output.complete
+    assert output.source.find("def reconstructed() -> None:") >= 0
+    assert output.source.find("x0_v1 = 7") >= 0
+    assert output.source.find("return x0_v1") >= 0
+
+
+def test_control_warning() -> None:
+    function: SsaFunction = SsaFunction(0x2000)
+    block = SsaBlock(0x2000)
+    branch = SsaInstruction(0x2000, "control.jump")
+    branch.target = 0x2010
+    block.instructions.append(branch)
+    function.blocks.append(block)
+    output = render_tigr_source(function)
+    assert not output.complete
+    assert len(output.warnings) == 1
+    assert output.source.find("evidence comment") >= 0
+
+
+def test_immediate_normalization() -> None:
+    assert normalize_value("[sp, #-8]") == "[sp, -8]"
+    assert normalize_value("x0#3") == "x0_v3"
+
+
+test_straight_line_source()
+test_control_warning()
+test_immediate_normalization()
+print("Tigr source tests: ok")
