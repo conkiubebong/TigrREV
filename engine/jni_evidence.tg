@@ -88,7 +88,7 @@ def jni_signature(value: str) -> bool:
     if len(value) < 3 or len(value) > 256 or value[0] != "(":
         return False
     close: int = value.find(")")
-    if close <= 1 or close + 1 >= len(value):
+    if close < 1 or close + 1 >= len(value):
         return False
     return value[close + 1] in "VZBCSIJFDL["
 
@@ -166,7 +166,23 @@ def method_string(data: list[int], info: BinaryInfo, address: int) -> str:
     return read_cstring(data, offset, 256)
 
 
+def resolved_method_pointer(data: list[int], info: BinaryInfo,
+                           slot_address: int,
+                           relocations: list[RelocationInfo]) -> int:
+    slot_offset: int = elf_virtual_to_file(data, info, slot_address, 8)
+    raw: int = safe_pointer(data, slot_offset)
+    if raw > 0:
+        return raw
+    for relocation in relocations:
+        if relocation.slot_address == slot_address \
+                and relocation.kind == "relative" \
+                and relocation.addend > 0:
+            return relocation.addend
+    return -1
+
+
 def scan_native_method_tables(data: list[int], info: BinaryInfo,
+                              relocations: list[RelocationInfo],
                               result: list[JniNativeMethodEvidence]) -> None:
     """Scan non-executable mapped data for bounded JNINativeMethod triples."""
     scanned: int = 0
@@ -185,18 +201,22 @@ def scan_native_method_tables(data: list[int], info: BinaryInfo,
         if limit > 2 * 1024 * 1024:
             limit = 2 * 1024 * 1024
         cursor: int = 0
-        while cursor <= limit and scanned < 65536 \
+        while cursor <= limit and scanned < 16384 \
                 and len(result) < max_entries:
             entry: int = section.file_offset + cursor
-            name_address: int = safe_pointer(data, entry)
-            signature_address: int = safe_pointer(data, entry + 8)
-            target: int = safe_pointer(data, entry + 16)
+            table_address: int = section.address + cursor
+            name_address: int = resolved_method_pointer(
+                data, info, table_address, relocations)
+            signature_address: int = resolved_method_pointer(
+                data, info, table_address + 8, relocations)
+            target: int = resolved_method_pointer(
+                data, info, table_address + 16, relocations)
             name: str = method_string(data, info, name_address)
             signature: str = method_string(data, info, signature_address)
             if printable_method_name(name) and jni_signature(signature) \
                     and target > 0:
                 candidate: JniNativeMethodEvidence = JniNativeMethodEvidence(
-                    section.address + cursor, name, signature, target,
+                    table_address, name, signature, target,
                     "medium")
                 if unique_method(result, candidate):
                     result.append(JniNativeMethodEvidence(
@@ -205,6 +225,35 @@ def scan_native_method_tables(data: list[int], info: BinaryInfo,
                         candidate.confidence))
             cursor = cursor + 8
             scanned = scanned + 1
+
+
+def scan_relocated_native_method_tables(
+        data: list[int], info: BinaryInfo,
+        relocations: list[RelocationInfo],
+        result: list[JniNativeMethodEvidence]) -> None:
+    """Recover triples whose three RELA slots are adjacent in one table."""
+    for index in range(len(relocations) - 2):
+        first: RelocationInfo = relocations[index]
+        second: RelocationInfo = relocations[index + 1]
+        third: RelocationInfo = relocations[index + 2]
+        if first.kind != "relative" or second.kind != "relative" \
+                or third.kind != "relative":
+            continue
+        if second.slot_address != first.slot_address + 8 \
+                or third.slot_address != first.slot_address + 16:
+            continue
+        if first.addend <= 0 or second.addend <= 0 or third.addend <= 0:
+            continue
+        name: str = method_string(data, info, first.addend)
+        signature: str = method_string(data, info, second.addend)
+        if not printable_method_name(name) or not jni_signature(signature):
+            continue
+        candidate: JniNativeMethodEvidence = JniNativeMethodEvidence(
+            first.slot_address, name, signature, third.addend, "medium")
+        if unique_method(result, candidate):
+            result.append(JniNativeMethodEvidence(
+                candidate.table_address, candidate.name,
+                candidate.signature, candidate.target, candidate.confidence))
 
 
 def scan_direct_registration_calls(data: list[int], info: BinaryInfo,
@@ -316,7 +365,12 @@ def analyze_jni_evidence(data: list[int], info: BinaryInfo,
             result.register_natives_imports.append("RegisterNatives")
     scan_direct_registration_calls(data, info, symbols, result.call_sites)
     scan_jni_indirect_calls(data, info, symbols, result.indirect_call_sites)
-    scan_native_method_tables(data, info, result.native_methods)
+    # Raw pointer scans remain independent from relocation lookup. Relocated
+    # tables are recovered in one linear pass over adjacent RELA triples,
+    # avoiding a quadratic slot search on large Android images.
+    scan_native_method_tables(data, info, [], result.native_methods)
+    scan_relocated_native_method_tables(data, info, relocations,
+                                        result.native_methods)
     if len(result.register_natives_imports) > 0 \
             and len(result.call_sites) == 0:
         result.warnings.append(

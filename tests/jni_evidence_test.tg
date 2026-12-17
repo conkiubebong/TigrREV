@@ -71,8 +71,32 @@ def test_indirect_slot_is_only_metadata() -> None:
     assert indirect_load_slot("x8, [x8, #bad]") == -1
 
 
+def test_relocated_native_method_table_is_recovered() -> None:
+    image: list[int] = []
+    for _i in range(320):
+        image.append(0)
+    put_ascii(image, 128, "relocatedEntry")
+    put_ascii(image, 144, "()V")
+    sections: list[SectionInfo] = [
+        SectionInfo(".text", 0x1000, 64, 0, 64, 4),
+        SectionInfo(".rodata", 0x2000, 256, 64, 256, 2)]
+    info: BinaryInfo = BinaryInfo("ELF", 64, "arm64", 0x1000, sections)
+    symbols: list[SymbolInfo] = [
+        SymbolInfo("JNI_OnLoad", 0x1000, 32, "func", "global", True)]
+    relocations: list[RelocationInfo] = [
+        RelocationInfo(0x2020, 1027, "", 0x2040, "relative"),
+        RelocationInfo(0x2028, 1027, "", 0x2050, "relative"),
+        RelocationInfo(0x2030, 1027, "", 0x1100, "relative")]
+    result = analyze_jni_evidence(image, info, symbols, relocations)
+    assert len(result.native_methods) == 1
+    assert result.native_methods[0].name == "relocatedEntry"
+    assert result.native_methods[0].signature == "()V"
+    assert result.native_methods[0].target == 0x1100
+
+
 test_jni_registration_evidence()
 test_jni_unsupported_input_is_explicit()
 test_high_bit_pointer_is_rejected_without_overflow()
 test_indirect_slot_is_only_metadata()
+test_relocated_native_method_table_is_recovered()
 print("JNI evidence tests: ok")
