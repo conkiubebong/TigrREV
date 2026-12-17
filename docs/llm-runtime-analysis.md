@@ -124,6 +124,11 @@ cannot confuse a partial runtime snapshot with a complete shared library.
 reconstruction candidate. The candidate must still be compiled and checked
 against runtime traces; it is not claimed to be the original source.
 
+For a bounded region that still resides inside an ELF/PE container, use
+`decompile-region FILE OFFSET COUNT OUTPUT [ADDRESS]`. This preserves the
+container's architecture context while keeping the selected byte range and
+virtual address explicit.
+
 For a function whose ABI is known to be signed `i64` with at most four
 arguments, `package-candidate` generates a temporary `[[lib]]` manifest and C
 callbacks. `scripts/package-tigr-candidate.ps1` builds it under an ignored

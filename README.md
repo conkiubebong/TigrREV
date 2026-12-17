@@ -207,6 +207,12 @@ reconstruction candidate from that runtime region. It is rejected unless the
 output is in an ignored local-work path or an explicitly external absolute
 path, and it reports semantic warnings in the generated file.
 
+`decompile-region FILE OFFSET COUNT OUTPUT [ADDRESS]` performs the same
+bounded reconstruction directly from an ELF/PE executable container, so a
+file-backed region can be analyzed without manually extracting a raw blob.
+`OFFSET` selects bytes in the container and `ADDRESS` supplies their virtual
+address when it differs from the file offset.
+
 Runtime adapters can export metadata traces under ignored local-work paths.
 Inspect one with `tigrrev runtime-show TRACE` and compare original/rebuilt
 traces with `tigrrev trace-compare ORIGINAL_TRACE REBUILT_TRACE`. The command

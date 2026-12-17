@@ -69,6 +69,7 @@ def usage() -> None:
     print("       tigrrev dispatch FILE OFFSET COUNT [ADDRESS]")
     print("       tigrrev dispatch-runtime IMAGE CAPTURE CAPTURE_ADDRESS MAPS OFFSET COUNT [ADDRESS]")
     print("       tigrrev decompile-raw ARCH FILE ADDRESS COUNT OUTPUT")
+    print("       tigrrev decompile-region FILE OFFSET COUNT OUTPUT [ADDRESS]")
     print("       tigrrev package-candidate CANDIDATE FUNCTION ARITY PROJECT_DIR")
     print("       tigrrev disasm-thumb FILE OFFSET COUNT [ADDRESS]")
     print("       tigrrev analyze FILE OFFSET COUNT [ADDRESS]")
@@ -725,6 +726,47 @@ def decompile_raw_file(architecture: str, path: str, address_text: str,
     return 2
 
 
+def decompile_region_file(path: str, offset_text: str, count_text: str,
+                          output_path: str, address_text: str = "") -> int:
+    """Emit a candidate from a bounded executable container region."""
+    offset: int = int(offset_text)
+    count: int = int(count_text)
+    address: int = offset if address_text == "" else int(address_text)
+    if offset < 0 or address < 0 or count <= 0 or count > 1000000:
+        print("offset/address/count is outside the bounded region contract")
+        return 2
+    if not is_export_path_allowed(output_path):
+        print("refusing export outside ignored work path: " + output_path)
+        return 2
+    data: list[int] = fs.read_bytes(path)
+    info: BinaryInfo = inspect_bytes(data)
+    symbols: list[SymbolInfo] = parse_symbols(data)
+    if info.format == "unknown":
+        print("format=unknown")
+        return 1
+    if info.machine == "arm64":
+        decoded = decode_arm64_block(data, offset, address, count)
+        instructions = lift_arm64_block(decoded)
+    elif info.machine == "arm":
+        decoded_arm = decode_arm32_block(data, offset, address, count)
+        instructions = lift_arm32_block(decoded_arm)
+    elif info.machine == "riscv":
+        decoded_riscv = decode_riscv_block(data, offset, address, count)
+        instructions = lift_riscv_block(decoded_riscv)
+    elif info.machine == "x86-64":
+        decoded_x86 = decode_block(data, offset, address, count)
+        instructions = lift_block(decoded_x86)
+    else:
+        print("unsupported machine=" + info.machine)
+        return 2
+    result: int = export_raw_tigr_instructions(instructions, address,
+                                                output_path)
+    print("container=" + path + " format=" + info.format
+          + " machine=" + info.machine + " offset=" + str(offset)
+          + " address=" + str(address) + " symbols=" + str(len(symbols)))
+    return result
+
+
 def package_candidate(candidate_path: str, function_name: str,
                       arity_text: str, project_dir: str) -> int:
     """Create an ignored scratch --lib project around one i64 candidate."""
@@ -1200,6 +1242,7 @@ def main() -> None:
             or args[0] == "dispatch-runtime"
             or args[0] == "package-candidate"
             or args[0] == "decompile-raw"
+            or args[0] == "decompile-region"
             or args[0] == "disasm-thumb"
             or args[0] == "analyze-thumb"
             or args[0] == "analyze-section" or args[0] == "decompile"
@@ -1258,6 +1301,13 @@ def main() -> None:
         sys.exit(decompile_raw_file(args[base + 1], args[base + 2],
                                     args[base + 3], args[base + 4],
                                     args[base + 5]))
+    if count == 5 and args[base] == "decompile-region":
+        sys.exit(decompile_region_file(args[base + 1], args[base + 2],
+                                       args[base + 3], args[base + 4]))
+    if count == 6 and args[base] == "decompile-region":
+        sys.exit(decompile_region_file(args[base + 1], args[base + 2],
+                                       args[base + 3], args[base + 4],
+                                       args[base + 5]))
     if count == 5 and args[base] == "package-candidate":
         sys.exit(package_candidate(args[base + 1], args[base + 2],
                                    args[base + 3], args[base + 4]))
