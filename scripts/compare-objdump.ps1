@@ -191,10 +191,14 @@ try {
                 }
             }
         }
-        if ($Architecture -eq "riscv" -and
-                $tigrRows[$index].Mnemonic -in @("c.nop", "c.addi", "c.li", "c.mv", "c.add")) {
-            $aliasMatch = $aliasMatch -or
-                ($tigrRows[$index].Mnemonic.Substring(2) -eq $objdumpRows[$index].Mnemonic)
+        if ($Architecture -eq "riscv") {
+            $riscvMnemonic = $tigrRows[$index].Mnemonic
+            $referenceMnemonic = $objdumpRows[$index].Mnemonic
+            if ($riscvMnemonic -match '^c\.(nop|addi|li|mv|add|addiw|subw|addw|sub|xor|or|and|slli|srli|srai|j|jal|beqz|bnez|lw|ld|sw|sd)(?:sp)?$') {
+                $aliasMatch = $aliasMatch -or ($Matches[1] -eq $referenceMnemonic)
+            }
+            $aliasMatch = $aliasMatch -or ($riscvMnemonic -eq 'call' -and $referenceMnemonic -eq 'jal')
+            $aliasMatch = $aliasMatch -or ($riscvMnemonic -eq 'c.addi16sp' -and $referenceMnemonic -eq 'addi')
         }
         if ($tigrRows[$index].Mnemonic -ne $objdumpRows[$index].Mnemonic -and -not $aliasMatch) {
             throw ("mnemonic mismatch at address " + $tigrRows[$index].Address + ": tigrrev=" + $tigrRows[$index].Mnemonic + " objdump=" + $objdumpRows[$index].Mnemonic)

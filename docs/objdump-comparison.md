@@ -116,7 +116,7 @@ The checked `arm.o` had SHA-256
 `DD1440D9E2672A31D0CDDB941252A9802A949BDC4B9F7E6870CDCA3D0665ECE4`.
 Use the offsets and instruction counts above with `-StrictCount`. These
 windows cover the fixture instructions. Broader compiler-generated coverage
-for ARM32 and RISC-V remains open.
+for ARM32 remains open.
 
 ## Compiler-generated Thumb-2 ELF
 
@@ -152,7 +152,39 @@ zero/nonzero branches. The new wide memory and XOR forms currently have
 disassembly coverage only. Unsupported complete Thumb-2 encodings advance
 four bytes, and a truncated Thumb-2 instruction stops decoding.
 
+## Compiler-generated RV64GC ELF
+
+The same C source compiled with Clang 21.0.0 for RV64GC matched GNU Binutils
+2.44 on all 37 instructions in the linked ELF's `.text` section. TigrRev
+resolved the direct call from `sum_calls` to `mix`. The compiled ELF had
+SHA-256 `5BE183DC01F432330A7DFB2A20505767CE12C4B12068DCF821AEE6D0176C8F41`.
+
+```sh
+mkdir -p work/compiler-decoder
+"$clang" --target=riscv64-linux-gnu -march=rv64gc -O2 -ffreestanding \
+  -nostdlib -static -fuse-ld=lld -Wl,-e,arithmetic \
+  tests/fixtures/acceptance-compiler.c -o work/compiler-decoder/rv64.elf
+riscv64-linux-gnu-objdump -dh work/compiler-decoder/rv64.elf
+```
+
+```powershell
+.\scripts\compare-objdump.ps1 -InputPath work\compiler-decoder\rv64.elf `
+  -FileOffset 344 -Address 0x11158 -InstructionCount 37 `
+  -Architecture riscv -StrictCount -ArtifactLabel clang-rv64
+.\out\tigrrev.exe callgraph work\compiler-decoder\rv64.elf 84
+```
+
+ELF analysis selects RV32 or RV64 from the header. Raw RISC-V commands
+default to RV64. TigrIL covers compressed branches, full-width logical
+operations, stack adjustments and doubleword spills. Word arithmetic,
+compressed shifts, narrow compressed loads and XOR-immediate currently
+have decoder coverage only.
+
 ## RISC-V reconstruction
+
+`scripts\test-riscv-reconstruction.ps1` includes a compressed conditional
+branch and checks both outcomes against the original under QEMU and the
+generated Tigr library on Linux x86-64.
 
 The mixed-width window also exercises reconstruction. Link
 `acceptance-riscv-runner.s` with `rv.o` and run the result with

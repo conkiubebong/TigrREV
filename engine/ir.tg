@@ -1382,8 +1382,9 @@ def lift_riscv_instruction(instruction: RiscvInstruction) -> IrInstruction:
                                       "unknown")
     ir.architecture = "riscv"
     parts: list[str] = operand_parts(instruction.operands)
-    if instruction.mnemonic == "c.addi" or instruction.mnemonic == "c.add":
-        immediate_add: bool = instruction.mnemonic == "c.addi"
+    mnemonic: str = instruction.mnemonic
+    if mnemonic == "c.addi" or mnemonic == "c.addi16sp" or mnemonic == "c.add":
+        immediate_add: bool = mnemonic != "c.add"
         ir.opcode = "reg.add_imm" if immediate_add else "reg.add_reg"
         if len(parts) == 2:
             ir.writes.append(parts[0])
@@ -1417,6 +1418,18 @@ def lift_riscv_instruction(instruction: RiscvInstruction) -> IrInstruction:
                     ir.writes.append(parts[index])
                 else:
                     ir.reads.append(parts[index])
+    elif mnemonic == "c.sub" or mnemonic == "c.xor" or mnemonic == "c.or" or mnemonic == "c.and":
+        if len(parts) == 2:
+            ir.opcode = "reg.sub_reg"
+            if instruction.mnemonic == "c.xor":
+                ir.opcode = "reg.eor"
+            elif instruction.mnemonic == "c.or":
+                ir.opcode = "reg.orr"
+            elif instruction.mnemonic == "c.and":
+                ir.opcode = "reg.and"
+            ir.writes.append(parts[0])
+            ir.reads.append(parts[0])
+            ir.reads.append(parts[1])
     elif instruction.mnemonic == "and" or instruction.mnemonic == "or" \
             or instruction.mnemonic == "xor":
         ir.opcode = "reg.and" if instruction.mnemonic == "and" \
@@ -1427,21 +1440,21 @@ def lift_riscv_instruction(instruction: RiscvInstruction) -> IrInstruction:
                     ir.writes.append(parts[index])
                 else:
                     ir.reads.append(parts[index])
-    elif instruction.mnemonic == "ld" or instruction.mnemonic == "lw" \
-            or instruction.mnemonic == "lb":
+    elif mnemonic == "ld" or mnemonic == "lw" or mnemonic == "lb" \
+            or mnemonic == "c.ld" or mnemonic == "c.ldsp":
         ir.opcode = "memory.load"
         ir.effects.append("read_memory")
-        if instruction.mnemonic == "ld":
+        if mnemonic == "ld" or mnemonic == "c.ld" or mnemonic == "c.ldsp":
             ir.effects.append("width=64")
         if len(parts) == 2:
             ir.memory_reads.append(memory_slot(parts[1]))
             if is_register(parts[0]):
                 ir.writes.append(parts[0])
-    elif instruction.mnemonic == "sd" or instruction.mnemonic == "sw" \
-            or instruction.mnemonic == "sb":
+    elif mnemonic == "sd" or mnemonic == "sw" or mnemonic == "sb" \
+            or mnemonic == "c.sd" or mnemonic == "c.sdsp":
         ir.opcode = "memory.store"
         ir.effects.append("write_memory")
-        if instruction.mnemonic == "sd":
+        if mnemonic == "sd" or mnemonic == "c.sd" or mnemonic == "c.sdsp":
             ir.effects.append("width=64")
         if len(parts) == 2:
             ir.memory_writes.append(memory_slot(parts[1]))
@@ -1478,10 +1491,19 @@ def lift_riscv_instruction(instruction: RiscvInstruction) -> IrInstruction:
             if is_register(parts[1]):
                 ir.reads.append(parts[1])
             ir.target = int(parts[2])
-    elif instruction.mnemonic == "call" or instruction.mnemonic == "j":
-        ir.opcode = "control.call" if instruction.mnemonic == "call" \
+    elif instruction.mnemonic == "c.beqz" or instruction.mnemonic == "c.bnez":
+        ir.opcode = "control.branch_zero" if instruction.mnemonic == "c.beqz" \
+            else "control.branch_nonzero"
+        ir.condition = "zero" if instruction.mnemonic == "c.beqz" else "nonzero"
+        ir.effects.append("branch")
+        if len(parts) == 2:
+            ir.reads.append(parts[0])
+            ir.target = int(parts[1])
+    elif mnemonic == "call" or mnemonic == "j" or mnemonic == "c.j" or mnemonic == "c.jal":
+        link: bool = mnemonic == "call" or mnemonic == "c.jal"
+        ir.opcode = "control.call" if link \
             else "control.jump"
-        ir.effects.append("call" if instruction.mnemonic == "call" else "branch")
+        ir.effects.append("call" if link else "branch")
         if len(parts) == 1:
             ir.target = int(parts[0])
     elif instruction.mnemonic == "callr":

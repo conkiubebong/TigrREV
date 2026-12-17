@@ -478,7 +478,7 @@ def disasm_file(path: str, offset_text: str, count_text: str,
             print(arm32_text)
         return 0
     if info.machine == "riscv":
-        riscv_instructions = decode_riscv_block(data, offset, address, count)
+        riscv_instructions = decode_riscv_block(data, offset, address, count, -1, info.bits)
         for riscv_instruction in riscv_instructions:
             riscv_text: str = str(riscv_instruction.address) + ": " \
                 + riscv_instruction.mnemonic
@@ -746,7 +746,7 @@ def dispatch_file(path: str, offset_text: str, count_text: str,
             decode_arm32_block(data, offset, address, count))
     elif info.machine == "riscv":
         instructions = lift_riscv_block(
-            decode_riscv_block(data, offset, address, count))
+            decode_riscv_block(data, offset, address, count, -1, info.bits))
     elif info.machine == "x86-64":
         instructions = lift_block(decode_block(data, offset, address, count))
     else:
@@ -793,8 +793,8 @@ def dispatch_runtime_file(image_path: str, capture_path: str,
         pointer_size = 4
     elif info.machine == "riscv":
         instructions = lift_riscv_block(
-            decode_riscv_block(capture, offset, address, count))
-        pointer_size = 8
+            decode_riscv_block(capture, offset, address, count, -1, info.bits))
+        pointer_size = info.bits // 8
     elif info.machine == "x86-64":
         instructions = lift_block(decode_block(capture, offset, address,
                                                count))
@@ -891,7 +891,7 @@ def decompile_region_file(path: str, offset_text: str, count_text: str,
         decoded_arm = decode_arm32_block(data, offset, address, count)
         instructions = lift_arm32_block(decoded_arm)
     elif info.machine == "riscv":
-        decoded_riscv = decode_riscv_block(data, offset, address, count)
+        decoded_riscv = decode_riscv_block(data, offset, address, count, -1, info.bits)
         instructions = lift_riscv_block(decoded_riscv)
     elif info.machine == "x86-64":
         decoded_x86 = decode_block(data, offset, address, count)
@@ -1037,7 +1037,7 @@ def analyze_file(path: str, offset_text: str, count_text: str,
                              unwind_starts, False)
         return 0
     if info.machine == "riscv":
-        decoded_riscv = decode_riscv_block(data, offset, address, count)
+        decoded_riscv = decode_riscv_block(data, offset, address, count, -1, info.bits)
         lifted_riscv: list[IrInstruction] = lift_riscv_block(decoded_riscv)
         print_function_seeds(lifted_riscv, info, symbols, relocations,
                              unwind_starts, False)
@@ -1241,7 +1241,7 @@ def callgraph_file(path: str, max_bytes_text: str = "",
                     section_data, 0, section.address, count))
         elif info.machine == "riscv":
             lifted = lift_riscv_block(decode_riscv_block(
-                section_data, 0, section.address, count))
+                section_data, 0, section.address, count, selected_size, info.bits))
         else:
             lifted = lift_block(decode_block(section_data, 0,
                                              section.address, used))
@@ -1421,7 +1421,7 @@ def export_tigr_index_file(path: str, output_index: str,
                     section_data, 0, section.address, count))
             elif info.machine == "riscv":
                 lifted = lift_riscv_block(decode_riscv_block(
-                    section_data, 0, section.address, count))
+                    section_data, 0, section.address, count, selected_size, info.bits))
             elif info.machine == "x86-64":
                 lifted = lift_block(decode_block(section_data, 0,
                                                  section.address, used))

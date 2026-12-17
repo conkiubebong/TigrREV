@@ -98,9 +98,9 @@ equivalence.
 
 The current acceptance corpus has verified strict GNU `objdump` windows for
 x86-64 and ARM64, plus source-backed ARM32, Thumb, and RISC-V windows assembled
-with GNU Binutils 2.44. A linked Clang Thumb-2 ELF adds a strict window across
-its entire `.text` section. Broader compiler-generated coverage for ARM32 and
-RISC-V remains open. See [Independent objdump comparison](objdump-comparison.md).
+with GNU Binutils 2.44. Linked Clang Thumb-2 and RV64GC ELFs add strict
+windows across their entire `.text` sections. Broader compiler-generated
+coverage for ARM32 remains open. See [Independent objdump comparison](objdump-comparison.md).
 
 ## V0.9 integration
 

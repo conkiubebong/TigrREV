@@ -1,4 +1,4 @@
-"""Bounded RV32/RV64 base-instruction decoder for ELF analysis."""
+"""Bounded RV32/RV64 base and compressed instruction decoder."""
 
 
 class Instruction:
@@ -45,17 +45,93 @@ def branch_target(address: int, immediate: int, bits: int) -> int:
     return address + signed_bits(immediate, bits)
 
 
-def decode_compressed(half: int, address: int) -> Instruction:
+def scalar_memory(address: int, size: int, mnemonic: str, value: int,
+                  base: int, displacement: int) -> Instruction:
+    return Instruction(address, size, mnemonic, reg_name(value) + ", ["
+                       + reg_name(base) + ", #" + str(displacement) + "]")
+
+
+def decode_compressed_memory(half: int, address: int, bits: int) -> Instruction | None:
+    encoding: int = half & 0xE003
+    wide: bool = (half & 0x2000) != 0
+    if wide and bits != 64:
+        return None
+    load: bool = (half & 0x8000) == 0
+    name: str = ("c.ld" if load else "c.sd") if wide else ("c.lw" if load else "c.sw")
+    if encoding in [0x4000, 0x6000, 0xC000, 0xE000]:
+        offset: int = (half >> 7) & 0x38
+        if wide:
+            offset = offset | ((half << 1) & 0xC0)
+        else:
+            offset = offset | ((half >> 4) & 4) | ((half << 1) & 0x40)
+        return scalar_memory(address, 2, name, 8 + ((half >> 2) & 7),
+                             8 + ((half >> 7) & 7), offset)
+    if encoding == 0x4002 or encoding == 0x6002:
+        register: int = (half >> 7) & 31
+        if register == 0:
+            return None
+        offset = (half >> 7) & 0x20
+        if wide:
+            offset = offset | ((half >> 2) & 0x18) | ((half << 4) & 0x1C0)
+        else:
+            offset = offset | ((half >> 2) & 0x1C) | ((half << 4) & 0xC0)
+        return scalar_memory(address, 2, name + "sp", register, 2, offset)
+    if encoding == 0xC002 or encoding == 0xE002:
+        if wide:
+            offset = ((half >> 7) & 0x38) | ((half >> 1) & 0x1C0)
+        else:
+            offset = ((half >> 7) & 0x3C) | ((half >> 1) & 0xC0)
+        return scalar_memory(address, 2, name + "sp", (half >> 2) & 31, 2, offset)
+    return None
+
+
+def decode_compressed(half: int, address: int, bits: int = 64) -> Instruction:
     if half == 0x0001:
         return Instruction(address, 2, "c.nop", "")
     rd: int = (half >> 7) & 0x1F
-    if (half & 0xE003) == 0x0001 or (half & 0xE003) == 0x4001:
-        immediate: int = signed_bits(((half >> 7) & 0x20)
-                                    | ((half >> 2) & 0x1F), 6)
-        is_li: bool = (half & 0x4000) != 0
-        if rd != 0 and (is_li or immediate != 0):
-            return Instruction(address, 2, "c.li" if is_li else "c.addi",
+    encoding: int = half & 0xE003
+    imm6: int = ((half >> 7) & 0x20) | ((half >> 2) & 0x1F)
+    if encoding == 0x6001 and rd == 2:
+        stack_delta: int = ((half >> 3) & 0x200) | ((half >> 2) & 0x10) \
+            | ((half << 1) & 0x40) | ((half << 4) & 0x180) | ((half << 3) & 0x20)
+        if stack_delta != 0:
+            return Instruction(address, 2, "c.addi16sp",
+                               "x2, #" + str(signed_bits(stack_delta, 10)))
+    if encoding == 0x0001 or encoding == 0x4001 or (encoding == 0x2001 and bits == 64):
+        immediate: int = signed_bits(imm6, 6)
+        if rd != 0 and (encoding != 0x0001 or immediate != 0):
+            name: str = "c.li" if encoding == 0x4001 else "c.addiw" if encoding == 0x2001 else "c.addi"
+            return Instruction(address, 2, name,
                                reg_name(rd) + ", #" + str(immediate))
+    if encoding == 0xA001 or (encoding == 0x2001 and bits == 32):
+        displacement: int = ((half >> 1) & 0x800) | ((half >> 7) & 0x10) \
+            | ((half >> 1) & 0x300) | ((half << 2) & 0x400) \
+            | ((half >> 1) & 0x40) | ((half << 1) & 0x80) \
+            | ((half >> 2) & 0xE) | ((half << 3) & 0x20)
+        name = "c.j" if encoding == 0xA001 else "c.jal"
+        return Instruction(address, 2, name, str(branch_target(address, displacement, 12)))
+    if encoding == 0xC001 or encoding == 0xE001:
+        displacement = ((half >> 4) & 0x100) | ((half >> 7) & 0x18) \
+            | ((half << 1) & 0xC0) | ((half >> 2) & 6) | ((half << 3) & 0x20)
+        name = "c.beqz" if encoding == 0xC001 else "c.bnez"
+        return Instruction(address, 2, name, reg_name(8 + ((half >> 7) & 7))
+                           + ", " + str(branch_target(address, displacement, 9)))
+    if (half & 0xEC03) == 0x8C01:
+        operation: int = (half >> 5) & 3
+        word_op: bool = (half & 0x1000) != 0
+        if not word_op or (bits == 64 and operation < 2):
+            names: list[str] = ["c.sub", "c.xor", "c.or", "c.and"]
+            name = ("c.subw" if operation == 0 else "c.addw") if word_op else names[operation]
+            return Instruction(address, 2, name, reg_name(8 + ((half >> 7) & 7))
+                               + ", " + reg_name(8 + ((half >> 2) & 7)))
+    if imm6 > 0 and imm6 < bits:
+        if encoding == 0x0002 and rd != 0:
+            return Instruction(address, 2, "c.slli", reg_name(rd) + ", #" + str(imm6))
+        shift: int = half & 0xEC03
+        if shift == 0x8001 or shift == 0x8401:
+            name = "c.srli" if shift == 0x8001 else "c.srai"
+            return Instruction(address, 2, name, reg_name(8 + ((half >> 7) & 7))
+                               + ", #" + str(imm6))
     if half == 0x8082:
         return Instruction(address, 2, "ret", "")
     if (half & 0xE003) == 0x8002:
@@ -64,15 +140,19 @@ def decode_compressed(half: int, address: int) -> Instruction:
             mnemonic: str = "c.add" if (half & 0x1000) != 0 else "c.mv"
             return Instruction(address, 2, mnemonic,
                                reg_name(rd) + ", " + reg_name(rs2))
+    if (half & 1) == 0:
+        memory = decode_compressed_memory(half, address, bits)
+        if memory is not None:
+            return memory
     return Instruction(address, 2, "c.half", str(half))
 
 
-def decode_one(data: list[int], offset: int, address: int) -> Instruction:
+def decode_one(data: list[int], offset: int, address: int, bits: int = 64) -> Instruction:
     half: int = u16(data, offset)
     if half < 0:
         return invalid(address)
     if half & 0x3 != 0x3:
-        return decode_compressed(half, address)
+        return decode_compressed(half, address, bits)
     word: int = u32(data, offset)
     if word < 0:
         return invalid(address)
@@ -96,45 +176,50 @@ def decode_one(data: list[int], offset: int, address: int) -> Instruction:
         immediate: int = signed_bits((word >> 20) & 0xFFF, 12)
         return Instruction(address, 4, "addi", reg_name(rd) + ", "
                            + reg_name(rs1) + ", #" + str(immediate))
-    if opcode == 0x33 and funct3 == 0:
+    if opcode == 0x13 and funct3 == 4:
+        return Instruction(address, 4, "xori", reg_name(rd) + ", "
+                           + reg_name(rs1) + ", #" + str(signed_bits(word >> 20, 12)))
+    if opcode == 0x3B and bits == 64 and funct3 == 0 and (funct7 == 0 or funct7 == 0x20):
+        arithmetic: str = "subw" if funct7 == 0x20 else "addw"
+        return Instruction(address, 4, arithmetic, reg_name(rd) + ", "
+                           + reg_name(rs1) + ", " + reg_name(rs2))
+    if opcode == 0x33 and funct3 == 0 and (funct7 == 0 or funct7 == 0x20):
         arithmetic: str = "sub" if funct7 == 0x20 else "add"
         return Instruction(address, 4, arithmetic, reg_name(rd) + ", "
                            + reg_name(rs1) + ", " + reg_name(rs2))
-    if opcode == 0x33 and funct3 == 7:
+    if opcode == 0x33 and funct3 == 7 and funct7 == 0:
         return Instruction(address, 4, "and", reg_name(rd) + ", "
                            + reg_name(rs1) + ", " + reg_name(rs2))
-    if opcode == 0x33 and funct3 == 6:
+    if opcode == 0x33 and funct3 == 6 and funct7 == 0:
         return Instruction(address, 4, "or", reg_name(rd) + ", "
                            + reg_name(rs1) + ", " + reg_name(rs2))
-    if opcode == 0x33 and funct3 == 4:
+    if opcode == 0x33 and funct3 == 4 and funct7 == 0:
         return Instruction(address, 4, "xor", reg_name(rd) + ", "
                            + reg_name(rs1) + ", " + reg_name(rs2))
     if opcode == 0x03:
         immediate_load: int = signed_bits((word >> 20) & 0xFFF, 12)
         load_name: str = ""
-        if funct3 == 3:
+        if funct3 == 3 and bits == 64:
             load_name = "ld"
         elif funct3 == 2:
             load_name = "lw"
         elif funct3 == 0:
             load_name = "lb"
         if load_name != "":
-            return Instruction(address, 4, load_name, reg_name(rd) + ", ["
-                               + reg_name(rs1) + ", #" + str(immediate_load) + "]")
+            return scalar_memory(address, 4, load_name, rd, rs1, immediate_load)
     if opcode == 0x23:
         immediate_store: int = ((word >> 7) & 0x1F) \
             | (((word >> 25) & 0x7F) << 5)
         immediate_store = signed_bits(immediate_store, 12)
         store_name: str = ""
-        if funct3 == 3:
+        if funct3 == 3 and bits == 64:
             store_name = "sd"
         elif funct3 == 2:
             store_name = "sw"
         elif funct3 == 0:
             store_name = "sb"
         if store_name != "":
-            return Instruction(address, 4, store_name, reg_name(rs2) + ", ["
-                               + reg_name(rs1) + ", #" + str(immediate_store) + "]")
+            return scalar_memory(address, 4, store_name, rs2, rs1, immediate_store)
     if opcode == 0x63:
         immediate_branch: int = ((word >> 31) & 1) << 12 \
             | ((word >> 7) & 1) << 11 \
@@ -159,8 +244,10 @@ def decode_one(data: list[int], offset: int, address: int) -> Instruction:
             | ((word >> 20) & 1) << 11 \
             | ((word >> 21) & 0x3FF) << 1
         target_jump: int = branch_target(address, immediate_jump, 21)
-        mnemonic_jump: str = "call" if rd == 1 else "j"
-        return Instruction(address, 4, mnemonic_jump, str(target_jump))
+        if rd == 0 or rd == 1:
+            return Instruction(address, 4, "call" if rd == 1 else "j",
+                               str(target_jump))
+        return Instruction(address, 4, "jal", reg_name(rd) + ", " + str(target_jump))
     if opcode == 0x67 and funct3 == 0:
         immediate_jalr: int = signed_bits((word >> 20) & 0xFFF, 12)
         if rd == 0 and rs1 == 1 and immediate_jalr == 0:
@@ -174,7 +261,7 @@ def decode_one(data: list[int], offset: int, address: int) -> Instruction:
 
 
 def decode_block(data: list[int], offset: int, address: int,
-                 count: int, byte_limit: int = -1) -> list[Instruction]:
+                 count: int, byte_limit: int = -1, bits: int = 64) -> list[Instruction]:
     result: list[Instruction] = []
     cursor: int = offset
     pc: int = address
@@ -186,7 +273,7 @@ def decode_block(data: list[int], offset: int, address: int,
             half: int = u16(data, cursor)
             if half < 0 or ((half & 0x3) == 0x3 and remaining < 4):
                 break
-        instruction: Instruction = decode_one(data, cursor, pc)
+        instruction: Instruction = decode_one(data, cursor, pc, bits)
         if instruction.size == 0:
             break
         step: int = instruction.size

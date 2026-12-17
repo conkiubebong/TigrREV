@@ -43,6 +43,15 @@ $fixtures = @(
         )
     }
     @{
+        Id = "compressed-branch"; Symbol = "rv_compressed_branch"; Count = 5; Arity = 1
+        March = "rv64gc"
+        Cases = @(
+            @{ Arguments = "0"; Result = "9" }
+            @{ Arguments = "1"; Result = "7" }
+            @{ Arguments = "-9223372036854775808"; Result = "7" }
+        )
+    }
+    @{
         Id = "join"; Symbol = "rv_join"; Count = 7; Arity = 2
         Cases = @(
             @{ Arguments = "-12,-12"; Result = "-17" }

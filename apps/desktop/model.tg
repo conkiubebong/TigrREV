@@ -506,7 +506,8 @@ def snapshot_from_file(path: str, requested_address: int = 0,
         elif info.machine == "riscv":
             riscv_count: int = selected_size // 2
             decoded_riscv = decode_riscv_block(data, file_offset,
-                                               decode_address, riscv_count)
+                                               decode_address, riscv_count,
+                                               selected_size, info.bits)
             lifted_riscv: list[IrInstruction] = lift_riscv_block(
                 decoded_riscv)
             abi_signature = infer_abi_signature(lifted_riscv,

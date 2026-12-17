@@ -39,6 +39,68 @@ def test_branch_and_compressed_unknown() -> None:
     assert decode_one(compressed, 2, 0x3002).mnemonic == "c.half"
 
 
+def test_compiler_compressed_instructions() -> None:
+    code: list[int] = [
+        0x3B, 0x86, 0xA5, 0x00,  # addw x12, x11, x10
+        0x0D, 0x9D,              # c.subw x10, x11
+        0x31, 0x8D,              # c.xor x10, x12
+        0x82, 0x15,              # c.slli x11, 32
+        0xF9, 0x81,              # c.srli x11, 30
+        0x08, 0x41,              # c.lw x10, 0(x10)
+        0x05, 0x25,              # c.addiw x10, 1 in RV64
+        0x06, 0xEC,              # c.sdsp x1, 24(x2)
+        0xE2, 0x60,              # c.ldsp x1, 24(x2)
+        0x99, 0xCD,              # c.beqz x11, +30
+        0x11, 0xA0,              # c.j +4
+        0x05, 0x61,              # c.addi16sp x2, 32
+    ]
+    rows = decode_block(code, 0, 0, 12)
+    assert rows[0].mnemonic == "addw" and rows[0].operands == "x12, x11, x10"
+    assert rows[1].mnemonic == "c.subw" and rows[1].operands == "x10, x11"
+    assert rows[2].mnemonic == "c.xor" and rows[2].operands == "x10, x12"
+    assert rows[3].mnemonic == "c.slli" and rows[3].operands == "x11, #32"
+    assert rows[4].mnemonic == "c.srli" and rows[4].operands == "x11, #30"
+    assert rows[5].mnemonic == "c.lw" and rows[5].operands == "x10, [x10, #0]"
+    assert rows[6].mnemonic == "c.addiw" and rows[6].operands == "x10, #1"
+    assert rows[7].mnemonic == "c.sdsp" and rows[7].operands == "x1, [x2, #24]"
+    assert rows[8].mnemonic == "c.ldsp" and rows[8].operands == "x1, [x2, #24]"
+    assert rows[9].mnemonic == "c.beqz" and rows[9].operands == "x11, 50"
+    assert rows[10].mnemonic == "c.j" and rows[10].operands == "26"
+    assert rows[11].mnemonic == "c.addi16sp" and rows[11].operands == "x2, #32"
+
+    lifted = lift_riscv_block(rows)
+    assert lifted[1].opcode == "unknown"
+    assert lifted[2].opcode == "reg.eor"
+    assert lifted[2].reads[0] == "x10" and lifted[2].reads[1] == "x12"
+    assert lifted[7].opcode == "memory.store" and "width=64" in lifted[7].effects
+    assert lifted[8].opcode == "memory.load" and "width=64" in lifted[8].effects
+    assert lifted[9].opcode == "control.branch_zero" and lifted[9].target == 50
+    assert lifted[10].opcode == "control.jump" and lifted[10].target == 26
+    assert lifted[11].opcode == "reg.add_imm" and lifted[11].immediate == 32
+
+    # RV32 uses the same quadrant for C.JAL and treats the RV64 forms as unsupported.
+    rv32 = decode_block(code, 0, 0, 12, -1, 32)
+    assert rv32[0].mnemonic == "word"
+    assert rv32[1].mnemonic == "c.half"
+    assert rv32[3].mnemonic == "c.half"
+    assert rv32[6].mnemonic == "c.jal" and rv32[6].operands == "1582"
+    assert rv32[7].mnemonic == "c.half" and rv32[8].mnemonic == "c.half"
+    assert decode_one([0x33, 0x85, 0xB5, 0x02], 0, 0).mnemonic == "word"  # MUL
+    alternate_link = decode_one([0xEF, 0x02, 0x40, 0x00], 0, 0)
+    assert alternate_link.mnemonic == "jal" and alternate_link.operands == "x5, 4"
+    assert decode_one([0x01, 0x61], 0, 0).mnemonic == "c.half"  # reserved zero C.ADDI16SP
+
+
+def test_compressed_branch_export() -> None:
+    code: list[int] = [0x19, 0xC1, 0x1D, 0x45, 0x82, 0x80, 0x25, 0x45, 0x82, 0x80]
+    lifted = lift_riscv_block(decode_block(code, 0, 0, 5))
+    assert lifted[0].target == 6
+    function = build_ssa(build_cfg(lifted), lifted)
+    result = render_tigr_source(function)
+    assert result.complete
+    assert result.source.find("if (arg_x10 == 0):") >= 0
+
+
 def test_mixed_width_data_flow() -> None:
     # riscv_mixed from tests/fixtures/acceptance-riscv.s.
     code: list[int] = [
@@ -180,6 +242,8 @@ def test_rv64_private_stack_spill() -> None:
 
 test_common_instructions()
 test_branch_and_compressed_unknown()
+test_compiler_compressed_instructions()
+test_compressed_branch_export()
 test_mixed_width_data_flow()
 test_sparse_argument_slots()
 test_direct_branch_returns()

@@ -174,7 +174,7 @@ def decompile_binary(data: list[int], info: BinaryInfo, symbols: list[SymbolInfo
             probe_decoded_riscv = decode_riscv_block(data, probe_offset,
                                                        selected.start,
                                                        probe_count_riscv,
-                                                       probe_size)
+                                                       probe_size, info.bits)
             probe_instructions = lift_riscv_block(
                 probe_decoded_riscv)
         elif info.machine == "x86-64":
@@ -230,7 +230,7 @@ def decompile_binary(data: list[int], info: BinaryInfo, symbols: list[SymbolInfo
     elif info.machine == "riscv":
         count_riscv: int = byte_size // 2
         decoded_riscv = decode_riscv_block(data, offset, selected.start,
-                                           count_riscv, byte_size)
+                                           count_riscv, byte_size, info.bits)
         lifted_riscv: list[IrInstruction] = lift_riscv_block(decoded_riscv)
         function_ssa = build_ssa(build_cfg(lifted_riscv), lifted_riscv,
                                  info.bits == 64)
