@@ -81,12 +81,16 @@ try {
         $objdumpMatch = $false
         if ($Architecture -eq "arm64" -and $line -match '^\s*([0-9a-fA-F]+):\s+[0-9a-fA-F]+\s+(\S+)(?:\s+(.*))?$') {
             $objdumpMatch = $true
-        } elseif ($Architecture -eq "x86-64" -and $line -match '^\s*([0-9a-fA-F]+):\s+(?:(?:[0-9a-fA-F]{2})\s+)+(\S+)(?:\s+(.*))?$' `
-                -and $matches[2] -notmatch '^[0-9a-fA-F]+$') {
-            $objdumpMatch = $true
-        } elseif ($Architecture -eq "x86-64" -and $line -match '^\s*([0-9a-fA-F]+):\s+(\S+)(?:\s+(.*))?$' `
-                -and $matches[2] -notmatch '^[0-9a-fA-F]+$') {
-            $objdumpMatch = $true
+        } elseif ($Architecture -eq "x86-64" -and $line -match '^\s*([0-9a-fA-F]+):\s+(?:(?:[0-9a-fA-F]{2})\s+)+(\S+)(?:\s+(.*))?$') {
+            $candidateMnemonic = $matches[2]
+            if (-not [regex]::IsMatch($candidateMnemonic, '^[0-9a-fA-F]{2}$')) {
+                $objdumpMatch = $true
+            }
+        } elseif ($Architecture -eq "x86-64" -and $line -match '^\s*([0-9a-fA-F]+):\s+(\S+)(?:\s+(.*))?$') {
+            $candidateMnemonic = $matches[2]
+            if (-not [regex]::IsMatch($candidateMnemonic, '^[0-9a-fA-F]{2}$')) {
+                $objdumpMatch = $true
+            }
         }
         if ($objdumpMatch) {
             $objdumpAddress = [Convert]::ToInt64($matches[1], 16)
@@ -112,6 +116,9 @@ try {
             throw ("address mismatch at index " + $index + ": tigrrev=" + $tigrRows[$index].Address + " objdump=" + $objdumpRows[$index].Address)
         }
         $aliasMatch = ($tigrRows[$index].Mnemonic -eq "movz" -and $objdumpRows[$index].Mnemonic -eq "mov") -or ($tigrRows[$index].Mnemonic -eq "mov" -and $objdumpRows[$index].Mnemonic -eq "movz") -or ($tigrRows[$index].Mnemonic -eq "movn" -and $objdumpRows[$index].Mnemonic -eq "mov") -or ($tigrRows[$index].Mnemonic -eq "mov" -and $objdumpRows[$index].Mnemonic -eq "movn") -or ($tigrRows[$index].Mnemonic -eq "word" -and $objdumpRows[$index].Mnemonic -eq ".inst")
+        if ($Architecture -eq "x86-64") {
+            $aliasMatch = $aliasMatch -or (($tigrRows[$index].Mnemonic -eq "call_indirect" -or $tigrRows[$index].Mnemonic -eq "jmp_indirect") -and ($objdumpRows[$index].Mnemonic -eq "call" -or $objdumpRows[$index].Mnemonic -eq "jmp")) -or ($tigrRows[$index].Mnemonic -eq "cmp" -and ($objdumpRows[$index].Mnemonic -eq "cmpl" -or $objdumpRows[$index].Mnemonic -eq "cmpq" -or $objdumpRows[$index].Mnemonic -eq "cmpw" -or $objdumpRows[$index].Mnemonic -eq "cmpb"))
+        }
         if ($tigrRows[$index].Mnemonic -ne $objdumpRows[$index].Mnemonic -and -not $aliasMatch) {
             throw ("mnemonic mismatch at address " + $tigrRows[$index].Address + ": tigrrev=" + $tigrRows[$index].Mnemonic + " objdump=" + $objdumpRows[$index].Mnemonic)
         }

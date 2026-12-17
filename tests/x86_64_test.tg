@@ -214,6 +214,32 @@ def test_indexed_load() -> None:
     assert decoded.operands == "eax, [rcx+rax*4]"
 
 
+def test_rip_relative_increment() -> None:
+    decoded = decode_one([0xFF, 0x05, 0xA8, 0x3B, 0x02, 0x00],
+                         0, 0x481D)
+    assert decoded.mnemonic == "incl"
+    assert decoded.operands == "[rip+164811]"
+
+
+def test_short_jump_and_rex_32bit_move() -> None:
+    jump = decode_one([0xEB, 0x0B], 0, 0x1000)
+    move = decode_one([0x41, 0x89, 0xF5], 0, 0x1000)
+    assert jump.mnemonic == "jmp"
+    assert jump.operands == "4109"
+    assert move.mnemonic == "mov"
+    assert move.operands == "r13d, esi"
+
+
+def test_byte_store_and_rip_compare() -> None:
+    store = decode_one([0xC6, 0x00, 0x0A], 0, 0x1000)
+    compare = decode_one([0x39, 0x0D, 0x06, 0x3A, 0x02, 0x00],
+                         0, 0x4A0C)
+    assert store.mnemonic == "movb"
+    assert store.operands == "[rax], 10"
+    assert compare.mnemonic == "cmp"
+    assert compare.operands == "[rip+164888], ecx"
+
+
 test_prologue()
 test_unknown_and_truncated()
 test_memory_operands()
@@ -233,4 +259,7 @@ test_rex_stack_register_store()
 test_byte_test_registers()
 test_sse_stack_spill()
 test_indexed_load()
+test_rip_relative_increment()
+test_short_jump_and_rex_32bit_move()
+test_byte_store_and_rip_compare()
 print("x86-64 tests: ok")
