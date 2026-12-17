@@ -274,6 +274,14 @@ For a single packaging-plus-validation workflow, use
 `-RebuiltTrace` together to require an exact metadata comparison after the
 candidate builds.
 
+The reusable evidence rules distilled from the REA investigation notes are in
+[`docs/rea-methods.md`](docs/rea-methods.md). They define provenance, raw
+procfs/syscall observations, integrity/import evidence, and the boundary
+between a buildable candidate and a behaviorally validated reconstruction.
+DaoMai currently does not emit shared libraries for `android-arm64`; Android
+candidate packaging therefore remains a toolchain gap, while `linux-x64` ABI
+packaging is available for experiments.
+
 Engine, TigrIL, plugin, project, and cache contract versions are reported by
 `tigrrev version` and documented in `docs\compatibility.md`.
 
