@@ -151,7 +151,9 @@ frame with `daomai run --strict --path . apps\desktop\ui_smoke.tg`, or build the
 native Win32 shell with `daomai build --release apps\desktop\main.tg --path .
 -o out\tigrrev-desktop.exe`. Its `Open binary` action uses the native
 `tigr_dialog` picker and loads the selected binary read-only; command-line
-arguments remain available for scripted workflows.
+arguments remain available for scripted workflows. `Export pseudocode` saves
+the current native SSA reconstruction candidate as Tigr source through the
+same native save dialog and keeps semantic warnings explicit.
 
 Target-specific process inspection CLIs are in `apps/cli/`. Build the matching
 entry point for `windows-x64`, `linux-x64`, or `android-arm64`; commands are

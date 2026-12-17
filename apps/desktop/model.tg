@@ -7,6 +7,7 @@ from engine.cfg import build_cfg
 from engine.ir import (IrInstruction, lift_arm32_block, lift_arm64_block,
                        lift_block, lift_riscv_block)
 from engine.pseudocode import render_function_typed_named_symbols
+from engine.tigr_source import render_tigr_source_named_symbols
 from engine.ssa import SsaFunction, build_ssa
 from engine.session import build_analysis_session
 from engine.symbols import (SymbolInfo, parse_dex_method_names,
@@ -39,6 +40,8 @@ class AnalysisSnapshot:
     call_lines: list[str]
     hex_lines: list[str]
     memory_lines: list[str]
+    tigr_source: str
+    tigr_complete: bool
     status: str
 
     def __init__(self) -> None:
@@ -62,6 +65,8 @@ class AnalysisSnapshot:
             "Live process: not attached",
             "Use the platform memory reader to attach safely",
         ]
+        self.tigr_source = ""
+        self.tigr_complete = False
         self.status = "Ready — analysis is read-only"
 
 
@@ -305,6 +310,11 @@ def snapshot_from_file(path: str, requested_address: int = 0,
         rendered: str = render_function_typed_named_symbols(function_ssa,
                                                              selected_name,
                                                              symbols)
+        tigr_result = render_tigr_source_named_symbols(function_ssa,
+                                                        selected_name,
+                                                        symbols)
+        result.tigr_source = tigr_result.source
+        result.tigr_complete = tigr_result.complete
         result.pseudocode_lines.append("Function: " + selected_name)
         rendered_lines: list[str] = rendered.split("\n")
         for line in rendered_lines:

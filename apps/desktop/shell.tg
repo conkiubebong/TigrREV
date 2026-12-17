@@ -23,6 +23,8 @@ class ShellState:
     hex_lines: list[str]
     memory_lines: list[str]
     action: str
+    tigr_source: str
+    tigr_complete: bool
 
     def __init__(self) -> None:
         self.file_name = "No binary opened"
@@ -44,6 +46,8 @@ class ShellState:
         self.hex_lines = []
         self.memory_lines = []
         self.action = ""
+        self.tigr_source = ""
+        self.tigr_complete = False
 
 
 def shell_panel(ui: Ui, title: str, lines: list[str]) -> None:
@@ -179,7 +183,13 @@ def shell_frame(ui: Ui, state: ShellState) -> int:
     if ui.button("Analyze"):
         state.status = "Analysis requested"
     if ui.button("Export pseudocode"):
-        state.status = "Pseudocode export requested"
+        state.action = "export"
+        if state.tigr_source == "":
+            state.status = "No native Tigr source available"
+        elif state.tigr_complete:
+            state.status = "Tigr source ready for export"
+        else:
+            state.status = "Tigr source ready with semantic warnings"
     ui.end_row()
     ui.label("File: " + state.file_name + "  [" + state.machine + "]")
     function_lines: list[str] = []

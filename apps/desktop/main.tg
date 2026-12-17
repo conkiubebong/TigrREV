@@ -87,6 +87,8 @@ else:
         state.call_lines = value.call_lines
         state.hex_lines = value.hex_lines
         state.memory_lines = value.memory_lines
+        state.tigr_source = value.tigr_source
+        state.tigr_complete = value.tigr_complete
         state.status = value.status
 
     def load_snapshot(path: str) -> AnalysisSnapshot:
@@ -147,6 +149,18 @@ else:
                 apply_snapshot(load_snapshot(chosen_path))
             else:
                 state.status = "Open cancelled"
+        if state.action == "export" and state.tigr_source != "":
+            output_path: str = dialog.save_file(
+                title="Export Tigr reconstruction",
+                default_ext="tg",
+                filter=["Tigr source", "*.tg", "All files", "*.*"])
+            if output_path != "":
+                fs.write_text(output_path, state.tigr_source)
+                warning_text: str = "complete" if state.tigr_complete \
+                    else "with semantic warnings"
+                state.status = "Exported Tigr source " + warning_text
+            else:
+                state.status = "Export cancelled"
         if requested_address != 0 and binary_path != "":
             selected: AnalysisSnapshot = snapshot_from_file(binary_path,
                                                             requested_address)
