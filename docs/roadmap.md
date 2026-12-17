@@ -66,6 +66,22 @@ Acceptance commands:
 .\scripts\analyze-external-fixture.ps1 -InputPath PATH -Symbol NAME
 ```
 
+## Verified workspace evidence
+
+- `scripts\release-check.ps1` passes the Windows, Linux, Android executable,
+  macOS, and WASM artifact matrix.
+- GNU `objdump` comparison and aligned sampling matched TigrRev on authorized
+  AArch64 windows from `libnzxkjmfw.so`, `libmediapage.so`, and `libil2cpp.so`.
+- The external-fixture workflow records input SHA-256, JNI evidence, bounded
+  decompilation output, and candidate artifact manifests under ignored `work/`.
+- Android shared-library emission remains an explicit toolchain gap in DaoMai;
+  verified C ABI shims can be passed through
+  `scripts\package-android-shim.ps1` with Android NDK/Clang.
+
+These are reproducibility and evidence gates, not claims that stripped or
+obfuscated native code has been recovered with source-level semantic
+equivalence.
+
 ## V0.9 integration
 
 - Project manifests with cached analysis indexes and explicit input hashes.
