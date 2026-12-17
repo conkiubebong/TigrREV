@@ -35,7 +35,10 @@ quality improvement and must never override uncertainty in the evidence.
 - Unknown types remain explicit (`u64`, `ptr<T>`, `opaque_struct`) rather than
   being silently guessed.
 - Indirect calls, stripped symbols, obfuscated control flow, and unavailable
-  runtime state produce an uncertainty marker and an evidence note.
+  runtime state produce an uncertainty marker and an evidence note. Memory
+  facts are conservatively invalidated after an opaque direct or indirect
+  call; later loads are rendered as unknown rather than reusing a pre-call
+  value without a callee model or runtime trace.
 
 ## Acceptance
 

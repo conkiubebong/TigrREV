@@ -146,6 +146,13 @@ def set_memory_value(state: MemoryState, slot: str, value: str) -> None:
         state.values[index] = value
 
 
+def invalidate_memory_after_call(state: MemoryState, address: int) -> None:
+    """Conservatively invalidate memory facts across an opaque call."""
+    marker: str = "memory_call_unknown_" + str(address)
+    for index in range(len(state.values)):
+        state.values[index] = marker
+
+
 def contains_text(values: list[str], value: str) -> bool:
     for item in values:
         if item == value:
@@ -419,6 +426,10 @@ def build_ssa(graph: ControlFlowGraph, instructions: list[IrInstruction]) -> Ssa
                 result_version: str = next_version(result_register, counters)
                 ssa_instruction.writes.append(result_version)
                 set_value(state, result_register, result_version)
+                # Without a callee body or runtime trace, a call may mutate
+                # any aliased memory. Preserve that uncertainty instead of
+                # reusing a pre-call stack/global value as if it were proven.
+                invalidate_memory_after_call(memory_state, address)
             if instruction.opcode == "control.indirect_call":
                 source_index: int = source_index_at(instructions, address)
                 if source_index >= 0:

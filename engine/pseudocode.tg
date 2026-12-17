@@ -625,6 +625,9 @@ def render_instruction_with_symbols(instruction: SsaInstruction,
         if resolved_memory.startswith("memory_phi_"):
             return destination + " = memory_read(0); /* uncertain memory join: " \
                 + memory_read + " */"
+        if resolved_memory.startswith("memory_call_unknown_"):
+            return destination + " = memory_read(0); /* uncertain memory after call: " \
+                + memory_read + " */"
         if resolved_memory != "undef":
             if memory_name == "memory":
                 return destination + " = " + resolved_memory + "; /* " \

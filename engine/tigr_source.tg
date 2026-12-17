@@ -440,6 +440,9 @@ def render_tigr_source_named_symbols(function: SsaFunction, name: str,
                 if memory_value.startswith("memory_phi_"):
                     add_warning(result,
                                 "conflicting memory values remain at a CFG join")
+                if memory_value.startswith("memory_call_unknown_"):
+                    add_warning(result,
+                                "memory effects after an opaque call remain unknown")
             if instruction.opcode == "unknown" \
                     or instruction.opcode == "data.byte" \
                     or instruction.opcode == "data.word":

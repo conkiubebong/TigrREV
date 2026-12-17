@@ -64,6 +64,32 @@ def test_conflicting_memory_join_is_explicit() -> None:
     assert source.source.find("memory_read(0)") >= 0
 
 
+def test_opaque_call_invalidates_memory_facts() -> None:
+    value: IrInstruction = IrInstruction(0x3000, 4, "reg.move")
+    value.writes.append("x0")
+    value.immediate = 9
+    store: IrInstruction = IrInstruction(0x3004, 4, "memory.store")
+    store.reads.append("x0")
+    store.memory_writes.append("stack+8")
+    call: IrInstruction = IrInstruction(0x3008, 4, "control.call")
+    call.target = 0x5000
+    load: IrInstruction = IrInstruction(0x300C, 4, "memory.load")
+    load.writes.append("x1")
+    load.memory_reads.append("stack+8")
+    returned: IrInstruction = IrInstruction(0x3010, 4, "control.return")
+    returned.reads.append("x1")
+    instructions: list[IrInstruction] = [value, store, call, load, returned]
+    function: SsaFunction = build_ssa(build_cfg(instructions), instructions)
+    load_ssa = function.blocks[0].instructions[3]
+    assert load_ssa.memory_values[0].startswith("memory_call_unknown_")
+    rendered = render_function(function)
+    assert rendered.find("uncertain memory after call") >= 0
+    source = render_tigr_source(function)
+    assert not source.complete
+    assert source.source.find("memory effects after an opaque call") >= 0
+
+
 test_store_then_load()
 test_conflicting_memory_join_is_explicit()
+test_opaque_call_invalidates_memory_facts()
 print("memory SSA tests: ok")
