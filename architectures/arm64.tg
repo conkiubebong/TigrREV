@@ -809,6 +809,22 @@ def decode_one(data: list[int], offset: int, address: int) -> Instruction:
                            "q" + str(word & 0x1F) + ", q"
                            + str((word >> 5) & 0x1F) + ", #"
                            + str(vector_shift))
+    # Unsigned right shift by an immediate. The encoded immh:immb field is
+    # the complement of the architectural shift amount for this form.
+    if (word & 0xFF800400) == 0x6F000400 \
+            and ((word >> 12) & 0xF) == 0:
+        encoded_shift: int = (((word >> 19) & 0xF) << 3) \
+            + ((word >> 16) & 0x7)
+        return Instruction(address, 4, "ushr",
+                           "q" + str(word & 0x1F) + ", q"
+                           + str((word >> 5) & 0x1F) + ", #"
+                           + str(128 - encoded_shift))
+    # ZIP1 interleaves the low halves of two same-width vectors.
+    if (word & 0xFF20FC00) == 0x4E003800:
+        return Instruction(address, 4, "zip1",
+                           "q" + str(word & 0x1F) + ", q"
+                           + str((word >> 5) & 0x1F) + ", q"
+                           + str((word >> 16) & 0x1F))
     vector_arithmetic_class: int = word & 0xFFB0FC00
     if vector_arithmetic_class == 0x4EA08400 \
             or vector_arithmetic_class == 0x6EA08400:

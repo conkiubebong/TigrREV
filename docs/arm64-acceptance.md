@@ -81,3 +81,5 @@ computed at runtime rather than encoded as immediates.
 The fixture's single-table `tbl`, low-half `xtn`, and four-register interleaved
 `ld4` forms are also retained as bounded vector operations; unsupported SIMD
 forms remain explicit unknown words.
+The common vector `ushr` immediate and `zip1` interleave forms are lifted with
+their shift amount and both vector sources preserved.

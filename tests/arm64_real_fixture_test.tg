@@ -647,6 +647,26 @@ def test_fixture_vector_table_and_narrowing() -> None:
     assert "vector_narrow_low" in rendered
 
 
+def test_fixture_vector_right_shift_and_zip() -> None:
+    data: list[int] = []
+    # ushr v1.2d, v1.2d, #4; zip1 v1.2d, v1.2d, v0.2d.
+    put_u32(data, 0x6F7C0421)
+    put_u32(data, 0x4EC03821)
+    shift = decode_one(data, 0, 0x154360)
+    zip_low = decode_one(data, 4, 0x15438C)
+    assert shift.mnemonic == "ushr"
+    assert shift.operands == "q1, q1, #4"
+    assert zip_low.mnemonic == "zip1"
+    assert zip_low.operands == "q1, q1, q0"
+    lifted = lift_arm64_block([shift, zip_low])
+    assert lifted[0].opcode == "vector.ushr"
+    assert lifted[1].opcode == "vector.zip1"
+    rendered: str = render_function(build_ssa(
+        build_cfg(lifted), lifted))
+    assert "vector_ushr" in rendered
+    assert "vector_zip_low" in rendered
+
+
 test_fixture_words()
 test_fixture_pair_words()
 test_fixture_scalar_memory_and_mask()
@@ -677,4 +697,5 @@ test_fixture_rev_w_register()
 test_fixture_vector_modified_immediate()
 test_fixture_variable_register_shifts()
 test_fixture_vector_table_and_narrowing()
+test_fixture_vector_right_shift_and_zip()
 print("ARM64 fixture instruction tests: ok")

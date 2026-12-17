@@ -170,6 +170,16 @@ def render_instruction_with_symbols(instruction: SsaInstruction,
                 shift_vector = shift_effect[6:]
         return destination + " = vector_shl(" + source + ", " \
             + shift_vector + ");"
+    if instruction.opcode == "vector.ushr":
+        shift_vector_right: str = "?"
+        for shift_right_effect in instruction.effects:
+            if shift_right_effect.startswith("shift="):
+                shift_vector_right = shift_right_effect[6:]
+        return destination + " = vector_ushr(" + source + ", " \
+            + shift_vector_right + ");"
+    if instruction.opcode == "vector.zip1":
+        return destination + " = vector_zip_low(" + source + ", " \
+            + second(instruction.reads, "unknown") + ");"
     if instruction.opcode == "vector.add" or instruction.opcode == "vector.sub":
         vector_rhs: str = second(instruction.reads, "unknown")
         return destination + " = vector_" + instruction.opcode[7:] \
