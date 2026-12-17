@@ -8,7 +8,11 @@ param(
     [string]$ObjdumpArchitecture = "",
     [int64]$ObjdumpFileOffset = -1,
     [int64]$ObjdumpAddress = -1,
-    [int]$ObjdumpInstructionCount = 0
+    [int]$ObjdumpInstructionCount = 0,
+    [switch]$RecordDispatch,
+    [int64]$DispatchFileOffset = -1,
+    [int64]$DispatchAddress = -1,
+    [int]$DispatchInstructionCount = 0
 )
 
 $repoRoot = Split-Path -Parent $PSScriptRoot
@@ -21,6 +25,7 @@ $sourcePath = Join-Path $workRoot ($safeSymbol + ".tg")
 $binaryPath = Join-Path $workRoot ($safeSymbol + ".exe")
 $jniEvidencePath = Join-Path $workRoot ($safeSymbol + ".jni.txt")
 $skillsEvidencePath = Join-Path $workRoot ($safeSymbol + ".skills.txt")
+$dispatchEvidencePath = Join-Path $workRoot ($safeSymbol + ".dispatch.txt")
 $hash = (Get-FileHash -LiteralPath $resolvedInput -Algorithm SHA256).Hash
 if ($ManifestPath -eq "") {
     $ManifestPath = Join-Path $workRoot ($safeSymbol + ".manifest.txt")
@@ -33,6 +38,7 @@ $manifestLines = @(
     "candidate=$binaryPath",
     "jni_evidence=$jniEvidencePath",
     "skills_evidence=$skillsEvidencePath",
+    "dispatch_evidence=$dispatchEvidencePath",
     "skip_build=$SkipBuild"
 )
 if ($ObjdumpArchitecture -ne "" -or $ObjdumpFileOffset -ge 0 `
@@ -45,6 +51,15 @@ if ($ObjdumpArchitecture -ne "" -or $ObjdumpFileOffset -ge 0 `
     $manifestLines += "objdump_file_offset=$ObjdumpFileOffset"
     $manifestLines += "objdump_address=$ObjdumpAddress"
     $manifestLines += "objdump_instruction_count=$ObjdumpInstructionCount"
+}
+if ($RecordDispatch) {
+    if ($DispatchFileOffset -lt 0 -or $DispatchAddress -lt 0 `
+            -or $DispatchInstructionCount -lt 1) {
+        throw "dispatch evidence requires file offset, address and instruction count"
+    }
+    $manifestLines += "dispatch_file_offset=$DispatchFileOffset"
+    $manifestLines += "dispatch_address=$DispatchAddress"
+    $manifestLines += "dispatch_instruction_count=$DispatchInstructionCount"
 }
 Set-Content -LiteralPath $ManifestPath -Value $manifestLines -Encoding utf8
 
@@ -83,6 +98,19 @@ try {
         exit $decompileExit
     }
     Write-Host ("source=" + $sourcePath)
+
+    if ($RecordDispatch) {
+        $dispatchOutput = & (Join-Path $repoRoot "out\tigrrev.exe") `
+            dispatch $resolvedInput $DispatchFileOffset `
+            $DispatchInstructionCount $DispatchAddress 2>&1
+        $dispatchExit = $LASTEXITCODE
+        $dispatchOutput | Set-Content -LiteralPath $dispatchEvidencePath -Encoding utf8
+        $dispatchOutput | ForEach-Object { Write-Host $_ }
+        Add-Content -LiteralPath $ManifestPath -Value "dispatch_exit=$dispatchExit"
+        if ($dispatchExit -ne 0) {
+            exit $dispatchExit
+        }
+    }
 
     if ($ObjdumpArchitecture -ne "") {
         $objdumpOutput = & (Join-Path $repoRoot "scripts\compare-objdump.ps1") `

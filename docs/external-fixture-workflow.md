@@ -29,6 +29,20 @@ records its output and exit code in the manifest. All four parameters are
 required together so the workflow never guesses a runtime/file-address
 mapping.
 
+To retain graph evidence for a bounded function window, add:
+
+```powershell
+.\scripts\analyze-external-fixture.ps1 `
+  -InputPath PATH -Symbol JNI_OnLoad -SkipBuild `
+  -RecordDispatch -DispatchFileOffset OFFSET `
+  -DispatchAddress ADDRESS -DispatchInstructionCount COUNT
+```
+
+This records the deterministic indirect-dispatch view in a local
+`.dispatch.txt` artifact and records its parameters and exit status in the
+manifest. Resolved relocation edges and unresolved `unknown` edges are both
+evidence; the workflow does not infer targets for unresolved dispatches.
+
 This is a local acceptance workflow, not a repository test fixture. It is
 intended for authorized analysis and compiler/code-generation validation.
 
