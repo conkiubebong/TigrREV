@@ -128,8 +128,13 @@ and run the original with `qemu-aarch64`. Export `arm64_difference` by
 name from the linked ELF and package it with arity 3. The Linux x86-64
 candidate retained the three argument positions and matched both
 `cbz` paths: `-11,77,-11` returned `7` and `22,1,2` returned `-15`.
-The W-register form is decoded at its proper width. Reconstruction
-warns when its 32-bit SSA input cannot be resolved.
+The companion `tests/fixtures/acceptance-aarch64-word-branch.s` checks
+`CBZ Wn` and `CBNZ Wn`. Build and run it with the same AArch64 toolchain.
+Export `arm64_cbz_word` and `arm64_cbnz_word` by name and package each
+with arity 1. QEMU and both Linux x86-64 candidates returned `1` for
+`0x100000000` and `2` for `0x100000001`. The reconstructed tests mask
+the SSA value to its low 32 bits. A W-register definition without modeled
+zero extension invalidates the older X value and can still cause a warning.
 
 The combined helper performs packaging and, when both traces are provided,
 fails unless `trace-compare` reports matching calls, effects and ABI register

@@ -62,6 +62,13 @@ def direct_branch_condition(instruction: SsaInstruction) -> str:
     return instruction.reads[0] + " " + operator + " " + instruction.reads[1]
 
 
+def zero_branch_operand(instruction: SsaInstruction, fallback: str) -> str:
+    source: str = first(instruction.reads, fallback)
+    if "test_width=32" in instruction.effects:
+        return "(" + source + " & 4294967295)"
+    return source
+
+
 def render_branch_with_comparison(instruction: SsaInstruction,
                                   left: str, right: str) -> str:
     condition: str = instruction.condition
@@ -708,7 +715,8 @@ def render_instruction_with_symbols(instruction: SsaInstruction,
             + str(instruction.target) + ";"
     if instruction.opcode == "control.branch_zero":
         if instruction.condition == "zero":
-            return "if (" + source + " == 0) goto block_" \
+            return "if (" + zero_branch_operand(instruction, "unknown") \
+                + " == 0) goto block_" \
                 + str(instruction.target) + ";"
         if instruction.condition == "bit_zero":
             bit: str = "0"
@@ -723,7 +731,8 @@ def render_instruction_with_symbols(instruction: SsaInstruction,
         return "if (flags_zero) goto block_" + str(instruction.target) + ";"
     if instruction.opcode == "control.branch_nonzero":
         if instruction.condition == "nonzero":
-            return "if (" + source + " != 0) goto block_" \
+            return "if (" + zero_branch_operand(instruction, "unknown") \
+                + " != 0) goto block_" \
                 + str(instruction.target) + ";"
         if instruction.condition == "bit_nonzero":
             bit_nonzero: str = "0"

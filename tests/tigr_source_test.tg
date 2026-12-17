@@ -215,13 +215,29 @@ def test_arm64_cbz_and_sparse_abi() -> None:
     assert result.source.find("(arg_x0: int, arg_x1: int, arg_x2: int)") >= 0
     assert result.source.find("\n    x0_v1 = arg_x2 - arg_x0\n    if (") >= 0
 
-    code[7] = 0x34  # W0 tests only the low 32 bits, so do not substitute X0.
+    code[7] = 0x34  # W0 tests only the low 32 bits of the X0 SSA value.
     decoded_w = decode_block(code, 0, 0, 6)
     assert decoded_w[1].operands == "w0, 16"
     lifted_w = lift_arm64_block(decoded_w)
     result_w = render_tigr_source(build_ssa(build_cfg(lifted_w), lifted_w))
-    assert not result_w.complete
-    assert "undefined SSA input remains in source" in result_w.warnings
+    assert result_w.complete
+    assert result_w.source.find("if ((x0_v1 & 4294967295) == 0):") >= 0
+    code[7] = 0x35  # CBNZ W0 uses the same mask.
+    lifted_nz = lift_arm64_block(decode_block(code, 0, 0, 6))
+    result_nz = render_tigr_source(build_ssa(build_cfg(lifted_nz), lifted_nz))
+    assert result_nz.complete
+    assert result_nz.source.find("if ((x0_v1 & 4294967295) != 0):") >= 0
+
+    # An unmodeled W0 write invalidates the previous X0 definition.
+    code[0] = 0x20
+    code[1] = 0
+    code[2] = 0x80
+    code[3] = 0x52
+    lifted_unknown = lift_arm64_block(decode_block(code, 0, 0, 6))
+    result_unknown = render_tigr_source(build_ssa(build_cfg(lifted_unknown),
+                                                  lifted_unknown))
+    assert not result_unknown.complete
+    assert "undefined SSA input remains in source" in result_unknown.warnings
 
 
 test_straight_line_source()

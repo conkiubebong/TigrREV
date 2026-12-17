@@ -478,12 +478,19 @@ def build_ssa(graph: ControlFlowGraph, instructions: list[IrInstruction],
             for register in instruction.reads:
                 if function.architecture == "riscv" and register == "x0":
                     ssa_instruction.reads.append("0")
+                elif function.architecture == "arm64" and register.startswith("w") \
+                        and "test_width=32" in instruction.effects:
+                    ssa_instruction.reads.append(value_of(state, "x" + register[1:]))
                 else:
                     ssa_instruction.reads.append(value_of(state, register))
             for register in instruction.writes:
                 value: str = next_version(register, counters)
                 ssa_instruction.writes.append(value)
                 set_value(state, register, value)
+                # A separate W definition cannot leave a stale full-width
+                # value available until its zero extension is modeled.
+                if function.architecture == "arm64" and register.startswith("w"):
+                    set_value(state, "x" + register[1:], "undef")
             for effect in instruction.effects:
                 ssa_instruction.effects.append(effect)
             for memory_read in instruction.memory_reads:

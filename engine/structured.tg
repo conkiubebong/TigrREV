@@ -4,7 +4,7 @@ from engine.pseudocode import (comparison_operands, comparison_operator,
                                direct_branch_condition, first,
                                infer_types, render_branch_with_comparison,
                                render_instruction_with_symbols,
-                               c_function_header)
+                               c_function_header, zero_branch_operand)
 from engine.ssa import SsaBlock, SsaFunction, SsaInstruction
 from engine.symbols import SymbolInfo
 
@@ -76,7 +76,7 @@ def condition_text(instruction: SsaInstruction,
     source: str = first(instruction.reads, "flags")
     if instruction.opcode == "control.branch_zero":
         if instruction.condition == "zero":
-            return source + " == 0"
+            return zero_branch_operand(instruction, "flags") + " == 0"
         if instruction.condition == "bit_zero":
             bit_zero: str = "0"
             for effect_bit_zero in instruction.effects:
@@ -88,7 +88,7 @@ def condition_text(instruction: SsaInstruction,
         return "flags_zero"
     if instruction.opcode == "control.branch_nonzero":
         if instruction.condition == "nonzero":
-            return source + " != 0"
+            return zero_branch_operand(instruction, "flags") + " != 0"
         if instruction.condition == "bit_nonzero":
             bit_nonzero_text: str = "0"
             for effect_bit_nonzero_text in instruction.effects:

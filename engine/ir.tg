@@ -1133,6 +1133,8 @@ def lift_arm64_instruction(instruction: Arm64Instruction) -> IrInstruction:
         if instruction.mnemonic == "cbz" or instruction.mnemonic == "cbnz":
             if len(parts) == 2 and is_register(parts[0]):
                 ir.reads.append(parts[0])
+                if parts[0].startswith("w"):
+                    ir.effects.append("test_width=32")
                 ir.target = int(parts[1])
         elif instruction.mnemonic == "tbz" or instruction.mnemonic == "tbnz":
             if len(parts) == 3 and is_register(parts[0]):
