@@ -259,9 +259,10 @@ the symbol identity. Argument count remains unresolved without a known
 prototype. In a sectionless ELF, decompilation checks direct-call targets
 against relocations recovered from `PT_DYNAMIC`.
 
-### Declare the ABI of a direct RV64 call
+### Declare the ABI of a direct ELF call
 
-`decompile-native` accepts `--call-abi CONTRACT` for a packaged RV64 ELF.
+`decompile-native` accepts `--call-abi CONTRACT` for packaged RV64 and
+AArch64 ELF shared libraries.
 Use the SHA-256 of the **ELF member bytes**, followed by one declaration
 per direct callee. Each row gives the callee's decimal ELF virtual
 address, defined function symbol, return register type, and argument
@@ -291,6 +292,14 @@ from the declared arguments, the zero register or definitions in that
 body. Unsupported callees retain an adapter stub and an explicit warning.
 Other unresolved effects in the caller still keep the export incomplete.
 
+AArch64 uses AAPCS64 registers `x0` through `x7`, with a scalar result in
+`x0`. The call invalidates the other volatile integer registers, and
+TigrRev treats the platform register `x18` as unavailable to the scalar
+model after a call. Linking checks the encoding for an unshifted 64-bit
+register move or bitwise operation, NOP, or `RET x30`. Stack save and
+restore operations in the caller remain explicit runtime gaps. See the
+[AAPCS64 general-purpose register rules](https://github.com/ARM-software/abi-aa/blob/main/aapcs64/aapcs64.rst#general-purpose-registers).
+
 For RISC-V scalar calls, SSA evaluates the arguments before the call,
 records its scalar result in `a0` and invalidates the other caller-saved
 integer registers. A call argument is unresolved when a register
@@ -305,6 +314,18 @@ The APK inventory gate can build the Clang fixture with
 `scripts\test-apk-inventory.ps1 -WslRv64Clang PATH`. It checks that
 `sum_calls` passes its loaded `a0` value to the declared `mix` target,
 builds the generated source, and rejects a wrong hash, address or name.
+
+The ARM64 replay needs GNU AArch64 Binutils, `qemu-aarch64` and Python
+in WSL, plus the DaoMai Linux x86-64 target.
+
+```powershell
+.\scripts\test-apk-inventory.ps1 -RunArm64DirectCalls
+```
+
+The gate verifies matching caller and leaf encodings with GNU objdump
+and checks three scalar returns on QEMU and through the rebuilt Linux
+x86-64 shared library. It rejects a clobbered argument and checks that a
+shifted leaf retains its stub.
 
 ### Verify the RV64 APK fixture
 

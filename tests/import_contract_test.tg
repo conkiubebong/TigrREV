@@ -1,11 +1,12 @@
 """APK-scoped import ABI parsing and call-site binding tests."""
 
 from architectures.riscv import decode_block
+from architectures.arm64 import decode_block as decode_arm64
 from engine.cfg import build_cfg
 from engine.import_contract import (ApkImportContract, CallAbiEntry, ElfDirectCallContract,
                                     bind_call_abis, parse_apk_import_contract,
                                     parse_elf_direct_call_contract)
-from engine.ir import lift_riscv_block
+from engine.ir import lift_arm64_block, lift_riscv_block
 from engine.pseudocode import render_instruction_with_symbols
 from engine.ssa import SsaBlock, SsaFunction, SsaInstruction, build_ssa
 from engine.symbols import SymbolInfo
@@ -161,6 +162,30 @@ def test_riscv_call_binding_after_clobber() -> None:
                 assert symbols[0].abi_arity == -1
 
 
+def test_arm64_direct_call_contract() -> None:
+    code: list[int] = [
+        0x10, 0, 0, 0x94,       # bl 64
+        0xE0, 0x03, 0x01, 0xAA, # mov x0, x1
+        0x0E, 0, 0, 0x94,       # bl 64
+        0xC0, 0x03, 0x5F, 0xD6, # ret
+    ]
+    functions: list[SymbolInfo] = [SymbolInfo("arm_xor", 64, 8, "func", "local", True)]
+    entries: list[CallAbiEntry] = [CallAbiEntry(64, "arm_xor", 2)]
+    stale = lift_arm64_block(decode_arm64(code, 0, 0, 4))
+    rejected = build_ssa(build_cfg(stale), stale, False, True)
+    assert rejected.blocks[0].instructions[0].call_arguments[1] == "arg_x1"
+    assert bind_call_abis(rejected, functions, entries, True) == "unresolved call register 0 for arm_xor"
+    assert functions[0].abi_arity == -1
+
+    code[4] = 0xE1
+    code[6] = 0                # mov x1, x0, using the first call's result
+    fresh = lift_arm64_block(decode_arm64(code, 0, 0, 4))
+    accepted = build_ssa(build_cfg(fresh), fresh, False, True)
+    assert bind_call_abis(accepted, functions, entries, True) == ""
+    assert functions[0].abi_arity == 2
+
+
 test_direct_call_contract()
 test_riscv_call_binding_after_clobber()
+test_arm64_direct_call_contract()
 print("APK import and ELF direct call ABI contract tests: ok")

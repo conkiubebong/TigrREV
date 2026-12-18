@@ -1,7 +1,7 @@
 """Shared CLI decompilation for binaries from files and archive members."""
 
 import fs
-from engine.binary import BinaryInfo, inspect_bytes
+from engine.binary import BinaryInfo, inspect_bytes, read_u32
 from engine.cfg import build_cfg
 from engine.dex_decompiler import render_dex_method
 from engine.export_policy import is_export_path_allowed
@@ -16,7 +16,7 @@ from engine.session import build_analysis_session
 from engine.ssa import SsaFunction, build_ssa
 from engine.structured import render_structured_function_named_symbols
 from engine.symbols import SymbolInfo, append_sectionless_x86_imports, parse_dex_method_names, parse_symbols
-from engine.tigr_source import render_rv64_register_leaf, render_tigr_source_named_symbols
+from engine.tigr_source import render_register_leaf, render_tigr_source_named_symbols
 from engine.unwind import parse_eh_frame_hdr
 from engine.wasm_decompiler import render_wasm_method
 from architectures.arm32 import decode_block as decode_arm32_block
@@ -36,7 +36,26 @@ def section_file_offset(info: BinaryInfo, address: int) -> int:
     return -1
 
 
-def link_rv64_register_leaves(data: list[int], info: BinaryInfo,
+def lift_direct_register_leaf(data: list[int], offset: int, address: int,
+                              size: int, machine: str) -> list[IrInstruction]:
+    if machine == "riscv":
+        decoded = decode_riscv_block(data, offset, address, size // 2, size, 64)
+        return lift_riscv_block(decoded)
+    if size % 4 != 0 or address % 4 != 0:
+        return []
+    # The general decoder can display logical aliases whose shift or inversion
+    # is not represented in the lift. Link only exact unshifted X-register forms.
+    for delta in range(0, size, 4):
+        word: int = read_u32(data, offset + delta)
+        logical: int = word & 0xFFE0FC00
+        if word != 0xD503201F and word != 0xD65F03C0 \
+                and logical != 0x8A000000 and logical != 0xAA000000 and logical != 0xCA000000:
+            return []
+    decoded_arm64 = decode_arm64_block(data, offset, address, size // 4)
+    return lift_arm64_block(decoded_arm64)
+
+
+def link_register_leaves(data: list[int], info: BinaryInfo,
                               symbols: list[SymbolInfo], linked_effects: list[str]) -> dict[str, str]:
     bodies: dict[str, str] = {}
     sizes: dict[str, int] = {}
@@ -63,13 +82,12 @@ def link_rv64_register_leaves(data: list[int], info: BinaryInfo,
             offset: int = section.file_offset + delta
             if offset < 0 or offset > len(data) - size:
                 continue
-            decoded = decode_riscv_block(data, offset, symbol.address, size // 2, size, 64)
-            lifted: list[IrInstruction] = lift_riscv_block(decoded)
+            lifted: list[IrInstruction] = lift_direct_register_leaf(data, offset, symbol.address, size, info.machine)
             if len(lifted) == 0:
                 break
             last: IrInstruction = lifted[len(lifted) - 1]
             if last.address - symbol.address + last.size == size:
-                body: str = render_rv64_register_leaf(lifted, name, symbol.abi_arity)
+                body: str = render_register_leaf(lifted, name, symbol.abi_arity, info.machine)
                 if body != "":
                     bodies[name] = body
                     for instruction in lifted:
@@ -258,7 +276,7 @@ def decompile_binary(data: list[int], info: BinaryInfo, symbols: list[SymbolInfo
                                            count_arm64)
         lifted_arm64: list[IrInstruction] = lift_arm64_block(decoded_arm64)
         function_ssa: SsaFunction = build_ssa(build_cfg(lifted_arm64),
-                                              lifted_arm64)
+                                              lifted_arm64, False, len(call_abis) > 0)
         final_session = build_analysis_session(lifted_arm64, info, symbols,
                                                address, [], unwind_starts)
     elif info.machine == "arm":
@@ -310,7 +328,7 @@ def decompile_binary(data: list[int], info: BinaryInfo, symbols: list[SymbolInfo
           + " end=" + str(selected.end) + " confidence="
           + selected.confidence)
     if output_path != "":
-        direct: bool = info.machine == "riscv"
+        direct: bool = info.machine == "riscv" or info.machine == "arm64"
         abi_error: str = bind_call_abis(function_ssa, symbols, call_abis, direct)
         if abi_error != "":
             print(("ELF direct call" if direct else "APK import") + " ABI contract error: " + abi_error)
@@ -318,7 +336,7 @@ def decompile_binary(data: list[int], info: BinaryInfo, symbols: list[SymbolInfo
         bodies: dict[str, str] = {}
         linked_effects: list[str] = []
         if direct and len(call_abis) > 0:
-            bodies = link_rv64_register_leaves(data, info, symbols, linked_effects)
+            bodies = link_register_leaves(data, info, symbols, linked_effects)
         source = render_tigr_source_named_symbols(function_ssa,
                                                   display_name, symbols, bodies, linked_effects)
         if trace_entry and not exact_symbol:
@@ -374,8 +392,9 @@ def decompile_named_bytes(data: list[int], info: BinaryInfo, name: str,
     if not decompile_output_allowed(output_path):
         return 2
     if len(call_abis) > 0:
-        if info.format != "ELF" or info.machine != "riscv" or info.bits != 64 or output_path == "":
-            print("ELF direct call ABI contract requires an RV64 ELF export")
+        if info.format != "ELF" or (info.machine != "riscv" and info.machine != "arm64") \
+                or info.bits != 64 or output_path == "":
+            print("ELF direct call ABI contract requires an RV64 or AArch64 ELF export")
             return 1
         for entry in call_abis:
             if not executable_address(info.sections, entry.address):

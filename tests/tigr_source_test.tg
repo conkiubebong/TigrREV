@@ -7,7 +7,7 @@ from engine.ir import lift_arm64_block, lift_riscv_block
 from engine.ssa import SsaBlock, SsaFunction, SsaInstruction, build_ssa
 from engine.symbols import SymbolInfo
 from engine.tigr_source import (normalize_value, render_tigr_source,
-                                 render_rv64_register_leaf,
+                                 render_register_leaf,
                                  render_tigr_source_named_symbols,
                                  structured_tigr_lines, tigr_line,
                                  TigrSourceResult)
@@ -299,24 +299,24 @@ def test_rv64_linkable_leaf() -> None:
     # xori a0, a0, 5; ret
     code: list[int] = [0x13, 0x45, 0x55, 0, 0x82, 0x80]
     instructions = lift_riscv_block(decode_riscv(code, 0, 0x1000, 3))
-    result: str = render_rv64_register_leaf(instructions, "tigr_local_4096", 1)
+    result: str = render_register_leaf(instructions, "tigr_local_4096", 1)
     assert result == "def tigr_local_4096(arg_x10: int) -> int:\n    x10_v1 = arg_x10 ^ 5\n    return x10_v1"
-    assert render_rv64_register_leaf(instructions, "tigr_local_4096", 0) == ""
+    assert render_register_leaf(instructions, "tigr_local_4096", 0) == ""
     incomplete = lift_riscv_block(decode_riscv(code, 0, 0x1000, 1))
-    assert render_rv64_register_leaf(incomplete, "tigr_local_4096", 1) == ""
+    assert render_register_leaf(incomplete, "tigr_local_4096", 1) == ""
 
     # Reject an ABI-visible register write and a load through the caller's pointer.
     instructions[0].writes = ["x8"]
-    assert render_rv64_register_leaf(instructions, "tigr_local_4096", 1) == ""
+    assert render_register_leaf(instructions, "tigr_local_4096", 1) == ""
     load_code: list[int] = [0x03, 0x25, 0x05, 0, 0x82, 0x80]
     load = lift_riscv_block(decode_riscv(load_code, 0, 0x1000, 3))
-    assert render_rv64_register_leaf(load, "tigr_local_4096", 1) == ""
+    assert render_register_leaf(load, "tigr_local_4096", 1) == ""
 
 
 def test_linked_rv64_leaf_supplies_arithmetic_helper() -> None:
     code: list[int] = [0x33, 0x05, 0xB5, 0, 0x82, 0x80]
     callee = lift_riscv_block(decode_riscv(code, 0, 0x1000, 2))
-    leaf: str = render_rv64_register_leaf(callee, "tigr_local_4096", 2)
+    leaf: str = render_register_leaf(callee, "tigr_local_4096", 2)
     assert "x10_v1 = wrap_add_i64(arg_x10, arg_x11)" in leaf
     caller: SsaFunction = SsaFunction(0x2000)
     caller.architecture = "riscv"

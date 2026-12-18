@@ -50,6 +50,15 @@ def riscv_call_clobbers() -> list[str]:
             "x16", "x17", "x28", "x29", "x30", "x31"]
 
 
+def arm64_scalar_call_clobbers() -> list[str]:
+    """AAPCS64 integer values unavailable after an opaque scalar call."""
+    result: list[str] = ["x30"]
+    # x18 is platform-specific and is never inferred as a scalar result.
+    for index in range(1, 19):
+        result.append("x" + str(index))
+    return result
+
+
 def infer_architecture(instructions: list[IrInstruction]) -> str:
     """Prefer the lifter's ISA tag, then infer from unambiguous legacy inputs."""
     for instruction in instructions:

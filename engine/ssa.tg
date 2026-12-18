@@ -1,7 +1,7 @@
 """Register SSA construction over the TigrRev control-flow graph."""
 
 from engine.cfg import BasicBlock, ControlFlowGraph, block_index
-from engine.abi import (argument_registers, argument_value, call_argument_registers,
+from engine.abi import (argument_registers, argument_value, arm64_scalar_call_clobbers, call_argument_registers,
                          call_return_register, infer_architecture, riscv_call_clobbers)
 from engine.ir import IrInstruction, parse_ir_number
 from engine.callgraph import indirect_slot_target
@@ -313,7 +313,7 @@ def substitute_value(values: list[str], old: str, replacement: str) -> None:
             values[index] = replacement
 
 
-def resolve_riscv_call_arguments(function: SsaFunction) -> None:
+def resolve_scalar_call_arguments(function: SsaFunction) -> None:
     # An SSA name can exist even when one of its inputs has no value.
     # Keep those definitions for analysis, but do not bind them as ABI arguments.
     unavailable: dict[str, bool] = {"undef": True}
@@ -379,7 +379,7 @@ def simplify_register_phis(function: SsaFunction, has_calls: bool) -> None:
                 changed = True
 
     if has_calls:
-        resolve_riscv_call_arguments(function)
+        resolve_scalar_call_arguments(function)
 
     live: dict[str, bool] = {}
     for block in function.blocks:
@@ -562,7 +562,7 @@ def promote_rv64_stack_locals(function: SsaFunction,
 
 
 def build_ssa(graph: ControlFlowGraph, instructions: list[IrInstruction],
-              rv64_stack_locals: bool = False) -> SsaFunction:
+              rv64_stack_locals: bool = False, arm64_scalar_calls: bool = False) -> SsaFunction:
     counters: RegisterState = RegisterState()
     outputs: list[RegisterState] = []
     memory_outputs: list[MemoryState] = []
@@ -572,23 +572,30 @@ def build_ssa(graph: ControlFlowGraph, instructions: list[IrInstruction],
     function: SsaFunction = SsaFunction(graph.entry)
     function.architecture = infer_architecture(instructions)
     call_registers: list[str] = call_argument_registers(function.architecture)
-    riscv_clobbers: list[str] = []
+    call_clobbers: list[str] = []
     provisional_registers: list[str] = []
-    has_riscv_call: bool = False
-    if function.architecture == "riscv":
-        riscv_clobbers = riscv_call_clobbers()
+    has_scalar_call: bool = False
+    rv64_analysis: bool = function.architecture == "riscv"
+    arm64_analysis: bool = function.architecture == "arm64" and arm64_scalar_calls
+    scalar_analysis: bool = rv64_analysis or arm64_analysis
+    if rv64_analysis:
+        call_clobbers = riscv_call_clobbers()
+    if arm64_analysis:
+        call_clobbers = arm64_scalar_call_clobbers()
+    if scalar_analysis:
         for source in instructions:
             for register in source.reads + source.writes:
-                if register != "x0" and register not in provisional_registers:
+                if (not rv64_analysis or register != "x0") and register not in provisional_registers:
                     provisional_registers.append(register)
-            if not has_riscv_call and (source.opcode == "control.call"
+            if not has_scalar_call and (source.opcode == "control.call"
                     or source.opcode == "control.indirect_call"):
-                has_riscv_call = True
+                has_scalar_call = True
                 for argument in call_registers:
                     if argument not in provisional_registers:
                         provisional_registers.append(argument)
-        if "x10" not in provisional_registers:
-            provisional_registers.append("x10")
+        scalar_result: str = call_return_register(function.architecture)
+        if scalar_result not in provisional_registers:
+            provisional_registers.append(scalar_result)
     for block_index_value in range(len(graph.blocks)):
         block: BasicBlock = graph.blocks[block_index_value]
         ssa_block: SsaBlock = SsaBlock(block.start)
@@ -641,7 +648,7 @@ def build_ssa(graph: ControlFlowGraph, instructions: list[IrInstruction],
                 for register in call_registers:
                     argument_value_now: str = value_of(state, register)
                     ssa_instruction.call_arguments.append(argument_value_now)
-                for register in riscv_clobbers:
+                for register in call_clobbers:
                     set_value(state, register, "undef")
                 result_register: str = call_return_register(
                     function.architecture)
@@ -675,10 +682,10 @@ def build_ssa(graph: ControlFlowGraph, instructions: list[IrInstruction],
                 if predecessor_index >= 0:
                     value = value_of(outputs[predecessor_index], phi.register)
                 phi.incoming.append(value)
-    if function.architecture == "riscv" and len(function.blocks) > 1:
-        simplify_register_phis(function, has_riscv_call)
-    elif has_riscv_call:
-        resolve_riscv_call_arguments(function)
+    if scalar_analysis and len(function.blocks) > 1:
+        simplify_register_phis(function, has_scalar_call)
+    elif has_scalar_call:
+        resolve_scalar_call_arguments(function)
     for ssa_block_scan in function.blocks:
         for ssa_instruction_scan in ssa_block_scan.instructions:
             if ssa_instruction_scan.opcode != "control.call" \

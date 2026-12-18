@@ -366,6 +366,7 @@ def lift_block(instructions: list[Instruction]) -> list[IrInstruction]:
 def lift_arm64_instruction(instruction: Arm64Instruction) -> IrInstruction:
     ir: IrInstruction = IrInstruction(instruction.address, instruction.size,
                                       "unknown")
+    ir.architecture = "arm64"
     parts: list[str] = operand_parts(instruction.operands)
     if instruction.mnemonic == "stp":
         ir.opcode = "stack.save"

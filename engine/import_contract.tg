@@ -116,8 +116,8 @@ def bind_call_abis(function: SsaFunction, symbols: list[SymbolInfo], entries: li
                    direct: bool = False) -> str:
     if len(entries) == 0:
         return ""
-    if direct and function.architecture != "riscv":
-        return "declared direct call ABI requires RISC-V LP64"
+    if direct and function.architecture != "riscv" and function.architecture != "arm64":
+        return "declared direct call ABI requires RV64 or AArch64"
     if not direct and function.architecture != "x86-64":
         return "declared call ABI requires x86-64 SysV"
     bound_indices: list[int] = []
