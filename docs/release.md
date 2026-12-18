@@ -15,7 +15,17 @@ binary, and verifies the documented CLI outputs:
 - macOS x64 and ARM64 CLI;
 - WASM test and decompiler test entrypoints.
 
-All outputs remain in ignored `out/`. The gate checks that each artifact is
-present and non-empty; it does not publish or push binaries. Use
-`-SkipTests` only when the full test gate has already passed in the same
-workspace and the release build matrix needs to be repeated.
+All outputs remain in ignored `out/`. The gate checks the format, machine,
+bitness and native entry point of each artifact and records its byte count
+and SHA-256 in `out/release-manifest.json`. The manifest captures the source
+commit, whether the checkout was clean, and the DaoMai version. It also
+records the Windows CLI and desktop smoke checks and the Linux CLI check in
+WSL. Android, macOS and WASM entries have build and header verification.
+
+`-SkipTests` rebuilds the same matrix and retains the runtime smoke checks.
+It skips the full regression suite and records `full_test_suite=false`.
+To inspect a copy of the matrix or recompute its digests, run
+`.\scripts\verify-release-artifacts.ps1 -ArtifactDirectory PATH` and compare
+the returned records with the manifest from the build. The verifier uses
+the locally built CLI to read the copy as data. Both commands work locally
+and create no Git tags or remote release.
