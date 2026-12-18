@@ -284,15 +284,24 @@ def test_adjacent_arm64_signed_compare() -> None:
     assert result.source.find("if (arg_x0 < arg_x1):") >= 0
     assert result.source.find("\n    compare(") < 0
 
-    # CMP X0, X1, LSL #1 does not prove the same condition.
+    # Compare the shifted value, preserving the original X1 SSA value.
     code[1] = 4
     shifted = decode_block(code, 0, 0, 6)
     assert shifted[0].operands == "x0, x1, lsl #1"
     lifted_shifted = lift_arm64_block(shifted)
     shifted_result = render_tigr_source(build_ssa(build_cfg(lifted_shifted),
                                                   lifted_shifted))
-    assert not shifted_result.complete
-    assert "shifted or extended compare operand is unresolved" in shifted_result.warnings
+    assert shifted_result.complete
+    assert "if (arg_x0 < " in shifted_result.source and " << 1)" in shifted_result.source
+
+    # CMP W0, W1 followed by B.HI compares only the low words as unsigned.
+    code[1] = 0
+    code[3] = 0x6B
+    code[4] = 0x68
+    word_compare = lift_arm64_block(decode_block(code, 0, 0, 6))
+    word_result = render_tigr_source(build_ssa(build_cfg(word_compare), word_compare))
+    assert word_result.complete
+    assert "if ((arg_x0 & 4294967295) > (arg_x1 & 4294967295)):" in word_result.source
 
 
 def test_rv64_linkable_leaf() -> None:

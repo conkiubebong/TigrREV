@@ -69,7 +69,8 @@ function Test-Arm64DirectCalls {
             @('arm_word_call', 4), @('arm_word_mix', 3), @('arm_extended_call', 4), @('arm_extended', 2),
             @('arm_extended_argument', 5), @('arm_narrow_extensions_call', 4), @('arm_narrow_extensions', 5),
             @('arm_full_extensions_call', 4), @('arm_full_extensions', 4),
-            @('arm_word_extensions_call', 4), @('arm_word_extensions', 3))) {
+            @('arm_word_extensions_call', 4), @('arm_word_extensions', 3),
+            @('arm_cmp_unsigned', 7), @('arm_cmp_word_join', 7), @('arm_cmp_extended', 6))) {
         $encodings = foreach ($image in @('libarm-call.so', 'arm-direct-original')) {
             $dump = @(& wsl.exe -- aarch64-linux-gnu-objdump "--disassemble=$($function[0])" "$WslWork/$image")
             if ($LASTEXITCODE -ne 0) { throw "could not disassemble ARM64 fixture $image" }
@@ -178,10 +179,36 @@ function Test-Arm64DirectCalls {
         }
     }
 
+    $verifiedPredicates = @(
+        @{ Name = 'arm_cmp_unsigned'; Code = 'if \(\(arg_x0 \^ .*\) > \(arg_x1 \^ ';
+           Inputs = @('6,3', '9223372036854775807,-9223372036854775808', '-1,0', '-9223372036854775808,9223372036854775807');
+           Returns = @('6', '0', '-1', '-9223372036854775808') },
+        @{ Name = 'arm_cmp_word_join'; Code = 'if \(.*arg_x0 & 2147483648.* < .*arg_x1 & 2147483648';
+           Inputs = @('4294967295,1', '2147483647,2147483648', '4294967302,4294967303', '-2147483648,-1');
+           Returns = @('1', '2147483647', '7', '4294967295') },
+        @{ Name = 'arm_cmp_extended'; Code = 'if \(arg_x0 == .*arg_x1 & 2147483648.*<< 2';
+           Inputs = @('-4,4294967295', '4,4294967297', '0,4294967296', '-1,4294967295');
+           Returns = @('1', '1', '1', '0') }
+    )
+    foreach ($predicate in $verifiedPredicates) {
+        $name = $predicate.Name
+        $candidate = Join-Path $Work "$name.tg"
+        $report = @(& $Cli decompile-native $apk $member $name $candidate)
+        if ($LASTEXITCODE -ne 0 -or -not ($report -cmatch '^exported=.* complete=True warnings=0$') -or
+                -not (Select-String -Quiet -LiteralPath $candidate -Pattern $predicate.Code)) {
+            throw "ARM64 comparison reconstruction did not preserve the predicate in $name"
+        }
+    }
+    $clobbered = Join-Path $Work 'arm_cmp_clobbered.tg'
+    $report = @(& $Cli decompile-native $apk $member arm_cmp_clobbered $clobbered)
+    if ($LASTEXITCODE -ne 0 -or -not ($report -ccontains 'warning=unstructured control flow remains an evidence comment')) {
+        throw 'ARM64 resolved a comparison after its flags had been clobbered'
+    }
+
     & daomai build --strict --release apps/cli/main.tg --path . -o out/tigrrev.exe
     if ($LASTEXITCODE -ne 0) { throw 'could not build the native packaging CLI' }
     $defaultInputs = @('6,3', '-9223372036854775808,-1', '4294967296,3', '0,4294967296')
-    foreach ($caller in $verifiedCallers) {
+    foreach ($caller in ($verifiedCallers + $verifiedPredicates)) {
         $name = $caller.Name
         $inputs = if ($caller.Inputs) { $caller.Inputs } else { $defaultInputs }
         & .\scripts\package-tigr-candidate.ps1 -CandidatePath "$Work/$name.tg" `
@@ -193,7 +220,7 @@ function Test-Arm64DirectCalls {
             if ($LASTEXITCODE -ne 0) { throw "ARM64 fixture $name did not match for $($inputs[$i])" }
         }
     }
-    Write-Host 'ARM64 APK direct call ABI: ok (51 scalar cases, arithmetic, extensions and verified frames)'
+    Write-Host 'ARM64 APK reconstruction: ok (63 scalar cases, direct calls and comparison branches)'
 }
 
 Push-Location $repoRoot

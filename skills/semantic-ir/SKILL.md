@@ -18,3 +18,8 @@ the complete file-backed symbol range, the balanced encoded save and
 restore, and every linked callee. Keep the frame visible when the body
 can access it or reaches an unresolved callee. See the
 [ARM64 APK replay](../../docs/architecture/apk-context.md#declare-the-abi-of-a-direct-elf-call).
+
+For an AArch64 branch that consumes NZCV, locate the flag producer in its
+basic block and keep the SSA values read there. Pass only instructions
+known to preserve flags when tracing backward. Check the taken and
+fall-through edges and each join operand before lowering the branch.

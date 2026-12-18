@@ -170,6 +170,58 @@ arm_extended_flags:
     ret
 .size arm_extended_flags, .-arm_extended_flags
 
+.global arm_cmp_unsigned
+.type arm_cmp_unsigned, %function
+arm_cmp_unsigned:
+    cmp x0, x1
+    add x0, x0, #1
+    b.hi .Lunsigned_higher
+    eor x0, x0, x1
+    ret
+.Lunsigned_higher:
+    sub x0, x0, #1
+    ret
+.size arm_cmp_unsigned, .-arm_cmp_unsigned
+
+.global arm_cmp_word_join
+.type arm_cmp_word_join, %function
+arm_cmp_word_join:
+    cmp w0, w1
+    b.lt .Ltake_second
+    mov w2, w0
+    b .Lword_join
+.Ltake_second:
+    mov w2, w1
+.Lword_join:
+    mov w0, w2
+    ret
+.size arm_cmp_word_join, .-arm_cmp_word_join
+
+.global arm_cmp_extended
+.type arm_cmp_extended, %function
+arm_cmp_extended:
+    cmp x0, w1, sxtw #2
+    b.eq .Lextended_equal
+    mov x0, #0
+    ret
+.Lextended_equal:
+    mov x0, #1
+    ret
+.size arm_cmp_extended, .-arm_cmp_extended
+
+.global arm_cmp_clobbered
+.type arm_cmp_clobbered, %function
+arm_cmp_clobbered:
+    cmp x0, x1
+    adds x2, x0, #1
+    b.eq .Lclobbered_equal
+    mov x0, #0
+    ret
+.Lclobbered_equal:
+    mov x0, #1
+    ret
+.size arm_cmp_clobbered, .-arm_cmp_clobbered
+
 .macro check_call target, left, right, expected
     ldr x0, =\left
     ldr x1, =\right
@@ -288,6 +340,18 @@ _start:
     check_call arm_word_extensions_call, 0, 4294967296, 0
     check_call arm_word_extensions_call, 11, 4294934657, 63257
     check_call arm_word_extensions_call, 9223372036854775807, 2147483648, 4294967295
+    check_call arm_cmp_unsigned, 6, 3, 6
+    check_call arm_cmp_unsigned, 9223372036854775807, -9223372036854775808, 0
+    check_call arm_cmp_unsigned, -1, 0, -1
+    check_call arm_cmp_unsigned, -9223372036854775808, 9223372036854775807, -9223372036854775808
+    check_call arm_cmp_word_join, 4294967295, 1, 1
+    check_call arm_cmp_word_join, 2147483647, 2147483648, 2147483647
+    check_call arm_cmp_word_join, 4294967302, 4294967303, 7
+    check_call arm_cmp_word_join, -2147483648, -1, 4294967295
+    check_call arm_cmp_extended, -4, 4294967295, 1
+    check_call arm_cmp_extended, 4, 4294967297, 1
+    check_call arm_cmp_extended, 0, 4294967296, 1
+    check_call arm_cmp_extended, -1, 4294967295, 0
     mov x0, #0
     mov x1, #0x100000000
     bl arm_scalar_framed

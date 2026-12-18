@@ -152,6 +152,39 @@ def comparison_operator(condition: str) -> str:
     return ""
 
 
+def arm64_cmp_condition(producer: SsaInstruction, condition: str) -> str:
+    if "arm64_cmp" not in producer.effects:
+        return ""
+    operands: list[str] = comparison_operands(producer)
+    if len(operands) != 2 or "undef" in operands or "unknown" in operands:
+        return ""
+    left: str = operands[0]
+    right: str = register_operand(producer, operands[1])
+    if right == "undef":
+        return ""
+    # CMP computes subtraction flags. Carry conditions compare unsigned
+    # operands; signed conditions use N and V together.
+    unsigned_operators: dict[str, str] = {"hi": ">", "ls": "<=", "cs": ">=", "hs": ">=",
+                                          "cc": "<", "lo": "<"}
+    signed_conditions: list[str] = ["eq", "ne", "lt", "ge", "gt", "le"]
+    unsigned: bool = condition in unsigned_operators
+    if not unsigned and condition not in signed_conditions:
+        return ""
+    operator: str = unsigned_operators[condition] if unsigned else comparison_operator(condition)
+    if "wrap_u32" in producer.effects:
+        if unsigned or condition == "eq" or condition == "ne":
+            left = "(" + left + " & 4294967295)"
+            right = "(" + right + " & 4294967295)"
+        else:
+            left = "((" + left + " & 2147483647) - (" + left + " & 2147483648))"
+            right = "((" + right + " & 2147483647) - (" + right + " & 2147483648))"
+    elif unsigned:
+        sign: str = scalar_literal(-9223372036854775807 - 1)
+        left = "(" + left + " ^ " + sign + ")"
+        right = "(" + right + " ^ " + sign + ")"
+    return left + " " + operator + " " + right
+
+
 def direct_branch_condition(instruction: SsaInstruction) -> str:
     if "compare_registers" not in instruction.effects or len(instruction.reads) != 2:
         return ""

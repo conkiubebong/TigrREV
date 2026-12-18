@@ -1,6 +1,6 @@
 """Conservative structured rendering for simple CFG diamonds and loops."""
 
-from engine.pseudocode import (comparison_operands, comparison_operator,
+from engine.pseudocode import (arm64_cmp_condition, comparison_operands, comparison_operator,
                                direct_branch_condition, first,
                                infer_types, render_branch_with_comparison,
                                render_instruction_with_symbols,
@@ -53,17 +53,16 @@ def render_phi_lines(block: SsaBlock, lines: list[str], indent: str) -> None:
 
 def render_body(block: SsaBlock, lines: list[str], symbols: list[SymbolInfo],
                 omit_terminal: bool, include_phis: bool = True,
-                indent: str = "        ", omit_adjacent_compare: bool = False) -> None:
+                indent: str = "        ", omit_instruction: int = -1) -> None:
     if include_phis:
         render_phi_lines(block, lines, indent)
     limit: int = len(block.instructions)
     if omit_terminal and limit > 0:
         limit = limit - 1
-    if omit_adjacent_compare:
-        limit = limit - 1
     for index in range(limit):
-        lines.append(indent + render_instruction_with_symbols(
-            block.instructions[index], symbols))
+        if index != omit_instruction:
+            lines.append(indent + render_instruction_with_symbols(
+                block.instructions[index], symbols))
 
 
 def condition_text(instruction: SsaInstruction,
@@ -196,14 +195,14 @@ def render_trailing_loop(header: SsaBlock, initial: int, condition: str,
 
 def render_fallback_block(block: SsaBlock, lines: list[str],
                           symbols: list[SymbolInfo],
-                          include_phis: bool = True) -> None:
+                          include_phis: bool = True, allow_flag_comparison: bool = True) -> None:
     lines.append("block_" + str(block.start) + ":")
     if include_phis:
         render_phi_lines(block, lines, "    ")
     comparison: list[str] = []
     for instruction in block.instructions:
         rendered: str = render_instruction_with_symbols(instruction, symbols)
-        if instruction.opcode == "flags.compare":
+        if allow_flag_comparison and instruction.opcode == "flags.compare":
             comparison = comparison_operands(instruction)
         elif "clobber_flags" in instruction.effects:
             comparison = []
@@ -297,27 +296,29 @@ def render_guarded_loop(function: SsaFunction, index: int, condition: str,
     return True
 
 
+def arm64_preserves_flags(instruction: SsaInstruction) -> bool:
+    scalar_ops: list[str] = ["nop", "reg.move", "reg.insert_wide", "reg.add_imm", "reg.sub_imm",
+                             "reg.add_reg", "reg.sub_reg", "reg.neg", "reg.mvn", "reg.and", "reg.bic",
+                             "reg.orr", "reg.orn", "reg.eor", "reg.eon", "control.jump", "control.return"]
+    return instruction.opcode in scalar_ops and "sets_flags" not in instruction.effects \
+        and "clobber_flags" not in instruction.effects and "write_nzcv" not in instruction.effects
+
+
 def arm_consumes_no_flags(block: SsaBlock) -> bool:
-    scalar_ops: list[str] = ["nop", "reg.move", "reg.add_imm", "reg.sub_imm",
-                             "reg.add_reg", "reg.sub_reg", "control.return"]
     for instruction in block.instructions:
-        if instruction.opcode not in scalar_ops:
+        if not arm64_preserves_flags(instruction):
             return False
     return True
 
 
-def adjacent_arm64_comparison(block: SsaBlock, branch: SsaInstruction) -> str:
-    signed_conditions: list[str] = ["eq", "ne", "lt", "ge", "gt", "le"]
-    if len(block.instructions) < 2 or len(branch.reads) != 0 \
-            or branch.condition not in signed_conditions:
-        return ""
-    producer: SsaInstruction = block.instructions[len(block.instructions) - 2]
-    if producer.opcode != "flags.compare" or "plain_cmp64" not in producer.effects:
-        return ""
-    operands: list[str] = comparison_operands(producer)
-    if len(operands) != 2 or "undef" in operands or "unknown" in operands:
-        return ""
-    return operands[0] + " " + comparison_operator(branch.condition) + " " + operands[1]
+def arm64_comparison_index(block: SsaBlock) -> int:
+    for index in range(len(block.instructions) - 2, -1, -1):
+        producer: SsaInstruction = block.instructions[index]
+        if "arm64_cmp" in producer.effects:
+            return index
+        if not arm64_preserves_flags(producer):
+            return -1
+    return -1
 
 
 def render_structured_function_named_symbols(function: SsaFunction, name: str,
@@ -345,6 +346,8 @@ def render_structured_function_named_symbols(function: SsaFunction, name: str,
         block: SsaBlock = function.blocks[index]
         include_header_phis: bool = index != lowered_join_index
         last: SsaInstruction = last_instruction(block)
+        arm_flag_branch: bool = function.architecture == "arm64" \
+            and is_conditional(last) and len(last.reads) == 0
         comparison_structured: list[str] = []
         for candidate in block.instructions:
             if candidate.opcode == "flags.compare":
@@ -403,12 +406,15 @@ def render_structured_function_named_symbols(function: SsaFunction, name: str,
                              or (last.opcode == "control.branch_nonzero"
                                  and last.condition == "nonzero")):
                     return_condition = condition_text(last, comparison_structured)
-                remove_compare: bool = False
-                if function.architecture == "arm64" and return_condition == "" \
-                        and arm_consumes_no_flags(fallthrough) \
+                arm_compare: int = -1
+                arm_condition: str = ""
+                if arm_flag_branch and arm_consumes_no_flags(fallthrough) \
                         and arm_consumes_no_flags(target_block):
-                    return_condition = adjacent_arm64_comparison(block, last)
-                    remove_compare = return_condition != ""
+                    arm_compare = arm64_comparison_index(block)
+                    if arm_compare >= 0:
+                        arm_condition = arm64_cmp_condition(block.instructions[arm_compare], last.condition)
+                if arm_flag_branch:
+                    return_condition = arm_condition
                 if target_index == index + 2 and return_condition != "" \
                         and fallthrough_last.opcode == "control.return" \
                         and target_last.opcode == "control.return" \
@@ -418,7 +424,7 @@ def render_structured_function_named_symbols(function: SsaFunction, name: str,
                         and target_block.predecessors[0] == block.start:
                     lines.append("    /* structured branch from CFG evidence */")
                     render_body(block, lines, symbols, True,
-                                include_header_phis, "    ", remove_compare)
+                                include_header_phis, "    ", arm_compare)
                     lines.append("    if (" + return_condition + ") {")
                     render_body(target_block, lines, symbols, False)
                     lines.append("    } else {")
@@ -446,14 +452,25 @@ def render_structured_function_named_symbols(function: SsaFunction, name: str,
                             and target_last.opcode != "control.return"
                     else:
                         target_falls_through = False
-                    if join_index > target_index and (target_jumps or target_falls_through):
+                    arm_join_verified: bool = False
+                    if arm_condition != "" and target_index == index + 2 \
+                            and join_index == target_index + 1 \
+                            and has_only_predecessor(fallthrough, block.start) \
+                            and has_only_predecessor(target_block, block.start):
+                        arm_join: SsaBlock = function.blocks[join_index]
+                        arm_exit: SsaInstruction = last_instruction(arm_join)
+                        arm_join_verified = arm_exit.opcode == "control.return" and arm_consumes_no_flags(arm_join) \
+                            and len(arm_join.predecessors) == 2 \
+                            and (len(arm_join.phis) == 0 or can_lower_join_phis(arm_join, block.start, target_block, fallthrough))
+                    if join_index > target_index and (target_jumps or target_falls_through) \
+                            and (not arm_flag_branch or arm_join_verified):
                         lines.append("    /* structured branch from CFG evidence */")
                         render_body(block, lines, symbols, True,
-                                    include_header_phis, "    ")
+                                    include_header_phis, "    ", arm_compare)
                         join: SsaBlock = function.blocks[join_index]
                         lower_phis: bool = target_index == index + 2 \
                             and join_index == target_index + 1 \
-                            and (direct_condition != "" \
+                            and (direct_condition != "" or arm_join_verified \
                                 or (len(comparison_structured) == 2 \
                                     and comparison_operator(last.condition) != "")) \
                             and can_lower_join_phis(join, block.start,
@@ -462,8 +479,8 @@ def render_structured_function_named_symbols(function: SsaFunction, name: str,
                             for phi in join.phis:
                                 lines.append("    " + phi.result + " = 0;")
                             lowered_join_index = join_index
-                        lines.append("    if (" + condition_text(
-                            last, comparison_structured) + ") {")
+                        predicate: str = arm_condition if arm_join_verified else condition_text(last, comparison_structured)
+                        lines.append("    if (" + predicate + ") {")
                         render_body(target_block, lines, symbols, target_jumps)
                         if lower_phis:
                             render_join_moves(join, target_block.start, lines)
@@ -477,7 +494,7 @@ def render_structured_function_named_symbols(function: SsaFunction, name: str,
                         visited.append(target_index)
                         index = join_index
                         continue
-        render_fallback_block(block, lines, symbols, include_header_phis)
+        render_fallback_block(block, lines, symbols, include_header_phis, function.architecture != "arm64")
         visited.append(index)
         index = index + 1
     lines.append("}")

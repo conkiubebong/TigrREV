@@ -371,6 +371,24 @@ def arm64_logical_shift_effect(operand: str) -> str:
     return ""
 
 
+def attach_arm64_arithmetic_modifier(ir: IrInstruction, operand: str) -> bool:
+    modifier: str = arm64_logical_shift_effect(operand)
+    if modifier != "":
+        ir.effects.append(modifier)
+        return True
+    extensions: list[str] = ["uxtb", "uxth", "uxtw", "uxtx", "sxtb", "sxth", "sxtw", "sxtx"]
+    extension: str = operand[:4]
+    amount: int = parse_ir_number(operand[6:]) if operand[4:6] == " #" else -1
+    if extension not in extensions or amount < 0 or amount > 4 or len(ir.reads) != 2:
+        return False
+    ir.effects.append("arm64_extend=" + extension)
+    ir.immediate = amount
+    right: str = ir.reads[1]
+    if right.startswith("w") and right != "wzr":
+        ir.reads[1] = "x" + right[1:]
+    return True
+
+
 def lift_arm64_instruction(instruction: Arm64Instruction) -> IrInstruction:
     ir: IrInstruction = IrInstruction(instruction.address, instruction.size,
                                       "unknown")
@@ -895,22 +913,8 @@ def lift_arm64_instruction(instruction: Arm64Instruction) -> IrInstruction:
             if is_register(parts[2]):
                 ir.opcode = "reg.add_reg" if addition else "reg.sub_reg"
                 ir.reads.append(parts[2])
-                if len(parts) >= 4:
-                    modifier_arithmetic: str = arm64_logical_shift_effect(parts[3])
-                    extensions: list[str] = ["uxtb", "uxth", "uxtw", "uxtx",
-                                             "sxtb", "sxth", "sxtw", "sxtx"]
-                    extension: str = parts[3][:4]
-                    amount: int = parse_ir_number(parts[3][6:]) if parts[3][4:6] == " #" else -1
-                    if modifier_arithmetic != "":
-                        ir.effects.append(modifier_arithmetic)
-                    elif extension in extensions and amount >= 0 and amount <= 4:
-                        ir.effects.append("arm64_extend=" + extension)
-                        ir.immediate = amount
-                        # Wm is the low view of the same physical register.
-                        if parts[2].startswith("w") and parts[2] != "wzr":
-                            ir.reads[len(ir.reads) - 1] = "x" + parts[2][1:]
-                    else:
-                        ir.effects.append("unmodeled_arithmetic_operand")
+                if len(parts) >= 4 and not attach_arm64_arithmetic_modifier(ir, parts[3]):
+                    ir.effects.append("unmodeled_arithmetic_operand")
             else:
                 ir.opcode = "reg.add_imm" if addition else "reg.sub_imm"
                 ir.immediate = int(parts[2])
@@ -1173,19 +1177,19 @@ def lift_arm64_instruction(instruction: Arm64Instruction) -> IrInstruction:
         ir.opcode = "flags.compare"
         if instruction.mnemonic == "cmn":
             ir.effects.append("add_compare")
-        if len(parts) > 2:
-            ir.effects.append("unmodeled_compare_operand")
         for part in parts:
             if is_register(part):
                 ir.reads.append(part)
             elif part.startswith("#"):
                 ir.effects.append("immediate=" + part[1:])
-        if instruction.mnemonic == "cmp" and len(parts) == 2 \
-                and parts[0].startswith("x") and is_register(parts[0]) \
-                and ((parts[1].startswith("x") and is_register(parts[1]))
-                     or (parts[1].startswith("#")
-                         and parse_ir_number(parts[1][1:]) >= 0)):
-            ir.effects.append("plain_cmp64")
+        if len(parts) > 2 and (instruction.mnemonic != "cmp" or not attach_arm64_arithmetic_modifier(ir, parts[2])):
+            ir.effects.append("unmodeled_compare_operand")
+        if instruction.mnemonic == "cmp" and len(parts) >= 2 and is_register(parts[0]) \
+                and (is_register(parts[1]) or (parts[1].startswith("#")
+                     and parse_ir_number(parts[1][1:]) >= 0)):
+            ir.effects.append("arm64_cmp")
+            if parts[0].startswith("w"):
+                ir.effects.append("wrap_u32")
     elif instruction.mnemonic == "ccmp" or instruction.mnemonic == "ccmn":
         ir.opcode = "flags.conditional_compare"
         if instruction.mnemonic == "ccmn":

@@ -338,11 +338,22 @@ in WSL, plus the DaoMai Linux x86-64 target.
 ```
 
 The gate verifies matching caller and leaf encodings with GNU objdump.
-It checks 51 scalar returns from 16-byte and 32-byte frame variants
-on QEMU and through the rebuilt Linux x86-64 shared libraries. It rejects
+It checks 63 scalar returns on QEMU and through the rebuilt Linux x86-64
+shared libraries. The cases include 16-byte and 32-byte frame variants,
+signed and unsigned comparison branches, and a join fed by two branches.
+It rejects
 arguments from clobbered registers and verifies a signed extension used
 as a call argument. It also checks warnings for a frame read, a mismatched
 restore, use of SP as an arithmetic input and flag-setting leaves.
+
+For an AArch64 comparison branch, TigrRev traces the predicate to a
+`CMP` in the same basic block across instructions known to preserve
+NZCV. It uses the values read by that `CMP`, including the encoded
+shift or extension and the operand width. The supported CFGs are two
+paths returning directly and simple diamonds with a common return.
+A call or flag-setting instruction between the compare and branch
+keeps the condition unresolved. See the
+[Arm condition-code table](https://support.arm.com/documentation/dui0801/h/Condition-Codes/Condition-code-suffixes-and-related-flags).
 
 ### Verify the RV64 APK fixture
 
