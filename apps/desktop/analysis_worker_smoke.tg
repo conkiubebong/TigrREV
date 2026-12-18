@@ -7,7 +7,7 @@ from apps.desktop.model import AnalysisSnapshot
 from apps.desktop.shell import ShellState, shell_frame
 from daomaiui.core.context import Ui
 from daomaiui.core.types import DUI_BTN_PRIMARY, DUI_KEY_ENTER, UiInput
-from tests.fixtures.arm64_stack_elf import arm64_stack_elf
+from tests.fixtures.arm64_stack_elf import arm64_stack_elf, put_field
 from tests.fixtures.macho_fixture import macho_function_gallery
 from win32.clock import Sleep
 from win32.file import remove_file
@@ -23,8 +23,13 @@ def frame(ui: Ui, input_state: UiInput, state: ShellState) -> int:
     return selected
 
 
-def click(ui: Ui, input_state: UiInput, state: ShellState, label: str) -> int:
+def click(ui: Ui, input_state: UiInput, state: ShellState, label: str, scope: str = "") -> int:
+    if scope != "":
+        scroll_id: int = ui.make_id(scope)
+        ui.id_stack.append(scroll_id)
     control: int = ui.make_id(label)
+    if scope != "":
+        ui.pop_id()
     for hit in range(0, len(ui.hits), 6):
         if ui.hits[hit] == control:
             input_state.pointer_move(ui.hits[hit + 1] + ui.hits[hit + 3] // 2,
@@ -166,6 +171,39 @@ def exercise_function_pages() -> None:
     print("TigrRev function page navigation and filtering: ok")
 
 
+def exercise_call_navigation() -> None:
+    path: str = join(temp_dir(), "tigrrev-call-navigation-" + str(process_id()) + ".elf")
+    image: list[int] = arm64_stack_elf()
+    put_field(image, 0x40, 0x94000006, 4)  # bl 0x4018, a defined function.
+    put_field(image, 0x44, 0x94000010, 4)  # bl 0x4044, outside the executable section.
+    put_field(image, 0x48, 0xD63F0060, 4)  # blr x3, unresolved.
+    put_field(image, 0x4C, 0x14000003, 4)  # b 0x4018, retained as a non-call cross-reference.
+    fs.write_bytes(path, image)
+    job: AnalysisJob = AnalysisJob()
+    job.submit(path, 0x4000, "", 0, "", "", -1)
+    loaded: AnalysisSnapshot = await_snapshot(job)
+    targets: list[int] = [0x4018, 0, 0]
+    assert loaded.call_targets == targets and loaded.xref_targets == targets
+    state: ShellState = ShellState()
+    state.tab_paths = [path]
+    state.apply_snapshot(loaded)
+    ui: Ui = Ui()
+    input_state: UiInput = UiInput()
+    input_state.screen_w = 1280
+    input_state.screen_h = 800
+    frame(ui, input_state, state)
+    assert click(ui, input_state, state, state.call_lines[0], "Call Graph") == 0x4018
+    assert click(ui, input_state, state, state.xref_lines[0], "Cross-references") == 0x4018
+    selected: int = click(ui, input_state, state, "Open callee 16408")
+    assert selected == 0x4018
+    job.submit(path, selected, "", 0, "", "", -1)
+    selection: AnalysisSnapshot = await_snapshot(job)
+    assert selection.pseudocode_lines[0] == "Function: overlapping_slots"
+    job.close()
+    remove_file(path)
+    print("TigrRev call and cross-reference navigation: ok")
+
+
 args: list[str] = sys.argv
 if len(args) > 1 and args[1] == "--analysis-worker":
     if args[2] == "delayed-fixture":
@@ -176,3 +214,4 @@ if len(args) > 1 and args[1] == "--analysis-worker":
 else:
     exercise_job()
     exercise_function_pages()
+    exercise_call_navigation()

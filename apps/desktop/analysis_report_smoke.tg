@@ -27,6 +27,7 @@ def check_round_trip(path: str, expected: AnalysisSnapshot) -> None:
     assert actual.relocation_lines == expected.relocation_lines
     assert actual.jni_lines == expected.jni_lines
     assert actual.xref_lines == expected.xref_lines
+    assert actual.xref_targets == expected.xref_targets
     assert actual.function_lines == expected.function_lines
     assert actual.function_addresses == expected.function_addresses
     assert actual.function_offset == expected.function_offset
@@ -36,6 +37,7 @@ def check_round_trip(path: str, expected: AnalysisSnapshot) -> None:
     assert actual.abi_lines == expected.abi_lines
     assert actual.cfg_lines == expected.cfg_lines
     assert actual.call_lines == expected.call_lines
+    assert actual.call_targets == expected.call_targets
     assert actual.hex_lines == expected.hex_lines
     assert actual.memory_lines == expected.memory_lines
     assert actual.runtime_lines == expected.runtime_lines
@@ -61,6 +63,7 @@ def populated_snapshot() -> AnalysisSnapshot:
     snapshot.relocation_lines = ["relocation_lines 11 — dữ liệu", ""]
     snapshot.jni_lines = ["jni_lines 12 — dữ liệu", ""]
     snapshot.xref_lines = ["xref_lines 13 — dữ liệu", ""]
+    snapshot.xref_targets = [4294967297, 0]
     snapshot.function_lines = ["function_lines 14 — dữ liệu", ""]
     snapshot.function_addresses = [0, 4294967297, -1, 9223372036854775807, -9223372036854775807 - 1]
     snapshot.function_offset = 64
@@ -70,6 +73,7 @@ def populated_snapshot() -> AnalysisSnapshot:
     snapshot.abi_lines = ["abi_lines 18 — dữ liệu", ""]
     snapshot.cfg_lines = ["cfg_lines 19 — dữ liệu", ""]
     snapshot.call_lines = ["call_lines 20 — dữ liệu", ""]
+    snapshot.call_targets = [0, 4294967297]
     snapshot.hex_lines = ["0000  ff 00\n0002  41", "", chr(0) + "nội dung" + chr(0) * 2 + "end" + chr(0)]
     snapshot.memory_lines = ["memory_lines 22 — dữ liệu", ""]
     snapshot.runtime_lines = ["runtime_lines 23 — dữ liệu", ""]
@@ -103,14 +107,22 @@ def exercise_report() -> None:
     assert read_analysis_report(path) is None
     check_round_trip(path, populated_snapshot())
     populated: list[int] = read_all(path)
-    legacy: list[int] = populated[:len(populated) - 16]
+    legacy: list[int] = populated[:len(populated) - 56]
     legacy_payload: list[int] = legacy[HEADER_SIZE:]
     put_u32(legacy, 0, 0x31524154)  # TAR1 did not carry the function page fields.
     put_u32(legacy, 4, len(legacy_payload))
     put_u32(legacy, 8, _checksum(legacy_payload))
     write_all(path, legacy)
     old = read_analysis_report(path)
-    assert old is not None and old.function_offset == 0 and old.function_count == 2
+    assert old is not None and old.function_offset == 0 and old.function_count == 2 and len(old.call_targets) == 0
+    previous: list[int] = populated[:len(populated) - 40]
+    previous_payload: list[int] = previous[HEADER_SIZE:]
+    put_u32(previous, 0, 0x32524154)
+    put_u32(previous, 4, len(previous_payload))
+    put_u32(previous, 8, _checksum(previous_payload))
+    write_all(path, previous)
+    paged = read_analysis_report(path)
+    assert paged is not None and paged.function_offset == 64 and len(paged.xref_targets) == 0
 
     empty: AnalysisSnapshot = AnalysisSnapshot()
     empty.file_name = ""
@@ -147,9 +159,9 @@ def exercise_report() -> None:
     reject_payload_field(path, original, HEADER_SIZE, 0xFFFFFFFF)
     reject_payload_field(path, original, HEADER_SIZE + 20, 0xFFFFFFFF)
     malformed = original[:]
-    malformed[len(malformed) - 21] = 2  # Invalid completeness flag before status and page metadata.
+    malformed[len(malformed) - 29] = 2  # Invalid completeness flag before status and navigation fields.
     reject_with_matching_checksum(path, malformed)
-    reject_payload_field(path, original, len(original) - 12, 0x80000000)  # Negative page offset.
+    reject_payload_field(path, original, len(original) - 20, 0x80000000)  # Negative page offset.
 
     malformed = populated[:]
     malformed[HEADER_SIZE + 4] = 255

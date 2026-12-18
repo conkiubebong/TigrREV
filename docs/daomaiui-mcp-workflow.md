@@ -50,8 +50,9 @@ covers Unicode paths, multiline source and malformed reports.
 
 The reader checks the file length and checksum before decoding from a single
 bounded payload buffer. It validates the full UTF-8 byte range of each text
-field, including text after an embedded NUL. Reports use `TAR2` for Function
-Explorer page metadata. The reader also accepts `TAR1` snapshots.
+field, including text after an embedded NUL. Reports use `TAR3` for function
+pages and typed call-navigation targets. The reader also accepts `TAR1` and
+`TAR2` snapshots.
 [Windows UTF-8 validation](https://learn.microsoft.com/en-us/windows/win32/api/stringapiset/nf-stringapiset-multibytetowidechar)
 
 The Function Explorer loads up to eight rows per page. **Previous functions**
@@ -70,6 +71,14 @@ function filter** restores the full list. Opening a different file or
 switching slices clears the query. PE addresses use the same RVAs as the
 function-start report. The native replay types a hexadecimal address through
 DaoMaiUI, opens the result, and clears the filter.
+
+Select an enabled row in **Call Graph** or **Cross-references**, or select
+a destination node in **Call Graph Diagram**, to open that function through
+the background analysis worker. Native direct calls link to file-backed
+starts confirmed by symbols or unwind metadata. Local DEX calls can link
+to their resolved method bodies. Imports, unresolved indirect targets and
+non-call cross-references remain text-only. Replay checks that the row and
+diagram actions open the same function.
 
 In the desktop analysis view, choose a string in **Hex source** to see
 up to 64 bytes of that string. The menu lists up to 64 strings in pages

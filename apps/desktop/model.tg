@@ -61,6 +61,7 @@ class AnalysisSnapshot:
     relocation_lines: list[str]
     jni_lines: list[str]
     xref_lines: list[str]
+    xref_targets: list[int]
     function_lines: list[str]
     function_addresses: list[int]
     function_offset: int
@@ -70,6 +71,7 @@ class AnalysisSnapshot:
     abi_lines: list[str]
     cfg_lines: list[str]
     call_lines: list[str]
+    call_targets: list[int]
     hex_lines: list[str]
     memory_lines: list[str]
     runtime_lines: list[str]
@@ -93,6 +95,7 @@ class AnalysisSnapshot:
         self.relocation_lines = []
         self.jni_lines = []
         self.xref_lines = []
+        self.xref_targets = []
         self.function_lines = []
         self.function_addresses = []
         self.function_offset = 0
@@ -102,6 +105,7 @@ class AnalysisSnapshot:
         self.abi_lines = []
         self.cfg_lines = []
         self.call_lines = []
+        self.call_targets = []
         self.hex_lines = []
         self.memory_lines = [
             "Live process: not attached",
@@ -155,6 +159,29 @@ def append_function_row(snapshot: AnalysisSnapshot, filter: FunctionFilter,
     if index >= 0 and index < FUNCTION_PAGE_SIZE:
         snapshot.function_lines.append(name + "  @" + str(address) + provenance)
         snapshot.function_addresses.append(address)
+
+
+def navigation_target(info: BinaryInfo, image_size: int, seeds: dict[int, bool], address: int) -> int:
+    if address <= 0 or address not in seeds or not seeds[address]:
+        return 0
+    thumb: bool = info.machine == "arm" and (address & 1) != 0
+    code: int = address - 1 if thumb else address
+    width: int = 4 if info.machine == "arm64" or (info.machine == "arm" and not thumb) \
+        else 2 if thumb or info.machine == "riscv" else 1
+    if code % width != 0 or executable_file_offset(info, code, width, image_size) < 0:
+        return 0
+    return address
+
+
+def append_xref_rows(snapshot: AnalysisSnapshot, instructions: list[IrInstruction],
+                     info: BinaryInfo, image_size: int, seeds: dict[int, bool],
+                     imports: dict[int, bool]) -> None:
+    references: list[XrefInfo] = build_xrefs(instructions)
+    for xref in references:
+        snapshot.xref_lines.append(str(xref.source) + " -> " + str(xref.target) + " [" + xref.kind + "]")
+        target: int = navigation_target(info, image_size, seeds, xref.target) \
+            if xref.kind == "call" and xref.target not in imports else 0
+        snapshot.xref_targets.append(target)
 
 
 def load_runtime_evidence(result: AnalysisSnapshot,
@@ -433,7 +460,10 @@ def snapshot_from_image(path: str, data: list[int], requested_address: int,
     fde_preview_offset: int = -1
     fde_preview_end: int = 0
     function_seeds: dict[int, bool] = {}
+    import_addresses: dict[int, bool] = {}
     for symbol in symbols:
+        if symbol.kind == "import" and symbol.address > 0:
+            import_addresses[symbol.address] = True
         if len(result.import_lines) < 64 and symbol.name != "" and (not symbol.defined or symbol.kind == "import"):
             result.import_lines.append(symbol.name + "  kind=" + symbol.kind
                                        + " address=" + str(symbol.address))
@@ -443,17 +473,20 @@ def snapshot_from_image(path: str, data: list[int], requested_address: int,
             result.export_lines.append(symbol.name + "  kind=" + symbol.kind
                                        + " @" + str(symbol.address))
         if symbol.kind == "func" and symbol.defined and symbol.name != "":
-            function_seeds[symbol.address] = True
+            if symbol.address not in function_seeds or symbol.size > 0:
+                function_seeds[symbol.address] = symbol.size > 0
             append_function_row(result, function_filter, symbol.name, symbol.address)
     macho_label: str = " [Mach-O compact unwind]" if info.function_starts_source == "macho-compact-unwind" \
         else " [Mach-O function start]"
     for address in info.function_starts:
         if address not in function_seeds:
             append_function_row(result, function_filter, "sub_" + str(address), address, macho_label)
+        function_seeds[address] = True
     unwind_label: str = " [PE exception table]" if info.format == "PE" else " [unwind seed]"
     for unwind_address in unwind_starts:
         if unwind_address not in function_seeds:
             append_function_row(result, function_filter, "unwind_" + str(unwind_address), unwind_address, unwind_label)
+        function_seeds[unwind_address] = True
     if info.format == "DEX" and selected_address == 0:
         for symbol in symbols:
             requested_match: bool = requested_address != 0 \
@@ -623,6 +656,10 @@ def snapshot_from_image(path: str, data: list[int], requested_address: int,
             referenced: str = call.reference if call.reference != "" else "method@" + str(call.method_index)
             result.call_lines.append(str(call.site) + " -> " + destination + " (" + referenced
                                      + ") [" + call.opcode + " " + call.status + "]")
+            target: int = call.code_offset
+            navigable: bool = call.status == "local_code" and target > 0 \
+                and target in function_seeds and function_seeds[target]
+            result.call_targets.append(target if navigable else 0)
         result.pseudocode_lines.append("Function: " + selected_name)
         dex_lines: list[str] = dex_text.split("\n")
         for line in dex_lines:
@@ -672,11 +709,7 @@ def snapshot_from_image(path: str, data: list[int], requested_address: int,
                                              analysis_symbols, 0,
                                              analysis_relocations,
                                              unwind_starts, False)
-            arm64_xrefs: list[XrefInfo] = build_xrefs(lifted_arm64)
-            for xref in arm64_xrefs:
-                result.xref_lines.append(str(xref.source) + " -> "
-                                         + str(xref.target) + " ["
-                                         + xref.kind + "]")
+            append_xref_rows(result, lifted_arm64, info, len(data), function_seeds, import_addresses)
             function_ssa: SsaFunction = build_ssa(graph, lifted_arm64)
             for arm_instruction in decoded_arm64:
                 arm_text: str = str(arm_instruction.address) + ": " \
@@ -701,11 +734,7 @@ def snapshot_from_image(path: str, data: list[int], requested_address: int,
                                              analysis_symbols, 0,
                                              analysis_relocations,
                                              unwind_starts, False)
-            arm32_xrefs: list[XrefInfo] = build_xrefs(lifted_arm32)
-            for xref in arm32_xrefs:
-                result.xref_lines.append(str(xref.source) + " -> "
-                                         + str(xref.target) + " ["
-                                         + xref.kind + "]")
+            append_xref_rows(result, lifted_arm32, info, len(data), function_seeds, import_addresses)
             function_ssa = build_ssa(graph, lifted_arm32)
             for arm32_instruction in decoded_arm32:
                 arm32_text: str = str(arm32_instruction.address) + ": " \
@@ -728,11 +757,7 @@ def snapshot_from_image(path: str, data: list[int], requested_address: int,
                                              analysis_symbols, 0,
                                              analysis_relocations,
                                              unwind_starts, False)
-            riscv_xrefs: list[XrefInfo] = build_xrefs(lifted_riscv)
-            for xref in riscv_xrefs:
-                result.xref_lines.append(str(xref.source) + " -> "
-                                         + str(xref.target) + " ["
-                                         + xref.kind + "]")
+            append_xref_rows(result, lifted_riscv, info, len(data), function_seeds, import_addresses)
             function_ssa = build_ssa(graph, lifted_riscv)
             for riscv_instruction in decoded_riscv:
                 riscv_text: str = str(riscv_instruction.address) + ": " \
@@ -754,11 +779,7 @@ def snapshot_from_image(path: str, data: list[int], requested_address: int,
                                              analysis_symbols, 0,
                                              analysis_relocations,
                                              unwind_starts, False)
-            x86_xrefs: list[XrefInfo] = build_xrefs(lifted_x86)
-            for xref in x86_xrefs:
-                result.xref_lines.append(str(xref.source) + " -> "
-                                         + str(xref.target) + " ["
-                                         + xref.kind + "]")
+            append_xref_rows(result, lifted_x86, info, len(data), function_seeds, import_addresses)
             function_ssa = build_ssa(graph, lifted_x86, False, False, -1, convention)
             for x86_instruction in decoded_x86:
                 x86_text: str = str(x86_instruction.address) + ": " \
@@ -777,12 +798,17 @@ def snapshot_from_image(path: str, data: list[int], requested_address: int,
             result.cfg_lines.append("block_" + str(block.start) + " -> "
                                     + successors)
         for edge in session.call_graph.edges:
+            if len(result.call_lines) >= 40:
+                break
             callee: str = "unknown" if edge.callee == 0 else str(edge.callee) \
                 + " (" + callee_label(session.call_graph.functions,
                                       edge.callee, symbols) + ")"
             result.call_lines.append(str(edge.caller) + " -> " + callee
                                      + " [" + edge.kind + " confidence="
                                      + edge.confidence + "]")
+            target: int = navigation_target(info, len(data), function_seeds, edge.callee) \
+                if edge.kind == "direct" and edge.callee not in import_addresses else 0
+            result.call_targets.append(target)
         rendered: str = render_function_typed_named_symbols(function_ssa,
                                                              selected_name,
                                                              symbols)
@@ -819,7 +845,5 @@ def snapshot_from_image(path: str, data: list[int], requested_address: int,
             result.pseudocode_lines = result.pseudocode_lines[:48]
         if len(result.cfg_lines) > 40:
             result.cfg_lines = result.cfg_lines[:40]
-        if len(result.call_lines) > 40:
-            result.call_lines = result.call_lines[:40]
     result.status = "Loaded " + info.format + " / " + info.machine
     return result

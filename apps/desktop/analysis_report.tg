@@ -6,7 +6,8 @@ from apps.desktop.model import AnalysisSnapshot
 from engine.binary import read_u32
 from win32.file import File, create, open_read
 
-MAGIC: int = 0x32524154  # TAR2
+MAGIC: int = 0x33524154  # TAR3
+PAGE_MAGIC: int = 0x32524154  # TAR2
 LEGACY_MAGIC: int = 0x31524154  # TAR1
 HEADER_SIZE: int = 12
 MAX_PAYLOAD_BYTES: int = 16777216
@@ -238,6 +239,8 @@ def write_analysis_report(path: str, snapshot: AnalysisSnapshot) -> bool:
     writer.text(snapshot.status)
     writer.integer(snapshot.function_offset)
     writer.integer(snapshot.function_count)
+    writer.integers(snapshot.call_targets)
+    writer.integers(snapshot.xref_targets)
     if not writer.valid:
         return False
 
@@ -264,7 +267,8 @@ def read_analysis_report(path: str) -> AnalysisSnapshot | None:
     header: list[int] = file.read(HEADER_SIZE)
     magic: int = read_u32(header, 0)
     length: int = read_u32(header, 4)
-    if (magic != MAGIC and magic != LEGACY_MAGIC) or length <= 0 or length != size - HEADER_SIZE:
+    if (magic != MAGIC and magic != PAGE_MAGIC and magic != LEGACY_MAGIC) \
+            or length <= 0 or length != size - HEADER_SIZE:
         file.close()
         return None
     buffer: int = mem.alloc(length)
@@ -276,12 +280,12 @@ def read_analysis_report(path: str) -> AnalysisSnapshot | None:
     if received != length or _checksum_buffer(buffer, length) != read_u32(header, 8):
         mem.free(buffer)
         return None
-    snapshot = _decode_analysis_payload(buffer, length, magic == MAGIC)
+    snapshot = _decode_analysis_payload(buffer, length, magic)
     mem.free(buffer)
     return snapshot
 
 
-def _decode_analysis_payload(buffer: int, length: int, paged: bool) -> AnalysisSnapshot | None:
+def _decode_analysis_payload(buffer: int, length: int, magic: int) -> AnalysisSnapshot | None:
     reader: _SnapshotReader = _SnapshotReader(buffer, length)
     snapshot: AnalysisSnapshot = AnalysisSnapshot()
     snapshot.file_name = reader.text()
@@ -313,10 +317,16 @@ def _decode_analysis_payload(buffer: int, length: int, paged: bool) -> AnalysisS
     snapshot.tigr_complete = reader.flag()
     snapshot.status = reader.text()
     snapshot.function_count = len(snapshot.function_lines)
-    if paged:
+    if magic != LEGACY_MAGIC:
         snapshot.function_offset = reader.integer()
         snapshot.function_count = reader.integer()
         if snapshot.function_offset < 0 or snapshot.function_count < len(snapshot.function_lines):
+            return None
+    if magic == MAGIC:
+        snapshot.call_targets = reader.integers()
+        snapshot.xref_targets = reader.integers()
+        if (len(snapshot.call_targets) > 0 and len(snapshot.call_targets) != len(snapshot.call_lines)) \
+                or (len(snapshot.xref_targets) > 0 and len(snapshot.xref_targets) != len(snapshot.xref_lines)):
             return None
     if not reader.valid or reader.offset != length:
         return None

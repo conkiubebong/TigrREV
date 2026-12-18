@@ -1,6 +1,6 @@
 """Immediate-mode DaoMaiUI shell for the TigrRev analysis workspace."""
 
-from daomaiui.core.context import Ui
+from daomaiui.core.context import Ui, DUI_SENSE_CLICK, DUI_SENSE_FOCUS, DUI_SENSE_HOVER
 from apps.desktop.comparison import ComparisonView
 from apps.desktop.model import AnalysisSnapshot, FUNCTION_PAGE_SIZE
 
@@ -24,6 +24,7 @@ class ShellState:
     relocation_lines: list[str]
     jni_lines: list[str]
     xref_lines: list[str]
+    xref_targets: list[int]
     function_lines: list[str]
     function_addresses: list[int]
     function_offset: int
@@ -35,6 +36,7 @@ class ShellState:
     abi_lines: list[str]
     cfg_lines: list[str]
     call_lines: list[str]
+    call_targets: list[int]
     hex_lines: list[str]
     memory_lines: list[str]
     runtime_lines: list[str]
@@ -69,6 +71,7 @@ class ShellState:
         self.relocation_lines = []
         self.jni_lines = []
         self.xref_lines = []
+        self.xref_targets = []
         self.function_lines = []
         self.function_addresses = []
         self.function_offset = 0
@@ -80,6 +83,7 @@ class ShellState:
         self.abi_lines = []
         self.cfg_lines = []
         self.call_lines = []
+        self.call_targets = []
         self.hex_lines = []
         self.memory_lines = []
         self.runtime_lines = []
@@ -110,6 +114,7 @@ class ShellState:
         self.relocation_lines = value.relocation_lines[:len(value.relocation_lines)]
         self.jni_lines = value.jni_lines[:len(value.jni_lines)]
         self.xref_lines = value.xref_lines[:len(value.xref_lines)]
+        self.xref_targets = value.xref_targets[:len(value.xref_targets)]
         self.function_lines = value.function_lines[:len(value.function_lines)]
         self.function_addresses = value.function_addresses[:len(value.function_addresses)]
         self.function_offset = value.function_offset
@@ -119,6 +124,7 @@ class ShellState:
         self.abi_lines = value.abi_lines[:len(value.abi_lines)]
         self.cfg_lines = value.cfg_lines[:len(value.cfg_lines)]
         self.call_lines = value.call_lines[:len(value.call_lines)]
+        self.call_targets = value.call_targets[:len(value.call_targets)]
         self.hex_lines = value.hex_lines[:len(value.hex_lines)]
         self.memory_lines = value.memory_lines[:len(value.memory_lines)]
         self.runtime_lines = value.runtime_lines[:len(value.runtime_lines)]
@@ -198,9 +204,28 @@ def cfg_graph(ui: Ui, lines: list[str]) -> None:
                       ui.style.col_text)
 
 
-def call_graph(ui: Ui, lines: list[str]) -> None:
-    ui.label("[Call Graph]")
-    ui.allocate(760, 170)
+def linked_panel(ui: Ui, title: str, lines: list[str], targets: list[int], empty: str, busy: bool) -> int:
+    ui.label("[" + title + "]")
+    if len(lines) == 0:
+        ui.label(empty)
+        return 0
+    selected: int = 0
+    ui.begin_scroll(title, 0, min(4, len(lines)) * 24 + 6)
+    for index in range(len(lines)):
+        if index < len(targets) and targets[index] > 0:
+            if ui.small_button(lines[index]) and not busy:
+                selected = targets[index]
+        else:
+            ui.label(lines[index])
+    ui.end_scroll()
+    return selected
+
+
+def call_graph(ui: Ui, lines: list[str], destinations: list[int], busy: bool) -> int:
+    if len(lines) == 0:
+        return 0
+    ui.label("[Call Graph Diagram]")
+    ui.allocate(760, 220)
     origin_x: int = ui.ax
     origin_y: int = ui.ay
     node_ids: list[int] = []
@@ -250,17 +275,28 @@ def call_graph(ui: Ui, lines: list[str]) -> None:
                       node_y[caller_index] + 14,
                       node_x[target_index], node_y[target_index] + 14,
                       1, 0, ui.style.col_accent)
+    selected: int = 0
     for index in range(len(node_ids)):
-        ui.paint_rrect(node_x[index], node_y[index], 108, 28, 5,
-                       ui.style.col_panel)
+        address: int = node_ids[index]
+        color: int = ui.style.col_panel
+        if not busy and address > 0 and address in destinations:
+            widget: int = ui.make_id("Open callee " + str(address))
+            ui.interact(widget, node_x[index], node_y[index], 108, 28,
+                        DUI_SENSE_HOVER | DUI_SENSE_CLICK | DUI_SENSE_FOCUS, "button")
+            if ui.last.hovered or ui.last.focused:
+                color = ui.style.col_accent
+            if ui.last.clicked:
+                selected = address
+        ui.paint_rrect(node_x[index], node_y[index], 108, 28, 5, color)
         node_label: str = "?" if node_ids[index] == 0 \
             else "C" + str(node_ids[index])
         ui.paint_text(node_x[index] + 6, node_y[index] + 7,
                       node_label, ui.font,
                       ui.style.col_text)
-    ui.paint_text(origin_x + 8, origin_y + 145,
+    ui.paint_text(origin_x + 8, origin_y + 205,
                   "Legend: ? = unresolved indirect target", ui.font,
                   ui.style.col_text)
+    return selected
 
 
 def comparison_frame(ui: Ui, state: ShellState) -> None:
@@ -464,6 +500,19 @@ def shell_frame(ui: Ui, state: ShellState) -> int:
         else:
             ui.label(line)
         address_index = address_index + 1
+    ui.end_row()
+    call_selection: int = linked_panel(ui, "Call Graph", state.call_lines, state.call_targets,
+                                      "No call edges", state.analysis_busy)
+    if call_selection > 0:
+        selected_address = call_selection
+    xref_selection: int = linked_panel(ui, "Cross-references", state.xref_lines, state.xref_targets,
+                                      "No direct cross-references", state.analysis_busy)
+    if xref_selection > 0:
+        selected_address = xref_selection
+    graph_selection: int = call_graph(ui, state.call_lines, state.call_targets, state.analysis_busy)
+    if graph_selection > 0:
+        selected_address = graph_selection
+    ui.begin_row()
     assembly_lines: list[str] = []
     for line in state.assembly_lines:
         assembly_lines.append(line)
@@ -481,12 +530,6 @@ def shell_frame(ui: Ui, state: ShellState) -> int:
         cfg_lines.append(line)
     if len(cfg_lines) == 0:
         cfg_lines.append("No CFG")
-    call_lines: list[str] = []
-    for line in state.call_lines:
-        call_lines.append(line)
-    if len(call_lines) == 0:
-        call_lines.append("No call edges")
-    shell_panel(ui, "Call Graph", call_lines)
     shell_panel(ui, "Sections", section_lines)
     import_lines: list[str] = []
     for line in state.import_lines:
@@ -512,12 +555,6 @@ def shell_frame(ui: Ui, state: ShellState) -> int:
     if len(jni_lines) == 0:
         jni_lines.append("No JNI evidence")
     shell_panel(ui, "JNI Evidence", jni_lines)
-    xref_lines: list[str] = []
-    for line in state.xref_lines:
-        xref_lines.append(line)
-    if len(xref_lines) == 0:
-        xref_lines.append("No direct cross-references")
-    shell_panel(ui, "Cross-references", xref_lines)
     memory_lines: list[str] = []
     for line in state.memory_lines:
         memory_lines.append(line)
@@ -538,7 +575,6 @@ def shell_frame(ui: Ui, state: ShellState) -> int:
     shell_panel(ui, "RE Skills", knowledge_lines)
     ui.end_row()
     cfg_graph(ui, cfg_lines)
-    call_graph(ui, call_lines)
     ui.label("Tab: Assembly | Pseudocode | Hex | Strings | CFG | Call Graph")
     ui.label("Status: " + state.status)
     return selected_address
