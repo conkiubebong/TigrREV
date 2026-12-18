@@ -1,6 +1,6 @@
 """Register SSA construction over the TigrRev control-flow graph."""
 
-from engine.cfg import BasicBlock, ControlFlowGraph, block_index
+from engine.cfg import BasicBlock, ControlFlowGraph
 from engine.abi import (argument_registers, argument_value, arm64_scalar_call_clobbers, call_argument_registers,
                          call_return_register, infer_architecture, riscv_call_clobbers)
 from engine.ir import IrInstruction, parse_ir_number
@@ -79,18 +79,32 @@ class SsaFunction:
         self.convention = ""
 
 
-class RegisterState:
-    values: list[str]
+class RegisterLayout:
+    """Canonical slot order and native name lookup for one SSA build."""
+
+    names: list[str]
+    indices: dict[str, int]
     dex_count: int
 
-    def __init__(self, dex_count: int = -1) -> None:
-        self.values = []
+    def __init__(self, dex_count: int) -> None:
+        self.names = []
+        self.indices = {}
         self.dex_count = dex_count
-        count: int = dex_count
-        if count < 0:
-            available: list[str] = register_names()
-            count = len(available)
-        for _index in range(count):
+        if dex_count < 0:
+            self.names = register_names()
+            for index in range(len(self.names)):
+                self.indices[self.names[index]] = index
+        else:
+            for index in range(dex_count):
+                self.names.append("v" + str(index))
+
+
+class RegisterState:
+    values: list[str]
+
+    def __init__(self, slot_count: int) -> None:
+        self.values = []
+        for _index in range(slot_count):
             self.values.append("undef")
 
 
@@ -123,7 +137,7 @@ def register_names() -> list[str]:
 
 
 def copy_state(source: RegisterState) -> RegisterState:
-    result: RegisterState = RegisterState(source.dex_count)
+    result: RegisterState = RegisterState(len(source.values))
     for i in range(len(source.values)):
         result.values[i] = source.values[i]
     return result
@@ -220,89 +234,65 @@ def contains_text(values: list[str], value: str) -> bool:
     return False
 
 
-def register_index(state: RegisterState, name: str) -> int:
-    if state.dex_count >= 0:
+def register_index(layout: RegisterLayout, name: str) -> int:
+    if layout.dex_count >= 0:
         number: int = parse_ir_number(name[1:]) if name.startswith("v") else -1
-        return number if number >= 0 and number < state.dex_count else -1
-    available: list[str] = register_names()
-    for i in range(len(available)):
-        if available[i] == name:
-            return i
-    return -1
+        return number if number >= 0 and number < layout.dex_count else -1
+    return layout.indices[name] if name in layout.indices else -1
 
 
-def value_of(state: RegisterState, name: str) -> str:
+def value_of(layout: RegisterLayout, state: RegisterState, name: str) -> str:
     if name == "zero":
         return "0"
-    index: int = register_index(state, name)
+    index: int = register_index(layout, name)
     if index >= 0 and state.values[index] != "undef":
         return state.values[index]
     # x86-64 writes to eax define the low 32 bits of rax, and callers observe
     # that value through the ABI return register. Preserve that relationship
     # without merging the architectural names into one display name.
     if name == "rax":
-        alias_index: int = register_index(state, "eax")
+        alias_index: int = register_index(layout, "eax")
         if alias_index >= 0 and state.values[alias_index] != "undef":
             return state.values[alias_index]
     if name == "eax":
-        alias_rax: int = register_index(state, "rax")
+        alias_rax: int = register_index(layout, "rax")
         if alias_rax >= 0 and state.values[alias_rax] != "undef":
             return state.values[alias_rax]
     return "undef"
 
 
-def set_value(state: RegisterState, name: str, value: str) -> None:
-    index: int = register_index(state, name)
+def set_value(layout: RegisterLayout, state: RegisterState, name: str, value: str) -> None:
+    index: int = register_index(layout, name)
     if index >= 0:
         state.values[index] = value
 
 
-class SourceInfo:
-    opcode: str
-    reads: list[str]
-    writes: list[str]
-    effects: list[str]
-    memory_reads: list[str]
-    memory_writes: list[str]
-    condition: str
-    immediate: int
-    target: int
-
-    def __init__(self, opcode: str) -> None:
-        self.opcode = opcode
-        self.reads = []
-        self.writes = []
-        self.effects = []
-        self.memory_reads = []
-        self.memory_writes = []
-        self.condition = ""
-        self.immediate = 0
-        self.target = 0
+def first_source_indices(instructions: list[IrInstruction]) -> dict[int, int]:
+    indices: dict[int, int] = {}
+    for index in range(len(instructions)):
+        address: int = instructions[index].address
+        if address not in indices:
+            indices[address] = index
+    return indices
 
 
-def source_at(instructions: list[IrInstruction], address: int) -> SourceInfo:
-    for instruction in instructions:
-        if instruction.address == address:
-            result: SourceInfo = SourceInfo(instruction.opcode)
-            for value in instruction.reads:
-                result.reads.append(value)
-            for value in instruction.writes:
-                result.writes.append(value)
-            for value in instruction.effects:
-                result.effects.append(value)
-            for value in instruction.memory_reads:
-                result.memory_reads.append(value)
-            for value in instruction.memory_writes:
-                result.memory_writes.append(value)
-            result.condition = instruction.condition
-            result.immediate = instruction.immediate
-            result.target = instruction.target
-            return result
-    return SourceInfo("unknown")
+def predecessor_indices(graph: ControlFlowGraph) -> list[list[int]]:
+    indices: dict[int, int] = {}
+    for index in range(len(graph.blocks)):
+        start: int = graph.blocks[index].start
+        if start not in indices:
+            indices[start] = index
+    ordered_indices: list[list[int]] = []
+    for block in graph.blocks:
+        predecessors: list[int] = []
+        for address in block.predecessors:
+            predecessors.append(indices[address] if address in indices else -1)
+        ordered_indices.append(predecessors)
+    return ordered_indices
 
 
-def next_version(register: str, counters: RegisterState) -> str:
-    index: int = register_index(counters, register)
+def next_version(layout: RegisterLayout, register: str, counters: RegisterState) -> str:
+    index: int = register_index(layout, register)
     if index < 0:
         return register + "#1"
     number: int = int(counters.values[index]) if counters.values[index] != "undef" else 0
@@ -311,30 +301,24 @@ def next_version(register: str, counters: RegisterState) -> str:
     return register + "#" + str(number)
 
 
-def incoming_state(graph: ControlFlowGraph, block: BasicBlock,
+def incoming_state(predecessors: list[int], layout: RegisterLayout,
                    outputs: list[RegisterState],
                    counters: RegisterState, result: SsaBlock,
                    current_index: int, provisional_registers: list[str]) -> RegisterState:
-    state: RegisterState = RegisterState(counters.dex_count)
-    available: list[str] = []
-    if counters.dex_count < 0:
-        available = register_names()
-    else:
-        for index in range(counters.dex_count):
-            available.append("v" + str(index))
-    for register in available:
+    state: RegisterState = RegisterState(len(layout.names))
+    if len(predecessors) == 0:
+        return state
+    for register_slot in range(len(layout.names)):
+        register: str = layout.names[register_slot]
         values: list[str] = []
         has_pending_edge: bool = False
-        for predecessor in block.predecessors:
-            index: int = block_index(graph, predecessor)
+        for index in predecessors:
             value: str = "undef"
             if index >= 0:
-                value = value_of(outputs[index], register)
+                value = value_of(layout, outputs[index], register)
                 if index >= current_index:
                     has_pending_edge = True
             values.append(value)
-        if len(values) == 0:
-            continue
         first: str = values[0]
         differs: bool = False
         for value in values:
@@ -347,11 +331,10 @@ def incoming_state(graph: ControlFlowGraph, block: BasicBlock,
             # resolve rax through it.
             if register == "rax":
                 alias_values: list[str] = []
-                for predecessor in block.predecessors:
-                    predecessor_index: int = block_index(graph, predecessor)
+                for predecessor_index in predecessors:
                     alias_value: str = "undef"
                     if predecessor_index >= 0:
-                        alias_value = value_of(outputs[predecessor_index],
+                        alias_value = value_of(layout, outputs[predecessor_index],
                                                "eax")
                     alias_values.append(alias_value)
                 alias_differs: bool = False
@@ -360,15 +343,14 @@ def incoming_state(graph: ControlFlowGraph, block: BasicBlock,
                     if alias_value != alias_first:
                         alias_differs = True
                 if alias_differs:
-                    set_value(state, register, "undef")
                     continue
-            phi: PhiNode = PhiNode(register, next_version(register, counters))
+            phi: PhiNode = PhiNode(register, next_version(layout, register, counters))
             phi.incoming = values
             phi_result: str = phi.result
             result.phis.append(phi)
-            set_value(state, register, phi_result)
+            state.values[register_slot] = phi_result
         else:
-            set_value(state, register, first)
+            state.values[register_slot] = first
     return state
 
 
@@ -503,20 +485,21 @@ def simplify_register_phis(function: SsaFunction, has_calls: bool) -> None:
                 block.phis.pop(index)
 
 
-def seed_entry_arguments(state: RegisterState, architecture: str, convention: str) -> None:
+def seed_entry_arguments(layout: RegisterLayout, state: RegisterState,
+                         architecture: str, convention: str) -> None:
     if architecture == "riscv":
         abi_registers: list[str] = call_argument_registers(architecture)
         for register in abi_registers:
-            set_value(state, register, argument_value(register))
-        set_value(state, "x2", "stack_entry")
-        set_value(state, "x1", "return_link")
+            set_value(layout, state, register, argument_value(register))
+        set_value(layout, state, "x2", "stack_entry")
+        set_value(layout, state, "x1", "return_link")
         return
     if architecture == "arm32" or architecture == "thumb":
         arm_registers: list[str] = call_argument_registers(architecture)
         for register in arm_registers:
-            set_value(state, register, argument_value(register))
-        set_value(state, "sp", "stack_entry")
-        set_value(state, "lr", "return_link")
+            set_value(layout, state, register, argument_value(register))
+        set_value(layout, state, "sp", "stack_entry")
+        set_value(layout, state, "lr", "return_link")
         return
     registers: list[str] = []
     if convention == "windows-x64":
@@ -524,50 +507,41 @@ def seed_entry_arguments(state: RegisterState, architecture: str, convention: st
     else:
         registers = argument_registers()
     for register in registers:
-        set_value(state, register, argument_value(register))
+        set_value(layout, state, register, argument_value(register))
     # The incoming stack pointer is an implicit ABI value, not a missing input.
     # Keep it symbolic so prologues do not turn every stack-relative operation
     # into an unrelated undef; the generated candidate still needs a target
     # runtime adapter to give this value concrete meaning.
-    set_value(state, "sp", "stack_entry")
-    set_value(state, "rsp", "stack_entry")
-    set_value(state, "rbp", "frame_entry")
-    set_value(state, "rip", "return_link")
-    set_value(state, "x29", "frame_entry")
-    set_value(state, "x30", "return_link")
+    set_value(layout, state, "sp", "stack_entry")
+    set_value(layout, state, "rsp", "stack_entry")
+    set_value(layout, state, "rbp", "frame_entry")
+    set_value(layout, state, "rip", "return_link")
+    set_value(layout, state, "x29", "frame_entry")
+    set_value(layout, state, "x30", "return_link")
     # Callee-saved registers are also live inputs at a function boundary. They
     # are intentionally distinct symbolic values so a save/restore sequence
     # does not manufacture an SSA undef before the first assignment.
     for index in range(19, 29):
-        set_value(state, "x" + str(index), "entry_x" + str(index))
-    set_value(state, "rbx", "entry_rbx")
-    set_value(state, "r12", "entry_r12")
-    set_value(state, "r13", "entry_r13")
-    set_value(state, "r14", "entry_r14")
-    set_value(state, "r15", "entry_r15")
+        set_value(layout, state, "x" + str(index), "entry_x" + str(index))
+    set_value(layout, state, "rbx", "entry_rbx")
+    set_value(layout, state, "r12", "entry_r12")
+    set_value(layout, state, "r13", "entry_r13")
+    set_value(layout, state, "r14", "entry_r14")
+    set_value(layout, state, "r15", "entry_r15")
 
 
-def source_index_at(instructions: list[IrInstruction], address: int) -> int:
-    for index in range(len(instructions)):
-        if instructions[index].address == address:
-            return index
-    return -1
-
-
-def incoming_memory(graph: ControlFlowGraph, block: BasicBlock,
+def incoming_memory(predecessors: list[int],
                     outputs: list[MemoryState]) -> MemoryState:
     result: MemoryState = MemoryState()
     slots: list[str] = []
-    for predecessor in block.predecessors:
-        index: int = block_index(graph, predecessor)
+    for index in predecessors:
         if index >= 0:
             for slot in outputs[index].slots:
                 if not contains_text(slots, slot):
                     slots.append(slot)
     for slot in slots:
         values: list[str] = []
-        for predecessor in block.predecessors:
-            index = block_index(graph, predecessor)
+        for index in predecessors:
             value: str = "undef"
             if index >= 0:
                 value = memory_value(outputs[index], slot)
@@ -683,11 +657,14 @@ def apply_stack_local_promotion(block: SsaBlock) -> None:
 def build_ssa(graph: ControlFlowGraph, instructions: list[IrInstruction],
               rv64_stack_locals: bool = False, arm64_scalar_calls: bool = False,
               dex_register_count: int = -1, convention: str = "") -> SsaFunction:
-    counters: RegisterState = RegisterState(dex_register_count)
+    layout: RegisterLayout = RegisterLayout(dex_register_count)
+    counters: RegisterState = RegisterState(len(layout.names))
+    source_indices: dict[int, int] = first_source_indices(instructions)
+    predecessors_per_block: list[list[int]] = predecessor_indices(graph)
     outputs: list[RegisterState] = []
     memory_outputs: list[MemoryState] = []
     for _block in graph.blocks:
-        outputs.append(RegisterState(dex_register_count))
+        outputs.append(RegisterState(len(layout.names)))
         memory_outputs.append(MemoryState())
     function: SsaFunction = SsaFunction(graph.entry)
     function.architecture = infer_architecture(instructions)
@@ -729,14 +706,22 @@ def build_ssa(graph: ControlFlowGraph, instructions: list[IrInstruction],
         ssa_block: SsaBlock = SsaBlock(block.start)
         for predecessor in block.predecessors:
             ssa_block.predecessors.append(predecessor)
-        state: RegisterState = incoming_state(graph, block, outputs, counters, ssa_block,
+        predecessors: list[int] = predecessors_per_block[block_index_value]
+        state: RegisterState = incoming_state(predecessors, layout, outputs, counters, ssa_block,
                                               block_index_value, provisional_registers)
         if dex_register_count < 0 and block.start == graph.entry and len(block.predecessors) == 0:
-            seed_entry_arguments(state, function.architecture, convention)
-        memory_state: MemoryState = incoming_memory(graph, block, memory_outputs)
+            seed_entry_arguments(layout, state, function.architecture, convention)
+        memory_state: MemoryState = incoming_memory(predecessors, memory_outputs)
         local_arm64_cmp: int = -1
         for address in block.addresses:
-            instruction: SourceInfo = source_at(instructions, address)
+            if address not in source_indices:
+                ssa_block.instructions.append(SsaInstruction(address, "unknown"))
+                if function.architecture == "arm64":
+                    invalidate_arm64_store(memory_state, "")
+                    local_arm64_cmp = -1
+                continue
+            source_index: int = source_indices[address]
+            instruction: IrInstruction = instructions[source_index]
             ssa_instruction: SsaInstruction = SsaInstruction(address, instruction.opcode)
             arm64_narrow_load: bool = function.architecture == "arm64" \
                 and instruction.opcode == "memory.load" and len(instruction.writes) > 0 \
@@ -749,20 +734,20 @@ def build_ssa(graph: ControlFlowGraph, instructions: list[IrInstruction],
                 elif function.architecture == "arm64" and register.startswith("w") \
                         and ("test_width=32" in instruction.effects \
                              or instruction.opcode == "memory.store"):
-                    ssa_instruction.reads.append(value_of(state, "x" + register[1:]))
+                    ssa_instruction.reads.append(value_of(layout, state, "x" + register[1:]))
                 else:
-                    ssa_instruction.reads.append(value_of(state, register))
-            incoming_sp: str = value_of(state, "sp") if function.architecture == "arm64" \
+                    ssa_instruction.reads.append(value_of(layout, state, register))
+            incoming_sp: str = value_of(layout, state, "sp") if function.architecture == "arm64" \
                 and (len(instruction.memory_reads) > 0 or len(instruction.memory_writes) > 0) else "undef"
             for register in instruction.writes:
                 destination: str = "x" + register[1:] if arm64_word_load and register.startswith("w") else register
-                value: str = next_version(destination, counters)
+                value: str = next_version(layout, destination, counters)
                 ssa_instruction.writes.append(value)
-                set_value(state, destination, value)
+                set_value(layout, state, destination, value)
                 # A separate W definition cannot leave a stale full-width
                 # value available until its zero extension is modeled.
                 if function.architecture == "arm64" and register.startswith("w") and not arm64_word_load:
-                    set_value(state, "sp" if register == "wsp" else "x" + register[1:], "undef")
+                    set_value(layout, state, "sp" if register == "wsp" else "x" + register[1:], "undef")
             for effect in instruction.effects:
                 ssa_instruction.effects.append(effect)
             if arm64_word_load:
@@ -816,24 +801,21 @@ def build_ssa(graph: ControlFlowGraph, instructions: list[IrInstruction],
             if instruction.opcode == "control.call" \
                     or instruction.opcode == "control.indirect_call":
                 for register in call_registers:
-                    argument_value_now: str = value_of(state, register)
+                    argument_value_now: str = value_of(layout, state, register)
                     ssa_instruction.call_arguments.append(argument_value_now)
                 for register in call_clobbers:
-                    set_value(state, register, "undef")
+                    set_value(layout, state, register, "undef")
                 result_register: str = call_return_register(
                     function.architecture)
-                result_version: str = next_version(result_register, counters)
+                result_version: str = next_version(layout, result_register, counters)
                 ssa_instruction.writes.append(result_version)
-                set_value(state, result_register, result_version)
+                set_value(layout, state, result_register, result_version)
                 # Without a callee body or runtime trace, a call may mutate
                 # any aliased memory. Preserve that uncertainty instead of
                 # reusing a pre-call stack/global value as if it were proven.
                 invalidate_memory_after_call(memory_state, address)
             if instruction.opcode == "control.indirect_call":
-                source_index: int = source_index_at(instructions, address)
-                if source_index >= 0:
-                    ssa_instruction.indirect_target = \
-                        indirect_slot_target(instructions, source_index)
+                ssa_instruction.indirect_target = indirect_slot_target(instructions, source_index)
             ssa_block.instructions.append(ssa_instruction)
         outputs[block_index_value] = state
         memory_outputs[block_index_value] = memory_state
@@ -843,14 +825,13 @@ def build_ssa(graph: ControlFlowGraph, instructions: list[IrInstruction],
     # the completed predecessor outputs so loop-carried values are not left
     # as provisional undef markers.
     for block_index_value in range(len(graph.blocks)):
-        graph_block: BasicBlock = graph.blocks[block_index_value]
         for phi in function.blocks[block_index_value].phis:
             phi.incoming = []
-            for predecessor in graph_block.predecessors:
-                predecessor_index: int = block_index(graph, predecessor)
+            for index in range(len(predecessors_per_block[block_index_value])):
+                predecessor_index: int = predecessors_per_block[block_index_value][index]
                 value: str = "undef"
                 if predecessor_index >= 0:
-                    value = value_of(outputs[predecessor_index], phi.register)
+                    value = value_of(layout, outputs[predecessor_index], phi.register)
                 phi.incoming.append(value)
     if (scalar_analysis or dex_register_count >= 0) and len(function.blocks) > 1:
         simplify_register_phis(function, has_scalar_call)

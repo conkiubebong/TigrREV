@@ -5,6 +5,11 @@ description: Represent instruction effects, value joins and uncertainty in TigrI
 
 Keep machine-level evidence traceable from SSA values to the bounded instruction range. Preserve widths, memory effects and unresolved dependencies. Resolve a join only when the incoming value is associated with the correct predecessor.
 
+When indexing SSA input, preserve the first instruction at an address and
+the order of predecessor slots, including missing predecessors. Keep native
+register aliases and Dalvik numeric slots on their existing paths. Compare
+complete IR and pseudocode reports before and after changing lookup code.
+
 For an AArch64 stack spill, key the byte range by the incoming `SP` version.
 Forward a 64-bit integer store only to a matching 64-bit load. Invalidate an
 overlapping store even when it is narrower or has a different displacement.

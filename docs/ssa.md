@@ -5,6 +5,13 @@ deterministic name such as `eax#1`; reads refer to the current version. At a
 block with predecessor values that differ, TigrRev emits a `PhiNode` and keeps
 the incoming SSA names in predecessor order.
 
+Each SSA build indexes instruction addresses, native register slots, and
+predecessor blocks once. If two input instructions share an address, it uses
+the first one, as in the CFG lookup. Missing instructions retain an explicit
+`unknown` operation. A missing predecessor stays in its original position
+and contributes `undef` to the phi. The canonical register order still
+determines version and phi order, and Dalvik still uses numeric word slots.
+
 The register universe includes both the original x86 names and AArch64
 `x0`-`x30`/`sp` names. Memory reads and writes are carried through SSA
 instructions as address-based facts. Exact slot stores can now resolve later

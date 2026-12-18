@@ -1,7 +1,7 @@
 """SSA tests for register versions, join phis, and call boundaries."""
 
 from architectures.x86_64 import decode_block
-from engine.cfg import ControlFlowGraph, build_cfg
+from engine.cfg import BasicBlock, ControlFlowGraph, build_cfg
 from engine.ir import IrInstruction, lift_block
 from engine.ssa import SsaFunction, build_ssa
 
@@ -59,6 +59,39 @@ def test_x86_register_alias_for_return() -> None:
     instructions: list[IrInstruction] = [write, returned]
     function: SsaFunction = build_ssa(build_cfg(instructions), instructions)
     assert function.blocks[0].instructions[1].reads[0] == "eax#1"
+
+
+def test_indexed_source_and_predecessors() -> None:
+    first: IrInstruction = IrInstruction(0x5000, 1, "reg.move")
+    first.writes.append("eax")
+    first.immediate = 7
+    duplicate: IrInstruction = IrInstruction(0x5000, 1, "reg.move")
+    duplicate.writes.append("eax")
+    duplicate.immediate = 99
+    returned: IrInstruction = IrInstruction(0x5004, 1, "control.return")
+    returned.reads.append("rax")
+    instructions: list[IrInstruction] = [returned, first, duplicate]
+    graph: ControlFlowGraph = ControlFlowGraph(0x5000)
+    entry: BasicBlock = BasicBlock(0x5000)
+    entry.addresses = [0x5000, 0x5001]
+    join: BasicBlock = BasicBlock(0x5004)
+    join.addresses = [0x5004]
+    join.predecessors = [0x5FFF, 0x5000]
+    graph.blocks = [entry, join]
+
+    function: SsaFunction = build_ssa(graph, instructions)
+    assert function.blocks[0].instructions[0].immediate == 7
+    assert function.blocks[0].instructions[1].opcode == "unknown"
+    assert function.blocks[1].predecessors == [0x5FFF, 0x5000]
+    eax_phi_found: bool = False
+    for phi in function.blocks[1].phis:
+        assert phi.register != "rax"
+        if phi.register == "eax":
+            eax_phi_found = True
+            assert phi.incoming == ["undef", "eax#1"]
+    assert eax_phi_found
+    assert function.blocks[1].instructions[0].reads == ["eax#2"]
+    assert instructions[1].writes == ["eax"]
 
 
 def test_riscv_opaque_call_registers(call_opcode: str) -> None:
@@ -139,6 +172,7 @@ def test_riscv_opaque_call_registers(call_opcode: str) -> None:
 test_versions_and_phi()
 test_loop_phi_refresh()
 test_x86_register_alias_for_return()
+test_indexed_source_and_predecessors()
 test_riscv_opaque_call_registers("control.call")
 test_riscv_opaque_call_registers("control.indirect_call")
 print("SSA tests: ok")

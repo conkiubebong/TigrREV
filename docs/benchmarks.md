@@ -115,6 +115,27 @@ The byte ranges and inputs are part of each measurement.
 The authorized input has SHA-256 prefix `AD10EA46930F`; its raw measurement
 CSV remains under ignored `work/bench-engine/` beside the fixture CSV files.
 
+### SSA lookup comparison
+
+Both Windows x64 harnesses were built in release mode with DaoMai 0.2.29.
+For each window, the harnesses alternated order across five batches of 40
+timed passes per build. The medians below cover only the SSA stage. The
+baseline is commit `52bfb3a`; the updated build indexes instructions,
+register slots, and predecessors once per function.
+
+| Input and function | Bytes | Baseline ms | Indexed ms |
+| --- | ---: | ---: | ---: |
+| AArch64 ELF `signed_byte_x` | 20 | 0.131 | 0.078 |
+| x86-64 PE `fixture_entry` | 15 | 0.116 | 0.100 |
+| RV64 ELF `arithmetic` | 10 | 0.097 | 0.052 |
+| Authorized `libnzxkjmfw.so` `JNI_OnLoad` | 196 | 0.969 | 0.447 |
+| Authorized `libmediapage.so` `JNI_OnLoad` | 3,748 | 24.636 | 11.139 |
+
+The CSV under `work/ssa-lookup/` records the input and executable SHA-256
+digests, addresses, byte counts, and individual SSA samples. Separate CLI
+runs produced identical pseudocode for the native samples and identical
+Dalvik IR and pseudocode for the checked switch and rethrow methods.
+
 ## Source-backed decoder, DEX and UI baseline
 
 Build the AArch64 fixture with GNU Binutils in WSL. The decimal address
