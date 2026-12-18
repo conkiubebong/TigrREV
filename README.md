@@ -178,8 +178,8 @@ Dalvik pseudocode renderer in the same workspace.
 For WASM inputs, `wasm-functions` reports each code body by module function
 index, accounting for imported functions. It includes the instruction range
 and declared type index. Function Explorer displays the same offsets and
-can render pseudocode with typed direct calls, returns, and nested if/else
-regions. See [WebAssembly function analysis](docs/wasm-desktop.md).
+can render pseudocode with typed calls, conditional regions, loop
+back-edges, and label branches. See [WebAssembly function analysis](docs/wasm-desktop.md).
 For stripped native images with no usable function symbols, the desktop uses
 the ELF entry point or the first executable section as a low-confidence,
 bounded analysis seed; it does not claim that seed is an exact function

@@ -25,13 +25,15 @@ Unsupported instructions, unresolved signatures, and inconsistent stack
 counts leave an explicit diagnostic. The call and return rules are defined
 in the [WebAssembly execution specification](https://webassembly.github.io/spec/core/exec/instructions.html#function-calls).
 
-The renderer supports nested `if`/`else` regions, including indexed block
-signatures. Each reachable arm assigns the region's merge values from its
-own operand stack. Local assignments stay inside their arms, and an early
-`return` emits its result on that path. Loops, standalone blocks, and
-label-based branches are decoded in the supported encodings and halt
-pseudocode rendering with a diagnostic. The supported binary encodings are
-described in the [WebAssembly instruction format](https://webassembly.github.io/spec/core/binary/instructions.html).
+The renderer supports `if`/`else`, standalone blocks, and loops, including
+indexed block signatures. Block exits carry the target's result operands.
+Loop back-edges assign the loop parameters together before jumping to the
+header. A false `br_if` keeps the branch operands on the stack.
+`br_table` renders the indexed choices and default as a switch. The
+renderer checks label depths and branch operand counts. Unsupported control
+instructions stop rendering with a diagnostic. See the
+[WebAssembly instruction format](https://webassembly.github.io/spec/core/binary/instructions.html)
+and [execution rules](https://webassembly.github.io/spec/core/exec/instructions.html).
 
 Malformed lengths, invalid local declarations, and mismatched declaration
 and body counts suppress the entire index. The loader bounds the integer
@@ -77,3 +79,9 @@ llvm-objdump -d work/wasm-index/if-arms.wasm
 Run `decompile` at the listed offset. Each branch should contain one
 imported call and assign its own result. The addition after `end` uses the
 merged value.
+
+Build `tests/fixtures/wasm_loop_labels.S` with the same assembly command and
+export `sum_down` and `table_pick` to check label branches. `sum_down`
+uses `br_if` to carry an accumulated value out of a block and `br` to
+return to the loop header. `table_pick` uses an inner and an outer block to
+produce different results for case zero and the default.

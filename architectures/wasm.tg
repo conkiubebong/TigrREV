@@ -52,12 +52,25 @@ def decode_one(data: list[int], offset: int, address: int, limit: int = -1) -> I
         return Instruction(address, 1, "end", "")
     if opcode == 0x0F:
         return Instruction(address, 1, "return", "")
+    if opcode == 0x1A:
+        return Instruction(address, 1, "drop", "")
     if opcode == 0x0C or opcode == 0x0D:
         depth, branch_end = read_wasm_u32(data, offset + 1, end)
         if branch_end < 0:
             return invalid(address)
         return Instruction(address, branch_end - offset, "br" if opcode == 0x0C else "br_if",
                            str(depth))
+    if opcode == 0x0E:
+        count, cursor = read_wasm_u32(data, offset + 1, end)
+        if cursor < 0 or count >= end - cursor or count > 4096:
+            return invalid(address)
+        depths: list[str] = []
+        for _index in range(count + 1):
+            entry, cursor = read_wasm_u32(data, cursor, end)
+            if cursor < 0:
+                return invalid(address)
+            depths.append(str(entry))
+        return Instruction(address, cursor - offset, "br_table", ", ".join(depths))
     if opcode == 0x10 or opcode == 0x20 or opcode == 0x21 or opcode == 0x22:
         value, next_offset = read_wasm_u32(data, offset + 1, end)
         if next_offset < 0:

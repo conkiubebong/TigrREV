@@ -35,3 +35,9 @@ results only on reachable paths and keep local writes in the arm that
 executes them. An early return terminates that arm. Reject a branch stack
 height that disagrees with the declared results. Replay both arms against
 the source-backed [WebAssembly fixture](../../docs/wasm-desktop.md).
+
+For WebAssembly label branches, resolve depth in the active region stack.
+Carry the target's result operands on a block exit and its input operands
+on a loop back-edge. Assign loop operands in parallel. On the false edge
+of `br_if`, remove only the condition. Record exits so that a region can
+remain reachable after its body ends in an unconditional branch.

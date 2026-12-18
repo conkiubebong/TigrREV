@@ -117,4 +117,86 @@ def test_nested_and_indexed_if() -> None:
 
 test_structured_if_results()
 test_nested_and_indexed_if()
+
+
+def test_loop_label_parameters() -> None:
+    module: WasmFunctionIndex = WasmFunctionIndex()
+    signature: WasmSignature = WasmSignature()
+    signature.parameters = ["i32"]
+    signature.results = ["i32"]
+    module.signatures.append(signature)
+    loop_type: WasmSignature = WasmSignature()
+    loop_type.parameters = ["i32", "i32"]
+    loop_type.results = ["i32"]
+    module.signatures.append(loop_type)
+    module.function_types.append(0)
+    data: list[int] = [1, 2, 0x7F, 0x41, 3, 0x41, 7, 0x03, 1,
+                       0x21, 2, 0x21, 1, 0x20, 2, 0x20, 1, 0x20, 0, 0x0D, 0,
+                       0x6A, 0x0B, 0x0B]
+    body: WasmFunction = WasmFunction(0, 3, len(data) - 3, 0, 0)
+    output: str = render_wasm_body(data, body, module)
+    assert output.find("    i32 loop_arg_7_0 = 3;") >= 0
+    assert output.find("    i32 loop_arg_7_1 = 7;") >= 0
+    assert output.find("        loop_7:") >= 0
+    assert output.find("            (loop_arg_7_0, loop_arg_7_1) = (value_13, value_15);") >= 0
+    assert output.find("            goto loop_7;") >= 0
+    assert output.find("        value_21 = i32.add(value_13, value_15);") >= 0
+    assert output.find("    return loop_result_7_0;") >= 0
+
+
+def test_block_exit_and_function_label() -> None:
+    module: WasmFunctionIndex = WasmFunctionIndex()
+    signature: WasmSignature = WasmSignature()
+    signature.parameters = ["i32"]
+    signature.results = ["i32"]
+    module.signatures.append(signature)
+    module.function_types.append(0)
+    data: list[int] = [0x02, 0x7F, 0x41, 5, 0x20, 0, 0x0D, 0, 0x41, 7, 0x6A, 0x0B, 0x0B]
+    body: WasmFunction = WasmFunction(0, 0, len(data), 0)
+    output: str = render_wasm_body(data, body, module)
+    assert output.find("            block_result_0_0 = 5;") >= 0
+    assert output.find("            goto end_0;") >= 0
+    assert output.find("        value_10 = i32.add(5, 7);") >= 0
+    assert output.find("    end_0:") >= 0
+    assert output.find("    return block_result_0_0;") >= 0
+    data[7] = 1
+    output = render_wasm_body(data, body, module)
+    assert output.find("            return 5;") >= 0
+    data[7] = 2
+    output = render_wasm_body(data, body, module)
+    assert output.find("invalid WebAssembly branch depth") >= 0
+    assert output.find("return block_result_0_0;") < 0
+
+
+test_loop_label_parameters()
+test_block_exit_and_function_label()
+
+
+def test_branch_table() -> None:
+    module: WasmFunctionIndex = WasmFunctionIndex()
+    signature: WasmSignature = WasmSignature()
+    signature.parameters = ["i32"]
+    signature.results = ["i32"]
+    module.signatures.append(signature)
+    module.function_types.append(0)
+    data: list[int] = [0x02, 0x7F, 0x02, 0x7F, 0x41, 5, 0x20, 0, 0x0E, 1, 0, 1,
+                       0x0B, 0x41, 7, 0x6A, 0x0B, 0x0B]
+    body: WasmFunction = WasmFunction(0, 0, len(data), 0)
+    output: str = render_wasm_body(data, body, module)
+    assert output.find("        switch (param_0) {") >= 0
+    assert output.find("            case 0:\n                block_result_2_0 = 5;") >= 0
+    assert output.find("            default:\n                block_result_0_0 = 5;") >= 0
+    assert output.find("                goto end_2;") >= 0
+    assert output.find("                goto end_0;") >= 0
+    assert output.find("    return block_result_0_0;") >= 0
+    data[11] = 0
+    output = render_wasm_body(data, body, module)
+    assert output.find("            case 0:\n            default:\n                block_result_2_0 = 5;") >= 0
+    data[11] = 3
+    output = render_wasm_body(data, body, module)
+    assert output.find("incompatible WebAssembly branch table labels") >= 0
+    assert output.find("switch ") < 0
+
+
+test_branch_table()
 print("WASM decompile tests: ok")

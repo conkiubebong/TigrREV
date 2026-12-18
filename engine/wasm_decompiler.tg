@@ -6,26 +6,34 @@ from engine.wasm_functions import WasmFunction, WasmFunctionIndex, WasmSignature
 from formats.wasm_leb import read_wasm_u32
 
 
-class WasmIf:
+class WasmRegion:
+    kind: str
+    address: int
     floor: int
     arguments: list[str]
     result_names: list[str]
+    loop_parameters: list[str]
+    exit_target: bool
     emitted: bool
     has_else: bool
     then_reaches_end: bool
     implicit_else_valid: bool
 
-    def __init__(self, floor: int, emitted: bool) -> None:
+    def __init__(self, kind: str, address: int, floor: int, emitted: bool) -> None:
+        self.kind = kind
+        self.address = address
         self.floor = floor
         self.arguments = []
         self.result_names = []
+        self.loop_parameters = []
+        self.exit_target = False
         self.emitted = emitted
         self.has_else = False
         self.then_reaches_end = False
         self.implicit_else_valid = False
 
 
-def if_signature(block_type: str, module: WasmFunctionIndex, signature: WasmSignature) -> bool:
+def region_signature(block_type: str, module: WasmFunctionIndex, signature: WasmSignature) -> bool:
     if block_type == "void":
         return True
     if block_type == "i32" or block_type == "i64" or block_type == "f32" \
@@ -59,18 +67,95 @@ def wasm_indent(depth: int) -> str:
     return indent
 
 
-def render_if_results(lines: list[str], stack: list[str], top: int,
-                      region: WasmIf, indent: str) -> bool:
+def render_region_results(lines: list[str], stack: list[str], top: int,
+                      region: WasmRegion, indent: str) -> bool:
     if top != region.floor + len(region.result_names):
-        lines.append(indent + "/* branch stack does not match the if signature */")
+        lines.append(indent + "/* body stack does not match the " + region.kind + " signature */")
         return False
     for index in range(len(region.result_names)):
         lines.append(indent + region.result_names[index] + " = " + stack[region.floor + index] + ";")
     return True
 
 
-def initialize_if_locals(data: list[int], locals_offset: int, end: int, parameter_count: int,
-                         referenced: list[int], written: dict[int, bool], lines: list[str]) -> bool:
+def render_branch(lines: list[str], stack: list[str], top: int, floor: int,
+                  regions: list[WasmRegion], depth: int, results: int, indent: str) -> bool:
+    if depth < 0 or depth > len(regions):
+        lines.append(indent + "/* invalid WebAssembly branch depth */")
+        return False
+    if depth == len(regions):
+        if top - floor < results:
+            lines.append(indent + "/* insufficient values for function label */")
+            return False
+        if results == 0:
+            lines.append(indent + "return;")
+        else:
+            values: list[str] = stack[top - results:top]
+            lines.append(indent + "return " + result_text(values, "") + ";")
+        return True
+    target: WasmRegion = regions[len(regions) - 1 - depth]
+    loop: bool = target.kind == "loop"
+    names: list[str] = []
+    if loop:
+        names = target.loop_parameters[:len(target.loop_parameters)]
+    else:
+        names = target.result_names[:len(target.result_names)]
+    if top - floor < len(names):
+        lines.append(indent + "/* insufficient values for WebAssembly branch label */")
+        return False
+    if len(names) > 0:
+        arguments: list[str] = stack[top - len(names):top]
+        lines.append(indent + result_text(names, "") + " = " + result_text(arguments, "") + ";")
+    if not loop:
+        target.exit_target = True
+    label: str = "loop_" if loop else "end_"
+    lines.append(indent + "goto " + label + str(target.address) + ";")
+    return True
+
+
+def branch_arity(regions: list[WasmRegion], depth: int, results: int) -> int:
+    if depth < 0 or depth > len(regions):
+        return -1
+    if depth == len(regions):
+        return results
+    target: WasmRegion = regions[len(regions) - 1 - depth]
+    return len(target.loop_parameters) if target.kind == "loop" else len(target.result_names)
+
+
+def render_branch_table(lines: list[str], stack: list[str], top: int, floor: int,
+                        regions: list[WasmRegion], results: int, instruction: Instruction,
+                        indent: str) -> bool:
+    if top <= floor:
+        lines.append(indent + "/* missing br_table selector */")
+        return False
+    depths: list[str] = instruction.operands.split(", ")
+    arity: int = branch_arity(regions, int(depths[0]), results)
+    if arity < 0 or arity > top - floor - 1:
+        lines.append(indent + "/* invalid WebAssembly branch table label or operands */")
+        return False
+    choices: list[int] = []
+    targets: list[int] = []
+    for depth in depths:
+        target: int = int(depth)
+        if branch_arity(regions, target, results) != arity:
+            lines.append(indent + "/* incompatible WebAssembly branch table labels */")
+            return False
+        choices.append(target)
+        if target not in targets:
+            targets.append(target)
+    lines.append(indent + "switch (" + top_value(stack, top) + ") {")
+    for target in targets:
+        for index in range(len(choices)):
+            if choices[index] == target:
+                label: str = "default:" if index == len(choices) - 1 else "case " + str(index) + ":"
+                lines.append(indent + label)
+        render_branch(lines, stack, top - 1, floor, regions, target, results, indent + "    ")
+    lines.append(indent + "}")
+    return True
+
+
+def initialize_region_locals(data: list[int], locals_offset: int, end: int, parameter_types: list[str],
+                             referenced: list[int], written: dict[int, bool], lines: list[str]) -> bool:
+    parameter_count: int = len(parameter_types)
     limits: list[int] = []
     types: list[str] = []
     if locals_offset >= 0:
@@ -90,7 +175,7 @@ def initialize_if_locals(data: list[int], locals_offset: int, end: int, paramete
         name: str = str(local)
         if local < parameter_count:
             if local in written:
-                lines.append("    local_" + name + " = param_" + name + ";")
+                lines.append("    " + parameter_types[local] + " local_" + name + " = param_" + name + ";")
         else:
             low: int = 0
             high: int = len(limits)
@@ -182,7 +267,8 @@ def comparison_arity(mnemonic: str) -> int:
 def required_operands(mnemonic: str, compare_count: int) -> int:
     if compare_count > 0:
         return compare_count
-    if mnemonic == "local.set" or mnemonic == "local.tee" or mnemonic == "i32.load":
+    if mnemonic == "local.set" or mnemonic == "local.tee" or mnemonic == "i32.load" \
+            or mnemonic == "drop":
         return 1
     if mnemonic == "i32.add" or mnemonic == "i32.sub" or mnemonic == "i32.mul" \
             or mnemonic == "i64.add" or mnemonic == "i32.store":
@@ -191,8 +277,11 @@ def required_operands(mnemonic: str, compare_count: int) -> int:
 
 
 def unsupported_control(mnemonic: str) -> bool:
-    return mnemonic == "byte" or mnemonic == "block" or mnemonic == "loop" \
-        or mnemonic == "br" or mnemonic == "br_if"
+    return mnemonic == "byte"
+
+
+def starts_region(mnemonic: str) -> bool:
+    return mnemonic == "if" or mnemonic == "block" or mnemonic == "loop"
 
 
 def render_wasm_body(data: list[int], function: WasmFunction, module: WasmFunctionIndex) -> str:
@@ -221,6 +310,7 @@ def render_wasm_stack(data: list[int], offset: int, name: str, size: int,
     result_count: int = 0
     result_type: str = "void"
     parameters: list[str] = []
+    parameter_types: list[str] = []
     if typed:
         type_index: int = signature_index(module, function_index)
         if type_index < 0:
@@ -228,6 +318,7 @@ def render_wasm_stack(data: list[int], offset: int, name: str, size: int,
         signature: WasmSignature = module.signatures[type_index]
         result_count = len(signature.results)
         result_type = result_text(signature.results, "void")
+        parameter_types = signature.parameters[:len(signature.parameters)]
         for index in range(len(signature.parameters)):
             parameter: str = "param_" + str(index)
             locals[index] = parameter
@@ -238,7 +329,7 @@ def render_wasm_stack(data: list[int], offset: int, name: str, size: int,
     for operation in instructions:
         if unsupported_control(operation.mnemonic):
             break
-        if typed and operation.mnemonic == "if":
+        if typed and starts_region(operation.mnemonic):
             structured = True
             break
     written: dict[int, bool] = {}
@@ -253,10 +344,10 @@ def render_wasm_stack(data: list[int], offset: int, name: str, size: int,
                     referenced.append(local)
                 if operation.mnemonic != "local.get":
                     written[local] = True
-        if not initialize_if_locals(data, locals_offset, offset, len(parameters),
+        if not initialize_region_locals(data, locals_offset, offset, parameter_types,
                                     referenced, written, lines):
             return "/* WebAssembly locals unavailable for " + safe_function_name(name) + " */"
-    regions: list[WasmIf] = []
+    regions: list[WasmRegion] = []
     reachable: bool = True
     consumed: int = 0
     unsupported: bool = False
@@ -266,43 +357,58 @@ def render_wasm_stack(data: list[int], offset: int, name: str, size: int,
         depth: int = len(regions)
         indent: str = wasm_indent(depth + 1)
         floor: int = 0 if depth == 0 else regions[depth - 1].floor
-        if typed and mnemonic == "if":
+        if typed and starts_region(mnemonic):
             if depth >= 128:
-                lines.append(indent + "/* WebAssembly if nesting exceeds rendering limit */")
+                lines.append(indent + "/* WebAssembly control nesting exceeds rendering limit */")
                 unsupported = True
                 break
             if not reachable:
-                regions.append(WasmIf(top, False))
+                regions.append(WasmRegion(mnemonic, instruction.address, top, False))
                 continue
             block: WasmSignature = WasmSignature()
-            if not if_signature(instruction.operands, module, block) \
-                    or top - floor < len(block.parameters) + 1:
-                lines.append(indent + "/* unavailable if signature or operands */")
+            is_if: bool = mnemonic == "if"
+            conditional_count: int = 1 if is_if else 0
+            if not region_signature(instruction.operands, module, block) \
+                    or top - floor < len(block.parameters) + conditional_count:
+                lines.append(indent + "/* unavailable " + mnemonic + " signature or operands */")
                 unsupported = True
                 break
             condition: str = top_value(stack, top)
-            top = top - 1
-            region: WasmIf = WasmIf(top - len(block.parameters), True)
+            top = top - conditional_count
+            region: WasmRegion = WasmRegion(mnemonic, instruction.address, top - len(block.parameters), True)
             region.arguments = stack[region.floor:top]
             region.implicit_else_valid = equal_types(block.parameters, block.results)
             for index in range(len(block.results)):
-                merged: str = "if_result_" + str(instruction.address) + "_" + str(index)
+                merged: str = mnemonic + "_result_" + str(instruction.address) + "_" + str(index)
                 region.result_names.append(merged)
                 lines.append(indent + block.results[index] + " " + merged + ";")
-            lines.append(indent + "if (" + condition + " != 0) {")
+            if is_if:
+                lines.append(indent + "if (" + condition + " != 0) {")
+            else:
+                if mnemonic == "loop":
+                    top = region.floor
+                    for index in range(len(block.parameters)):
+                        parameter_name: str = "loop_arg_" + str(instruction.address) + "_" + str(index)
+                        region.loop_parameters.append(parameter_name)
+                        lines.append(indent + block.parameters[index] + " " + parameter_name + " = "
+                                     + region.arguments[index] + ";")
+                        top = push_value(stack, top, parameter_name)
+                lines.append(indent + "{ /* " + mnemonic + " */")
+                if mnemonic == "loop":
+                    lines.append(indent + "    loop_" + str(instruction.address) + ":")
             regions.append(region)
             continue
         if typed and mnemonic == "else":
-            if depth == 0 or regions[depth - 1].has_else:
+            if depth == 0 or regions[depth - 1].kind != "if" or regions[depth - 1].has_else:
                 lines.append(indent + "/* unexpected WebAssembly else */")
                 unsupported = True
                 break
-            active: WasmIf = regions[depth - 1]
+            active: WasmRegion = regions[depth - 1]
             active.has_else = True
             if not active.emitted:
                 continue
             active.then_reaches_end = reachable
-            if reachable and not render_if_results(lines, stack, top, active, indent):
+            if reachable and not render_region_results(lines, stack, top, active, indent):
                 unsupported = True
                 break
             lines.append(wasm_indent(depth) + "} else {")
@@ -312,15 +418,15 @@ def render_wasm_stack(data: list[int], offset: int, name: str, size: int,
             reachable = True
             continue
         if typed and mnemonic == "end" and depth > 0:
-            closing: WasmIf = regions.pop()
+            closing: WasmRegion = regions.pop()
             if not closing.emitted:
                 continue
             parent_indent: str = wasm_indent(depth)
-            if reachable and not render_if_results(lines, stack, top, closing, indent):
+            if reachable and not render_region_results(lines, stack, top, closing, indent):
                 lines.append(parent_indent + "}")
                 unsupported = True
                 break
-            if not closing.has_else:
+            if closing.kind == "if" and not closing.has_else:
                 if not closing.implicit_else_valid:
                     lines.append(parent_indent + "} /* missing compatible else arm */")
                     unsupported = True
@@ -330,21 +436,52 @@ def render_wasm_stack(data: list[int], offset: int, name: str, size: int,
                     for index in range(len(closing.result_names)):
                         lines.append(indent + closing.result_names[index] + " = " + closing.arguments[index] + ";")
                 reachable = True
-            else:
+            elif closing.kind == "if":
                 reachable = reachable or closing.then_reaches_end
             lines.append(parent_indent + "}")
+            if closing.exit_target:
+                lines.append(parent_indent + "end_" + str(closing.address) + ":")
+                reachable = True
             top = closing.floor
             if reachable:
                 for merged in closing.result_names:
                     top = push_value(stack, top, merged)
             continue
-        if unsupported_control(mnemonic) or (not typed and mnemonic == "if") \
-                or (not typed and mnemonic == "else"):
+        if unsupported_control(mnemonic) or (not typed and (starts_region(mnemonic)
+                or mnemonic == "else" or mnemonic == "br" or mnemonic == "br_if" or mnemonic == "br_table")):
             lines.append(indent + "/* unsupported opcode " + mnemonic + " "
                          + instruction.operands + "; remainder omitted */")
             unsupported = True
             break
         if not reachable and mnemonic != "end":
+            continue
+        if typed and mnemonic == "br_table":
+            if not render_branch_table(lines, stack, top, floor, regions, result_count, instruction, indent):
+                unsupported = True
+                break
+            reachable = False
+            continue
+        if typed and (mnemonic == "br" or mnemonic == "br_if"):
+            target: int = operand_value(instruction.operands)
+            conditional: bool = mnemonic == "br_if"
+            branch_indent: str = indent
+            if conditional:
+                if top <= floor:
+                    lines.append(indent + "/* missing br_if condition */")
+                    unsupported = True
+                    break
+                condition: str = top_value(stack, top)
+                top = top - 1
+                lines.append(indent + "if (" + condition + " != 0) {")
+                branch_indent = indent + "    "
+            valid: bool = render_branch(lines, stack, top, floor, regions, target,
+                                        result_count, branch_indent)
+            if conditional:
+                lines.append(indent + "}")
+            if not valid:
+                unsupported = True
+                break
+            reachable = conditional
             continue
         compare_count: int = comparison_arity(mnemonic)
         if typed and top - floor < required_operands(mnemonic, compare_count):
@@ -357,6 +494,9 @@ def render_wasm_stack(data: list[int], offset: int, name: str, size: int,
             lines.append(indent + "unreachable;")
             if typed:
                 reachable = False
+        elif mnemonic == "drop":
+            if top > floor:
+                top = top - 1
         elif instruction.mnemonic == "local.get":
             local_index: int = operand_value(instruction.operands)
             local_value: str = "local_" + instruction.operands
@@ -467,7 +607,7 @@ def render_wasm_stack(data: list[int], offset: int, name: str, size: int,
     if consumed < available and not unsupported:
         lines.append("    /* incomplete bytecode decoding within function bounds */")
     elif len(regions) > 0 and not unsupported:
-        lines.append("    /* unterminated WebAssembly if */")
+        lines.append("    /* unterminated WebAssembly region */")
     for index in range(len(regions) - 1, -1, -1):
         if regions[index].emitted:
             lines.append(wasm_indent(index + 1) + "}")
