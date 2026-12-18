@@ -121,6 +121,34 @@ foreach ($name in 'slice_byte', 'slice_half', 'slice_word') {
 wsl.exe -- python3 tests/fixtures/verify-arm64-stack-slice.py "$dir/fixture" --candidate-dir $dir
 ```
 
+### Computed AArch64 indirect targets
+
+`dispatch` can use the local AArch64 SSA definitions in a file-backed
+window of up to 4,096 instructions. It follows nonnegative constants,
+image-relative addresses, register copies and proven 64-bit reloads.
+For the exact 64-bit form `(x XOR -x) + ((x AND -x) << 1)`, modular
+carry addition proves a zero contribution. The matcher verifies both
+operand pairs, the negation and the shift before preserving any remaining
+address term.
+
+The report labels the result `ssa-computed-register` only when the
+resulting address is aligned and maps to executable file bytes. It
+preserves the indirect branch or call. The proof stays within a single
+SSA block and stops at opaque calls or unknown instructions. Runtime
+execution and the target's ABI require separate evidence.
+
+```sh
+mkdir -p work/arm64-computed-dispatch
+aarch64-linux-gnu-as tests/fixtures/arm64-computed-dispatch.s -o work/arm64-computed-dispatch/fixture.o
+aarch64-linux-gnu-ld -static work/arm64-computed-dispatch/fixture.o -o work/arm64-computed-dispatch/fixture
+qemu-aarch64 work/arm64-computed-dispatch/fixture
+```
+
+The reference fixture compares the branch result with an inline
+calculation on six inputs, including signed boundaries. With the tested
+GNU linker layout, `tigrrev dispatch work/arm64-computed-dispatch/fixture
+176 7 4194480` reports `dispatch_target` at decimal address `4194508`.
+
 ### Scalar pair stores in private AArch64 frames
 
 An offset-only `STP` of two W or two X registers relative to `SP` records

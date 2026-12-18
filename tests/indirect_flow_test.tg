@@ -5,12 +5,14 @@ from engine.indirect_flow import (detect_indirect_flow,
                                   annotate_relocations,
                                   annotate_slot_symbols,
                                   render_indirect_flow)
-from engine.binary import SectionInfo
+from engine.binary import BinaryInfo, SectionInfo
+from architectures.arm64 import decode_block
+from engine.arm64_indirect import annotate_arm64_computed_targets
 from engine.memory import MemoryRange
 from engine.runtime_relocations import annotate_runtime_targets
 from engine.symbols import SymbolInfo
 from engine.symbols import RelocationInfo
-from engine.ir import IrInstruction
+from engine.ir import IrInstruction, lift_arm64_block
 
 
 def test_arm64_dispatch_chain() -> None:
@@ -96,7 +98,7 @@ def test_runtime_pointer_maps_back_to_image() -> None:
                                            4, "control.indirect_call")
     branch.reads.append("x8")
     evidence = detect_indirect_flow([adrp, load, branch])
-    capture: list[int] = [0x20, 0x10, 0, 0, 0, 0, 0, 0]
+    capture: list[int] = [0x20, 0, 0x10, 0, 0, 0, 0, 0]
     ranges: list[MemoryRange] = []
     code_range: MemoryRange = MemoryRange()
     code_range.start = 0x100000
@@ -107,12 +109,43 @@ def test_runtime_pointer_maps_back_to_image() -> None:
     sections: list[SectionInfo] = [SectionInfo(".text", 0x2000, 0x1000,
                                                0, 0x1000, 6)]
     annotate_runtime_targets(capture, 0x9000, 8, sections, ranges, evidence)
-    assert evidence[0].runtime_target == 0x1020
+    assert evidence[0].runtime_target == 0x100020
     assert evidence[0].runtime_static_target == 0x2020
     assert evidence[0].confidence == "high"
+
+
+def computed_dispatch_target(words: list[int], flags: int = 4) -> int:
+    code: list[int] = []
+    for word in words:
+        for offset in range(4):
+            code.append((word >> (offset * 8)) & 255)
+    instructions = lift_arm64_block(decode_block(code, 0, 0x4000, 7))
+    sections: list[SectionInfo] = [SectionInfo(".text", 0x4000, len(code), 0, len(code), flags)]
+    info: BinaryInfo = BinaryInfo("ELF", 64, "arm64", 0x4000, sections)
+    evidence = detect_indirect_flow(instructions)
+    annotate_arm64_computed_targets(instructions, info, len(code), evidence)
+    assert len(evidence) == 1
+    return evidence[0].static_target
+
+
+def test_arm64_inverse_carry_dispatch() -> None:
+    words: list[int] = [0x100000E8, 0xCB0003E2, 0xCA020003, 0x8A000044, 0x8B030108,
+                        0x8B040508, 0xD61F0100, 0x91000400, 0xD65F03C0]
+    assert computed_dispatch_target(words) == 0x401C
+    assert computed_dispatch_target(words, 0) == -1
+    words[5] = 0x8B040908  # lsl #2 is not the carry identity.
+    assert computed_dispatch_target(words) == -1
+    words[5] = 0x8B040508
+    words[3] = 0x8A010044  # The AND uses a different source than XOR.
+    assert computed_dispatch_target(words) == -1
+    words[3] = 0x8A000044
+    words[1] = 0xCB0103E2  # neg x2, x1 cannot cancel the original x0.
+    assert computed_dispatch_target(words) == -1
 
 
 test_arm64_dispatch_chain()
 test_unknown_dispatch_is_preserved()
 test_relative_relocation_recovers_internal_target()
+test_runtime_pointer_maps_back_to_image()
+test_arm64_inverse_carry_dispatch()
 print("indirect flow tests: ok")

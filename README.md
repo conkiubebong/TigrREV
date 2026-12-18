@@ -255,6 +255,11 @@ For ELF AArch64, the same report also checks exact RELA slots. Internal
 `R_AARCH64_RELATIVE` addends are shown as image-relative targets, while zero
 GOT entries and unresolved external pointers remain explicit `unknown`.
 
+For file-backed AArch64 windows of at most 4,096 instructions,
+`dispatch` can also report a computed target from local SSA arithmetic.
+It preserves the indirect opcode and records an aligned executable target
+with medium-confidence static provenance.
+
 For an authorized runtime capture, `tigrrev dispatch-runtime IMAGE CAPTURE
 CAPTURE_ADDRESS MAPS OFFSET COUNT [ADDRESS]` joins the original image's
 sections, local capture and saved maps listing. It resolves a pointer only

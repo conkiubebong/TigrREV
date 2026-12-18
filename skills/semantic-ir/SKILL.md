@@ -80,6 +80,12 @@ back-edge clobber check. Replay W and X pairs with `LDP` and check that
 overlap confined to the second lane still invalidates the incoming spill.
 
 At an opaque call, capture operand values before applying ABI clobbers.
+For a computed AArch64 dispatch, retain the indirect opcode even when
+local SSA proves its address. Check operand identity, width and shift
+before canceling inverse carry arithmetic. Verify executable file bytes
+at the resulting address and keep this evidence separate from runtime
+observations and ABI declarations.
+
 For the RISC-V scalar path, define the result in `a0` and invalidate the
 other caller-saved integer registers. Track undefined inputs through
 phis and scalar register operations before binding a call argument. The

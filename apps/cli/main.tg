@@ -8,6 +8,7 @@ from engine.elf_dependencies import (ElfDependencies, ElfLinkageComparison,
                                      render_elf_linkage_comparison)
 from engine.elf_exports import (ElfExports, ElfExportComparison, elf_export_names,
                                 render_elf_export_comparison)
+from engine.arm64_indirect import annotate_arm64_computed_targets
 from formats.macho_universal import (MachoSlice, MachoUniversal, copy_macho_slice,
                                      read_macho_universal)
 from apps.cli.decompile import (decompile_address_bytes, decompile_file, decompile_name_file, find_range,
@@ -1139,6 +1140,9 @@ def dispatch_file(path: str, offset_text: str, count_text: str,
     annotate_static_targets(data, info.sections, evidence)
     annotate_relocations(parse_elf_relocations(data), evidence)
     annotate_slot_symbols(parse_symbols(data), evidence)
+    if info.machine == "arm64" and offset == executable_file_offset(info, address,
+            len(instructions) * 4, len(data)):
+        annotate_arm64_computed_targets(instructions, info, len(data), evidence)
     print(render_indirect_flow(evidence))
     return 0
 

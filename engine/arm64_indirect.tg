@@ -1,0 +1,131 @@
+"""Bounded AArch64 SSA evidence for computed indirect targets."""
+
+from engine.binary import BinaryInfo
+from engine.cfg import build_cfg
+from engine.functions import executable_file_offset
+from engine.indirect_flow import IndirectFlowEvidence
+from engine.ir import IrInstruction
+from engine.ssa import SsaBlock, SsaInstruction, build_ssa
+
+
+def xor_matches_carry(xor: SsaInstruction, carry: SsaInstruction) -> bool:
+    if xor.opcode != "reg.eor" or len(xor.effects) != 0 or len(xor.reads) != 2:
+        return False
+    return (xor.reads[0] == carry.reads[0] and xor.reads[1] == carry.reads[1]) \
+        or (xor.reads[0] == carry.reads[1] and xor.reads[1] == carry.reads[0])
+
+
+def is_unshifted_add(instruction: SsaInstruction) -> bool:
+    return instruction.opcode == "reg.add_reg" and len(instruction.reads) == 2 \
+        and len(instruction.effects) == 1 and "wrap_add_i64" in instruction.effects
+
+
+def cancel_inverse_carry(instruction: SsaInstruction, block: SsaBlock,
+                         definitions: dict[str, int]) -> str:
+    """Return the residual operand of (x XOR -x) + 2*(x AND -x), or an empty proof."""
+    left: str = instruction.reads[0]
+    right: str = instruction.reads[1]
+    if right not in definitions or left not in definitions:
+        return ""
+    carry = block.instructions[definitions[right]]
+    if carry.opcode != "reg.and" or len(carry.effects) != 0 or len(carry.reads) != 2:
+        return ""
+    inverse: bool = False
+    for side in range(2):
+        operand: str = carry.reads[side]
+        other: str = carry.reads[1 - side]
+        if operand in definitions and other != "undef":
+            negation = block.instructions[definitions[operand]]
+            if negation.opcode == "reg.neg" and len(negation.effects) == 1 \
+                    and "wrap_sub_i64" in negation.effects and len(negation.reads) == 1 \
+                    and negation.reads[0] == other:
+                inverse = True
+    if not inverse:
+        return ""
+    sum = block.instructions[definitions[left]]
+    if xor_matches_carry(sum, carry):
+        return "0"
+    if is_unshifted_add(sum):
+        for side in range(2):
+            operand: str = sum.reads[side]
+            if operand in definitions and xor_matches_carry(block.instructions[definitions[operand]], carry):
+                return sum.reads[1 - side]
+    return ""
+
+
+def record_arm64_address_value(instruction: SsaInstruction, block: SsaBlock,
+                               definitions: dict[str, int], values: dict[str, int],
+                               addresses: dict[str, bool]) -> None:
+    if len(instruction.writes) != 1:
+        return
+    destination: str = instruction.writes[0]
+    if instruction.opcode == "address.make" and instruction.immediate >= 0:
+        values[destination] = instruction.immediate
+        addresses[destination] = True
+        return
+    source: str = ""
+    delta: int = 0
+    if instruction.opcode == "reg.move" and len(instruction.reads) == 1 and len(instruction.effects) == 0:
+        source = instruction.reads[0]
+    elif instruction.opcode == "memory.load" and len(instruction.memory_values) == 1 \
+            and "width=64" in instruction.effects and instruction.memory_shift == 0:
+        source = instruction.memory_values[0]
+    elif instruction.opcode == "reg.add_imm" and len(instruction.reads) == 1 \
+            and len(instruction.effects) == 1 and "wrap_add_i64" in instruction.effects:
+        source = instruction.reads[0]
+        delta = instruction.immediate
+    elif is_unshifted_add(instruction):
+        source = instruction.reads[0]
+        second: str = instruction.reads[1]
+        if second not in values or (source in addresses and second in addresses):
+            return
+        if second in addresses:
+            delta = values[source] if source in values else -1
+            source = second
+        else:
+            delta = values[second]
+    elif instruction.opcode == "reg.add_reg" and len(instruction.reads) == 2 \
+            and len(instruction.effects) == 2 and "wrap_add_i64" in instruction.effects \
+            and "logical_lsl=1" in instruction.effects:
+        source = cancel_inverse_carry(instruction, block, definitions)
+    if source not in values or delta < 0 or delta > 9223372036854775807 - values[source]:
+        return
+    values[destination] = values[source] + delta
+    if source in addresses:
+        addresses[destination] = True
+
+
+def annotate_arm64_computed_targets(instructions: list[IrInstruction], info: BinaryInfo,
+                                    file_size: int, evidence: list[IndirectFlowEvidence]) -> None:
+    if info.machine != "arm64" or len(evidence) == 0 or len(instructions) == 0 or len(instructions) > 4096:
+        return
+    sites: dict[int, int] = {}
+    for index in range(len(evidence)):
+        if evidence[index].static_target < 0 and evidence[index].table_address < 0:
+            sites[evidence[index].address] = index
+    if len(sites) == 0:
+        return
+    function = build_ssa(build_cfg(instructions), instructions)
+    for block in function.blocks:
+        definitions: dict[str, int] = {}
+        values: dict[str, int] = {"0": 0}
+        addresses: dict[str, bool] = {}
+        for index in range(len(block.instructions)):
+            instruction = block.instructions[index]
+            if instruction.address in sites and len(instruction.reads) > 0:
+                operand: str = instruction.reads[0]
+                if operand in addresses:
+                    target: int = values[operand]
+                    if target % 4 == 0 and executable_file_offset(info, target, 4, file_size) >= 0:
+                        item = evidence[sites[instruction.address]]
+                        item.static_target = target
+                        item.pattern = "ssa-computed-register"
+                        item.confidence = "medium"
+                        item.provenance = "bounded AArch64 SSA address arithmetic"
+            if "call" in instruction.effects or instruction.opcode == "control.call" \
+                    or instruction.opcode == "control.indirect_call" \
+                    or instruction.opcode == "unknown" or instruction.opcode.startswith("data."):
+                break
+            record_arm64_address_value(instruction, block, definitions, values, addresses)
+            if len(instruction.writes) == 1:
+                definitions[instruction.writes[0]] = index
