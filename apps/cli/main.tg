@@ -458,6 +458,11 @@ def diff_files(args: list[str], base: int) -> int:
               + str(section.right_size) + " left_hash="
               + str(section.left_hash) + " right_hash="
               + str(section.right_hash) + " content=" + section.content)
+    macho_start_sources: str = ""
+    if diff.left.function_starts_source == "macho-compact-unwind" \
+            or diff.right.function_starts_source == "macho-compact-unwind":
+        macho_start_sources = " left_start_source=" + diff.left.function_starts_source \
+            + " right_start_source=" + diff.right.function_starts_source
     if len(diff.linker_entries) > 0:
         print("linker_entries=" + str(len(diff.linker_entries)))
         for linker in diff.linker_entries:
@@ -467,7 +472,7 @@ def diff_files(args: list[str], base: int) -> int:
                   + " left_address=" + str(comparison.left_address) + " right_address=" + str(comparison.right_address)
                   + " left_size=" + str(comparison.left_size) + " right_size=" + str(comparison.right_size)
                   + " left_hash=" + str(comparison.left_hash) + " right_hash=" + str(comparison.right_hash)
-                  + diff_size_sources(comparison.left_size_source, comparison.right_size_source))
+                  + diff_size_sources(comparison.left_size_source, comparison.right_size_source) + macho_start_sources)
     if diff.left.format == "WASM" and diff.right.format == "WASM":
         print("wasm_bodies=" + str(len(diff.wasm_bodies)) + " pairing=function-index")
         if diff.wasm_error != "":
@@ -519,7 +524,7 @@ def diff_files(args: list[str], base: int) -> int:
             for linker_match in diff.linker_matches:
                 print("linker_match=identical-bytes left_address=" + str(linker_match.left_address)
                       + " right_address=" + str(linker_match.right_address)
-                      + " size=" + str(linker_match.size) + " size_source=reachable-return")
+                      + " size=" + str(linker_match.size) + " size_source=reachable-return" + macho_start_sources)
     return 0
 
 

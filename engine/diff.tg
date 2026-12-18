@@ -347,10 +347,9 @@ def recovered_size_source(symbol: SymbolInfo, recovered: dict[int, int]) -> str:
     return ""
 
 
-def compatible_linker_tables(left: BinaryInfo, right: BinaryInfo) -> bool:
+def compatible_macho_starts(left: BinaryInfo, right: BinaryInfo) -> bool:
     return supports_macho_body_recovery(left) and supports_macho_body_recovery(right) \
         and left.machine == right.machine and left.bits == right.bits \
-        and left.function_starts_source == "macho-function-start" and right.function_starts_source == "macho-function-start" \
         and len(left.function_starts) > 0 and len(right.function_starts) > 0
 
 
@@ -681,7 +680,7 @@ def diff_bytes(left_data: list[int], right_data: list[int],
         append_wasm_body_diffs(result, left_data, right_data)
     if compare_unwind:
         append_unwind_diffs(result, left_data, right_data, match_functions)
-    if compatible_linker_tables(result.left, result.right):
+    if compatible_macho_starts(result.left, result.right):
         append_linker_entries(result, left_data, right_data, left_named, right_named,
                               left_recovered, right_recovered)
         if match_functions:

@@ -1,7 +1,9 @@
 """Linker start offsets, bounded decoding and desktop function windows."""
 
+from apps.desktop.comparison import ComparisonInput, ComparisonView, comparison_input, comparison_view
 from apps.desktop.model import macho_preview_window
 from engine.binary import BinaryInfo, inspect_bytes
+from engine.diff import BinaryDiff, diff_bytes
 from engine.functions import FunctionInfo, add_macho_functions
 from engine.macho_ranges import macho_body_size
 from engine.ranges import FunctionRange, infer_ranges
@@ -133,4 +135,53 @@ assert inspect_bytes(unwind_image).function_starts_error == "invalid Mach-O comp
 put_word(unwind_image, 0x36A, 2, 2)
 put_word(unwind_image, 0x340, 4, 0x8000)  # Sentinel LSDA offset lies outside the section.
 assert inspect_bytes(unwind_image).function_starts_error == "invalid Mach-O compact unwind sentinel"
+
+
+def test_compact_unwind_diff(base: int) -> None:
+    left: list[int] = image_with_unwind()
+    right: list[int] = image_with_unwind()
+    put_word(left, 0x378, 4, 0x83000000)  # The second compressed record is a continuation.
+    put_word(right, 0x378, 4, 0x83000000)
+    put_word(left, 0x200, 4, 0x528000E0)  # mov w0, #7
+    put_word(left, 0x208, 4, 0x52800160)  # mov w0, #11
+    put_word(right, 0x200, 4, 0x52800160)
+    put_word(right, 0x208, 4, 0x528000E0)
+    moved: BinaryDiff = diff_bytes(left, right, True)
+    assert len(moved.linker_entries) == 2 and len(moved.linker_matches) == 2
+    for entry in moved.linker_entries:
+        assert entry.comparison.content == "different"
+        assert entry.comparison.left_size_source == "reachable-return"
+    for match in moved.linker_matches:
+        assert match.right_address != match.left_address and match.size == 8
+
+    linker: list[int] = image_with_starts()
+    put_word(linker, 4, 4, 0x0100000C)
+    put_word(linker, 168, 8, 16)
+    put_word(linker, 380, 4, 0)  # No named symbols are available.
+    linker[0x2BA] = 8
+    for index in range(16):
+        linker[0x200 + index] = left[0x200 + index]
+    mixed: BinaryDiff = diff_bytes(linker, left, True)
+    assert mixed.left.function_starts_source == "macho-function-start"
+    assert mixed.right.function_starts_source == "macho-compact-unwind"
+    assert len(mixed.linker_entries) == 2 and len(mixed.linker_matches) == 0
+    assert mixed.linker_entries[0].comparison.content == "equal"
+    left_input: ComparisonInput = comparison_input("linker.macho", linker, -1)
+    right_input: ComparisonInput = comparison_input("unwind.macho", left, -1)
+    view: ComparisonView = comparison_view(left_input, right_input)
+    labeled: int = 0
+    for row in view.rows:
+        if row.startswith("Linker start") and "LC_FUNCTION_STARTS → compact unwind" in row:
+            labeled = labeled + 1
+    assert labeled == 2
+
+    put_word(right, 0x204, 4, 0xD61F0000)  # An indirect jump prevents proving the body extent.
+    unresolved: BinaryDiff = diff_bytes(left, right, True)
+    assert unresolved.linker_entries[0].comparison.content == "unavailable"
+    assert unresolved.linker_entries[0].comparison.right_address == base
+    assert unresolved.linker_entries[0].comparison.right_size_source == ""
+    assert len(unresolved.linker_matches) == 1
+
+
+test_compact_unwind_diff(first)
 print("Mach-O function-start tests: ok")

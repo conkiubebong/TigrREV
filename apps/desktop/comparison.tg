@@ -104,17 +104,20 @@ def comparison_view(left: ComparisonInput, right: ComparisonInput) -> Comparison
                              + " · index " + str(export.left_index) + " → " + str(export.right_index)
                              + " · " + export.left_kind + " → " + export.right_kind
                              + " · signature " + export.signature)
+    left_start: str = "compact unwind" if result.left.function_starts_source == "macho-compact-unwind" else "LC_FUNCTION_STARTS"
+    right_start: str = "compact unwind" if result.right.function_starts_source == "macho-compact-unwind" else "LC_FUNCTION_STARTS"
+    start_evidence: str = " · " + left_start if left_start == right_start else " · " + left_start + " → " + right_start
     for linker in result.linker_entries:
         entry: DiffEntry = linker.comparison
         view.rows.append("Linker start · " + entry.name + " +" + str(linker.section_offset)
                          + " · bytes " + entry.content + " · "
-                         + str(entry.left_address) + " → " + str(entry.right_address))
+                         + str(entry.left_address) + " → " + str(entry.right_address) + start_evidence)
     for match in result.function_matches:
         view.rows.append("Exact bytes · " + match.left_name + " → " + match.right_name
                          + " · " + str(match.size) + " bytes")
     for linker_match in result.linker_matches:
         view.rows.append("Exact bytes · " + str(linker_match.left_address) + " → "
-                         + str(linker_match.right_address) + " · " + str(linker_match.size) + " bytes")
+                         + str(linker_match.right_address) + " · " + str(linker_match.size) + " bytes" + start_evidence)
     for unwind in result.unwind_entries:
         if unwind.content != "equal":
             view.rows.append("Unwind coverage · " + str(unwind.address) + " · bytes " + unwind.content)

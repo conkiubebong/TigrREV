@@ -43,10 +43,12 @@ Filter zero encodings and continuation records. A linker can fold entries
 across functions, so use decoded control flow or other evidence for ends.
 For anonymous starts, a shared section-relative offset provides a
 positional comparison only. Require a unique section name and a
-validated linker start in both images.
+validated `LC_FUNCTION_STARTS` or compact unwind start in both images.
+Report the source from each image in the comparison.
 To pair moved anonymous bodies, require unique fingerprints among
-recovered linker ranges on each side and verify exact bytes. Count
-named linker ranges when checking uniqueness.
+recovered Mach-O ranges on each side and verify exact bytes. Count
+named ranges when checking uniqueness. A compact unwind table can omit
+some starts, so qualify uniqueness by the recovered ranges.
 
 For WebAssembly body diffs, count imported functions when locating each
 module index. Compare locals and instructions together, and compare the

@@ -162,9 +162,9 @@ nonempty file-backed executable range. An identically named function or a
 repeated body fingerprint on either side leaves the candidate unmatched.
 ARM and Thumb functions are matched within their respective modes.
 
-For x86-64 and ARM64 Mach-O, named functions with an exact
-`LC_FUNCTION_STARTS` entry can acquire a comparable byte range. The
-probe stops at the next linker start, the executable section end, or
+For x86-64 and ARM64 Mach-O, named functions can acquire a comparable
+byte range from an exact `LC_FUNCTION_STARTS` or compact unwind start. The
+probe stops at the next recorded start, the executable section end, or
 4096 bytes, whichever comes first. The reachable decoded region must be
 closed and contain a return. An unresolved indirect transfer, unsupported
 reachable instruction, or jump that leaves the probe prevents recovery.
@@ -176,19 +176,31 @@ for inferred sizes.
 
 For matching Mach-O architectures and bitness, `linker_entry` rows
 compare anonymous starts at the same byte offset in a uniquely named
-executable section. Both images must supply a validated linker start
-at that position. Entries can report `equal`, `different`, or
+executable section. Both images must supply a validated start
+at that position, and each can use either source. Entries can report `equal`, `different`, or
 `unavailable`, along with each virtual address and recovered size.
 These rows also appear when only one of the two inputs retains names.
-These rows describe position-based comparisons.
+When compact unwind contributes either start, the report includes
+`left_start_source` and `right_start_source`. The desktop shows both
+sources when they differ.
 
 With `--match-functions`, `linker_match=identical-bytes` can pair
 recovered bodies at different positions when at least one start is
 unnamed. A pair must have different virtual addresses and must fall
 outside the same-position comparison above. It needs a unique size and
-fingerprint on each side followed by exact byte equality. Named linker
-starts participate in the uniqueness check. Each row reports both virtual
-addresses and the recovered body size.
+fingerprint among the recovered bodies on each side, followed by exact
+byte equality. Named starts participate in the uniqueness check. Each row
+reports both virtual addresses, start sources, and the recovered body size.
+Compact unwind can omit starts when the linker folds adjacent entries, so
+uniqueness applies to the bodies recovered from the available evidence.
+
+To reproduce an anonymous comparison, build the
+[compact unwind fixture](macho.md#compact-unwind-fallback) twice for each
+architecture. Add `-defsym=CHANGE_MAIN=1 -defsym=MOVE_LEAF=1` to `llvm-mc`
+for the right-hand build. Run `tigrrev diff LEFT RIGHT --match-functions`
+on the stripped outputs. The entry body changes at section offset zero
+and the leaf moves with identical bytes. To test different start sources,
+omit `-no_function_starts` when linking the right-hand build.
 
 The extra `function_match=identical-bytes` rows record names, addresses, and
 size. The original added and removed rows are preserved. An exact byte
@@ -246,7 +258,8 @@ tigrrev diff work/function-diff/left.so work/function-diff/right.so --match-func
 The [Mach-O range fixtures](macho.md#function-starts-in-stripped-images)
 exercise both reachable return paths and an unresolved indirect jump.
 Build the assembly fixtures as `x86_64-paths.macho` and
-`arm64-paths.macho`, keep the corresponding `-stripped.macho` variants,
-and pass their directory to
+`arm64-paths.macho` with `ld64.lld -no_exported_symbols` so the symbol-rename
+test only has to edit `LC_SYMTAB`. Keep the corresponding `-stripped.macho`
+variants and pass their directory to
 `tests/macho_slice_cli_validation.py --range-fixtures DIRECTORY` with
 the CLI and thin fixture directory described in the Mach-O guide.
