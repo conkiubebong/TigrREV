@@ -50,6 +50,7 @@ def check(cli: Path, inputs: Path, artifacts: Path, stripped: bool,
                 ("inspect", ()),
                 ("symbols", ()),
                 ("function-starts", ()),
+                ("function-starts", ("--page", 0, 1)),
                 ("disasm", (offset, 3, address)),
                 ("analyze", (offset, 3, address)),
                 ("analyze-section", ("__TEXT,__text",)),
@@ -62,6 +63,8 @@ def check(cli: Path, inputs: Path, artifacts: Path, stripped: bool,
                 assert run(*prefix, command, universal, *args) == [
                     provenance, *run(command, thin, *args)
                 ], (stem, command)
+            run(*prefix, "function-starts", universal, "--page", 0, 0,
+                error="expected a nonnegative page offset and a positive page count")
 
             thin_source = artifacts / f"{stem}-thin.tg"
             scoped_source = artifacts / f"{stem}-scoped.tg"

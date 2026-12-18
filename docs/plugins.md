@@ -30,8 +30,9 @@ names, and sections without stored bytes such as ELF `.bss` are rejected.
 `function-starts` advertises `functions.read` and requires a whole image.
 It returns the same evidence lines as `tigrrev function-starts FILE`, with
 the registry's 4,096-line limit including the count line. Use the standalone
-command for larger tables or to select a Mach-O universal slice. The report
-labels each [start and unwind extent](functions.md#function-starts-report).
+command with `--page OFFSET COUNT` for larger tables, or `--slice INDEX`
+to select a Mach-O universal slice. The report labels each
+[start and unwind extent](functions.md#function-starts-report).
 
 `string-offsets` reports an absolute `file_offset`, the printable run's
 `byte_count` within the selected input, and up to 256 printable characters

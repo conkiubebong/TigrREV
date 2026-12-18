@@ -35,6 +35,10 @@ prototype. [Decompiler and ABI scope](decompile-cli.md)
 native metadata-backed starts with explicit provenance. The command retains
 the existing Mach-O row format and adds ELF and x64/ARM64 PE rows. Validated
 unwind extents are carried in optional fields. [Report contract](functions.md#function-starts-report)
+The optional CLI `--page OFFSET COUNT` adds a page header and preserves
+the original row order. Unpaged and plugin reports keep their existing
+layout. SDK callers can request the paged layout with
+`function_starts_report(data, info, max_starts=COUNT, page_offset=OFFSET)`.
 
 Project manifests and cache indexes contain metadata and an optional input
 SHA-256 only. They must not contain executable bytes, APKs, shared libraries,

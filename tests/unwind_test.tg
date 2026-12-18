@@ -5,7 +5,7 @@ from apps.desktop.comparison import ComparisonInput, ComparisonView, comparison_
 from engine.binary import BinaryInfo, SectionInfo, inspect_bytes
 from engine.diff import BinaryDiff, diff_bytes
 from engine.unwind import UnwindEvidence, decode_pointer, parse_eh_frame_hdr, read_unwind_evidence
-from sdk.plugin import PluginOutput, run_plugin
+from sdk.plugin import PluginOutput, function_starts_report, run_plugin
 
 
 def put_field(data: list[int], offset: int, width: int, value: int) -> None:
@@ -140,6 +140,10 @@ def test_verified_fde_ranges() -> None:
     report: PluginOutput = run_plugin("function-starts", data)
     assert report.ok and report.lines[0] == "function_starts=2"
     assert report.lines[1] == "address=4480 source=elf-eh-frame-hdr coverage_end=4488 coverage_source=fde-pc-range"
+    page: PluginOutput = function_starts_report(data, info, 1, 1)
+    assert page.ok and len(page.lines) == 3 and page.lines[0] == report.lines[0]
+    assert page.lines[1] == "page_offset=1 page_count=1 next_offset=none"
+    assert page.lines[2] == report.lines[2]
     moved: list[int] = data[:len(data)]
     moved[0x180:0x188] = data[0x190:0x198]
     moved[0x190:0x198] = data[0x180:0x188]
@@ -189,6 +193,10 @@ def test_verified_fde_ranges() -> None:
     put_field(data, 0x114, 4, 0x80)  # One start is claimed by two different FDEs.
     evidence = read_unwind_evidence(data, info, 1, True)
     assert len(evidence.starts) == 1 and len(evidence.pc_ends) == 0
+    page = function_starts_report(data, info, 1, 0)
+    assert page.ok and page.lines[0] == "function_starts=1"
+    assert page.lines[1] == "page_offset=0 page_count=1 next_offset=none"
+    assert page.lines[2] == "address=4480 source=elf-eh-frame-hdr"
 
 
 def test_indirect_and_bounded_uleb() -> None:

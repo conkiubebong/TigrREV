@@ -75,7 +75,7 @@ def usage() -> None:
     print("       tigrrev macho-extract FILE SLICE_INDEX OUTPUT")
     print("       tigrrev --slice INDEX COMMAND UNIVERSAL_FILE [ARGS]")
     print("       tigrrev symbols FILE")
-    print("       tigrrev function-starts FILE")
+    print("       tigrrev function-starts FILE [--page OFFSET COUNT]")
     print("       tigrrev wasm-functions FILE")
     print("       tigrrev relocations FILE")
     print("       tigrrev jni FILE")
@@ -617,12 +617,26 @@ def symbols_file(path: str, slice_text: str = "") -> int:
     return 0
 
 
-def function_starts_file(path: str, slice_text: str = "") -> int:
+def function_starts_file(args: list[str], base: int, slice_text: str) -> int:
+    path: str = args[base + 1]
+    offset: int = -1
+    count: int = 0
+    if len(args) - base != 2:
+        if len(args) - base != 5 or args[base + 2] != "--page":
+            print("error=expected function-starts FILE [--page OFFSET COUNT]")
+            return 2
+        offset_text: str = args[base + 3]
+        count_text: str = args[base + 4]
+        offset = parse_decimal(offset_text) if len(offset_text) <= 18 else -1
+        count = parse_decimal(count_text) if len(count_text) <= 18 else -1
+        if offset < 0 or count <= 0:
+            print("error=expected a nonnegative page offset and a positive page count")
+            return 2
     image: CliImage = read_cli_image(path, slice_text)
     if not image.ok:
         return 1
     info: BinaryInfo = inspect_bytes(image.data)
-    report: PluginOutput = function_starts_report(image.data, info)
+    report: PluginOutput = function_starts_report(image.data, info, count, offset)
     if not report.ok:
         print("error=" + report.error)
         return 1
@@ -1987,8 +2001,8 @@ def main() -> None:
         sys.exit(macho_extract_file(args[base + 1], args[base + 2], args[base + 3]))
     if count == 2 and args[base] == "symbols":
         sys.exit(symbols_file(args[base + 1], slice_text))
-    if count == 2 and args[base] == "function-starts":
-        sys.exit(function_starts_file(args[base + 1], slice_text))
+    if count >= 2 and args[base] == "function-starts":
+        sys.exit(function_starts_file(args, base, slice_text))
     if count == 2 and args[base] == "wasm-functions":
         sys.exit(wasm_functions_file(args[base + 1]))
     if count == 2 and args[base] == "relocations":

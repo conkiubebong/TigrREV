@@ -261,21 +261,36 @@ def run_symbols(data: list[int]) -> PluginOutput:
     return result
 
 
-def function_starts_report(data: list[int], info: BinaryInfo, max_starts: int = 0) -> PluginOutput:
+def function_start_page(lines: list[str], total: int, count: int, offset: int) -> tuple[int, int]:
+    start: int = min(max(0, offset), total)
+    stop: int = start + (min(count, total - start) if count > 0 else total - start)
+    lines.append("function_starts=" + str(total if offset >= 0 else stop))
+    if offset >= 0:
+        next_offset: str = str(stop) if stop < total else "none"
+        lines.append("page_offset=" + str(offset) + " page_count=" + str(stop - start) + " next_offset=" + next_offset)
+    return start, stop
+
+
+def function_starts_report(data: list[int], info: BinaryInfo, max_starts: int = 0,
+                           page_offset: int = -1) -> PluginOutput:
+    if max_starts < 0 or page_offset < -1 or (page_offset >= 0 and max_starts == 0):
+        return plugin_error("invalid function-starts page")
     result: PluginOutput = PluginOutput()
     if info.format == "Mach-O":
         if info.function_starts_error != "":
             return plugin_error(info.function_starts_error)
-        total: int = len(info.function_starts)
-        count: int = min(total, max_starts) if max_starts > 0 else total
-        result.lines.append("function_starts=" + str(count))
-        for index in range(count):
+        first, last = function_start_page(result.lines, len(info.function_starts), max_starts, page_offset)
+        for index in range(first, last):
             result.lines.append("address=" + str(info.function_starts[index]) + " source=" + info.function_starts_source)
     elif supports_unwind(info):
-        evidence: UnwindEvidence = read_unwind_evidence(data, info, max_starts, True)
+        # Page over the complete evidence so duplicate or conflicting FDEs
+        # are treated the same way on every page and in the unpaged report.
+        scan_limit: int = max_starts if page_offset < 0 else 0
+        evidence: UnwindEvidence = read_unwind_evidence(data, info, scan_limit, True)
         source: str = "elf-eh-frame-hdr" if info.format == "ELF" else "pe-pdata"
-        result.lines.append("function_starts=" + str(len(evidence.starts)))
-        for address in evidence.starts:
+        first, last = function_start_page(result.lines, len(evidence.starts), max_starts, page_offset)
+        for index in range(first, last):
+            address: int = evidence.starts[index]
             line: str = "address=" + str(address) + " source=" + source
             if address in evidence.pc_ends:
                 line = line + " coverage_end=" + str(evidence.pc_ends[address]) + " coverage_source=" + evidence.range_source

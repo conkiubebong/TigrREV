@@ -185,6 +185,7 @@ uses an address-table index of 6. Ordinal 19 is a forwarder.
 
 ```text
 tigrrev function-starts FILE
+tigrrev function-starts FILE --page OFFSET COUNT
 tigrrev --slice INDEX function-starts UNIVERSAL_MACHO
 tigrrev plugin FILE function-starts
 ```
@@ -203,6 +204,15 @@ range, the row adds `coverage_end` as an exclusive address and
 Coverage records an unwind extent. Mach-O rows and ELF starts with
 unverified FDEs omit those fields. The report uses metadata and can be empty
 when there are no usable entries.
+
+`--page` accepts a zero-based row offset and a positive row count, both
+in decimal. `function_starts` still reports the total. The next line gives
+`page_offset`, `page_count`, and `next_offset`. Use `next_offset` for the
+next call on the same unchanged input. `next_offset=none` marks the final
+page. An offset at or past the total returns an empty page. Each call
+validates the full table and renders only the requested rows, so malformed
+or conflicting unwind information is treated consistently across pages.
+This option also works with `--slice INDEX`.
 
 The native CLI and plugin reports were compared on the sectionless ARM64
 ELF, both PE unwind fixtures, and stripped Mach-O compact unwind fixtures
