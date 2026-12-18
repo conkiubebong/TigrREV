@@ -148,6 +148,30 @@ stack_loop_tail_cmp:
     ret
 .size stack_loop_tail_cmp, .-stack_loop_tail_cmp
 
+.global stack_loop_pairs
+.type stack_loop_pairs, %function
+stack_loop_pairs:
+    sub sp, sp, #32
+    str x0, [sp]
+    eor x0, x0, x0
+.Lpairs_guard:
+    cbz x1, .Lpairs_exit
+    stp w1, w0, [sp, #8]
+    stp x0, x1, [sp, #16]
+    ldp w2, w3, [sp, #8]
+    ldp x4, x5, [sp, #16]
+    ldr x6, [sp]
+    add x0, x4, x6
+    add x0, x0, x2
+    add x0, x0, x3
+    add x0, x0, x5
+    sub x1, x1, #1
+    b .Lpairs_guard
+.Lpairs_exit:
+    add sp, sp, #32
+    ret
+.size stack_loop_pairs, .-stack_loop_pairs
+
 .macro replay name, result, high=0, bias=0
     ldp x0, x1, [sp]
     .if \bias
@@ -169,11 +193,11 @@ stack_loop_tail_cmp:
 .endm
 
 // Each input contains a little-endian signed value and a nonnegative count.
-// Output contains eight little-endian i64 results in declaration order.
+// Output contains nine little-endian i64 results in declaration order.
 .global _start
 .type _start, %function
 _start:
-    sub sp, sp, #80
+    sub sp, sp, #96
     mov x20, sp
     mov x21, #0x5aa5
     mov x29, x21
@@ -201,20 +225,21 @@ _start:
     replay stack_loop_cmp_unsigned, 56
     replay stack_loop_tail_cbnz, 64, 0, 1
     replay stack_loop_tail_cmp, 72
+    replay stack_loop_pairs, 80
 
     mov x19, #0
 .Lwrite:
     mov x0, #1
     add x1, sp, #16
     add x1, x1, x19
-    mov x2, #64
+    mov x2, #72
     sub x2, x2, x19
     mov x8, #64
     svc #0
     cmp x0, #0
     b.le .Lwrite_error
     add x19, x19, x0
-    cmp x19, #64
+    cmp x19, #72
     b.lo .Lwrite
     b .Lnext
 .Lread_error:
@@ -232,7 +257,7 @@ _start:
 .Lerror:
     mov x0, #1
 .Lexit:
-    add sp, x20, #80
+    add sp, x20, #96
     mov x8, #93
     svc #0
 .size _start, .-_start

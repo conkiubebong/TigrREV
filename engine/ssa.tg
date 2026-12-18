@@ -200,18 +200,16 @@ def arm64_loop_facts(graph: ControlFlowGraph, instructions: list[IrInstruction],
             local_compare: bool = compare_guard and index == header_index \
                 and item.opcode == "flags.compare" and "arm64_cmp" in item.effects \
                 and "unmodeled_compare_operand" not in item.effects
-            if item.opcode not in modeled and not local_compare:
+            store_lanes: int = arm64_store_lane_count(item)
+            offset_pair: bool = (store_lanes == 2 and len(item.writes) == 0) \
+                or ("arm64_stack_pair_load" in item.effects and len(item.memory_reads) == 2 and len(item.writes) == 2)
+            if item.opcode not in modeled and not local_compare and not offset_pair:
                 return facts
             if item.opcode == "memory.store" or len(item.memory_writes) > 0 or "write_memory" in item.effects:
-                key: str = ""
-                if item.opcode == "memory.store" and len(item.memory_writes) == 1 and len(item.writes) == 0:
-                    key = arm64_stack_key(item.memory_writes[0], "loop_sp", item.effects, "loop_fp")
-                if key == "":
+                if store_lanes == 0 or len(item.writes) != 0:
                     facts.memory_known = False
                 else:
-                    facts.stack_writes.append(key)
-                    if key.startswith("loop_fp/"):
-                        facts.uses_frame_pointer = True
+                    record_arm64_loop_store(facts, item)
             for register in item.writes:
                 name: str = "sp" if register == "wsp" else "x" + register[1:] if register.startswith("w") else register
                 facts.writes[name] = True
@@ -221,6 +219,17 @@ def arm64_loop_facts(graph: ControlFlowGraph, instructions: list[IrInstruction],
     if facts.uses_frame_pointer and "x29" in facts.writes:
         facts.memory_known = False
     return facts
+
+
+def record_arm64_loop_store(facts: Arm64LoopFacts, item: IrInstruction) -> None:
+    for slot in item.memory_writes:
+        key: str = arm64_stack_key(slot, "loop_sp", item.effects, "loop_fp")
+        if key == "":
+            facts.memory_known = False
+        else:
+            facts.stack_writes.append(key)
+            if key.startswith("loop_fp/"):
+                facts.uses_frame_pointer = True
 
 
 def register_names() -> list[str]:
@@ -374,13 +383,21 @@ def narrow_transfer_mask(effects: list[str]) -> int:
     return 0
 
 
+def arm64_store_lane_count(instruction: IrInstruction) -> int:
+    count: int = len(instruction.memory_writes)
+    if (count == 1 and instruction.opcode == "memory.store") \
+            or (count == 2 and "arm64_stack_pair" in instruction.effects):
+        return count
+    return 0
+
+
 def record_arm64_store(state: MemoryState, instruction: IrInstruction,
                        item: SsaInstruction, base_sp: str, frame_base: str) -> None:
-    pair: bool = "arm64_stack_pair" in instruction.effects and len(instruction.memory_writes) == 2
-    if (instruction.opcode == "memory.store" and len(instruction.memory_writes) == 1) or pair:
-        for lane in range(len(instruction.memory_writes)):
+    lanes: int = arm64_store_lane_count(instruction)
+    if lanes > 0:
+        for lane in range(lanes):
             slot: str = instruction.memory_writes[lane]
-            if pair and "writeback=pre" in instruction.effects:
+            if lanes == 2 and "writeback=pre" in instruction.effects:
                 # The caller supplies the new SP after an indexed pair store.
                 slot = "stack" if lane == 0 else "stack+8" if "width=64" in instruction.effects else "stack+4"
             key: str = arm64_stack_key(slot, base_sp, instruction.effects, frame_base)

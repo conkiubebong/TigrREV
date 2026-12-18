@@ -75,6 +75,9 @@ For an end-tested loop, verify the signed branch displacement and single
 block self-edge. Keep the first body execution unconditional. Test the
 latch against the values produced in that iteration before copying the
 next phi inputs, and replay both the first exit and repeated iterations.
+For offset-only `STP` inside a loop, include both lane ranges in the
+back-edge clobber check. Replay W and X pairs with `LDP` and check that
+overlap confined to the second lane still invalidates the incoming spill.
 
 At an opaque call, capture operand values before applying ABI clobbers.
 For the RISC-V scalar path, define the result in `a0` and invalidate the

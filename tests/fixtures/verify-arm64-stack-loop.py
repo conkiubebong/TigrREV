@@ -12,10 +12,10 @@ import subprocess
 SYMBOLS = (
     "stack_loop_sp", "stack_loop_fp", "stack_loop_scratch", "stack_loop_fp_scratch",
     "stack_loop_cmp_signed", "stack_loop_cmp_unsigned",
-    "stack_loop_tail_cbnz", "stack_loop_tail_cmp",
+    "stack_loop_tail_cbnz", "stack_loop_tail_cmp", "stack_loop_pairs",
 )
 INPUT = struct.Struct("<qq")
-OUTPUT = struct.Struct("<qqqqqqqq")
+OUTPUT = struct.Struct("<qqqqqqqqq")
 
 
 def cases() -> list[tuple[int, int]]:
@@ -48,9 +48,12 @@ def expected(value: int, count: int) -> tuple[int, ...]:
     scratch = count * (count + 1) // 2
     signed = 0 if value < 0 else signed_i64(total)
     unsigned_iterations = max(0, count - (value & ((1 << 64) - 1)))
+    pairs = 0
+    for counter in range(count, 0, -1):
+        pairs = signed_i64(pairs + value + (pairs & 0xFFFFFFFF) + 2 * counter)
     return (signed_i64(total), half * count, signed_i64(total + scratch),
             signed_i64(total - scratch), signed, count * unsigned_iterations,
-            signed_i64(total + value), signed_i64(value * max(1, count) + scratch))
+            signed_i64(total + value), signed_i64(value * max(1, count) + scratch), pairs)
 
 
 def verify(original: Path, candidates_dir: Path | None) -> None:

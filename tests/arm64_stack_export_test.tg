@@ -188,4 +188,11 @@ check_frame(trailing_loop, True, -1, pair_signature)
 trailing_loop[10] = 0x54FFFF2C
 trailing_loop[3] = 0x790007E1  # strh w1, [sp, #2] overlaps the doubleword spill.
 check_frame(trailing_loop, True, -1, pair_signature)
+pair_loop: list[int] = [0xD10083FF, 0xF90003E0, 0xCA000000, 0xB4000181, 0x290103E1,
+                       0xA90107E0, 0x29410FE2, 0xA94117E4, 0xF94003E6, 0x8B060080,
+                       0x8B020000, 0x8B030000, 0x8B050000, 0xD1000421, 0x17FFFFF5,
+                       0x910083FF, 0xD65F03C0]
+check_frame(pair_loop, True, 1, pair_signature, "", "", "x0_v2")
+pair_loop[5] = 0xA90187E0  # stp x0, x1, [sp, #24] puts lane two outside the frame.
+check_frame(pair_loop, True, -1, pair_signature)
 print("ARM64 private stack export tests: ok")
