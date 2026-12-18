@@ -107,6 +107,13 @@ def report_scalar_dex(data: list[int], item: DexCodeItem, name: str, address: in
             values = values + " immediate=" + str(ir.immediate)
         if ir.opcode == "control.branch_condition" or ir.opcode == "control.jump":
             values = values + " target=" + str(ir.target)
+        if ir.opcode == "control.switch":
+            cases: list[str] = []
+            for index in range(len(analysis.switch_cases[ir.address])):
+                key: int = analysis.switch_cases[ir.address][index].key
+                target: int = analysis.switch_cases[ir.address][index].target
+                cases.append(str(key) + ":" + str(target))
+            values = values + " default=" + str(ir.target) + " cases=[" + ", ".join(cases) + "]"
         if ir.condition != "":
             values = values + " condition=" + ir.condition
         print("ir=" + str(ir.address) + " size=" + str(ir.size) + " " + ir.opcode + values

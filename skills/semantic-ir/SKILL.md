@@ -58,3 +58,8 @@ register words to the exact same-class definition and scalar prototype.
 Keep the invocation result as a separate SSA word until its adjacent
 `move-result`. Reject branches into a result instruction and cycles
 before emitting source.
+
+For Dalvik switches, reuse the decoder's signed case keys and validated
+instruction targets. Keep payload bytes outside SSA, and remove
+unreachable alignment blocks before the phi pass. Multiple case keys
+from the same block to the same target share one phi predecessor.

@@ -1,8 +1,8 @@
 """Lift bounded Dalvik register-word methods into TigrIL and shared SSA."""
 
-from architectures.dex import Instruction, decode_block
+from architectures.dex import Instruction, SwitchCase, decode_block
 from engine.binary import read_u16
-from engine.cfg import ControlFlowGraph, block_index, build_cfg
+from engine.cfg import ControlFlowGraph, build_cfg
 from engine.dex_cfg import DexGraph, build_dex_cfg
 from engine.dex_native import DexTables, dex_method_identity
 from engine.ir import IrInstruction, parse_ir_number
@@ -66,6 +66,11 @@ def lift_dex_instruction(instruction: Instruction) -> IrInstruction:
     elif mnemonic.startswith("goto"):
         ir.opcode = "control.jump"
         ir.target = parse_ir_number(parts[0])
+    elif mnemonic == "packed-switch" or mnemonic == "sparse-switch":
+        ir.opcode = "control.switch"
+        ir.target = instruction.address + instruction.size
+        ir.reads.append(parts[0])
+        ir.effects.append("compare_width=32")
     elif mnemonic.startswith("if-"):
         ir.opcode = "control.branch_condition"
         ir.condition = mnemonic[3:5]
@@ -94,11 +99,35 @@ class DexScalarAnalysis:
     instructions: list[IrInstruction]
     ssa: SsaFunction
     error: str
+    switch_cases: dict[int, list[SwitchCase]]
 
     def __init__(self) -> None:
         self.instructions = []
         self.ssa = SsaFunction(0)
         self.error = ""
+        self.switch_cases = {}
+
+
+def reachable_dex_blocks(flow: DexGraph, entry: int) -> dict[int, bool]:
+    successors: dict[int, list[int]] = {}
+    for edge in flow.edges:
+        if edge.resolved:
+            if edge.source not in successors:
+                successors[edge.source] = []
+            successors[edge.source].append(edge.target)
+    visited: dict[int, bool] = {entry: True}
+    pending: list[int] = [entry]
+    cursor: int = 0
+    while cursor < len(pending):
+        address: int = pending[cursor]
+        cursor = cursor + 1
+        if address in successors:
+            for index in range(len(successors[address])):
+                target: int = successors[address][index]
+                if target not in visited:
+                    visited[target] = True
+                    pending.append(target)
+    return visited
 
 
 def dex_static_i32_arity(data: list[int], tables: DexTables, symbol: SymbolInfo) -> int:
@@ -128,6 +157,18 @@ def analyze_dex_scalar(data: list[int], item: DexCodeItem, caller_type: int = -1
     if len(flow.notes) != 0:
         result.error = flow.notes[0]
         return result
+    if len(flow.blocks) == 0 or flow.blocks[0].start != item.insns_offset:
+        result.error = "Dalvik entry must start at an executable instruction"
+        return result
+    live: dict[int, bool] = reachable_dex_blocks(flow, item.insns_offset)
+    entered_blocks: dict[int, bool] = {}
+    for edge in flow.edges:
+        if edge.source not in live:
+            continue
+        if not edge.resolved:
+            result.error = "unresolved Dalvik edge " + str(edge.source) + " -> " + str(edge.target)
+            return result
+        entered_blocks[edge.target] = True
     lifted: list[IrInstruction] = []
     # Give the method inputs a predecessor even if a branch targets insns[0].
     entry: IrInstruction = IrInstruction(item.insns_offset - 16, 0, "reg.input")
@@ -140,8 +181,18 @@ def analyze_dex_scalar(data: list[int], item: DexCodeItem, caller_type: int = -1
     result_register: str = "v" + str(item.registers)
     has_result_word: bool = False
     result_sites: dict[int, bool] = {}
+    switch_targets: dict[int, list[int]] = {}
+    block_index: int = 0
     for index in range(len(decoded)):
         instruction: Instruction = decoded[index]
+        while block_index < len(flow.blocks) and flow.blocks[block_index].end <= instruction.address:
+            block_index = block_index + 1
+        if block_index >= len(flow.blocks) or instruction.address < flow.blocks[block_index].start \
+                or flow.blocks[block_index].start not in live:
+            continue
+        if instruction.mnemonic == "move-result" and instruction.address in entered_blocks:
+            result.error = "Dalvik branch enters move-result at " + str(instruction.address)
+            return result
         if caller_type >= 0 and instruction.mnemonic.startswith("invoke-static"):
             method: int = instruction.method_index
             if method not in methods:
@@ -187,29 +238,18 @@ def analyze_dex_scalar(data: list[int], item: DexCodeItem, caller_type: int = -1
         if not valid_dex_registers(ir.reads, item.registers) or not valid_dex_registers(ir.writes, item.registers):
             result.error = "invalid Dalvik register at " + str(instruction.address)
             return result
+        if ir.opcode == "control.switch":
+            cases: list[SwitchCase] = []
+            destinations: list[int] = [ir.target]
+            for case_index in range(len(flow.switch_cases[ir.address])):
+                key: int = flow.switch_cases[ir.address][case_index].key
+                target: int = flow.switch_cases[ir.address][case_index].target
+                cases.append(SwitchCase(key, target))
+                destinations.append(target)
+            result.switch_cases[ir.address] = cases
+            switch_targets[ir.address] = destinations
         lifted.append(ir)
-    for edge in flow.edges:
-        if not edge.resolved:
-            result.error = "unresolved Dalvik edge " + str(edge.source) + " -> " + str(edge.target)
-            return result
-        if edge.target in result_sites:
-            result.error = "Dalvik branch enters move-result at " + str(edge.target)
-            return result
-    graph: ControlFlowGraph = build_cfg(lifted)
-    visited: dict[int, bool] = {}
-    pending: list[int] = [graph.entry]
-    visited[graph.entry] = True
-    cursor: int = 0
-    while cursor < len(pending):
-        block: int = block_index(graph, pending[cursor])
-        cursor = cursor + 1
-        for target in graph.blocks[block].successors:
-            if target not in visited:
-                visited[target] = True
-                pending.append(target)
-    if len(visited) != len(graph.blocks):
-        result.error = "unreachable Dalvik blocks require CFG pruning"
-        return result
+    graph: ControlFlowGraph = build_cfg(lifted, switch_targets)
     result.ssa = build_ssa(graph, lifted, False, False, item.registers + (1 if has_result_word else 0))
     result.instructions = lifted
     return result

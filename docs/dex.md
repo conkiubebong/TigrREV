@@ -84,15 +84,17 @@ lines show register versions. Phi operands include the predecessor block
 offset that supplies each value.
 
 The pass supports 32-bit moves, constants, integer arithmetic with wrap
-semantics, bitwise operations, masked shifts, comparisons, branches and
-returns. The synthetic `reg.input` record has size zero at `code_off`.
+semantics, bitwise operations, masked shifts, comparisons, branches,
+packed and sparse switches, and returns. The synthetic `reg.input`
+record has size zero at `code_off`.
 It defines the incoming words in register order so a back edge to the
 first decoded instruction can merge with the actual entry path.
 
-The limit is 256 registers and 4,096 code units. Methods with opaque
-operations, exception regions, unresolved edges, or unreachable blocks
-receive diagnostics. The first pass models register words and leaves
-managed types, calls, memory, and exception states open.
+The limit is 256 registers and 4,096 code units. The pass excludes
+unreachable blocks and payload records from SSA. Reachable opaque
+operations, unresolved edges, exception regions and malformed switch
+tables receive diagnostics. The first pass models register words and
+leaves managed types, calls, memory, and exception states open.
 
 ## Export a scalar method to Tigr
 
@@ -122,6 +124,10 @@ masks shift counts to five bits. Multi-block methods use a dispatcher.
 Each edge copies its phi inputs through temporaries before updating
 destination variables, including on loop back edges. Compile the result
 with a caller to exercise the reconstructed function.
+
+Switch dispatch compares the signed selector with the decoded case keys
+and preserves the bytecode default destination. Keys that share a
+destination share a predecessor at that block's phis.
 
 ## Compare with Android build tools
 
@@ -169,6 +175,10 @@ For `scalarJoin`, compare the signed branch, XOR, multiply, and loop
 updates from `dexdump -d` with `dex-ir`. D8 places the merge at the loop
 header. Its phis retain the values from both arms and the updated values
 from the back edge.
+
+Export `denseSwitch`, `sparseSwitch`, and `switchJoin` to check negative
+case keys, default fallthrough, and the merged result when several
+cases enter the same loop.
 
 Export `scalarJoin`, `scalarBits`, and `scalarSwap` to check branching
 and arithmetic, signed and unsigned shifts, and simultaneous loop

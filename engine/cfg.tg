@@ -54,7 +54,7 @@ def is_branch(opcode: str) -> bool:
 
 def is_terminal(opcode: str) -> bool:
     return opcode == "control.jump" or opcode == "control.indirect_jump" \
-        or opcode == "control.return"
+        or opcode == "control.return" or opcode == "control.switch"
 
 
 def block_index(graph: ControlFlowGraph, start: int) -> int:
@@ -76,7 +76,8 @@ def instruction_at(instructions: list[IrInstruction], address: int) -> EdgeInfo:
     return EdgeInfo("unknown", 0)
 
 
-def build_cfg(instructions: list[IrInstruction]) -> ControlFlowGraph:
+def build_cfg(instructions: list[IrInstruction],
+              switch_targets: dict[int, list[int]] = {}) -> ControlFlowGraph:
     if len(instructions) == 0:
         return ControlFlowGraph(0)
     leaders: list[int] = [instructions[0].address]
@@ -88,7 +89,10 @@ def build_cfg(instructions: list[IrInstruction]) -> ControlFlowGraph:
             add_leader(leaders, instruction.target)
             if i + 1 < len(instructions):
                 add_leader(leaders, instructions[i + 1].address)
-        elif instruction.opcode == "control.return":
+        elif instruction.opcode == "control.return" or instruction.opcode == "control.switch":
+            if instruction.opcode == "control.switch" and instruction.address in switch_targets:
+                for case_index in range(len(switch_targets[instruction.address])):
+                    add_leader(leaders, switch_targets[instruction.address][case_index])
             if i + 1 < len(instructions):
                 add_leader(leaders, instructions[i + 1].address)
     graph: ControlFlowGraph = ControlFlowGraph(instructions[0].address)
@@ -104,6 +108,10 @@ def build_cfg(instructions: list[IrInstruction]) -> ControlFlowGraph:
         last: EdgeInfo = instruction_at(instructions, last_address)
         if last.opcode == "control.jump":
             add_successor(graph, block, last.target)
+        elif last.opcode == "control.switch":
+            if last_address in switch_targets:
+                for case_index in range(len(switch_targets[last_address])):
+                    add_successor(graph, block, switch_targets[last_address][case_index])
         elif last.opcode == "control.indirect_jump":
             pass
         elif is_branch(last.opcode):

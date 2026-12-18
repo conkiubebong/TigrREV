@@ -106,4 +106,25 @@ public final class DalvikBoundsFixture {
     public static int scalarRecursive(int value) {
         return value <= 0 ? 0 : 1 + scalarRecursive(value - 1);
     }
+
+    public static int switchJoin(int key, int base, int limit) {
+        switch (key) {
+            case -1000:
+            case 500:
+                base ^= 0x2aaaaaaa;
+                break;
+            case 7:
+                base += key;
+                break;
+            case 60:
+                base = ~base;
+                break;
+            default:
+                base *= 3;
+        }
+        for (int i = 0; i < limit; i++) {
+            base += i ^ key;
+        }
+        return base;
+    }
 }

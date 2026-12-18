@@ -120,6 +120,16 @@ def render_dex_tigr_body(analysis: DexScalarAnalysis, identity: str, item: DexCo
                 lines.append(indent + "else:")
                 emit_dex_transfer(lines, indent + "    ", block.start, analysis.ssa.blocks[index + 1])
                 terminal = True
+            elif instruction.opcode == "control.switch":
+                selector: str = normalize_value(instruction.reads[0])
+                for case_index in range(len(analysis.switch_cases[instruction.address])):
+                    key: int = analysis.switch_cases[instruction.address][case_index].key
+                    target: int = analysis.switch_cases[instruction.address][case_index].target
+                    lines.append(indent + "if " + selector + " == " + str(key) + ":")
+                    emit_dex_transfer(lines, indent + "    ", block.start, analysis.ssa.blocks[indices[target]])
+                    lines.append(indent + "    continue")
+                emit_dex_transfer(lines, indent, block.start, analysis.ssa.blocks[indices[instruction.target]])
+                terminal = True
             elif instruction.opcode != "nop":
                 lines.append(indent + normalize_value(instruction.writes[0]) + " = " + dex_tigr_expression(instruction))
         if not terminal:

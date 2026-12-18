@@ -33,11 +33,13 @@ class DexGraph:
     blocks: list[DexBlock]
     edges: list[DexEdge]
     notes: list[str]
+    switch_cases: dict[int, list[SwitchCase]]
 
     def __init__(self) -> None:
         self.blocks = []
         self.edges = []
         self.notes = []
+        self.switch_cases = {}
 
 
 def build_dex_cfg(data: list[int], item: DexCodeItem, instructions: list[Instruction],
@@ -96,6 +98,7 @@ def build_dex_cfg(data: list[int], item: DexCodeItem, instructions: list[Instruc
             for case in cases:
                 explicit.append(DexEdge(address, case.target, "case:" + str(case.key), case.target in valid))
                 leaders[case.target] = True
+            graph.switch_cases[address] = cases
         if address in terminals:
             leaders[after] = True
 

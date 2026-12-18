@@ -43,6 +43,31 @@ assert loop.ssa.blocks[1].phis[0].incoming[0] == "v0#1"
 assert loop.ssa.blocks[1].phis[0].incoming[1] == loop.ssa.blocks[2].instructions[0].writes[0]
 assert loop.ssa.blocks[3].instructions[0].reads[0] == loop.ssa.blocks[1].phis[0].result
 
+packed_words: list[int] = [0x012B, 10, 0, 0x1012, 0x0428, 0x2012, 0x0228, 0x3012, 0x000F,
+                            0, 0x0100, 2, 0xFFFE, 0xFFFF, 5, 0, 7, 0]
+packed: DexScalarAnalysis = analyze_words(packed_words, 2, 1)
+assert packed.error == ""
+assert packed.instructions[1].opcode == "control.switch" and packed.instructions[1].target == 22
+assert packed.switch_cases[16][0].key == -2 and packed.switch_cases[16][0].target == 26
+assert packed.switch_cases[16][1].key == -1 and packed.switch_cases[16][1].target == 30
+assert packed.ssa.blocks[0].instructions[1].reads[0] == "v1#1"
+assert packed.ssa.blocks[4].start == 32 and len(packed.ssa.blocks[4].phis[0].incoming) == 3
+assert packed.ssa.blocks[4].phis[0].incoming[0] == "v0#1"
+assert packed.ssa.blocks[4].phis[0].incoming[1] == "v0#2"
+assert packed.ssa.blocks[4].phis[0].incoming[2] == "v0#3"
+assert packed.instructions[len(packed.instructions) - 1].address == 32
+
+sparse_words: list[int] = [0x012C, 10, 0, 0x1012, 0x0428, 0x2012, 0x0228, 0x3012, 0x000F,
+                            0, 0x0200, 2, 0xFC18, 0xFFFF, 1000, 0, 5, 0, 5, 0]
+sparse: DexScalarAnalysis = analyze_words(sparse_words, 2, 1)
+assert sparse.error == "" and len(sparse.ssa.blocks) == 4
+assert sparse.switch_cases[16][0].key == -1000 and sparse.switch_cases[16][0].target == 26
+assert sparse.switch_cases[16][1].key == 1000 and sparse.switch_cases[16][1].target == 26
+assert len(sparse.ssa.blocks[3].phis[0].incoming) == 2
+sparse_words[16] = 10
+bad_switch: DexScalarAnalysis = analyze_words(sparse_words, 2, 1)
+assert bad_switch.error == "unresolved Dalvik edge 16 -> 36"
+
 wide_words: list[int] = [0x0014, 0, 0x8000, 0x0015, 0xFFFF, 0x00E2, 0x3F00, 0x000F]
 wide: DexScalarAnalysis = analyze_words(wide_words, 1)
 assert wide.error == ""
