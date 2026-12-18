@@ -8,13 +8,17 @@ class Instruction:
     size: int
     mnemonic: str
     operands: str
+    type_index: int
+    table_index: int
 
     def __init__(self, address: int, size: int, mnemonic: str,
-                 operands: str) -> None:
+                 operands: str, type_index: int = -1, table_index: int = -1) -> None:
         self.address = address
         self.size = size
         self.mnemonic = mnemonic
         self.operands = operands
+        self.type_index = type_index
+        self.table_index = table_index
 
 
 def invalid(address: int) -> Instruction:
@@ -71,6 +75,16 @@ def decode_one(data: list[int], offset: int, address: int, limit: int = -1) -> I
                 return invalid(address)
             depths.append(str(entry))
         return Instruction(address, cursor - offset, "br_table", ", ".join(depths))
+    if opcode == 0x11:
+        type_index, table_at = read_wasm_u32(data, offset + 1, end)
+        if table_at < 0:
+            return invalid(address)
+        table_index, next_offset = read_wasm_u32(data, table_at, end)
+        if next_offset < 0:
+            return invalid(address)
+        return Instruction(address, next_offset - offset, "call_indirect",
+                           "type=" + str(type_index) + ", table=" + str(table_index),
+                           type_index, table_index)
     if opcode == 0x10 or opcode == 0x20 or opcode == 0x21 or opcode == 0x22:
         value, next_offset = read_wasm_u32(data, offset + 1, end)
         if next_offset < 0:

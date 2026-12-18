@@ -34,6 +34,8 @@ class WasmFunctionIndex:
     imported_functions: int
     function_types: list[int]
     signatures: list[WasmSignature]
+    table_types: list[str]
+    tables_known: bool
     error: str
 
     def __init__(self) -> None:
@@ -41,6 +43,8 @@ class WasmFunctionIndex:
         self.imported_functions = 0
         self.function_types = []
         self.signatures = []
+        self.table_types = []
+        self.tables_known = True
         self.error = ""
 
 
@@ -116,8 +120,28 @@ def skip_limits(data: list[int], start: int, end: int, memory: bool) -> int:
     return cursor
 
 
+def read_table_type(data: list[int], cursor: int, end: int, tables: list[str]) -> int:
+    if cursor >= end or not supported_reference_type(data[cursor]):
+        return -1
+    next_cursor: int = skip_limits(data, cursor + 1, end, False)
+    if next_cursor >= 0:
+        tables.append(value_type_name(data[cursor]))
+    return next_cursor
+
+
+def read_defined_table_types(data: list[int], start: int, end: int, tables: list[str]) -> bool:
+    count, cursor = read_wasm_u32(data, start, end)
+    if cursor < 0 or count > 100000 or count > (end - cursor) // 3:
+        return False
+    for _index in range(count):
+        cursor = read_table_type(data, cursor, end, tables)
+        if cursor < 0:
+            return False
+    return cursor == end
+
+
 def read_function_import_types(data: list[int], start: int, end: int,
-                               function_types: list[int]) -> int:
+                               function_types: list[int], tables: list[str]) -> int:
     count, cursor = read_wasm_u32(data, start, end)
     if cursor < 0 or count > 100000:
         return -1
@@ -134,8 +158,8 @@ def read_function_import_types(data: list[int], start: int, end: int,
             import_type, cursor = read_wasm_u32(data, cursor, end)
             if cursor >= 0:
                 function_types.append(import_type)
-        elif kind == 1 and cursor < end and supported_reference_type(data[cursor]):
-            cursor = skip_limits(data, cursor + 1, end, False)
+        elif kind == 1:
+            cursor = read_table_type(data, cursor, end, tables)
         elif kind == 2:
             cursor = skip_limits(data, cursor, end, True)
         elif kind == 3 and end - cursor >= 2 \
@@ -188,7 +212,7 @@ def read_wasm_functions(data: list[int]) -> WasmFunctionIndex:
                 result.error = "WebAssembly import section is out of order"
                 return result
             result.imported_functions = read_function_import_types(data, start, end,
-                                                                  result.function_types)
+                                                                  result.function_types, result.table_types)
             if result.imported_functions < 0:
                 result.error = "malformed or unsupported WebAssembly imports"
                 return result
@@ -210,6 +234,12 @@ def read_wasm_functions(data: list[int]) -> WasmFunctionIndex:
                 result.error = "invalid WebAssembly function declarations"
                 return result
             phase = 3
+        elif section.flags == 4:
+            if phase >= 4:
+                result.tables_known = False
+            else:
+                result.tables_known = read_defined_table_types(data, start, end, result.table_types)
+                phase = 4
         elif section.flags == 10:
             body_count, cursor = read_wasm_u32(data, start, end)
             if cursor < 0 or body_count != len(types):
@@ -231,7 +261,7 @@ def read_wasm_functions(data: list[int]) -> WasmFunctionIndex:
             if cursor != end:
                 result.error = "trailing bytes in WebAssembly code section"
                 return result
-            phase = 4
+            phase = 5
     if len(functions) != len(types):
         result.error = "missing WebAssembly code section"
         return result

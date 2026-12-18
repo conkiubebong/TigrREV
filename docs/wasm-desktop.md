@@ -25,6 +25,15 @@ Unsupported instructions, unresolved signatures, and inconsistent stack
 counts leave an explicit diagnostic. The call and return rules are defined
 in the [WebAssembly execution specification](https://webassembly.github.io/spec/core/exec/instructions.html#function-calls).
 
+`call_indirect` keeps the encoded type and table indices and consumes the
+selector above the call arguments. Table indices count imported tables
+before declared tables. For a known `funcref` table and ordinary function
+signature, the renderer emits `call_indirect_checked(table_N[selector],
+type_M, ...)` and the signature's results. The operation denotes a runtime
+lookup and keeps the bounds, null-entry and type checks implicit in
+`call_indirect`. Missing or unsupported table metadata leaves a diagnostic
+and stops the preview at the call.
+
 The renderer supports `if`/`else`, standalone blocks, and loops, including
 indexed block signatures. Block exits carry the target's result operands.
 Loop back-edges assign the loop parameters together before jumping to the
@@ -85,3 +94,18 @@ export `sum_down` and `table_pick` to check label branches. `sum_down`
 uses `br_if` to carry an accumulated value out of a block and `br` to
 return to the loop header. `table_pick` uses an inner and an outer block to
 produce different results for case zero and the default.
+
+## Check an indirect call
+
+```bash
+mkdir -p work/wasm-indirect
+wat2wasm tests/fixtures/wasm-indirect-call.wat -o work/wasm-indirect/dispatch.wasm
+wasm-objdump -d work/wasm-indirect/dispatch.wasm
+./out/tigrrev-linux wasm-functions work/wasm-indirect/dispatch.wasm
+```
+
+Run `decompile FILE OFFSET` on function index 3. Its pseudocode should
+contain `call_indirect_checked(table_1[param_2], type_0, param_0, param_1)`.
+A WebAssembly runtime should return 26 and 12 from `dispatch(19, 7, slot)`
+at slots 0 and 1 respectively. Slots 2 through 4 should trap for an
+incompatible function, a null entry, and an out-of-bounds index respectively.

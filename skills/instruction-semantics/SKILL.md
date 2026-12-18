@@ -27,3 +27,9 @@ and 64-bit destinations. Keep the base and scaled index as register
 dependencies and leave memory reads empty. A 32-bit destination writes
 the full register with the computed address truncated to its low word.
 Check a no-base SIB and a REX-extended index as well as a compiler fixture.
+
+For WebAssembly `call_indirect`, decode bounded type and table indices
+independently. Count imported tables before defined tables and take the
+selector from the stack above the signature's parameters. Preserve runtime
+table checks in pseudocode. Check a nonzero table index and verify dispatch
+and traps with the [WAT fixture](../../docs/wasm-desktop.md#check-an-indirect-call).

@@ -37,4 +37,11 @@ assert decoded[2].mnemonic == "else"
 assert decoded[3].mnemonic == "br_if" and decoded[3].operands == "3"
 truncated_type: list[int] = [0x04, 0x80, 0x01]
 assert len(decode_block(truncated_type, 0, 0, 3, 2)) == 0
+indirect: list[int] = [0x11, 0x81, 0x01, 0x82, 0x01, 0x0B]
+decoded = decode_block(indirect, 0, 0, 2)
+assert decoded[0].mnemonic == "call_indirect" and decoded[0].size == 5
+assert decoded[0].type_index == 129 and decoded[0].table_index == 130
+assert decoded[0].operands == "type=129, table=130" and decoded[1].address == 5
+assert len(decode_block(indirect, 0, 0, 2, 4)) == 0
+assert len(decode_block([0x11, 0, 0x80, 0x80, 0x80, 0x80, 0x10], 0, 0, 1)) == 0
 print("wasm tests: ok")

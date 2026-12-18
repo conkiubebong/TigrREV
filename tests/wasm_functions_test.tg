@@ -41,4 +41,15 @@ overflow_section: list[int] = [0, 97, 115, 109, 1, 0, 0, 0, 0, 128, 128, 128, 12
 assert inspect_bytes(overflow_section).format == "unknown"
 duplicate: list[int] = [0, 97, 115, 109, 1, 0, 0, 0, 1, 1, 0, 1, 1, 0]
 assert inspect_bytes(duplicate).format == "unknown"
+
+tables: list[int] = [
+    0, 0x61, 0x73, 0x6D, 1, 0, 0, 0,
+    2, 7, 1, 0, 0, 1, 0x6F, 0, 1,
+    4, 5, 1, 0x70, 1, 1, 2,
+]
+table_index: WasmFunctionIndex = read_wasm_functions(tables)
+assert table_index.error == "" and table_index.tables_known and len(table_index.table_types) == 2
+assert table_index.table_types[0] == "externref" and table_index.table_types[1] == "funcref"
+tables[len(tables) - 1] = 0
+assert not read_wasm_functions(tables).tables_known
 print("WASM function index tests: ok")

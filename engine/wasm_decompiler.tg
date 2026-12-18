@@ -232,18 +232,36 @@ def result_text(values: list[str], empty: str) -> str:
 def render_typed_call(lines: list[str], stack: list[str], top: int,
                       instruction: Instruction, module: WasmFunctionIndex,
                       floor: int, indent: str) -> int:
-    function_index: int = operand_value(instruction.operands)
-    type_index: int = signature_index(module, function_index)
-    if type_index < 0:
-        lines.append(indent + "/* unresolved signature for call_func_" + instruction.operands + " */")
+    indirect: bool = instruction.mnemonic == "call_indirect"
+    type_index: int = instruction.type_index if indirect \
+        else signature_index(module, operand_value(instruction.operands))
+    call_name: str = "call_indirect_checked" if indirect else "call_func_" + instruction.operands
+    if type_index < 0 or type_index >= len(module.signatures):
+        lines.append(indent + "/* unresolved signature for " + call_name + " */")
         return -1
+    argument_end: int = top - 1 if indirect else top
+    if indirect:
+        table: int = instruction.table_index
+        if not module.tables_known or table < 0 or table >= len(module.table_types) \
+                or module.table_types[table] != "funcref":
+            lines.append(indent + "/* unresolved function table for call_indirect: "
+                         + str(table) + " */")
+            return -1
+        if argument_end < floor:
+            lines.append(indent + "/* missing call_indirect selector */")
+            return -1
     signature: WasmSignature = module.signatures[type_index]
-    argument_start: int = top - len(signature.parameters)
+    argument_start: int = argument_end - len(signature.parameters)
     if argument_start < floor:
         lines.append(indent + "/* insufficient call arguments at " + str(instruction.address) + " */")
         return -1
-    arguments: list[str] = stack[argument_start:top]
-    call: str = "call_func_" + instruction.operands + "(" + ", ".join(arguments) + ")"
+    arguments: list[str] = []
+    if indirect:
+        arguments.append("table_" + str(instruction.table_index) + "[" + stack[argument_end] + "]")
+        arguments.append("type_" + str(type_index))
+    values: list[str] = stack[argument_start:argument_end]
+    arguments.extend(values)
+    call: str = call_name + "(" + ", ".join(arguments) + ")"
     results: list[str] = []
     for index in range(len(signature.results)):
         name: str = "result_" + str(instruction.address) + "_" + str(index)
@@ -448,7 +466,8 @@ def render_wasm_stack(data: list[int], offset: int, name: str, size: int,
                     top = push_value(stack, top, merged)
             continue
         if unsupported_control(mnemonic) or (not typed and (starts_region(mnemonic)
-                or mnemonic == "else" or mnemonic == "br" or mnemonic == "br_if" or mnemonic == "br_table")):
+                or mnemonic == "else" or mnemonic == "br" or mnemonic == "br_if" or mnemonic == "br_table"
+                or mnemonic == "call_indirect")):
             lines.append(indent + "/* unsupported opcode " + mnemonic + " "
                          + instruction.operands + "; remainder omitted */")
             unsupported = True
@@ -552,7 +571,7 @@ def render_wasm_stack(data: list[int], offset: int, name: str, size: int,
                              + "(" + left + ", " + right + ");")
                 expression = arithmetic_name
             top = push_value(stack, top, expression)
-        elif instruction.mnemonic == "call":
+        elif instruction.mnemonic == "call" or instruction.mnemonic == "call_indirect":
             if typed:
                 top = render_typed_call(lines, stack, top, instruction, module, floor, indent)
                 if top < 0:

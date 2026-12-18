@@ -59,6 +59,42 @@ def test_typed_calls_and_return() -> None:
 test_typed_calls_and_return()
 
 
+def test_indirect_call() -> None:
+    module: WasmFunctionIndex = WasmFunctionIndex()
+    target: WasmSignature = WasmSignature()
+    target.parameters = ["i32", "i64"]
+    target.results = ["i64", "i32"]
+    caller: WasmSignature = WasmSignature()
+    caller.parameters = ["i32"]
+    caller.results = ["i64", "i32"]
+    module.signatures.append(target)
+    module.signatures.append(caller)
+    module.function_types = [1]
+    module.table_types = ["externref", "funcref"]
+    code: list[int] = [0x41, 4, 0x42, 13, 0x20, 0, 0x11, 0, 1, 0x0B]
+    function: WasmFunction = WasmFunction(0, 0, len(code), 1)
+    output: str = render_wasm_body(code, function, module)
+    assert output.find("call_indirect_checked(table_1[param_0], type_0, 4, 13);") >= 0
+    assert output.find("return (result_6_0, result_6_1);") >= 0
+    code[8] = 0
+    output = render_wasm_body(code, function, module)
+    assert output.find("unresolved function table for call_indirect: 0") >= 0
+    assert output.find("return ") < 0
+    code[8] = 2
+    assert render_wasm_body(code, function, module).find("unresolved function table") >= 0
+    code[8] = 1
+    code[7] = 2
+    assert render_wasm_body(code, function, module).find("unresolved signature") >= 0
+    code[7] = 0
+    code[4] = 0x01
+    code[5] = 0x01
+    assert render_wasm_body(code, function, module).find("insufficient call arguments") >= 0
+    assert render_wasm_method(code, 0, "raw").find("unsupported opcode call_indirect") >= 0
+
+
+test_indirect_call()
+
+
 def test_structured_if_results() -> None:
     module: WasmFunctionIndex = WasmFunctionIndex()
     signature: WasmSignature = WasmSignature()
