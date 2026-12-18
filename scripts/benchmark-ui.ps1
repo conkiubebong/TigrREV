@@ -2,7 +2,8 @@ param(
     [Parameter(Mandatory = $true)]
     [string]$InputPath,
     [int]$Iterations = 3,
-    [string]$OutputPath = ""
+    [string]$OutputPath = "",
+    [switch]$IncludeAnalyzeReplay
 )
 
 $ErrorActionPreference = "Stop"
@@ -12,7 +13,26 @@ if ($Iterations -lt 1 -or $Iterations -gt 100) {
 $repoRoot = Split-Path -Parent $PSScriptRoot
 $resolvedInput = (Resolve-Path -LiteralPath $InputPath -ErrorAction Stop).Path
 $hash = (Get-FileHash -LiteralPath $resolvedInput -Algorithm SHA256).Hash
+$compilerVersion = (& daomai --version | Out-String).Trim()
+if ($LASTEXITCODE -ne 0 -or $compilerVersion -eq "") { throw "Could not identify DaoMai" }
 $rows = @()
+
+function New-BenchmarkRow([string]$label, [string]$inputSha256,
+                          [string]$executableSha256, [double[]]$samples) {
+    return [pscustomobject]@{
+        Command = $label
+        Iterations = $samples.Count
+        InputSha256 = $inputSha256
+        InputKind = $(if ($inputSha256) { "file" } else { "embedded fixture" })
+        ExecutableSha256 = $executableSha256
+        Target = "windows-x64"
+        MinMs = [math]::Round((($samples | Measure-Object -Minimum).Minimum), 3)
+        AvgMs = [math]::Round((($samples | Measure-Object -Average).Average), 3)
+        MaxMs = [math]::Round((($samples | Measure-Object -Maximum).Maximum), 3)
+        Compiler = $compilerVersion
+        BuildMode = "release"
+    }
+}
 
 function Measure-Executable([string]$label, [string]$program,
                             [string[]]$arguments, [string]$inputSha256) {
@@ -31,16 +51,35 @@ function Measure-Executable([string]$label, [string]$program,
     if ((Get-FileHash -LiteralPath $program -Algorithm SHA256).Hash -cne $executableSha256) {
         throw "The UI benchmark executable changed during $label"
     }
-    return [pscustomobject]@{
-        Command = $label
-        Iterations = $Iterations
-        InputSha256 = $inputSha256
-        InputKind = $(if ($inputSha256) { "file" } else { "embedded fixture" })
-        ExecutableSha256 = $executableSha256
-        Target = "windows-x64"
-        MinMs = [math]::Round((($samples | Measure-Object -Minimum).Minimum), 3)
-        AvgMs = [math]::Round((($samples | Measure-Object -Average).Average), 3)
-        MaxMs = [math]::Round((($samples | Measure-Object -Maximum).Maximum), 3)
+    New-BenchmarkRow $label $inputSha256 $executableSha256 $samples
+}
+
+function Measure-AnalyzeReplay([string]$program) {
+    $executableSha256 = (Get-FileHash -LiteralPath $program -Algorithm SHA256).Hash
+    $samples = [ordered]@{ click = @(); model = @(); frame = @() }
+    for ($iteration = 0; $iteration -lt $Iterations; $iteration++) {
+        $output = & $program $resolvedInput
+        if ($LASTEXITCODE -ne 0) { throw "Analyze replay failed: $output" }
+        $timings = @{}
+        foreach ($line in $output) {
+            if ($line -cnotmatch '^(click|model|frame)_us=([0-9]+)$' -or
+                    $timings.ContainsKey($Matches[1])) {
+                throw "Invalid Analyze replay measurement: $line"
+            }
+            $timings[$Matches[1]] = [long]$Matches[2]
+        }
+        if ($timings.Count -ne $samples.Count -or $timings.model + $timings.frame -gt $timings.click) {
+            throw "Analyze replay timing phases are incomplete or inconsistent"
+        }
+        foreach ($phase in $timings.Keys) {
+            $samples[$phase] += $timings[$phase] / 1000.0
+        }
+    }
+    if ((Get-FileHash -LiteralPath $program -Algorithm SHA256).Hash -cne $executableSha256) {
+        throw "The UI benchmark executable changed during the Analyze replay"
+    }
+    foreach ($phase in $samples.Keys) {
+        New-BenchmarkRow "ui-analyze-$phase" $hash $executableSha256 $samples[$phase]
     }
 }
 
@@ -58,6 +97,12 @@ try {
     if ($LASTEXITCODE -ne 0) { throw "desktop model build failed" }
     $rows += Measure-Executable "ui-smoke" $uiExecutable @() ""
     $rows += Measure-Executable "desktop-model" $modelExecutable @($resolvedInput) $hash
+    if ($IncludeAnalyzeReplay) {
+        $replayExecutable = Join-Path $benchmarkRoot "ui-replay-benchmark.exe"
+        & daomai build --strict --release apps\desktop\ui_replay_benchmark.tg --path . -o $replayExecutable
+        if ($LASTEXITCODE -ne 0) { throw "Analyze replay build failed" }
+        $rows += Measure-AnalyzeReplay $replayExecutable
+    }
 }
 finally {
     Pop-Location

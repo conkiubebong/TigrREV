@@ -62,33 +62,6 @@ def main() -> None:
             for line in register_lines:
                 state.memory_lines.append(line)
 
-    def apply_snapshot(value: AnalysisSnapshot):
-        state.file_name = value.file_name
-        state.machine = value.machine
-        state.slice_choices = value.slice_choices[:len(value.slice_choices)]
-        state.selected_slice = value.selected_slice
-        state.section_lines = value.section_lines[:len(value.section_lines)]
-        state.strings_lines = value.strings_lines[:len(value.strings_lines)]
-        state.import_lines = value.import_lines[:len(value.import_lines)]
-        state.export_lines = value.export_lines[:len(value.export_lines)]
-        state.relocation_lines = value.relocation_lines[:len(value.relocation_lines)]
-        state.jni_lines = value.jni_lines[:len(value.jni_lines)]
-        state.xref_lines = value.xref_lines[:len(value.xref_lines)]
-        state.function_lines = value.function_lines[:len(value.function_lines)]
-        state.function_addresses = value.function_addresses[:len(value.function_addresses)]
-        state.assembly_lines = value.assembly_lines[:len(value.assembly_lines)]
-        state.pseudocode_lines = value.pseudocode_lines[:len(value.pseudocode_lines)]
-        state.abi_lines = value.abi_lines[:len(value.abi_lines)]
-        state.cfg_lines = value.cfg_lines[:len(value.cfg_lines)]
-        state.call_lines = value.call_lines[:len(value.call_lines)]
-        state.hex_lines = value.hex_lines[:len(value.hex_lines)]
-        state.memory_lines = value.memory_lines[:len(value.memory_lines)]
-        state.runtime_lines = value.runtime_lines[:len(value.runtime_lines)]
-        state.knowledge_lines = value.knowledge_lines[:len(value.knowledge_lines)]
-        state.tigr_source = value.tigr_source
-        state.tigr_complete = value.tigr_complete
-        state.status = value.status
-
     def load_snapshot(path: str, requested_address: int = 0) -> AnalysisSnapshot:
         slice_index: int = slice_by_path[path] if path in slice_by_path else -1
         return snapshot_from_file(path, requested_address, "", 0,
@@ -107,7 +80,7 @@ def main() -> None:
             index = len(state.tab_paths) - 1
         state.active_tab = index
         snapshot: AnalysisSnapshot = load_snapshot(path)
-        apply_snapshot(snapshot)
+        state.apply_snapshot(snapshot)
     live_pid: int = 0
     live_tid: int = 0
     live_address: int = -1
@@ -139,7 +112,7 @@ def main() -> None:
             project_analysis_limit, runtime_trace_path, runtime_maps_path)
         state.tab_paths.append(binary_path)
         state.active_tab = 0
-        apply_snapshot(snapshot)
+        state.apply_snapshot(snapshot)
         append_live_memory(live_pid, live_tid, live_address, live_length)
     while win.poll(inp, 16):
         ui.begin_frame(inp)
@@ -165,14 +138,14 @@ def main() -> None:
                 state.active_tab = selected_tab
                 binary_path = state.tab_paths[selected_tab]
                 tab_snapshot: AnalysisSnapshot = load_snapshot(binary_path)
-                apply_snapshot(tab_snapshot)
+                state.apply_snapshot(tab_snapshot)
         if state.action == "analyze" and binary_path != "":
             refreshed: AnalysisSnapshot = load_snapshot(binary_path)
-            apply_snapshot(refreshed)
+            state.apply_snapshot(refreshed)
         if state.action.startswith("slice:") and binary_path != "":
             slice_by_path[binary_path] = int(state.action[6:])
             slice_snapshot: AnalysisSnapshot = load_snapshot(binary_path)
-            apply_snapshot(slice_snapshot)
+            state.apply_snapshot(slice_snapshot)
         if state.action == "memory":
             if live_pid > 0 or live_tid > 0:
                 append_live_memory(live_pid, live_tid, live_address,
@@ -195,7 +168,7 @@ def main() -> None:
                 state.status = "Export cancelled"
         if requested_address != 0 and binary_path != "" and state.action == "":
             selected: AnalysisSnapshot = load_snapshot(binary_path, requested_address)
-            apply_snapshot(selected)
+            state.apply_snapshot(selected)
             append_live_memory(live_pid, live_tid, live_address, live_length)
     win.close()
 

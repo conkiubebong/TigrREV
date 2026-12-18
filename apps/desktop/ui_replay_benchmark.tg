@@ -1,0 +1,72 @@
+"""Measure a native Analyze click through model refresh and software drawing."""
+
+import sys
+from apps.desktop.model import AnalysisSnapshot, snapshot_from_file
+from apps.desktop.shell import ShellState, shell_frame
+from daomaiui.core.context import Ui
+from daomaiui.core.types import DUI_BTN_PRIMARY, UiInput
+from daomaiui.platform.win32 import dui_win32_ticks, dui_win32_ticks_per_second
+from daomaiui.render.raster import UiFramebuffer, dui_render
+
+
+def draw_frame(ui: Ui, input_state: UiInput, state: ShellState,
+               framebuffer: UiFramebuffer) -> None:
+    ui.begin_frame(input_state)
+    shell_frame(ui, state)
+    ui.end_frame()
+    input_state.frame_done()
+    dui_render(framebuffer, ui.draw)
+
+
+def main() -> None:
+    if len(sys.argv) != 2:
+        print("usage: ui_replay_benchmark FILE")
+        sys.exit(2)
+    path: str = sys.argv[1]
+    original: AnalysisSnapshot = snapshot_from_file(path)
+    if original.format == "unknown":
+        print("unsupported or malformed input")
+        sys.exit(1)
+    state: ShellState = ShellState()
+    state.tab_paths = [path]
+    state.apply_snapshot(original)
+    ui: Ui = Ui()
+    input_state: UiInput = UiInput()
+    input_state.screen_w = 1280
+    input_state.screen_h = 800
+    framebuffer: UiFramebuffer = UiFramebuffer()
+    framebuffer.resize(input_state.screen_w, input_state.screen_h)
+    draw_frame(ui, input_state, state, framebuffer)
+    analyze_id: int = ui.make_id("Analyze")
+    hit: int = 0
+    while hit < len(ui.hits) and ui.hits[hit] != analyze_id:
+        hit = hit + 6
+    assert hit < len(ui.hits), "Analyze has no visible hit bounds"
+    x: int = ui.hits[hit + 1] + ui.hits[hit + 3] // 2
+    y: int = ui.hits[hit + 2] + ui.hits[hit + 4] // 2
+
+    frequency: int = dui_win32_ticks_per_second()
+    start: int = dui_win32_ticks()
+    input_state.pointer_move(x, y)
+    input_state.pointer_button(DUI_BTN_PRIMARY, True)
+    draw_frame(ui, input_state, state, framebuffer)
+    assert state.action == "", "Analyze ran on press"
+    input_state.pointer_button(DUI_BTN_PRIMARY, False)
+    draw_frame(ui, input_state, state, framebuffer)
+    assert state.action == "analyze", "Analyze did not run on release"
+    model_start: int = dui_win32_ticks()
+    refreshed: AnalysisSnapshot = snapshot_from_file(path)
+    assert refreshed.format == original.format and refreshed.machine == original.machine
+    state.apply_snapshot(refreshed)
+    frame_start: int = dui_win32_ticks()
+    draw_frame(ui, input_state, state, framebuffer)
+    finish: int = dui_win32_ticks()
+    assert state.action == "" and state.status == refreshed.status
+    assert len(ui.draw.cmds) > 0
+
+    print("click_us=" + str((finish - start) * 1000000 // frequency))
+    print("model_us=" + str((frame_start - model_start) * 1000000 // frequency))
+    print("frame_us=" + str((finish - frame_start) * 1000000 // frequency))
+
+
+main()

@@ -1,6 +1,7 @@
 """Immediate-mode DaoMaiUI shell for the TigrRev analysis workspace."""
 
 from daomaiui.core.context import Ui
+from apps.desktop.model import AnalysisSnapshot
 
 
 class ShellState:
@@ -64,6 +65,33 @@ class ShellState:
         self.action = ""
         self.tigr_source = ""
         self.tigr_complete = False
+
+    def apply_snapshot(self, value: AnalysisSnapshot) -> None:
+        self.file_name = value.file_name
+        self.machine = value.machine
+        self.slice_choices = value.slice_choices[:len(value.slice_choices)]
+        self.selected_slice = value.selected_slice
+        self.section_lines = value.section_lines[:len(value.section_lines)]
+        self.strings_lines = value.strings_lines[:len(value.strings_lines)]
+        self.import_lines = value.import_lines[:len(value.import_lines)]
+        self.export_lines = value.export_lines[:len(value.export_lines)]
+        self.relocation_lines = value.relocation_lines[:len(value.relocation_lines)]
+        self.jni_lines = value.jni_lines[:len(value.jni_lines)]
+        self.xref_lines = value.xref_lines[:len(value.xref_lines)]
+        self.function_lines = value.function_lines[:len(value.function_lines)]
+        self.function_addresses = value.function_addresses[:len(value.function_addresses)]
+        self.assembly_lines = value.assembly_lines[:len(value.assembly_lines)]
+        self.pseudocode_lines = value.pseudocode_lines[:len(value.pseudocode_lines)]
+        self.abi_lines = value.abi_lines[:len(value.abi_lines)]
+        self.cfg_lines = value.cfg_lines[:len(value.cfg_lines)]
+        self.call_lines = value.call_lines[:len(value.call_lines)]
+        self.hex_lines = value.hex_lines[:len(value.hex_lines)]
+        self.memory_lines = value.memory_lines[:len(value.memory_lines)]
+        self.runtime_lines = value.runtime_lines[:len(value.runtime_lines)]
+        self.knowledge_lines = value.knowledge_lines[:len(value.knowledge_lines)]
+        self.tigr_source = value.tigr_source
+        self.tigr_complete = value.tigr_complete
+        self.status = value.status
 
 
 def shell_panel(ui: Ui, title: str, lines: list[str]) -> None:

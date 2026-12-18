@@ -37,21 +37,37 @@ different scan bound.
 
 The harness is intentionally a baseline rather than a performance claim.
 Compare reports only when Tigr compiler/runtime, target, build mode, input
-hash, iteration count, and analysis limit are recorded. UI responsiveness is
-measured by the headless DaoMaiUI/model harness:
+hash, iteration count, and analysis limit are recorded. The desktop harness
+measures model load, shell startup, and an optional headless input replay:
 
 ```powershell
 .\scripts\benchmark-ui.ps1 `
   -InputPath E:\path\to\authorized\lib.so `
-  -Iterations 5
+  -Iterations 5 -IncludeAnalyzeReplay
 ```
 
-It builds the two benchmark executables once and measures their native runs,
-so compiler startup is outside the timed runs. The `desktop-model` row
+It builds each selected benchmark executable once and measures its native
+runs, so compiler startup is outside the timed runs. The `desktop-model` row
 uses the selected file and records its SHA-256. The `ui-smoke` row draws
 one frame using the embedded fixture and leaves the file hash blank.
-Both rows record the hash of the executable they ran. The timings include
-process startup and omit interactive input and GPU presentation latency.
+Both rows record the executable hash, compiler version, and build mode.
+Their timings include process startup.
+
+`-IncludeAnalyzeReplay` adds an Analyze click on a warm 1280 × 800 shell.
+The native harness resolves the button's hit bounds from the first frame,
+injects DaoMaiUI pointer-down and pointer-up events, and asserts that only
+the release requests an analysis. It reloads the file and applies the snapshot
+through the same state update used by the desktop.
+
+| Command | Measured interval |
+| --- | --- |
+| `ui-analyze-click` | Pointer press through the software-rasterized result frame, including pointer press and release frames. |
+| `ui-analyze-model` | File reload, analysis, and applying the new snapshot. |
+| `ui-analyze-frame` | Building and software-rasterizing the result frame. |
+
+The replay measures in-process wall-clock time after the first frame. It
+excludes OS input delivery, window presentation, dirty-region optimizations,
+and display latency.
 
 ## Source-backed decoder, DEX and UI baseline
 
@@ -91,6 +107,15 @@ produced the following wall-clock averages:
 | DEX | Decompile `nestedRethrow` | 16.452 | 10.018–20.818 |
 | DEX | Desktop snapshot | 34.828 | 16.784–76.467 |
 | Embedded UI data | Headless frame | 61.911 | 15.143–234.824 |
+
+The Analyze replay used five runs per input on Windows x64 with DaoMai
+0.2.29. The ELF hash prefix was `F1E575D67BF5` and the DEX hash prefix
+was `1BA764C5364A`. Times below are the mean over each set.
+
+| Fixture | Click through result, ms | Reload and apply, ms | Result frame, ms |
+| --- | ---: | ---: | ---: |
+| AArch64 ELF | 12.398 | 3.184 | 3.291 |
+| DEX | 7.091 | 0.430 | 2.193 |
 
 ## Matched decoder windows with Rizin
 
