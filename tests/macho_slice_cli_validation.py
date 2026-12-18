@@ -100,6 +100,42 @@ def check(cli: Path, inputs: Path, artifacts: Path, stripped: bool) -> None:
 
     run("--slice", 0, "symbols", slices[0], error="not a Mach-O universal file")
 
+    left = artifacts / "universal32.macho"
+    right = artifacts / "reordered64.macho"
+    x86_info = run("inspect", slices[0])
+    text = next(line for line in x86_info if line.startswith("section=__TEXT,__text "))
+    code_offset = int(re.search(r" file=(\d+) ", text).group(1))
+    changed_x86 = bytearray(images[0])
+    changed_x86[code_offset] ^= 1
+    changed_thin = artifacts / "changed-x86.macho"
+    changed_thin.write_bytes(changed_x86)
+    right.write_bytes(pack_fixture([images[1], bytes(changed_x86)], wide=True))
+
+    def diff_body(lines: list[str]) -> list[str]:
+        return [line for line in lines if not line.startswith(("left_slice=", "right_slice="))]
+
+    arm_diff = run("diff", left, right, "--right-slice", 0, "--match-functions",
+                   "--left-slice", 1)
+    assert "file_content=equal" in arm_diff
+    assert any(line.startswith("left_slice=1 machine=arm64 ") for line in arm_diff)
+    assert any(line.startswith("right_slice=0 machine=arm64 ") for line in arm_diff)
+    assert diff_body(arm_diff) == run("diff", slices[1], slices[1], "--match-functions")
+
+    x86_diff = run("diff", left, right, "--left-slice", 0, "--right-slice", 1)
+    assert "file_content=different" in x86_diff
+    assert any(line.startswith("section_change=changed name=__TEXT,__text ")
+               and line.endswith(" content=different") for line in x86_diff)
+    assert diff_body(x86_diff) == run("diff", slices[0], changed_thin)
+    assert diff_body(run("diff", left, changed_thin, "--left-slice", 0)) == diff_body(x86_diff)
+    assert diff_body(run("diff", slices[0], right, "--right-slice", 1)) == diff_body(x86_diff)
+
+    run("diff", left, right, "--left-slice", 0, "--left-slice", 1, error="repeated diff option")
+    run("diff", left, right, "--right-slice", error="missing Mach-O slice index")
+    run("diff", left, right, "--right-slice", -1, error="invalid Mach-O slice index")
+    run("diff", left, right, "--left-slice", 2, error="error_input=left")
+    run("diff", slices[0], artifacts / "truncated64.macho", "--right-slice", 0,
+        error="error_input=right")
+
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)

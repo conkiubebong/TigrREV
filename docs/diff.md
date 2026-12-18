@@ -29,8 +29,21 @@ Comparison uses the stored bytes, so relocations can change content.
 The CLI surface is:
 
 ```text
-tigrrev diff LEFT RIGHT [--match-functions]
+tigrrev diff LEFT RIGHT [--left-slice INDEX] [--right-slice INDEX] [--match-functions]
 ```
+
+Choose slices independently when either input is Mach-O universal. Use
+`tigrrev inspect FILE` to find each index. A universal container can store
+the same architecture at a different index in each version.
+
+```text
+tigrrev diff work/old.universal work/new.universal --left-slice 1 --right-slice 0
+```
+
+The `left_slice` and `right_slice` rows record the selected architecture
+and its range in the container. `file_content` covers all bytes of each
+selected image. Symbol and section rows use the same selected images.
+Omit a side's selector to compare its entire thin executable.
 
 With `--match-functions`, the CLI also looks for a removed function and an
 added function with identical stored bytes. Both inputs must have the same
@@ -38,6 +51,8 @@ format, machine, and bitness. Each candidate needs a unique name and a complete,
 nonempty file-backed executable range. An identically named function or a
 repeated body fingerprint on either side leaves the candidate unmatched.
 ARM and Thumb functions are matched within their respective modes.
+Mach-O `nlist` entries with unknown function sizes contribute symbol
+metadata. Their function-body byte evidence remains unavailable.
 
 The extra `function_match=identical-bytes` rows record names, addresses, and
 size. The original added and removed rows are preserved. An exact byte

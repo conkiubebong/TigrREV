@@ -164,6 +164,8 @@ done
 ```
 
 The CLI validation compares both slices' scoped output and exports with
-their thin counterparts. For the stripped function-start fixtures above,
-place copies named `x86_64.macho` and `arm64.macho` in a separate local
-fixture directory and pass that directory with `--stripped`.
+their thin counterparts. It also validates [binary diff](diff.md) on
+reordered slices against the corresponding thin inputs. For the stripped
+function-start fixtures above, place copies named `x86_64.macho` and
+`arm64.macho` in a separate local fixture directory and pass that
+directory with `--stripped`.

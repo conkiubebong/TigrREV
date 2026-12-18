@@ -39,7 +39,7 @@ def macho_slice_index(inventory: MachoUniversal, value: str) -> int:
     return index
 
 
-def read_cli_image(path: str, slice_text: str = "") -> CliImage:
+def read_cli_image(path: str, slice_text: str = "", announce: bool = True) -> CliImage:
     result: CliImage = CliImage()
     data: list[int] = fs.read_bytes(path)
     if slice_text == "":
@@ -57,5 +57,6 @@ def read_cli_image(path: str, slice_text: str = "") -> CliImage:
     result.data = copy_macho_slice(data, selected)
     result.provenance = macho_slice_line(index, selected)
     result.ok = True
-    print(result.provenance)
+    if announce:
+        print(result.provenance)
     return result

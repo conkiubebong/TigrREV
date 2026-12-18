@@ -106,7 +106,7 @@ def usage() -> None:
     print("       tigrrev decompile-name FILE SYMBOL [OUTPUT]")
     print("       tigrrev export-tigr FILE ADDRESS OUTPUT")
     print("       tigrrev export-tigr-index FILE OUTPUT_INDEX [MAX_FUNCTIONS] [MAX_BYTES]")
-    print("       tigrrev diff LEFT RIGHT [--match-functions]")
+    print("       tigrrev diff LEFT RIGHT [--left-slice INDEX] [--right-slice INDEX] [--match-functions]")
     print("       tigrrev plugins")
     print("       tigrrev plugin FILE NAME [--range OFFSET COUNT | --section SECTION]")
     print("       tigrrev project-save FILE PROJECT ADDRESS NAME [SECTION] [MAX_BYTES] [SHA256]")
@@ -359,15 +359,54 @@ def run_plugin_file(path: str, name: str, scope: str = "",
     return 0
 
 
-def diff_file(left_path: str, right_path: str, match_functions: bool = False) -> int:
-    left_data: list[int] = fs.read_bytes(left_path)
-    right_data: list[int] = fs.read_bytes(right_path)
-    diff: BinaryDiff = diff_bytes(left_data, right_data, match_functions)
+def diff_files(args: list[str], base: int) -> int:
+    left_slice: str = ""
+    right_slice: str = ""
+    match_functions: bool = False
+    index: int = base + 3
+    while index < len(args):
+        option: str = args[index]
+        if option == "--match-functions" and not match_functions:
+            match_functions = True
+            index = index + 1
+            continue
+        if option != "--left-slice" and option != "--right-slice":
+            print("error=unrecognized or repeated diff option: " + option)
+            return 2
+        if (option == "--left-slice" and left_slice != "") \
+                or (option == "--right-slice" and right_slice != ""):
+            print("error=repeated diff option: " + option)
+            return 2
+        if index + 1 >= len(args):
+            print("error=missing Mach-O slice index for " + option)
+            return 2
+        value: str = args[index + 1]
+        if len(value) > 18 or parse_decimal(value) < 0:
+            print("error=invalid Mach-O slice index for " + option)
+            return 2
+        if option == "--left-slice":
+            left_slice = value
+        else:
+            right_slice = value
+        index = index + 2
+    left: CliImage = read_cli_image(args[base + 1], left_slice, False)
+    if not left.ok:
+        print("error_input=left")
+        return 1
+    right: CliImage = read_cli_image(args[base + 2], right_slice, False)
+    if not right.ok:
+        print("error_input=right")
+        return 1
+    diff: BinaryDiff = diff_bytes(left.data, right.data, match_functions)
     if diff.left.format == "unknown" or diff.right.format == "unknown":
         print("format=unknown")
         return 1
     print("left=" + diff.left.format + "/" + diff.left.machine)
     print("right=" + diff.right.format + "/" + diff.right.machine)
+    if left.provenance != "":
+        print("left_" + left.provenance)
+    if right.provenance != "":
+        print("right_" + right.provenance)
     print("entries=" + str(len(diff.entries)))
     for entry in diff.entries:
         print("change=" + entry.status + " name=" + entry.name
@@ -1974,10 +2013,8 @@ def main() -> None:
     if count == 5 and args[base] == "export-tigr-index":
         sys.exit(export_tigr_index_file(args[base + 1], args[base + 2],
                                         args[base + 3], args[base + 4], slice_text))
-    if count == 3 and args[base] == "diff":
-        sys.exit(diff_file(args[base + 1], args[base + 2]))
-    if count == 4 and args[base] == "diff" and args[base + 3] == "--match-functions":
-        sys.exit(diff_file(args[base + 1], args[base + 2], True))
+    if count >= 3 and args[base] == "diff":
+        sys.exit(diff_files(args, base))
     if count == 1 and args[base] == "plugins":
         sys.exit(list_plugins())
     if count == 3 and args[base] == "plugin":
