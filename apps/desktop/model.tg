@@ -19,7 +19,7 @@ from engine.symbols import (RelocationInfo, SymbolInfo, dex_exception_limit, par
                             parse_elf_relocations, parse_symbols)
 from engine.jni_evidence import analyze_jni_evidence, render_jni_evidence
 from engine.re_knowledge import recommend_re_skills
-from engine.unwind import parse_eh_frame_hdr
+from engine.unwind import UnwindEvidence, parse_eh_frame_hdr, read_unwind_evidence
 from engine.strings import extract_strings
 from engine.xrefs import XrefInfo, build_xrefs
 from engine.runtime_trace import (parse_runtime_trace, render_runtime_trace,
@@ -29,7 +29,7 @@ from engine.runtime_graph import (join_runtime_calls,
                                   render_runtime_call_matches)
 from engine.memory import parse_maps
 from engine.functions import (FunctionInfo, add_symbol_functions,
-                              add_unwind_functions, macho_start_index)
+                              add_unwind_functions, executable_file_offset, macho_start_index)
 from engine.dex_cfg import DexGraph, build_dex_cfg, dex_cfg_preview
 from engine.dex_calls import DexCall, read_dex_calls
 from engine.dex_decompiler import decode_dex_method, render_dex_body
@@ -360,6 +360,8 @@ def snapshot_from_image(path: str, data: list[int], requested_address: int,
     selected_size: int = 0
     selected_name: str = ""
     unwind_preview: bool = False
+    fde_preview_offset: int = -1
+    fde_preview_end: int = 0
     for symbol in symbols:
         if symbol.name != "" and (not symbol.defined or symbol.kind == "import"):
             result.import_lines.append(symbol.name + "  kind=" + symbol.kind
@@ -497,6 +499,18 @@ def snapshot_from_image(path: str, data: list[int], requested_address: int,
                 if symbol.address == selected_address and symbol.kind == "func" and symbol.defined:
                     selected_name = symbol.name
                     break
+    if unwind_preview and not (info.machine == "arm" and selected_address & 1 != 0):
+        evidence: UnwindEvidence = read_unwind_evidence(data, info, 64, True, selected_address)
+        if selected_address in evidence.pc_ends:
+            fde_end: int = evidence.pc_ends[selected_address]
+            fde_size: int = fde_end - selected_address
+            unit: int = 4 if info.machine == "arm64" or info.machine == "arm" \
+                else 2 if info.machine == "riscv" else 1
+            if fde_size <= selected_size and fde_size % unit == 0:
+                fde_preview_offset = executable_file_offset(info, selected_address, fde_size, len(data))
+                if fde_preview_offset >= 0:
+                    fde_preview_end = fde_end
+                    selected_size = fde_size
     if selected_address == 0:
         # Stripped/shared objects may have no usable function symbols. Keep a
         # bounded entry candidate so the UI can still expose evidence without
@@ -582,6 +596,9 @@ def snapshot_from_image(path: str, data: list[int], requested_address: int,
             if delta < available and delta < len(data) - section.file_offset:
                 file_offset = section.file_offset + delta
                 readable_size = min(available - delta, len(data) - file_offset)
+    if fde_preview_offset >= 0:
+        file_offset = fde_preview_offset
+        readable_size = selected_size
     selected_size = min(selected_size, readable_size)
     if file_offset >= 0 and selected_size > 0 \
             and (info.machine == "arm64" or info.machine == "x86-64"
@@ -739,11 +756,17 @@ def snapshot_from_image(path: str, data: list[int], requested_address: int,
                                               data, info, file_offset, selected_size)
         if unwind_preview:
             tigr_result.complete = False
-            tigr_result.source = tigr_result.source \
-                + "\n# Unwind metadata identifies the start. The end is inferred for this preview.\n"
+            if fde_preview_end > 0:
+                tigr_result.source = tigr_result.source \
+                    + "\n# FDE bounds unwind coverage; function extent remains unverified.\n"
+            else:
+                tigr_result.source = tigr_result.source \
+                    + "\n# Unwind metadata identifies the start. The end is inferred for this preview.\n"
         result.tigr_source = tigr_result.source
         result.tigr_complete = tigr_result.complete
         result.pseudocode_lines.append("Function: " + selected_name)
+        if fde_preview_end > 0:
+            result.pseudocode_lines.append("FDE PC coverage ends at " + str(fde_preview_end))
         apply_known_abi_contract(abi_signature, selected_name)
         abi_text: str = render_abi_signature(abi_signature).replace(
             "\n", "; ")

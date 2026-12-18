@@ -52,12 +52,23 @@ span. Direct absolute, PC-relative and data-relative encodings can use
 [LSB exception frame format](https://refspecs.linuxfoundation.org/LSB_3.0.0/LSB-PDA/LSB-PDA.junk/ehframechpt.html),
 [LSB ELF program headers](https://refspecs.linuxfoundation.org/LSB_5.0.0/LSB-Core-generic/generic/progheader.html).
 
-An unwind address is a start seed. CLI decompilation can bound an unsized
-range at the next unwind start in the same executable region. The CLI and
-batch export index report this end as `next-unwind-seed`. DaoMaiUI
-shows these seeds and previews at most 4,096 bytes, stopping at the next
-seed when it is closer. The desktop export marks an unwind-only preview
-as incomplete because the end is inferred.
+Use `tigrrev unwind FILE --ranges` to report `fde_pc_end` when the search
+table, FDE and associated CIE agree. TigrRev checks that each record starts
+within the bounded `.eh_frame` stream and that the entire PC span maps to
+executable file bytes. A bad extent or unsupported CIE leaves
+`fde_pc_end=unknown` while preserving the start seed. The parser handles
+32-bit record lengths, CIE versions 1 and 3, and common direct absolute
+or PC-relative FDE encodings. It skips personality and language-specific
+metadata without invoking handlers or interpreting unwind instructions.
+[LLVM ELF frame encoding reference](https://llvm.googlesource.com/llvm-project/lld/+/refs/heads/main/ELF/EhFrame.cpp)
+
+CLI decompilation and the batch export index report `fde-pc-range` when
+an unsized preview can end at a validated FDE extent. A declared symbol
+size takes precedence. An FDE extent cannot extend the preview across
+the next known start. When PC coverage is unavailable, the next unwind
+start can still supply `next-unwind-seed`. DaoMaiUI previews at most 4,096
+bytes using the same coverage evidence. Tigr export marks an FDE-bounded
+preview as incomplete because unwind coverage may describe a fragment.
 
 The source-backed ELF fixture can be built with GCC and compared with GNU
 `readelf` before stripping its section headers. `tigrrev unwind` should
@@ -69,8 +80,8 @@ cc -O2 -fno-inline -fasynchronous-unwind-tables -no-pie -Wl,--eh-frame-hdr \
     tests/fixtures/sectionless-unwind.c -o work/sectionless-unwind/fixture.elf
 readelf --debug-dump=frames work/sectionless-unwind/fixture.elf
 strip --strip-section-headers -o work/sectionless-unwind/sectionless.elf work/sectionless-unwind/fixture.elf
-tigrrev unwind work/sectionless-unwind/fixture.elf
-tigrrev unwind work/sectionless-unwind/sectionless.elf
+tigrrev unwind work/sectionless-unwind/fixture.elf --ranges
+tigrrev unwind work/sectionless-unwind/sectionless.elf --ranges
 ```
 
 For symbol evidence, use:

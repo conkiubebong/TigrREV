@@ -56,7 +56,7 @@ from engine.syscall_surface import infer_syscalls, render_syscalls
 from engine.symbols import (RelocationInfo, SymbolInfo,
                             parse_elf_relocations, parse_symbols)
 from engine.jni_evidence import analyze_jni_evidence, render_jni_evidence
-from engine.unwind import parse_eh_frame_hdr
+from engine.unwind import UnwindEvidence, parse_eh_frame_hdr, read_unwind_evidence
 from engine.strings import extract_strings
 from engine.wasm_functions import WasmFunctionIndex, read_wasm_functions
 from architectures.x86_64 import Instruction, decode_block
@@ -80,7 +80,7 @@ def usage() -> None:
     print("       tigrrev dex-cfg FILE CODE_OFF")
     print("       tigrrev dex-calls FILE CODE_OFF")
     print("       tigrrev dex-ir FILE CODE_OFF")
-    print("       tigrrev unwind FILE")
+    print("       tigrrev unwind FILE [--ranges]")
     print("       tigrrev strings FILE [MIN_LENGTH]")
     print("       tigrrev disasm FILE OFFSET COUNT [ADDRESS]")
     print("       tigrrev disasm-raw ARCH FILE ADDRESS COUNT")
@@ -585,18 +585,22 @@ def jni_file(path: str) -> int:
     return 0
 
 
-def unwind_file(path: str) -> int:
+def unwind_file(path: str, show_ranges: bool = False) -> int:
     data: list[int] = fs.read_bytes(path)
     info: BinaryInfo = inspect_bytes(data)
     if info.format != "ELF":
         print("format=" + info.format)
         return 1
-    starts: list[int] = parse_eh_frame_hdr(data, info)
+    evidence: UnwindEvidence = read_unwind_evidence(data, info, 0, show_ranges)
     print("format=ELF machine=" + info.machine + " unwind_starts="
-          + str(len(starts)))
-    limit: int = 32 if len(starts) > 32 else len(starts)
+          + str(len(evidence.starts)))
+    limit: int = min(32, len(evidence.starts))
     for index in range(limit):
-        print("unwind_start=" + str(starts[index]))
+        start: int = evidence.starts[index]
+        row: str = "unwind_start=" + str(start)
+        if show_ranges:
+            row = row + " fde_pc_end=" + (str(evidence.pc_ends[start]) if start in evidence.pc_ends else "unknown")
+        print(row)
     return 0
 
 
@@ -1820,6 +1824,8 @@ def main() -> None:
         sys.exit(dex_method_file(args[base + 1], args[base + 2], args[base]))
     if count == 2 and args[base] == "unwind":
         sys.exit(unwind_file(args[base + 1]))
+    if count == 3 and args[base] == "unwind" and args[base + 2] == "--ranges":
+        sys.exit(unwind_file(args[base + 1], True))
     if count == 2 and args[base] == "strings":
         sys.exit(strings_file(args[base + 1]))
     if count == 3 and args[base] == "strings":

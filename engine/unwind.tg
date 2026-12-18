@@ -2,6 +2,16 @@
 
 from engine.binary import (BinaryInfo, SectionInfo, elf_program_sections, elf_program_table,
                            read_nonnegative_u64, read_u16, read_u32)
+from engine.functions import executable_file_offset
+
+
+class UnwindEvidence:
+    starts: list[int]
+    pc_ends: dict[int, int]
+
+    def __init__(self) -> None:
+        self.starts = []
+        self.pc_ends = {}
 
 
 def covering_file_range(section: SectionInfo, address: int, size: int,
@@ -132,17 +142,170 @@ def decode_pointer(data: list[int], offset: int, encoding: int,
     return base + value, width
 
 
-def parse_eh_frame_hdr(data: list[int], info: BinaryInfo,
-                       max_starts: int = 0) -> list[int]:
-    """Return file-backed executable starts from a section or program header."""
+def eh_frame_file_range(data: list[int], info: BinaryInfo,
+                        address: int) -> tuple[int, int]:
+    """Map the header's .eh_frame pointer to a bounded record stream."""
+    offset: int = -1
+    limit: int = 0
+    for section in info.sections:
+        if section.name == ".eh_frame":
+            if offset >= 0 or section.address != address or section.file_size > section.size:
+                return -1, 0
+            offset = covering_file_range(section, address, section.file_size, len(data))
+            if offset < 0:
+                return -1, 0
+            limit = offset + section.file_size
+    if offset >= 0:
+        return offset, limit
+    loads: BinaryInfo = elf_program_sections(data, info.bits, info.machine, info.entry)
+    for section in loads.sections:
+        mapped: int = covering_file_range(section, address, 4, len(data))
+        if mapped < 0:
+            continue
+        if offset >= 0 and offset != mapped:
+            return -1, 0
+        end: int = min(len(data) - mapped, section.file_size - (address - section.address)) + mapped
+        limit = end if offset < 0 else min(limit, end)
+        offset = mapped
+    return offset, limit
+
+
+def skip_leb(data: list[int], offset: int, limit: int) -> int:
+    for index in range(min(10, limit - offset)):
+        if data[offset + index] & 0x80 == 0:
+            return offset + index + 1
+    return -1
+
+
+def cie_pc_encoding(data: list[int], offset: int, limit: int, bits: int) -> int:
+    if limit - offset < 10:
+        return -1
+    version: int = data[offset + 8]
+    if version != 1 and version != 3:
+        return -1
+    augmentation: int = offset + 9
+    terminator: int = augmentation
+    while terminator < limit and data[terminator] != 0:
+        terminator = terminator + 1
+    if terminator >= limit or (terminator != augmentation and data[augmentation] != ord("z")):
+        return -1
+    cursor: int = skip_leb(data, terminator + 1, limit)
+    if cursor < 0:
+        return -1
+    cursor = skip_leb(data, cursor, limit)
+    if cursor < 0 or cursor >= limit:
+        return -1
+    cursor = cursor + 1 if version == 1 else skip_leb(data, cursor, limit)
+    if cursor < 0:
+        return -1
+    if terminator == augmentation:
+        return 0  # No augmentation, so the initial location is an absolute pointer.
+    size, used = decode_pointer(data, cursor, 1, 0, 0, bits, limit)
+    if used == 0 or size > limit - cursor - used:
+        return -1
+    cursor = cursor + used
+    end: int = cursor + size
+    encoding: int = 0
+    for index in range(augmentation + 1, terminator):
+        field: int = data[index]
+        if field == ord("S") or field == ord("B") or field == ord("G"):
+            continue
+        if cursor >= end:
+            return -1
+        if field == ord("R"):
+            encoding = data[cursor]
+            cursor = cursor + 1
+        elif field == ord("L"):
+            cursor = cursor + 1
+        elif field == ord("P"):
+            # Skip the personality encoding and value, without dereferencing it.
+            personality: int = data[cursor]
+            kind: int = personality & 0x0F
+            width: int = pointer_min_width(kind, bits)
+            if personality & 0x70 == 0x50 or (width == 0 and kind != 9):
+                return -1
+            cursor = cursor + 1
+            if kind == 1 or kind == 9:
+                cursor = skip_leb(data, cursor, end)
+            else:
+                cursor = cursor + width
+            if cursor < 0 or cursor > end:
+                return -1
+        else:
+            return -1
+    if cursor != end or pointer_min_width(encoding, bits) == 0 \
+            or (encoding & 0x70 != 0 and encoding & 0x70 != 0x10):
+        return -1
+    return encoding
+
+
+def collect_fde_pc_ends(data: list[int], info: BinaryInfo, frame_address: int,
+                       pointers: dict[int, int], required_start: int,
+                       evidence: UnwindEvidence) -> None:
+    frame_offset, frame_limit = eh_frame_file_range(data, info, frame_address)
+    if frame_offset < 0 or frame_address < 0 \
+            or frame_address > 9223372036854775807 - (frame_limit - frame_offset):
+        return
+    wanted: dict[int, int] = {}
+    last: int = -1
+    for start in evidence.starts:
+        if (required_start != 0 and start != required_start) or start not in pointers:
+            continue
+        pointer: int = pointers[start]
+        if pointer < frame_address or pointer - frame_address > frame_limit - frame_offset - 8:
+            continue
+        target: int = frame_offset + (pointer - frame_address)
+        wanted[target] = 0 if target in wanted else start
+        last = max(last, target)
+
+    # A linear framing pass proves the FDE and CIE offsets land at record starts.
+    cie_encodings: dict[int, int] = {}
+    cursor: int = frame_offset
+    for _ in range(1000000):
+        if cursor > last:
+            break
+        length: int = read_u32(data, cursor)
+        if length < 4 or length == 0xFFFFFFFF or length > frame_limit - cursor - 4:
+            break
+        end: int = cursor + 4 + length
+        cie_delta: int = read_u32(data, cursor + 4)
+        if cie_delta == 0:
+            encoding: int = cie_pc_encoding(data, cursor, end, info.bits)
+            if encoding >= 0:
+                cie_encodings[cursor] = encoding
+        elif cursor in wanted and wanted[cursor] > 0 and cie_delta >= 4:
+            cie_offset: int = cursor + 4 - cie_delta
+            if cie_offset in cie_encodings:
+                encoding = cie_encodings[cie_offset]
+                start, start_width = decode_pointer(data, cursor + 8, encoding,
+                    frame_address + (cursor + 8 - frame_offset), 0, info.bits, end)
+                if start_width > 0 and start == wanted[cursor]:
+                    pc_range, range_width = decode_pointer(data, cursor + 8 + start_width,
+                        encoding & 0x0F, 0, 0, info.bits, end)
+                    if range_width > 0 and pc_range > 0 and start <= 9223372036854775807 - pc_range:
+                        augmentation_ok: bool = True
+                        if data[cie_offset + 9] == ord("z"):
+                            tail: int = cursor + 8 + start_width + range_width
+                            size, width = decode_pointer(data, tail, 1, 0, 0, info.bits, end)
+                            augmentation_ok = width > 0 and size <= end - tail - width
+                        if augmentation_ok and executable_file_offset(info, start, pc_range, len(data)) >= 0:
+                            evidence.pc_ends[start] = start + pc_range
+        cursor = end
+
+
+def read_unwind_evidence(data: list[int], info: BinaryInfo,
+                         max_starts: int = 0, include_ranges: bool = False,
+                         required_start: int = 0) -> UnwindEvidence:
+    """Return file-backed table starts and optionally verify their FDE PC spans."""
+    evidence: UnwindEvidence = UnwindEvidence()
     if info.format != "ELF" or (info.bits != 64 and info.bits != 32):
-        return []
+        return evidence
     header_offset, header_address, header_size = unwind_header_location(data, info)
     if header_size < 8 or header_offset < 0 or header_offset > len(data) - header_size \
             or header_address < 0 or header_address > 9223372036854775807 - header_size:
-        return []
+        return evidence
     if data[header_offset] != 1:
-        return []
+        return evidence
     limit: int = header_offset + header_size
     cursor: int = header_offset + 4
     pointer_encoding: int = data[header_offset + 1]
@@ -150,40 +313,56 @@ def parse_eh_frame_hdr(data: list[int], info: BinaryInfo,
     table_encoding: int = data[header_offset + 3]
     entry_width: int = pointer_min_width(table_encoding, info.bits)
     if count_encoding & 0xF0 != 0 or entry_width == 0:
-        return []
-    _eh_frame, used_pointer = decode_pointer(data, cursor, pointer_encoding,
+        return evidence
+    frame_address, used_pointer = decode_pointer(data, cursor, pointer_encoding,
         header_address + 4, header_address, info.bits, limit)
     if used_pointer == 0:
-        return []
+        return evidence
     cursor = cursor + used_pointer
     count, used_count = decode_pointer(data, cursor, count_encoding,
         0, 0, info.bits, limit)
     if used_count == 0 or count < 0 or count > 1000000:
-        return []
+        return evidence
     cursor = cursor + used_count
     if count > (limit - cursor) // (entry_width * 2):
-        return []
+        return evidence
 
-    result: list[int] = []
     seen: dict[int, bool] = {}
+    pointers: dict[int, int] = {}
     for _ in range(count):
         initial, used_initial = decode_pointer(data, cursor, table_encoding,
             header_address + (cursor - header_offset), header_address, info.bits, limit)
         if used_initial == 0:
-            return []
+            return UnwindEvidence()
         cursor = cursor + used_initial
         fde, used_fde = decode_pointer(data, cursor, table_encoding,
             header_address + (cursor - header_offset), header_address, info.bits, limit)
         if used_fde == 0:
-            return []
+            return UnwindEvidence()
         cursor = cursor + used_fde
-        if initial <= 0 or fde <= 0 or initial in seen:
+        if initial <= 0 or fde <= 0:
+            continue
+        if initial in seen:
+            if initial in pointers and pointers[initial] != fde:
+                pointers[initial] = 0
+            continue
+        if max_starts > 0 and len(evidence.starts) >= max_starts:
             continue
         for section in info.sections:
             if section.flags & 4 != 0 and covering_file_range(section, initial, 1, len(data)) >= 0:
                 seen[initial] = True
-                result.append(initial)
+                evidence.starts.append(initial)
+                if include_ranges and (required_start == 0 or required_start == initial):
+                    pointers[initial] = fde
                 break
-        if max_starts > 0 and len(result) >= max_starts:
+        if not include_ranges and max_starts > 0 and len(evidence.starts) >= max_starts:
             break
-    return result
+    if include_ranges and frame_address > 0 and len(pointers) > 0:
+        collect_fde_pc_ends(data, info, frame_address, pointers, required_start, evidence)
+    return evidence
+
+
+def parse_eh_frame_hdr(data: list[int], info: BinaryInfo,
+                       max_starts: int = 0) -> list[int]:
+    evidence: UnwindEvidence = read_unwind_evidence(data, info, max_starts)
+    return evidence.starts[:len(evidence.starts)]

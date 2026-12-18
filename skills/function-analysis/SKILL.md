@@ -12,6 +12,12 @@ initial locations as start seeds, with an inferred end until other
 evidence establishes it. Compare original and sectionless builds against
 [the unwind fixture](../../docs/functions.md).
 
+Use an FDE's PC extent only after the FDE starts at a complete record,
+references a preceding CIE, matches the table's initial PC, and covers
+file-backed executable bytes. Keep this extent as unwind coverage. Use
+an exact symbol size where available, and preserve uncertainty about
+function extent when exporting from an FDE-bounded preview.
+
 For Dalvik, split blocks at protected-range boundaries, decoded handler
 targets, and after each protected instruction that can throw. Record the
 throwing instruction's byte offset on the catch edge. Retain conservative

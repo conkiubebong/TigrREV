@@ -2,7 +2,7 @@
 
 from apps.desktop.model import AnalysisSnapshot, snapshot_from_bytes
 from engine.binary import BinaryInfo, SectionInfo, inspect_bytes
-from engine.unwind import decode_pointer, parse_eh_frame_hdr
+from engine.unwind import UnwindEvidence, decode_pointer, parse_eh_frame_hdr, read_unwind_evidence
 
 
 def put_field(data: list[int], offset: int, width: int, value: int) -> None:
@@ -114,6 +114,44 @@ def test_sectionless_elf32() -> None:
     assert len(starts) == 2 and starts[0] == 0x1180 and starts[1] == 0x1190
 
 
+def test_verified_fde_ranges() -> None:
+    data: list[int] = sectionless_arm(64)
+    # CIE zR at 0x140, two 20-byte FDEs at 0x154 and 0x168.
+    put_field(data, 0x140, 4, 16)
+    data[0x148:0x151] = [1, 122, 82, 0, 1, 0x78, 30, 1, 0x1B]
+    put_field(data, 0x154, 4, 16)
+    put_field(data, 0x158, 4, 0x18)
+    put_field(data, 0x15C, 4, 0x24)
+    put_field(data, 0x160, 4, 8)
+    put_field(data, 0x168, 4, 16)
+    put_field(data, 0x16C, 4, 0x2C)
+    put_field(data, 0x170, 4, 0x20)
+    put_field(data, 0x174, 4, 8)
+    put_field(data, 0x110, 4, 0x54)
+    put_field(data, 0x118, 4, 0x68)
+    info: BinaryInfo = inspect_bytes(data)
+    evidence: UnwindEvidence = read_unwind_evidence(data, info, 0, True)
+    assert len(evidence.starts) == 2 and len(evidence.pc_ends) == 2
+    assert evidence.pc_ends[0x1180] == 0x1188
+    assert evidence.pc_ends[0x1190] == 0x1198
+    preview: AnalysisSnapshot = snapshot_from_bytes("sectionless-fde.elf", data, 0x1180)
+    assert len(preview.assembly_lines) == 2 and not preview.tigr_complete
+    assert "FDE bounds unwind coverage" in preview.tigr_source
+
+    put_field(data, 0x15C, 4, 0x25)  # FDE start disagrees with the search key.
+    evidence = read_unwind_evidence(data, info, 0, True)
+    assert len(evidence.starts) == 2 and 0x1180 not in evidence.pc_ends
+    assert evidence.pc_ends[0x1190] == 0x1198
+    put_field(data, 0x15C, 4, 0x24)
+    put_field(data, 0x160, 4, 1024)  # Coverage leaves the file-backed PT_LOAD.
+    evidence = read_unwind_evidence(data, info, 0, True)
+    assert 0x1180 not in evidence.pc_ends
+    put_field(data, 0x160, 4, 8)
+    put_field(data, 0x114, 4, 0x80)  # One start is claimed by two different FDEs.
+    evidence = read_unwind_evidence(data, info, 1, True)
+    assert len(evidence.starts) == 1 and len(evidence.pc_ends) == 0
+
+
 def test_indirect_and_bounded_uleb() -> None:
     bytes: list[int] = [0x80, 0x01, 0, 0]
     _value, consumed = decode_pointer(bytes, 0, 1, 0, 0, 64, 1)
@@ -125,5 +163,6 @@ def test_indirect_and_bounded_uleb() -> None:
 test_absolute_table_encoding()
 test_sectionless_header_and_preview()
 test_sectionless_elf32()
+test_verified_fde_ranges()
 test_indirect_and_bounded_uleb()
 print("unwind tests: ok")

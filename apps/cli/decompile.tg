@@ -23,7 +23,7 @@ from engine.structured import render_structured_function_named_symbols
 from engine.symbols import (SymbolInfo, append_sectionless_x86_imports, dex_exception_limit,
                             parse_dex_method_names, parse_symbols)
 from engine.tigr_source import TigrSourceResult, render_file_tigr_source, render_register_leaf
-from engine.unwind import parse_eh_frame_hdr
+from engine.unwind import UnwindEvidence, read_unwind_evidence
 from engine.wasm_decompiler import render_wasm_body
 from engine.wasm_functions import WasmFunctionIndex, read_wasm_functions
 from architectures.arm32 import decode_block as decode_arm32_block
@@ -211,7 +211,14 @@ def decompile_binary(data: list[int], info: BinaryInfo, symbols: list[SymbolInfo
     if output_path != "" and info.format == "WASM":
         print("export-tigr does not support WASM")
         return 1
-    unwind_starts: list[int] = parse_eh_frame_hdr(data, info)
+    resolve_fde: bool = info.format == "ELF" and address > 0 and not trace_entry
+    if resolve_fde:
+        for symbol in symbols:
+            if symbol.address == address and symbol.defined and symbol.kind == "func" and symbol.size > 0:
+                resolve_fde = False
+                break
+    unwind: UnwindEvidence = read_unwind_evidence(data, info, 0, resolve_fde, address)
+    unwind_starts: list[int] = unwind.starts
     if info.machine == "arm" and thumb_mode:
         normalize_thumb_addresses(info, symbols)
     if info.format == "DEX":
@@ -298,7 +305,19 @@ def decompile_binary(data: list[int], info: BinaryInfo, symbols: list[SymbolInfo
     for function in functions:
         if function.address == address and function.size > 0:
             exact_symbol = True
-    if not exact_symbol:
+    fde_bounded: bool = False
+    if not exact_symbol and address in unwind.pc_ends:
+        fde_end: int = unwind.pc_ends[address]
+        fde_size: int = fde_end - address
+        unit: int = 4 if info.machine == "arm64" or (info.machine == "arm" and not thumb_mode) \
+            else 2 if info.machine == "arm" or info.machine == "riscv" else 1
+        if fde_end <= selected.end and fde_size % unit == 0 \
+                and offset == executable_file_offset(info, address, fde_size, len(data)):
+            selected.end = fde_end
+            selected.confidence = "medium"
+            selected.end_source = "fde-pc-range"
+            fde_bounded = True
+    if not exact_symbol and not fde_bounded:
         probe_size: int = selected.end - selected.start
         if probe_size > 4096:
             probe_size = 4096
@@ -355,7 +374,7 @@ def decompile_binary(data: list[int], info: BinaryInfo, symbols: list[SymbolInfo
             return 1
         byte_size = analysis_limit
         selected.end = selected.start + byte_size
-        if linker_start:
+        if linker_start or fde_bounded:
             selected.confidence = "low"
             selected.end_source = "analysis-limit"
     if byte_size <= 0:
@@ -411,7 +430,8 @@ def decompile_binary(data: list[int], info: BinaryInfo, symbols: list[SymbolInfo
     unwind_bounded: bool = selected.end_source == "next-seed" and selected.end == following_unwind \
         and not trace_entry
     final_selected: FunctionRange = find_range(final_session.ranges, address)
-    if final_selected.start == address and not trace_entry and not linker_start and not unwind_bounded:
+    if final_selected.start == address and not trace_entry and not linker_start \
+            and not unwind_bounded and not fde_bounded:
         if analysis_limit > 0 \
                 and final_selected.end > final_selected.start + analysis_limit:
             final_selected.end = final_selected.start + analysis_limit
@@ -425,7 +445,7 @@ def decompile_binary(data: list[int], info: BinaryInfo, symbols: list[SymbolInfo
           + selected.confidence)
     if linker_start:
         print("start_source=macho-function-start end_source=" + selected.end_source)
-    elif unwind_bounded:
+    elif unwind_bounded or fde_bounded:
         print("start_source=" + selected.source + " end_source=" + selected.end_source)
     if output_path != "":
         direct: bool = info.machine == "riscv" or info.machine == "arm64"
@@ -446,6 +466,11 @@ def decompile_binary(data: list[int], info: BinaryInfo, symbols: list[SymbolInfo
                                           offset, 0 if trace_entry else byte_size, bodies, linked_effects)
         if elided_frame:
             source.source = "# Private AArch64 ABI frame verified from the ELF instruction range.\n" + source.source
+        if fde_bounded:
+            warning_fde: str = "FDE bounds unwind coverage; function extent remains unverified"
+            source.source = source.source + "\n# " + warning_fde + "\n"
+            source.complete = False
+            source.warnings.append(warning_fde)
         if trace_entry and not exact_symbol:
             boundary: str = selected.end_source
             if selected.end == next_trace_address and selected.end_source == "next-seed":
@@ -461,7 +486,7 @@ def decompile_binary(data: list[int], info: BinaryInfo, symbols: list[SymbolInfo
               + str(len(source.warnings)))
         for warning in source.warnings:
             print("warning=" + warning)
-        if linker_start or unwind_bounded:
+        if linker_start or unwind_bounded or fde_bounded:
             range_report.append(selected)
         return 0
     print(render_structured_function_named_symbols(function_ssa, display_name,
