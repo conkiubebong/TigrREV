@@ -381,8 +381,7 @@ def render_register_leaf(instructions: list[IrInstruction], name: str, arity: in
                     and "sign_extend_i32_result" not in instruction.effects
                     and "wrap_u32" not in instruction.effects):
                 return ""
-        # The current LUI lift leaves a high RV64 immediate zero-extended.
-        if instruction.opcode == "reg.move" and instruction.immediate > 2147483647:
+        if architecture == "arm64" and instruction.opcode == "reg.move" and instruction.immediate > 2147483647:
             return ""
         for read in instruction.reads:
             if read not in defined:

@@ -3,7 +3,7 @@
 from architectures.x86_64 import Instruction, full_register_for_dword
 from architectures.arm64 import Instruction as Arm64Instruction
 from architectures.arm32 import Instruction as Arm32Instruction
-from architectures.riscv import Instruction as RiscvInstruction
+from architectures.riscv import Instruction as RiscvInstruction, signed_bits as riscv_signed_bits
 
 
 class IrInstruction:
@@ -1531,6 +1531,18 @@ def riscv_immediate(text: str) -> int:
     return int(text.replace("#", ""))
 
 
+def riscv_pc_relative(address: int, displacement: int, bits: int) -> int:
+    if bits == 32:
+        return ((address & 0xFFFFFFFF) + displacement) & 0xFFFFFFFF
+    maximum: int = 9223372036854775807
+    minimum: int = -9223372036854775807 - 1
+    if displacement > 0 and address > maximum - displacement:
+        return minimum + (address - (maximum - displacement) - 1)
+    if displacement < 0 and address < minimum - displacement:
+        return maximum - (minimum - displacement - address - 1)
+    return address + displacement
+
+
 def lift_riscv_shift(ir: IrInstruction, instruction: RiscvInstruction, parts: list[str]) -> None:
     mnemonic: str = instruction.mnemonic
     compressed: bool = mnemonic.startswith("c.")
@@ -1713,18 +1725,21 @@ def lift_riscv_instruction(instruction: RiscvInstruction) -> IrInstruction:
             ir.memory_writes.append(memory_slot(parts[1]))
             if is_register(parts[0]):
                 ir.reads.append(parts[0])
-    elif instruction.mnemonic == "lui":
-        ir.opcode = "reg.move"
-        if len(parts) == 2:
-            if is_register(parts[0]):
+    elif mnemonic == "lui" or mnemonic == "c.lui" or mnemonic == "auipc":
+        if len(parts) == 2 and is_register(parts[0]):
+            if parts[0] == "x0":
+                ir.opcode = "nop"
+            else:
                 ir.writes.append(parts[0])
-            ir.immediate = riscv_immediate(parts[1])
-    elif instruction.mnemonic == "auipc":
-        ir.opcode = "address.make"
-        if len(parts) == 2:
-            if is_register(parts[0]):
-                ir.writes.append(parts[0])
-            ir.immediate = riscv_immediate(parts[1])
+                immediate_upper: int = riscv_immediate(parts[1])
+                if mnemonic != "c.lui":
+                    immediate_upper = riscv_signed_bits(immediate_upper, 32)
+                if mnemonic == "auipc":
+                    ir.opcode = "address.make"
+                    ir.immediate = riscv_pc_relative(instruction.address, immediate_upper, instruction.register_width)
+                else:
+                    ir.opcode = "reg.move"
+                    ir.immediate = immediate_upper
     elif instruction.mnemonic == "beq" or instruction.mnemonic == "bne" \
             or instruction.mnemonic == "blt" or instruction.mnemonic == "bge":
         if instruction.mnemonic == "beq":

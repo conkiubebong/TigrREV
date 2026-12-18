@@ -272,6 +272,21 @@ overflow. The bound adapter also rejected a read past its buffer.
 
 ## RISC-V reconstruction
 
+### Upper immediates and PC-relative addresses
+
+`LUI` sign-extends its 32-bit result in RV64. `C.LUI` sign-extends from
+bit 17 after placing its immediate in bits 17–12. In TigrIL, `AUIPC`
+forms a static address from the instruction's own PC plus the signed
+displacement with XLEN wrapping. Indirect-flow analysis uses that address
+when following a later load. [RV64I](https://docs.riscv.org/reference/isa/unpriv/rv64.html),
+[Compressed instructions](https://docs.riscv.org/reference/isa/unpriv/c-st-ext.html)
+
+The [upper-immediate fixture](../tests/fixtures/acceptance-riscv-upper.s)
+checks both negative constants and a backward PC-relative address under
+QEMU. `scripts\test-riscv-reconstruction.ps1` also packages the two
+generated Tigr constant functions and calls them through the Linux x64 ABI.
+The full-width return values are `-2147483648` and `-131072`.
+
 ### Integer multiplication
 
 TigrRev reconstructs the low product (`MUL`), signed high product (`MULH`),

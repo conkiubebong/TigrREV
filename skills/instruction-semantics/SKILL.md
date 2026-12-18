@@ -10,6 +10,11 @@ boundaries against the original. Check the word forms separately because
 they sign-extend the low 32 bits. See the
 [RISC-V reconstruction gate](../../docs/objdump-comparison.md#risc-v-reconstruction).
 
+For RISC-V upper immediates, check the sign bit of `LUI` and `C.LUI` at
+their respective widths. Resolve `AUIPC` from the instruction's own PC
+and test a negative displacement at a nonzero PC. Compare the scalar
+returns through the [upper-immediate fixture](../../docs/objdump-comparison.md#upper-immediates-and-pc-relative-addresses).
+
 For RV64 shifts with a register count, preserve both operands in SSA.
 Mask the count to five bits for word forms and six bits for full-width
 forms. For `SRAW`, take the sign from bit 31 before shifting. Sign-extend

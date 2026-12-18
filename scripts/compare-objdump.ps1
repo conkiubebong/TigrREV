@@ -190,7 +190,7 @@ try {
         if ($Architecture -eq "riscv") {
             $riscvMnemonic = $tigrRows[$index].Mnemonic
             $referenceMnemonic = $objdumpRows[$index].Mnemonic
-            if ($riscvMnemonic -match '^c\.(nop|addi|li|mv|add|addiw|subw|addw|sub|xor|or|and|slli|srli|srai|j|jal|beqz|bnez|lw|ld|sw|sd)(?:sp)?$') {
+            if ($riscvMnemonic -match '^c\.(nop|addi|li|lui|mv|add|addiw|subw|addw|sub|xor|or|and|slli|srli|srai|j|jal|beqz|bnez|lw|ld|sw|sd)(?:sp)?$') {
                 $aliasMatch = $aliasMatch -or ($Matches[1] -eq $referenceMnemonic)
             }
             $aliasMatch = $aliasMatch -or ($riscvMnemonic -eq 'call' -and $referenceMnemonic -eq 'jal')

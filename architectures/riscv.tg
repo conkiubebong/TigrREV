@@ -99,6 +99,9 @@ def decode_compressed(half: int, address: int, bits: int = 64) -> Instruction:
         if stack_delta != 0:
             return Instruction(address, 2, "c.addi16sp",
                                "x2, #" + str(signed_bits(stack_delta, 10)), bits)
+    if encoding == 0x6001 and rd > 0 and rd != 2 and imm6 != 0:
+        return Instruction(address, 2, "c.lui", reg_name(rd) + ", #"
+                           + str(signed_bits(imm6, 6) * 4096), bits)
     if encoding == 0x0001 or encoding == 0x4001 or (encoding == 0x2001 and bits == 64):
         immediate: int = signed_bits(imm6, 6)
         if rd != 0 and (encoding != 0x0001 or immediate != 0):
@@ -170,10 +173,10 @@ def decode_one(data: list[int], offset: int, address: int, bits: int = 64) -> In
         return Instruction(address, 4, "ecall", "")
     if opcode == 0x37:
         return Instruction(address, 4, "lui", reg_name(rd) + ", #"
-                           + str(word & 0xFFFFF000))
+                           + str(word & 0xFFFFF000), bits)
     if opcode == 0x17:
         return Instruction(address, 4, "auipc", reg_name(rd) + ", #"
-                           + str(word & 0xFFFFF000))
+                           + str(word & 0xFFFFF000), bits)
     if (opcode == 0x13 or (opcode == 0x1B and bits == 64)) and funct3 == 0:
         immediate: int = signed_bits((word >> 20) & 0xFFF, 12)
         return Instruction(address, 4, "addi" if opcode == 0x13 else "addiw", reg_name(rd) + ", "

@@ -52,6 +52,16 @@ $fixtures = @(
         )
     }
     @{
+        Id = "upper-lui"; Symbol = "rv_lui_negative"; Count = 2; Arity = 0
+        Source = "acceptance-riscv-upper.s"; March = "rv64gc"
+        Cases = @(@{ Arguments = "-"; Result = "-2147483648" })
+    }
+    @{
+        Id = "upper-clui"; Symbol = "rv_clui_negative"; Count = 2; Arity = 0
+        Source = "acceptance-riscv-upper.s"; March = "rv64gc"; Address = 8; FileOffset = 72
+        Cases = @(@{ Arguments = "-"; Result = "-131072" })
+    }
+    @{
         Id = "overflow-add"; Symbol = "rv_overflow_add"; Count = 2; Arity = 2
         Source = "acceptance-riscv-overflow.s"
         Cases = @(

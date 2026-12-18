@@ -280,6 +280,32 @@ def test_word_arithmetic_does_not_inherit_a_full_width_address() -> None:
     assert conservative[0].table_address == -1
 
 
+def test_upper_immediates() -> None:
+    code: list[int] = [0x37, 0x05, 0x00, 0x80, 0x01, 0x75, 0x82, 0x80]
+    rows = decode_block(code, 0, 0, 3)
+    assert rows[1].mnemonic == "c.lui" and rows[1].operands == "x10, #-131072"
+    lifted = lift_riscv_block(rows)
+    assert lifted[0].immediate == -2147483648 and lifted[1].immediate == -131072
+    assert decode_one([0x01, 0x65], 0, 0).mnemonic == "c.half"  # Reserved zero immediate.
+    source = render_tigr_source(build_ssa(build_cfg(lifted), lifted))
+    assert source.complete and source.source.find("-131072") >= 0
+
+    pc_relative: list[int] = [0x17, 0xF5, 0xFF, 0xFF,  # auipc a0, -4096
+                               0x03, 0x35, 0x85, 0x00,  # ld a0, 8(a0)
+                               0xE7, 0x00, 0x05, 0x00]  # jalr ra, 0(a0)
+    instructions = lift_riscv_block(decode_block(pc_relative, 0, 0x3000, 3))
+    assert instructions[0].immediate == 0x2000
+    assert indirect_slot_target(instructions, 2) == 0x2008
+    evidence = detect_indirect_flow(instructions)
+    assert evidence[0].table_address == 0x2008
+    rv32 = lift_riscv_block(decode_block(pc_relative, 0, 0, 1, -1, 32))
+    assert rv32[0].immediate == 0xFFFFF000
+    discard: list[int] = [0x17, 0xF0, 0xFF, 0xFF, 0x37, 0, 0, 0x80]
+    ignored = lift_riscv_block(decode_block(discard, 0, 0, 2))
+    assert ignored[0].opcode == "nop" and len(ignored[0].writes) == 0
+    assert ignored[1].opcode == "nop" and len(ignored[1].writes) == 0
+
+
 def test_word_load_uses_current_ssa_address() -> None:
     code: list[int] = [
         0x13, 0x05, 0x45, 0x00,  # addi a0, a0, 4
@@ -317,9 +343,9 @@ def test_word_load_uses_current_ssa_address() -> None:
     rv64_flow = detect_indirect_flow(rv64_call)
     assert rv64_flow[0].table_address == -1
     rv32_call = lift_riscv_block(decode_block(call, 0, 0x1000, 3, -1, 32))
-    assert indirect_slot_target(rv32_call, 2) == 0
+    assert indirect_slot_target(rv32_call, 2) == 0x1000
     rv32_flow = detect_indirect_flow(rv32_call)
-    assert rv32_flow[0].table_address == 0
+    assert rv32_flow[0].table_address == 0x1000
 
 
 def test_compressed_branch_export() -> None:
@@ -585,6 +611,7 @@ test_compiler_compressed_instructions()
 test_word_arithmetic_export()
 test_immediate_shift_widths()
 test_word_arithmetic_does_not_inherit_a_full_width_address()
+test_upper_immediates()
 test_word_load_uses_current_ssa_address()
 test_compressed_branch_export()
 test_mixed_width_data_flow()
