@@ -10,13 +10,14 @@ from win32.process import Child, CREATE_NO_WINDOW, spawn
 
 
 def analysis_worker(args: list[str]) -> int:
-    if len(args) != 10:
+    if len(args) != 10 and len(args) != 11:
         return 2
-    output: str = worker_result_path(args[9], "tra")
+    output: str = worker_result_path(args[len(args) - 1], "tra")
     if output == "" or not fs.exists(output):
         return 2
+    offset: int = int(args[9]) if len(args) == 11 else 0
     snapshot: AnalysisSnapshot = snapshot_from_file(args[2], int(args[3]), args[4],
-        int(args[5]), args[6], args[7], int(args[8]))
+        int(args[5]), args[6], args[7], int(args[8]), offset)
     return 0 if write_analysis_report(output, snapshot) else 1
 
 
@@ -42,10 +43,10 @@ class AnalysisJob:
         self.pending = []
 
     def submit(self, path: str, address: int, section: str, limit: int,
-               trace: str, maps: str, slice_index: int) -> None:
+               trace: str, maps: str, slice_index: int, function_offset: int = 0) -> None:
         superseded: bool = self.busy and len(self.pending) == 0
         self.pending = ["--analysis-worker", path, str(address), section, str(limit),
-                        trace, maps, str(slice_index)]
+                        trace, maps, str(slice_index), str(function_offset)]
         if superseded:
             self.child.kill()
 

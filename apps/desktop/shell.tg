@@ -2,7 +2,7 @@
 
 from daomaiui.core.context import Ui
 from apps.desktop.comparison import ComparisonView
-from apps.desktop.model import AnalysisSnapshot
+from apps.desktop.model import AnalysisSnapshot, FUNCTION_PAGE_SIZE
 
 
 class ShellState:
@@ -26,6 +26,8 @@ class ShellState:
     xref_lines: list[str]
     function_lines: list[str]
     function_addresses: list[int]
+    function_offset: int
+    function_count: int
     assembly_lines: list[str]
     pseudocode_lines: list[str]
     abi_lines: list[str]
@@ -67,6 +69,8 @@ class ShellState:
         self.xref_lines = []
         self.function_lines = []
         self.function_addresses = []
+        self.function_offset = 0
+        self.function_count = 0
         self.assembly_lines = []
         self.pseudocode_lines = []
         self.abi_lines = []
@@ -104,6 +108,8 @@ class ShellState:
         self.xref_lines = value.xref_lines[:len(value.xref_lines)]
         self.function_lines = value.function_lines[:len(value.function_lines)]
         self.function_addresses = value.function_addresses[:len(value.function_addresses)]
+        self.function_offset = value.function_offset
+        self.function_count = value.function_count
         self.assembly_lines = value.assembly_lines[:len(value.assembly_lines)]
         self.pseudocode_lines = value.pseudocode_lines[:len(value.pseudocode_lines)]
         self.abi_lines = value.abi_lines[:len(value.abi_lines)]
@@ -398,14 +404,6 @@ def shell_frame(ui: Ui, state: ShellState) -> int:
     else:
         ui.label("[RE Skills] No evidence-driven skill selected")
     strings_and_hex(ui, state)
-    function_lines: list[str] = []
-    for line in state.function_lines:
-        function_lines.append(line)
-    if len(function_lines) == 0:
-        function_lines = [
-            "No symbols loaded",
-            "Use Open binary to analyze a file",
-        ]
     section_lines: list[str] = []
     for line in state.section_lines:
         section_lines.append(line)
@@ -419,9 +417,22 @@ def shell_frame(ui: Ui, state: ShellState) -> int:
     shell_panel(ui, "ABI Evidence", abi_lines)
     ui.begin_row()
     ui.label("[Function Explorer]")
+    if state.function_count > 0:
+        ui.label(str(min(state.function_offset + 1, state.function_count)) + "–"
+                 + str(min(state.function_offset + len(state.function_lines), state.function_count))
+                 + " of " + str(state.function_count))
+    if not state.analysis_busy:
+        if state.function_offset > 0 and ui.small_button("Previous functions"):
+            state.action = "functions:" + str(max(0, state.function_offset - FUNCTION_PAGE_SIZE))
+        if state.function_offset + len(state.function_lines) < state.function_count and ui.small_button("Next functions"):
+            state.action = "functions:" + str(state.function_offset + FUNCTION_PAGE_SIZE)
+    ui.end_row()
+    ui.begin_row()
     selected_address: int = 0
     address_index: int = 0
-    for line in function_lines:
+    if len(state.function_lines) == 0:
+        ui.label("No functions on this page" if state.function_count > 0 else "No functions loaded")
+    for line in state.function_lines:
         if address_index < len(state.function_addresses):
             if ui.small_button(line):
                 selected_address = state.function_addresses[address_index]

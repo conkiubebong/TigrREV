@@ -73,3 +73,35 @@ def macho64_fixture() -> list[int]:
     symbol64(data, 3, 28, 0xEF, 1, base + 0x200)
     symbol64(data, 4, 35, 0x0F, 2, base + 0x200)
     return data
+
+
+def macho_function_gallery() -> list[int]:
+    data: list[int] = macho64_fixture()
+    for _index in range(len(data), 0x550):
+        data.append(0)
+    base: int = 0x100000000
+    put_word(data, 4, 4, 0x0100000C)
+    put_word(data, 16, 4, 5)
+    put_word(data, 20, 4, 24 + 312 + 24 + 16 + 72)
+    put_word(data, 40, 8, 0x300)
+    put_word(data, 104, 8, 0x480)
+    section64(data, 128, "__text", base + 0x300, 70 * 4, 0x300, 0x80000400)
+    put_word(data, 380, 4, 0)
+    put_word(data, 392, 4, 0x26)
+    put_word(data, 396, 4, 16)
+    put_word(data, 400, 4, 0x500)
+    put_word(data, 404, 4, 0x50)
+    put_word(data, 408, 4, 0x19)
+    put_word(data, 412, 4, 72)
+    put_name(data, 416, "__LINKEDIT")
+    put_word(data, 432, 8, base + 0x1000)
+    put_word(data, 440, 8, 0x50)
+    put_word(data, 448, 8, 0x500)
+    put_word(data, 456, 8, 0x50)
+    data[0x500] = 0x80
+    data[0x501] = 6
+    for index in range(70):
+        put_word(data, 0x300 + index * 4, 4, 0xD65F03C0)
+        if index > 0:
+            data[0x501 + index] = 4
+    return data

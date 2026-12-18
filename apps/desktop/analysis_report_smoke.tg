@@ -29,6 +29,8 @@ def check_round_trip(path: str, expected: AnalysisSnapshot) -> None:
     assert actual.xref_lines == expected.xref_lines
     assert actual.function_lines == expected.function_lines
     assert actual.function_addresses == expected.function_addresses
+    assert actual.function_offset == expected.function_offset
+    assert actual.function_count == expected.function_count
     assert actual.assembly_lines == expected.assembly_lines
     assert actual.pseudocode_lines == expected.pseudocode_lines
     assert actual.abi_lines == expected.abi_lines
@@ -61,6 +63,8 @@ def populated_snapshot() -> AnalysisSnapshot:
     snapshot.xref_lines = ["xref_lines 13 — dữ liệu", ""]
     snapshot.function_lines = ["function_lines 14 — dữ liệu", ""]
     snapshot.function_addresses = [0, 4294967297, -1, 9223372036854775807, -9223372036854775807 - 1]
+    snapshot.function_offset = 64
+    snapshot.function_count = 66
     snapshot.assembly_lines = ["assembly_lines 16 — dữ liệu", ""]
     snapshot.pseudocode_lines = ["pseudocode_lines 17 — dữ liệu", ""]
     snapshot.abi_lines = ["abi_lines 18 — dữ liệu", ""]
@@ -99,6 +103,14 @@ def exercise_report() -> None:
     assert read_analysis_report(path) is None
     check_round_trip(path, populated_snapshot())
     populated: list[int] = read_all(path)
+    legacy: list[int] = populated[:len(populated) - 16]
+    legacy_payload: list[int] = legacy[HEADER_SIZE:]
+    put_u32(legacy, 0, 0x31524154)  # TAR1 did not carry the function page fields.
+    put_u32(legacy, 4, len(legacy_payload))
+    put_u32(legacy, 8, _checksum(legacy_payload))
+    write_all(path, legacy)
+    old = read_analysis_report(path)
+    assert old is not None and old.function_offset == 0 and old.function_count == 2
 
     empty: AnalysisSnapshot = AnalysisSnapshot()
     empty.file_name = ""
@@ -135,8 +147,9 @@ def exercise_report() -> None:
     reject_payload_field(path, original, HEADER_SIZE, 0xFFFFFFFF)
     reject_payload_field(path, original, HEADER_SIZE + 20, 0xFFFFFFFF)
     malformed = original[:]
-    malformed[len(malformed) - 5] = 2
+    malformed[len(malformed) - 21] = 2  # Invalid completeness flag before status and page metadata.
     reject_with_matching_checksum(path, malformed)
+    reject_payload_field(path, original, len(original) - 12, 0x80000000)  # Negative page offset.
 
     malformed = populated[:]
     malformed[HEADER_SIZE + 4] = 255

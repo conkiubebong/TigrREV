@@ -8,6 +8,7 @@ from apps.desktop.shell import ShellState, shell_frame
 from daomaiui.core.context import Ui
 from daomaiui.core.types import DUI_BTN_PRIMARY, UiInput
 from tests.fixtures.arm64_stack_elf import arm64_stack_elf
+from tests.fixtures.macho_fixture import macho_function_gallery
 from win32.clock import Sleep
 from win32.file import remove_file
 from win32.path import join, temp_dir
@@ -100,8 +101,48 @@ def exercise_job() -> None:
     print("TigrRev analysis worker and UI replay: ok")
 
 
+def exercise_function_pages() -> None:
+    path: str = join(temp_dir(), "tigrrev-functions-" + str(process_id()) + ".macho")
+    fs.write_bytes(path, macho_function_gallery())
+    job: AnalysisJob = AnalysisJob()
+    state: ShellState = ShellState()
+    ui: Ui = Ui()
+    input_state: UiInput = UiInput()
+    input_state.screen_w = 1280
+    input_state.screen_h = 800
+    state.tab_paths = [path]
+    job.submit(path, 0, "", 0, "", "", -1, 56)
+    previous: AnalysisSnapshot = await_snapshot(job)
+    assert previous.function_count == 70 and previous.function_offset == 56
+    assert len(previous.function_lines) == 8
+    state.apply_snapshot(previous)
+    frame(ui, input_state, state)
+    click(ui, input_state, state, "Next functions")
+    assert state.action == "functions:64"
+    job.submit(path, 0, "", 0, "", "", -1, 64)
+    loaded: AnalysisSnapshot = await_snapshot(job)
+    assert loaded.function_count == 70 and loaded.function_offset == 64
+    assert len(loaded.function_lines) == 6
+    assert loaded.pseudocode_lines[0] == previous.pseudocode_lines[0]
+    state.apply_snapshot(loaded)
+    frame(ui, input_state, state)
+    selected: int = click(ui, input_state, state, state.function_lines[0])
+    assert selected == 0x100000400
+    job.submit(path, selected, "", 0, "", "", -1, state.function_offset)
+    selection: AnalysisSnapshot = await_snapshot(job)
+    assert selection.function_offset == 64
+    assert selection.pseudocode_lines[0] == "Function: sub_" + str(selected)
+    state.apply_snapshot(selection)
+    frame(ui, input_state, state)
+    click(ui, input_state, state, "Previous functions")
+    assert state.action == "functions:56"
+    job.close()
+    remove_file(path)
+    print("TigrRev function page navigation: ok")
+
+
 args: list[str] = sys.argv
-if len(args) == 10 and args[1] == "--analysis-worker":
+if len(args) > 1 and args[1] == "--analysis-worker":
     if args[2] == "delayed-fixture":
         Sleep(u32(20000))
     if args[2] == "failed-fixture":
@@ -109,3 +150,4 @@ if len(args) == 10 and args[1] == "--analysis-worker":
     sys.exit(analysis_worker(args))
 else:
     exercise_job()
+    exercise_function_pages()

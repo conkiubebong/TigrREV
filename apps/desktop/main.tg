@@ -34,6 +34,7 @@ def main() -> None:
     binary_path: str = ""
     project_section: str = ""
     project_analysis_limit: int = 0
+    active_function_address: int = 0
     slice_by_path: dict[str, int] = {}
     args: list[str] = sys.argv
 
@@ -69,7 +70,7 @@ def main() -> None:
                 state.memory_lines.append(line)
 
     def request_snapshot(path: str, requested_address: int = 0, reset_view: bool = False,
-                         section: str = "", analysis_limit: int = 0) -> None:
+                         section: str = "", analysis_limit: int = 0, function_offset: int = 0) -> None:
         slice_index: int = slice_by_path[path] if path in slice_by_path else -1
         if reset_view:
             loading: AnalysisSnapshot = AnalysisSnapshot()
@@ -78,7 +79,7 @@ def main() -> None:
         state.status = "Analyzing file…"
         state.analysis_busy = True
         analysis_job.submit(path, requested_address, section, analysis_limit,
-                            runtime_trace_path, runtime_maps_path, slice_index)
+                            runtime_trace_path, runtime_maps_path, slice_index, function_offset)
 
     def tab_index_for(path: str) -> int:
         for index in range(len(state.tab_paths)):
@@ -121,6 +122,7 @@ def main() -> None:
                 project_analysis_limit = project.analysis_limit
         state.tab_paths.append(binary_path)
         state.active_tab = 0
+        active_function_address = requested_address
         request_snapshot(binary_path, requested_address, True, project_section, project_analysis_limit)
         live_after_snapshot = True
     while win.poll(inp, 16):
@@ -151,6 +153,9 @@ def main() -> None:
                 filter=native_filters)
             if chosen_path != "":
                 binary_path = chosen_path
+                active_function_address = 0
+                project_section = ""
+                project_analysis_limit = 0
                 live_after_snapshot = False
                 activate_path(chosen_path)
             else:
@@ -160,14 +165,27 @@ def main() -> None:
             if selected_tab >= 0 and selected_tab < len(state.tab_paths):
                 state.active_tab = selected_tab
                 binary_path = state.tab_paths[selected_tab]
+                active_function_address = 0
+                project_section = ""
+                project_analysis_limit = 0
                 live_after_snapshot = False
                 request_snapshot(binary_path, reset_view=True)
         if state.action == "analyze" and binary_path != "":
+            active_function_address = 0
+            project_section = ""
+            project_analysis_limit = 0
             request_snapshot(binary_path)
         if state.action.startswith("slice:") and binary_path != "":
+            active_function_address = 0
+            project_section = ""
+            project_analysis_limit = 0
             slice_by_path[binary_path] = int(state.action[6:])
             live_after_snapshot = False
             request_snapshot(binary_path)
+        if state.action.startswith("functions:") and binary_path != "":
+            request_snapshot(binary_path, active_function_address, False, project_section,
+                             project_analysis_limit, int(state.action[10:]))
+            live_after_snapshot = True
         if state.action == "compare":
             left_path: str = state.tab_paths[state.compare_left]
             right_path: str = state.tab_paths[state.compare_right]
@@ -209,7 +227,10 @@ def main() -> None:
         if requested_address != 0 and binary_path != "" and state.action == "":
             expected_slice: int = slice_by_path[binary_path] if binary_path in slice_by_path else -1
             if expected_slice == state.selected_slice:
-                request_snapshot(binary_path, requested_address)
+                active_function_address = requested_address
+                project_section = ""
+                project_analysis_limit = 0
+                request_snapshot(binary_path, requested_address, function_offset=state.function_offset)
                 live_after_snapshot = True
     analysis_job.close()
     comparison_job.close()
