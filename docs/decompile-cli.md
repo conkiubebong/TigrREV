@@ -44,8 +44,10 @@ load extends to its encoded destination width. A W destination clears the
 upper 32 bits of the corresponding X register. Scalar pair transfers
 are checked one lane at a time. An aligned pre-index `STP` can allocate
 the frame and a post-index `LDP` can release it. The encoded sizes must
-balance. The suffix after release can operate on registers. Incoming ABI slots referenced
-by removed stores remain in the generated signature.
+balance. The suffix after release can operate on registers. A canonical
+frame-pointer setup can also use `x29` for local accesses after TigrRev
+proves that both saved linkage values are restored. Incoming ABI slots
+referenced by removed stores remain in the generated signature.
 
 Functions with a call, an out-of-frame access, a changed stack base in the
 body, or a load with unresolved memory retain the corresponding warnings.

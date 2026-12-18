@@ -118,4 +118,17 @@ check_frame([0xD10043FF, 0xA90007E0, 0xA8C103E1, 0xD65F03C0], True, 2, pair_sign
 check_frame([0xA9BF07E0, 0xA8C203E1, 0xD65F03C0], True, -1, pair_signature)
 check_frame([0xD10043FF, 0xA9BF07E0, 0xF94007E0, 0x910043FF, 0xD65F03C0],
             True, -1, pair_signature)
+# The x29 alias can exchange spill evidence with SP, but saved linkage is private to the prologue.
+check_frame([0xA9BE7BFD, 0x910003FD, 0xF9000BA0, 0xF9400BE0, 0xA8C27BFD, 0xD65F03C0],
+            True, 1, signature, "arg_x0")
+check_frame([0xA9BE7BFD, 0x910003FD, 0xF9000BA0, 0xF9400BE0, 0xD280001E, 0xA8C27BFD, 0xD65F03C0],
+            True, 1, signature, "arg_x0")
+check_frame([0xA9BE7BFD, 0x910003FD, 0xF9000BE0, 0xB94017A0, 0xA8C27BFD, 0xD65F03C0],
+            True, 1, signature, "(arg_x0 >> 32) & 4294967295")
+check_frame([0xA9BE7BFD, 0x910003FD, 0xF94003A0, 0xA8C27BFD, 0xD65F03C0],
+            True, -1, signature)
+check_frame([0xA9BE7BFD, 0x910003FD, 0xF90007A0, 0xF94007E0, 0xA8C27BFD, 0xD65F03C0],
+            True, -1, signature)
+check_frame([0xA9BE7BFD, 0x910003FD, 0xF90013A0, 0xF94013A0, 0xA8C27BFD, 0xD65F03C0],
+            True, -1, signature)
 print("ARM64 private stack export tests: ok")

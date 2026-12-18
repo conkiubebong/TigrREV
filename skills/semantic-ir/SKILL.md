@@ -40,6 +40,12 @@ after the release. Replay the balanced frame and verify SP at the call
 boundary with the
 [writeback fixture](../../docs/ssa.md#pair-writeback-at-private-frame-boundaries).
 
+For the AArch64 frame-pointer form, attach the SP provenance to the
+particular SSA version created by `MOV x29, SP`. Before frame elimination,
+prove that the epilogue restores both saved linkage values and keep local
+accesses outside their two slots. Check SP, FP and LR at the call boundary
+with the [frame-pointer fixture](../../docs/ssa.md#aarch64-private-frames-with-a-frame-pointer).
+
 At an opaque call, capture operand values before applying ABI clobbers.
 For the RISC-V scalar path, define the result in `a0` and invalidate the
 other caller-saved integer registers. Track undefined inputs through

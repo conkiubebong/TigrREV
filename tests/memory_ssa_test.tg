@@ -190,6 +190,14 @@ def test_arm64_pair_writeback() -> None:
     assert pair.blocks[0].instructions[1].writes == ["x1#1", "x0#1", "sp#2"]
 
 
+def test_arm64_frame_pointer_alias() -> None:
+    check_arm64_load([0xA9BE7BFD, 0x910003FD, 0xF9000BA0, 0xF9400BE0], 3, "arg_x0")
+    check_arm64_load([0xA9BE7BFD, 0x910003FD, 0xF9000BE0, 0xB94017A0], 3, "arg_x0", 32)
+    check_arm64_load([0xA9BE7BFD, 0x910003FD, 0xF9000BE0, 0xAA0003FD, 0xB94017A0], 4, "undef")
+    # A frame-pointer-based overlapping write invalidates the old SP-based value.
+    check_arm64_load([0xA9BE7BFD, 0x910003FD, 0xF9000BE0, 0x390053A1, 0xF9400BE0], 4, "undef")
+
+
 test_store_then_load()
 test_conflicting_memory_join_is_explicit()
 test_opaque_call_invalidates_memory_facts()
@@ -198,4 +206,5 @@ test_arm64_stack_slice_join()
 test_arm64_pair_store()
 test_arm64_pair_load()
 test_arm64_pair_writeback()
+test_arm64_frame_pointer_alias()
 print("memory SSA tests: ok")

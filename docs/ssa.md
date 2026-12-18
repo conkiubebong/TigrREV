@@ -230,6 +230,49 @@ foreach ($name in 'pair_wb_cross', 'pair_wb_pre', 'pair_wb_post', 'pair_wb_word'
 wsl.exe -- python3 tests/fixtures/verify-arm64-stack-pair-writeback.py "$dir/fixture" --candidate-dir $dir
 ```
 
+### AArch64 private frames with a frame pointer
+
+After `MOV x29, SP`, SSA can associate an immediate access through that
+version of `x29` with the spill facts for the copied SP. A later write
+to `x29` needs new address evidence. This lets a load through one base
+reuse a store through the other when both refer to the same bytes.
+
+For source export, TigrRev recognizes the paired save of incoming
+`x29` and `x30`, followed by `MOV x29, SP`, and the matching paired
+restore and frame release. It verifies both original linkage values at
+the restore and reserves their 16 bytes from local spill accesses. The
+proof applies to bounded leaf functions with this frame layout. A local
+load or store covering the saved linkage keeps the frame warning.
+[AAPCS64 frame records](https://github.com/ARM-software/abi-aa/blob/main/aapcs64/aapcs64.rst#the-frame-pointer)
+
+The fixture mixes SP and FP accesses and includes a signed halfword read
+inside a wider spill. One function overwrites the live link register before
+the restore. The AArch64 runner checks SP, FP and LR at return. The Linux
+x64 libraries and their checked ABI callbacks matched QEMU and the Python
+model on 904 results over 452 input pairs. GNU `objdump` agreed across all
+16 instructions.
+
+```sh
+mkdir -p work/arm64-frame-pointer
+aarch64-linux-gnu-as tests/fixtures/arm64-frame-pointer.s -o work/arm64-frame-pointer/fixture.o
+aarch64-linux-gnu-ld -static work/arm64-frame-pointer/fixture.o -o work/arm64-frame-pointer/fixture
+```
+
+```powershell
+$dir = 'work/arm64-frame-pointer'
+.\scripts\compare-objdump.ps1 -InputPath "$dir/fixture" -FileOffset 0xb0 `
+  -Address 0x4000b0 -InstructionCount 16 -Architecture arm64 -StrictCount
+foreach ($name in 'fp_mix', 'fp_narrow_half') {
+    $arity = if ($name -eq 'fp_mix') { 2 } else { 1 }
+    .\out\tigrrev.exe decompile-name "$dir/fixture" $name "$dir/$name.tg"
+    if ($LASTEXITCODE -ne 0) { throw "Export failed for $name" }
+    .\scripts\package-tigr-candidate.ps1 -CandidatePath "$dir/$name.tg" `
+      -FunctionName $name -Arity $arity -ProjectDir "$dir/$name-project" -OutputPath "$dir/$name.so"
+    if ($LASTEXITCODE -ne 0) { throw "Packaging failed for $name" }
+}
+wsl.exe -- python3 tests/fixtures/verify-arm64-frame-pointer.py "$dir/fixture" --candidate-dir $dir
+```
+
 ### Register joins and analysis limits
 
 Register phi inputs from completed
