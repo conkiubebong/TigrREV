@@ -177,12 +177,11 @@ the ELF entry point or the first executable section as a low-confidence,
 bounded analysis seed; it does not claim that seed is an exact function
 boundary.
 
-`tigrrev diff LEFT RIGHT` compares defined named ELF symbols and reports
-added, removed, changed, and unchanged address/size records deterministically.
-It also reports section/LOAD fingerprints (address, mapped size, file-backed
-size, and a bounded hash), so stripped binaries still produce static byte
-evidence. A changed section hash is not behavioral proof; combine it with
-runtime call, register, effect, and code-digest comparison.
+`tigrrev diff LEFT RIGHT` compares defined named symbols, sections or ELF LOAD
+regions, and whole-file bytes. Each matched symbol or section reports its
+metadata status and whether its file-backed bytes are equal, different, or
+unavailable. This also provides byte evidence for stripped images. See
+[TigrDiff](docs/diff.md) for result fields and bounds.
 
 The versioned read-only plugin contract is in `sdk/plugin.tg`. Built-in Tigr
 plugins can be listed with `tigrrev plugins` (including SDK version and

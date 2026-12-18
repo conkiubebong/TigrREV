@@ -325,7 +325,7 @@ def diff_file(left_path: str, right_path: str) -> int:
               + str(entry.right_address) + " left_size="
               + str(entry.left_size) + " right_size=" + str(entry.right_size)
               + " left_hash=" + str(entry.left_hash)
-              + " right_hash=" + str(entry.right_hash))
+              + " right_hash=" + str(entry.right_hash) + " content=" + entry.content)
     print("sections=" + str(len(diff.section_entries)))
     for section in diff.section_entries:
         print("section_change=" + section.status + " name=" + section.name
@@ -335,7 +335,8 @@ def diff_file(left_path: str, right_path: str) -> int:
               + str(section.left_size) + " right_size="
               + str(section.right_size) + " left_hash="
               + str(section.left_hash) + " right_hash="
-              + str(section.right_hash))
+              + str(section.right_hash) + " content=" + section.content)
+    print("file_content=" + diff.file_content)
     return 0
 
 

@@ -14,11 +14,12 @@ class DiffEntry:
     left_hash: int
     right_hash: int
     status: str
+    content: str
 
     def __init__(self, name: str, address: int, left_size: int,
                  right_size: int, status: str, left_hash: int = 0,
                  right_hash: int = 0, left_address: int = -1,
-                 right_address: int = -1) -> None:
+                 right_address: int = -1, content: str = "unavailable") -> None:
         self.name = name
         self.address = address
         self.left_address = address if left_address < 0 else left_address
@@ -28,67 +29,53 @@ class DiffEntry:
         self.left_hash = left_hash
         self.right_hash = right_hash
         self.status = status
+        self.content = content
 
 
 class BinaryDiff:
     left: BinaryInfo
     right: BinaryInfo
+    file_content: str
     entries: list[DiffEntry]
     section_entries: list[DiffEntry]
 
     def __init__(self, left: BinaryInfo, right: BinaryInfo) -> None:
         self.left = left
         self.right = right
+        self.file_content = "unavailable"
         self.entries = []
         self.section_entries = []
 
 
-def symbol_key(symbol: SymbolInfo) -> str:
-    if symbol.name != "":
-        return "name:" + symbol.name
-    return "address:" + str(symbol.address)
-
-
-def find_symbol(symbols: list[SymbolInfo], key: str) -> SymbolInfo:
-    for symbol in symbols:
-        if symbol_key(symbol) == key and symbol.defined:
-            return SymbolInfo(symbol.name, symbol.address, symbol.size,
-                              symbol.kind, symbol.binding, symbol.defined)
-    return SymbolInfo("", 0, 0, "", "", False)
-
-
-def has_key(keys: list[str], value: str) -> bool:
-    for key in keys:
-        if key == value:
-            return True
-    return False
-
-
 def symbol_file_offset(info: BinaryInfo, symbol: SymbolInfo) -> int:
+    if symbol.address < 0 or symbol.size <= 0:
+        return -1
+    offset: int = -1
     for section in info.sections:
-        if symbol.address >= section.address \
-                and symbol.address < section.address + section.size:
-            delta: int = symbol.address - section.address
-            if delta < section.file_size:
-                return section.file_offset + delta
-    return -1
+        if symbol.address < section.address or section.file_offset < 0:
+            continue
+        delta: int = symbol.address - section.address
+        if delta < 0 or delta >= section.size or delta >= section.file_size \
+                or symbol.size > section.size - delta \
+                or symbol.size > section.file_size - delta:
+            continue
+        if section.file_offset > 9223372036854775807 - delta:
+            return -1
+        candidate: int = section.file_offset + delta
+        if offset >= 0 and offset != candidate:
+            return -1
+        offset = candidate
+    return offset
 
 
-def symbol_hash(data: list[int], info: BinaryInfo, symbol: SymbolInfo) -> int:
-    if symbol.size <= 0:
-        return 0
-    offset: int = symbol_file_offset(info, symbol)
-    if offset < 0 or offset + symbol.size > len(data):
-        return 0
-    value: int = 2166136261
-    for index in range(symbol.size):
-        value = (value * 16777619 + data[offset + index]) % 4294967296
-    return value
+def valid_file_range(data: list[int], offset: int, length: int) -> bool:
+    return offset >= 0 and offset <= len(data) and length > 0 \
+        and length <= len(data) - offset
 
 
 def section_hash(data: list[int], offset: int, length: int) -> int:
-    """Hash file-backed section bytes, including stripped executable regions."""
-    if length <= 0 or offset < 0 or offset + length > len(data):
+    """Fingerprint an entirely file-backed range."""
+    if not valid_file_range(data, offset, length):
         return 0
     value: int = 2166136261
     for index in range(length):
@@ -96,106 +83,135 @@ def section_hash(data: list[int], offset: int, length: int) -> int:
     return value
 
 
-def section_index_by_name(sections: list[SectionInfo], name: str) -> int:
-    for index in range(len(sections)):
-        if sections[index].name == name:
-            return index
-    return -1
+def symbol_hash(data: list[int], info: BinaryInfo, symbol: SymbolInfo) -> int:
+    return section_hash(data, symbol_file_offset(info, symbol), symbol.size)
+
+
+def equal_bytes(left: list[int], left_offset: int, right: list[int],
+                right_offset: int, length: int) -> bool:
+    for index in range(length):
+        if left[left_offset + index] != right[right_offset + index]:
+            return False
+    return True
+
+
+def compare_content(entry: DiffEntry, left: list[int], left_offset: int, left_length: int,
+                    right: list[int], right_offset: int, right_length: int) -> None:
+    entry.left_hash = section_hash(left, left_offset, left_length)
+    entry.right_hash = section_hash(right, right_offset, right_length)
+    if not valid_file_range(left, left_offset, left_length) \
+            or not valid_file_range(right, right_offset, right_length):
+        return
+    entry.content = "different"
+    if left_length == right_length and entry.left_hash == entry.right_hash \
+            and equal_bytes(left, left_offset, right, right_offset, left_length):
+        entry.content = "equal"
+
+
+def record_index(names: list[str], seen: dict[str, int], other: dict[str, int],
+                 name: str, index: int) -> None:
+    if name in seen:
+        seen[name] = -2
+    else:
+        seen[name] = index
+        if name not in other:
+            names.append(name)
+
+
+def match_entry(name: str, left_index: int, right_index: int, left_address: int,
+                right_address: int, left_size: int, right_size: int) -> DiffEntry:
+    address: int = right_address if right_index >= 0 else left_address
+    status: str = "unchanged"
+    if left_index == -2 or right_index == -2:
+        status = "ambiguous"
+    elif left_index == -1:
+        status = "added"
+    elif right_index == -1:
+        status = "removed"
+    elif left_address != right_address or left_size != right_size:
+        status = "changed"
+    return DiffEntry(name, address, left_size, right_size, status,
+                     0, 0, left_address, right_address)
+
+
+def section_at(sections: list[SectionInfo], index: int) -> SectionInfo:
+    if index < 0:
+        return SectionInfo("", 0, 0, -1, 0, 0)
+    section: SectionInfo = sections[index]
+    return SectionInfo(section.name, section.address, section.size, section.file_offset,
+                       section.file_size, section.flags)
+
+
+def symbol_at(symbols: list[SymbolInfo], index: int) -> SymbolInfo:
+    if index < 0:
+        return SymbolInfo("", 0, 0, "", "", False)
+    symbol: SymbolInfo = symbols[index]
+    return symbol.copy()
 
 
 def append_section_diffs(result: BinaryDiff, left_data: list[int],
                          right_data: list[int]) -> None:
     """Compare named sections without requiring a symbol table."""
     names: list[str] = []
-    for section in result.left.sections:
-        if section.size > 0 and not has_key(names, section.name):
-            names.append(section.name)
-    for section in result.right.sections:
-        if section.size > 0 and not has_key(names, section.name):
-            names.append(section.name)
+    left_indices: dict[str, int] = {}
+    right_indices: dict[str, int] = {}
+    for index in range(len(result.left.sections)):
+        section: SectionInfo = result.left.sections[index]
+        if section.size > 0:
+            record_index(names, left_indices, right_indices, section.name, index)
+    for index in range(len(result.right.sections)):
+        section = result.right.sections[index]
+        if section.size > 0:
+            record_index(names, right_indices, left_indices, section.name, index)
     for name in names:
-        left_index: int = section_index_by_name(result.left.sections, name)
-        right_index: int = section_index_by_name(result.right.sections, name)
-        if left_index < 0:
-            right_hash: int = section_hash(
-                right_data, result.right.sections[right_index].file_offset,
-                result.right.sections[right_index].file_size)
-            result.section_entries.append(DiffEntry(
-                name, result.right.sections[right_index].address, 0,
-                result.right.sections[right_index].size, "added", 0,
-                right_hash, 0, result.right.sections[right_index].address))
-            continue
-        if right_index < 0:
-            left_hash: int = section_hash(
-                left_data, result.left.sections[left_index].file_offset,
-                result.left.sections[left_index].file_size)
-            result.section_entries.append(DiffEntry(
-                name, result.left.sections[left_index].address,
-                result.left.sections[left_index].size, 0, "removed", left_hash,
-                0, result.left.sections[left_index].address, 0))
-            continue
-        left_hash = section_hash(left_data,
-                                 result.left.sections[left_index].file_offset,
-                                 result.left.sections[left_index].file_size)
-        right_hash = section_hash(
-            right_data, result.right.sections[right_index].file_offset,
-            result.right.sections[right_index].file_size)
-        status: str = "unchanged"
-        if result.left.sections[left_index].address \
-                != result.right.sections[right_index].address \
-                or result.left.sections[left_index].size \
-                != result.right.sections[right_index].size \
-                or result.left.sections[left_index].file_size \
-                != result.right.sections[right_index].file_size \
-                or left_hash != right_hash:
-            status = "changed"
-        result.section_entries.append(DiffEntry(
-            name, result.right.sections[right_index].address,
-            result.left.sections[left_index].size,
-            result.right.sections[right_index].size, status, left_hash,
-            right_hash, result.left.sections[left_index].address,
-            result.right.sections[right_index].address))
+        left_index: int = left_indices[name] if name in left_indices else -1
+        right_index: int = right_indices[name] if name in right_indices else -1
+        left: SectionInfo = section_at(result.left.sections, left_index)
+        right: SectionInfo = section_at(result.right.sections, right_index)
+        entry: DiffEntry = match_entry(name, left_index, right_index, left.address,
+                                      right.address, left.size, right.size)
+        compare_content(entry, left_data, left.file_offset, left.file_size,
+                        right_data, right.file_offset, right.file_size)
+        if entry.status == "unchanged" and (entry.content == "different" \
+                or left.file_size != right.file_size or left.flags != right.flags):
+            entry.status = "changed"
+        result.section_entries.append(entry)
 
 
 def diff_bytes(left_data: list[int], right_data: list[int]) -> BinaryDiff:
     left_info: BinaryInfo = inspect_bytes(left_data)
     right_info: BinaryInfo = inspect_bytes(right_data)
+    result: BinaryDiff = BinaryDiff(left_info, right_info)
+    if result.left.format == "unknown" or result.right.format == "unknown":
+        return result
+    result.file_content = "different"
+    if len(left_data) == len(right_data) and equal_bytes(left_data, 0, right_data, 0, len(left_data)):
+        result.file_content = "equal"
     left_symbols: list[SymbolInfo] = parse_symbols(left_data)
     right_symbols: list[SymbolInfo] = parse_symbols(right_data)
-    keys: list[str] = []
-    for symbol in left_symbols:
-        if symbol.defined and symbol.name != "" and not has_key(keys, symbol_key(symbol)):
-            keys.append(symbol_key(symbol))
-    for symbol in right_symbols:
-        if symbol.defined and symbol.name != "" and not has_key(keys, symbol_key(symbol)):
-            keys.append(symbol_key(symbol))
-    entries: list[DiffEntry] = []
-    for key in keys:
-        left_symbol: SymbolInfo = find_symbol(left_symbols, key)
-        right_symbol: SymbolInfo = find_symbol(right_symbols, key)
-        left_hash: int = symbol_hash(left_data, left_info, left_symbol)
-        right_hash: int = symbol_hash(right_data, right_info, right_symbol)
-        if left_symbol.name == "":
-            entries.append(DiffEntry(right_symbol.name, right_symbol.address,
-                                     0, right_symbol.size, "added", 0,
-                                     right_hash, 0, right_symbol.address))
-        elif right_symbol.name == "":
-            entries.append(DiffEntry(left_symbol.name, left_symbol.address,
-                                     left_symbol.size, 0, "removed", 0, 0,
-                                     left_symbol.address, 0))
-        elif left_symbol.address != right_symbol.address \
-                or left_symbol.size != right_symbol.size \
-                or left_hash != right_hash:
-            entries.append(DiffEntry(left_symbol.name, right_symbol.address,
-                                     left_symbol.size, right_symbol.size,
-                                     "changed", left_hash, right_hash,
-                                     left_symbol.address, right_symbol.address))
-        else:
-            entries.append(DiffEntry(left_symbol.name, left_symbol.address,
-                                     left_symbol.size, right_symbol.size,
-                                     "unchanged", left_hash, right_hash,
-                                     left_symbol.address, right_symbol.address))
-    result: BinaryDiff = BinaryDiff(left_info, right_info)
-    result.entries = entries
+    names: list[str] = []
+    left_indices: dict[str, int] = {}
+    right_indices: dict[str, int] = {}
+    for index in range(len(left_symbols)):
+        symbol: SymbolInfo = left_symbols[index]
+        if symbol.defined and symbol.name != "":
+            record_index(names, left_indices, right_indices, symbol.name, index)
+    for index in range(len(right_symbols)):
+        symbol = right_symbols[index]
+        if symbol.defined and symbol.name != "":
+            record_index(names, right_indices, left_indices, symbol.name, index)
+    for name in names:
+        left_index: int = left_indices[name] if name in left_indices else -1
+        right_index: int = right_indices[name] if name in right_indices else -1
+        left: SymbolInfo = symbol_at(left_symbols, left_index)
+        right: SymbolInfo = symbol_at(right_symbols, right_index)
+        entry: DiffEntry = match_entry(name, left_index, right_index, left.address,
+                                      right.address, left.size, right.size)
+        compare_content(entry, left_data, symbol_file_offset(result.left, left), left.size,
+                        right_data, symbol_file_offset(result.right, right), right.size)
+        if entry.status == "unchanged" and (entry.content == "different" \
+                or left.kind != right.kind or left.binding != right.binding):
+            entry.status = "changed"
+        result.entries.append(entry)
     append_section_diffs(result, left_data, right_data)
     return result

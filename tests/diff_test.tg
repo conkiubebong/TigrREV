@@ -1,7 +1,7 @@
 """Deterministic binary diff model tests."""
 
 from engine.diff import (DiffEntry, BinaryDiff, symbol_hash, section_hash,
-                         append_section_diffs)
+                         append_section_diffs, diff_bytes)
 from engine.binary import BinaryInfo, SectionInfo
 from engine.symbols import SymbolInfo
 
@@ -50,4 +50,55 @@ section_diff: BinaryDiff = BinaryDiff(left_info_with_section,
 append_section_diffs(section_diff, left_bytes, right_bytes)
 assert len(section_diff.section_entries) == 1
 assert section_diff.section_entries[0].status == "changed"
+assert section_diff.section_entries[0].content == "different"
+
+# These generated six-byte sequences collide under the legacy fingerprint.
+collision_left: list[int] = [45, 125, 205, 116, 130, 212]
+collision_right: list[int] = [107, 159, 26, 211, 160, 152]
+left_info: BinaryInfo = BinaryInfo("ELF", 64, "x86-64", 0, [
+    SectionInfo(".text", 100, 6, 0, 6, 6)])
+right_info: BinaryInfo = BinaryInfo("ELF", 64, "x86-64", 0, [
+    SectionInfo(".text", 100, 6, 0, 6, 6)])
+collision: BinaryDiff = BinaryDiff(left_info, right_info)
+append_section_diffs(collision, collision_left, collision_right)
+assert collision.section_entries[0].left_hash == 710395982
+assert collision.section_entries[0].left_hash == collision.section_entries[0].right_hash
+assert collision.section_entries[0].content == "different"
+assert collision.section_entries[0].status == "changed"
+
+left_info = BinaryInfo("ELF", 64, "x86-64", 0, [
+    SectionInfo(".text", 100, 6, 0, 6, 6), SectionInfo(".bss", 700, 4, 0, 0, 3),
+    SectionInfo(".dup", 800, 1, 0, 1, 2), SectionInfo(".dup", 900, 1, 1, 1, 2),
+    SectionInfo(".removed", 950, 1, 0, 1, 2)])
+right_info = BinaryInfo("ELF", 64, "x86-64", 0, [
+    SectionInfo(".text", 110, 6, 0, 6, 6), SectionInfo(".bss", 700, 4, 0, 0, 3),
+    SectionInfo(".dup", 800, 1, 0, 1, 2), SectionInfo(".added", 960, 1, 0, 1, 2)])
+layout: BinaryDiff = BinaryDiff(left_info, right_info)
+append_section_diffs(layout, collision_left, collision_left)
+assert layout.section_entries[0].status == "changed"
+assert layout.section_entries[0].content == "equal"
+assert layout.section_entries[1].status == "unchanged"
+assert layout.section_entries[1].content == "unavailable"
+assert layout.section_entries[2].status == "ambiguous"
+assert layout.section_entries[2].content == "unavailable"
+assert layout.section_entries[3].status == "removed"
+assert layout.section_entries[3].left_hash != 0
+assert layout.section_entries[4].status == "added"
+assert layout.section_entries[4].right_hash != 0
+
+backed_info: BinaryInfo = BinaryInfo("ELF", 64, "x86-64", 0, [
+    SectionInfo(".text", 100, 4, 0, 2, 6), SectionInfo(".next", 104, 4, 2, 4, 6)])
+crossing: SymbolInfo = SymbolInfo("crossing", 101, 2, "func", "global", True)
+assert symbol_hash(collision_left, backed_info, crossing) == 0
+overlap_info: BinaryInfo = BinaryInfo("ELF", 64, "x86-64", 0, [
+    SectionInfo("LOAD#0", 100, 3, 0, 3, 6), SectionInfo("LOAD#1", 100, 3, 3, 3, 6)])
+assert symbol_hash(collision_left, overlap_info, crossing) == 0
+assert section_hash(collision_left, 9223372036854775807, 8) == 0
+
+wasm: list[int] = [0, 97, 115, 109, 1, 0, 0, 0]
+identical: BinaryDiff = diff_bytes(wasm, wasm)
+assert identical.file_content == "equal"
+with_custom: list[int] = [0, 97, 115, 109, 1, 0, 0, 0, 0, 2, 1, 120]
+edited: BinaryDiff = diff_bytes(wasm, with_custom)
+assert edited.file_content == "different"
 print("diff tests: ok")
