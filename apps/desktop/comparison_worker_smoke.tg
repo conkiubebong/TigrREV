@@ -1,0 +1,66 @@
+"""Native process lifecycle checks for desktop comparison."""
+
+import fs
+import sys
+from apps.desktop.comparison import ComparisonView
+from apps.desktop.comparison_worker import ComparisonJob, comparison_worker
+from tests.fixtures.arm64_stack_elf import arm64_stack_elf, put_field
+from win32.clock import Sleep
+from win32.file import remove_file
+from win32.path import join, temp_dir
+from win32.process import process_id
+
+
+def exercise_job() -> None:
+    fixture_base: str = join(temp_dir(), "tigrrev-worker " + str(process_id()))
+    original: str = fixture_base + " gốc.elf"
+    changed: str = fixture_base + " sửa.elf"
+    data: list[int] = arm64_stack_elf()
+    fs.write_bytes(original, data)
+    put_field(data, 0x40, 0xD10043FF, 4)
+    fs.write_bytes(changed, data)
+    job: ComparisonJob = ComparisonJob()
+    assert job.start(original, changed, -1, -1) == ""
+    path: str = job.result_path
+    assert job.busy and fs.exists(path)
+    assert job.start(original, changed, -1, -1) == "A comparison is already running"
+    assert job.child.wait(10000) and job.ready()
+    view: ComparisonView = job.finish()
+    assert view.left == original and view.right == changed
+    assert "Image bytes different" in view.status and len(view.rows) == 2
+    assert not job.busy and not fs.exists(path)
+
+    assert job.start("delayed-fixture", changed, -1, -1) == ""
+    assert not job.ready()
+    cancelled_path: str = job.result_path
+    job.cancel()
+    assert job.child.wait(10000) and job.ready()
+    cancelled: ComparisonView = job.finish()
+    assert job.discarded and cancelled.left == "" and len(cancelled.rows) == 0
+    assert not fs.exists(cancelled_path)
+
+    assert job.start("failed-fixture", changed, -1, -1) == ""
+    failed_path: str = job.result_path
+    assert job.child.wait(10000) and job.ready()
+    failed: ComparisonView = job.finish()
+    assert failed.status == "Comparison worker exited with code 7"
+    assert not fs.exists(failed_path)
+
+    assert job.start("delayed-fixture", changed, -1, -1) == ""
+    closing_path: str = job.result_path
+    job.close()
+    assert not job.busy and not fs.exists(closing_path)
+    remove_file(original)
+    remove_file(changed)
+    print("TigrRev comparison worker lifecycle: ok")
+
+
+args: list[str] = sys.argv
+if len(args) == 7 and args[1] == "--comparison-worker":
+    if args[2] == "delayed-fixture":
+        Sleep(u32(20000))
+    if args[2] == "failed-fixture":
+        sys.exit(7)
+    sys.exit(comparison_worker(args))
+else:
+    exercise_job()

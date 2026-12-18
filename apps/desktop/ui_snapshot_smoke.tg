@@ -129,8 +129,18 @@ def test_comparison_control() -> None:
     snapshot: str = dui_debug_snapshot(view)
     assert "Section · .text · changed" in snapshot
     assert "Image bytes different" in snapshot
+    shell.compare_busy = True
+    replay_frame(view, input_state, shell)
+    assert "Cancel comparison" in dui_debug_snapshot(view)
+    assert "Comparing binaries" in dui_debug_snapshot(view)
+    click_button(view, input_state, shell, 1)
+    assert shell.action == "compare-cancel" and len(shell.comparison.rows) == 0
+    shell.compare_busy = False
+    replay_frame(view, input_state, shell)
+    assert "Comparison cancelled" in dui_debug_snapshot(view)
+    shell.compare_busy = True
     click_button(view, input_state, shell, 0)
-    assert not shell.comparing and shell.active_tab == 1
+    assert shell.action == "compare-cancel" and not shell.comparing and shell.active_tab == 1
 
 
 test_comparison_control()

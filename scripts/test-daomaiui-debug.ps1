@@ -12,6 +12,11 @@ try {
     if ($LASTEXITCODE -ne 0) { exit 1 }
     & daomai run --strict --features mcp --path . apps\desktop\ui_accessibility_smoke.tg
     if ($LASTEXITCODE -ne 0) { exit 1 }
+    $comparisonOut = "out\tigrrev-comparison-worker-smoke.exe"
+    & daomai build --strict --path . apps\desktop\comparison_worker_smoke.tg -o $comparisonOut
+    if ($LASTEXITCODE -ne 0) { exit 1 }
+    & (Join-Path $repoRoot $comparisonOut)
+    if ($LASTEXITCODE -ne 0) { exit 1 }
     if (-not $IncludeMcpServer) {
         Write-Host "DaoMaiUI snapshot inspector: ok"
         exit 0

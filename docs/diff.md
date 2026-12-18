@@ -34,6 +34,11 @@ sections and symbols, linker-start comparisons, and exact byte matches.
 Use the page buttons to browse longer reports and **Back to analysis** to
 return to the active tab.
 
+Comparison runs in a hidden TigrRev process. **Cancel comparison**,
+changing either input, or returning to analysis discards the running
+request. The worker's temporary local report is removed when the
+desktop collects completion or cancels the request.
+
 For a Mach-O universal file, pick its architecture in the analysis tab
 before comparing. The comparison view shows the selected slice and its
 container offset on each side. The desktop uses the same comparison engine

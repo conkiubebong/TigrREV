@@ -1,0 +1,123 @@
+"""Run desktop binary comparisons outside the Windows UI process."""
+
+import fs
+from apps.desktop.comparison import ComparisonInput, ComparisonView, comparison_view, read_comparison_input
+from engine.memory import parse_hex
+from win32.file import remove_file
+from win32.path import file_name, join, module_path, temp_dir
+from win32.process import Child, CREATE_NO_WINDOW, spawn
+from win32.text import wide
+
+
+@extern("C", dll="kernel32.dll")
+def GetTempFileNameW(directory: list[u16], prefix: list[u16], unique: u32, buffer: list[u16]) -> u32:
+    pass
+
+
+def single_line(text: str) -> str:
+    return text.replace("\r", " ").replace("\n", " ")
+
+
+def worker_result_path(name: str) -> str:
+    directory: str = temp_dir()
+    if directory == "" or len(name) < 8 or len(name) > 11 or not name.startswith("trv") \
+            or not name.endswith(".tmp") or parse_hex(name[3:len(name) - 4]) < 0:
+        return ""
+    return join(directory, name)
+
+
+def comparison_worker(args: list[str]) -> int:
+    if len(args) != 7:
+        return 2
+    output: str = worker_result_path(args[6])
+    if output == "" or not fs.exists(output):
+        return 2
+    left: ComparisonInput = read_comparison_input(args[2], int(args[4]))
+    right: ComparisonInput = read_comparison_input(args[3], int(args[5]))
+    view: ComparisonView = comparison_view(left, right)
+    lines: list[str] = ["TigrRev comparison 1", single_line(view.left),
+                        single_line(view.right), single_line(view.status)]
+    for row in view.rows:
+        lines.append(single_line(row))
+    fs.write_text(output, "\n".join(lines))
+    return 0
+
+
+class ComparisonJob:
+    child: Child
+    result_path: str
+    busy: bool
+    discarded: bool
+
+    def __init__(self) -> None:
+        self.child = Child(0, 0)
+        self.result_path = ""
+        self.busy = False
+        self.discarded = False
+
+    def start(self, left: str, right: str, left_slice: int, right_slice: int) -> str:
+        if self.busy:
+            return "A comparison is already running"
+        directory: str = temp_dir()
+        buffer: list[u16] = []
+        buffer.resize(260)
+        directory_wide: list[u16] = wide(directory)
+        prefix: list[u16] = wide("trv")
+        if directory == "" or int(GetTempFileNameW(directory_wide, prefix, u32(0), buffer)) == 0:
+            return "Could not reserve a local comparison result file"
+        length: int = 0
+        while length < len(buffer) and buffer[length] != u16(0):
+            length = length + 1
+        self.result_path = buffer.decode_utf16(length)
+        args: list[str] = ["--comparison-worker", left, right, str(left_slice), str(right_slice),
+                           file_name(self.result_path)]
+        try:
+            self.child = spawn(module_path(), args, "", CREATE_NO_WINDOW)
+        except OSError:
+            self.clean_result()
+            return "Could not start the comparison worker"
+        self.busy = True
+        self.discarded = False
+        return ""
+
+    def clean_result(self) -> None:
+        if self.result_path != "":
+            remove_file(self.result_path)
+            self.result_path = ""
+
+    def ready(self) -> bool:
+        return self.busy and self.child.wait(0)
+
+    def finish(self) -> ComparisonView:
+        view: ComparisonView = ComparisonView()
+        code: int = self.child.exit_code()
+        self.child.close()
+        self.busy = False
+        if not self.discarded:
+            if code != 0:
+                view.status = "Comparison worker exited with code " + str(code)
+            else:
+                lines: list[str] = fs.read_text(self.result_path).split("\n")
+                if len(lines) >= 4 and lines[0] == "TigrRev comparison 1":
+                    view.left = lines[1]
+                    view.right = lines[2]
+                    view.status = lines[3]
+                    view.rows = lines[4:len(lines)]
+                else:
+                    view.status = "Comparison worker returned an unreadable result"
+        self.clean_result()
+        return view
+
+    def cancel(self) -> None:
+        if self.busy and not self.discarded:
+            self.discarded = True
+            self.child.kill()
+
+    def close(self) -> None:
+        if not self.busy:
+            return
+        self.cancel()
+        if self.child.wait(1000):
+            self.clean_result()
+        self.child.close()
+        self.busy = False

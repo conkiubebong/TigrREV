@@ -39,6 +39,7 @@ class ShellState:
     compare_left: int
     compare_right: int
     compare_page: int
+    compare_busy: bool
     comparison: ComparisonView
 
     def __init__(self) -> None:
@@ -75,6 +76,7 @@ class ShellState:
         self.compare_left = 0
         self.compare_right = 1
         self.compare_page = 0
+        self.compare_busy = False
         self.comparison = ComparisonView()
 
     def apply_snapshot(self, value: AnalysisSnapshot) -> None:
@@ -241,7 +243,15 @@ def comparison_frame(ui: Ui, state: ShellState) -> None:
     ui.begin_row()
     if ui.button("Back to analysis"):
         state.comparing = False
-    if state.compare_left != state.compare_right and ui.button("Run comparison"):
+        if state.compare_busy:
+            state.action = "compare-cancel"
+    if state.compare_busy:
+        if ui.button("Cancel comparison"):
+            state.action = "compare-cancel"
+            state.comparison = ComparisonView()
+            state.comparison.status = "Comparison cancelled"
+            state.compare_page = 0
+    elif state.compare_left != state.compare_right and ui.button("Run comparison"):
         state.action = "compare"
     ui.end_row()
     ui.set_next_width(560)
@@ -253,14 +263,14 @@ def comparison_frame(ui: Ui, state: ShellState) -> None:
         state.compare_right = right
         state.compare_page = 0
         state.comparison = ComparisonView()
-        state.action = ""
+        state.action = "compare-cancel" if state.compare_busy else ""
     if left == right:
         ui.label("Choose two different tabs")
         return
     if state.comparison.left != "":
         ui.label("Left · " + state.comparison.left)
         ui.label("Right · " + state.comparison.right)
-    ui.label(state.comparison.status)
+    ui.label("Comparing binaries…" if state.compare_busy else state.comparison.status)
     count: int = len(state.comparison.rows)
     page_size: int = 14
     if count > page_size:
