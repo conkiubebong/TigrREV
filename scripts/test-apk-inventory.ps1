@@ -342,6 +342,64 @@ try {
         throw "oversized member was not skipped before body analysis"
     }
 
+    $dexApk = Join-Path $work "dex-analysis.apk"
+    Write-ApkEntries $dexApk @("AndroidManifest.xml", "classes.dex") '' $manifestPath
+    $zip = [IO.Compression.ZipFile]::Open($dexApk, 'Update')
+    try {
+        $null = [IO.Compression.ZipFileExtensions]::CreateEntryFromFile(
+            $zip, $dexPath, 'classes2.dex')
+    } finally {
+        $zip.Dispose()
+    }
+    $apkHash = (Get-FileHash -LiteralPath $dexApk).Hash
+    $dexHash = (Get-FileHash -LiteralPath $dexPath).Hash.ToLowerInvariant()
+    $symbols = @(& $cli dex-symbols $dexApk classes2.dex)
+    $provenance = "apk_member=classes2.dex member_sha256=$dexHash"
+    if ($LASTEXITCODE -ne 0 -or $symbols -cnotcontains $provenance -or
+            $symbols -cnotcontains 'symbol=LExample;->work code_off=400 size=28' -or
+            $symbols -cnotcontains 'symbols=1') {
+        throw 'APK DEX symbols did not identify the requested secondary member'
+    }
+    $cfg = @(& $cli dex-cfg $dexApk classes2.dex 400)
+    if ($LASTEXITCODE -ne 0 -or $cfg -cnotcontains $provenance -or
+            $cfg -cnotcontains 'edge=416 -> 424 kind=branch status=resolved' -or
+            $cfg -cnotcontains 'edge=416 -> 420 kind=fallthrough status=resolved') {
+        throw 'APK DEX CFG did not preserve the branch and fallthrough'
+    }
+    $code = @(& $cli decompile-dex $dexApk classes2.dex 400)
+    if ($LASTEXITCODE -ne 0 -or $code -cnotcontains $provenance -or
+            $code -cnotcontains '    if (v1 == 0) goto dex_424;' -or
+            (Get-FileHash -LiteralPath $dexApk).Hash -ne $apkHash) {
+        throw 'APK DEX pseudocode or archive integrity check failed'
+    }
+    $rejected = @(& $cli dex-cfg $dexApk classes2.dex 416)
+    if ($LASTEXITCODE -ne 1 -or $rejected -cnotcontains 'function not found at DEX code_off=416') {
+        throw 'raw instruction offsets must not select an APK DEX method'
+    }
+    $rejected = @(& $cli dex-symbols $dexApk other/classes2.dex)
+    if ($LASTEXITCODE -ne 2 -or $rejected -notmatch 'expected a canonical root DEX member') {
+        throw 'noncanonical APK DEX member was accepted'
+    }
+    $rejected = @(& $cli dex-symbols $dexApk classes3.dex)
+    if ($LASTEXITCODE -ne 1 -or $rejected -cnotcontains 'APK DEX analysis requires one manifest and one regular member=classes3.dex') {
+        throw 'missing APK DEX member was accepted'
+    }
+    $rejected = @(& $cli dex-symbols $dexApk classes.dex)
+    if ($LASTEXITCODE -ne 1 -or $rejected -cnotcontains 'expected a readable DEX member=classes.dex') {
+        throw 'invalid primary DEX was accepted'
+    }
+    $rejected = @(& $cli dex-symbols $largeApk classes.dex)
+    if ($LASTEXITCODE -ne 1 -or $rejected -cnotcontains 'APK member exceeds DEX analysis budget bytes=8388608') {
+        throw 'oversized APK DEX member was accepted'
+    }
+    $duplicateDex = Join-Path $work 'duplicate-dex.apk'
+    Write-ApkEntries $duplicateDex @('AndroidManifest.xml', 'classes.dex', 'classes.dex') $dexPath $manifestPath
+    $rejected = @(& $cli dex-symbols $duplicateDex classes.dex)
+    if ($LASTEXITCODE -ne 1 -or $rejected -cnotcontains 'APK DEX analysis requires one manifest and one regular member=classes.dex') {
+        throw 'duplicate APK DEX member was accepted'
+    }
+    Write-Host 'APK DEX analysis: ok (secondary-member symbols, CFG, pseudocode and rejection checks)'
+
     if ($IncludeElfFixture -or $RunArm64DirectCalls -or $WslAapt -or $WslFramework -or $WslRv64Clang) {
         $wslWork = (& wsl.exe -- wslpath -a $work.Replace("\", "/")).Trim()
         $wslRepo = (& wsl.exe -- wslpath -a $repoRoot.Replace("\", "/")).Trim()

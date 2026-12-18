@@ -5,11 +5,14 @@ import sys
 from zip_file import ZipFile
 from zip_sys import sys_open_read, sys_size, sys_read_at, sys_close
 from sha2 import Hasher, new_sha256, sha256_hex
-from apps.cli.decompile import decompile_named_bytes, decompile_output_allowed, decompile_trace_entry
+from apps.cli.decompile import decompile_binary, decompile_named_bytes, decompile_output_allowed, decompile_trace_entry
+from apps.cli.dex_report import report_dex_cfg
 from engine.binary import BinaryInfo, inspect_bytes, read_u16
 from engine.dex_native import (DexNativeInventory, read_dex_native_declarations,
                                render_dex_native_declaration)
 from engine.elf_dependencies import ElfDependencies, read_elf_dependencies
+from engine.memory import parse_decimal
+from engine.symbols import SymbolInfo, parse_symbols
 from engine.elf_jni_exports import ElfJniExports, read_elf_jni_exports
 from engine.jni_names import jni_short_name, jni_long_name
 from engine.android_manifest import ManifestMetadata, read_android_manifest
@@ -20,7 +23,7 @@ from engine.apk_jni_trace import (ApkJniTrace, ApkJniRegistration, read_apk_jni_
                                   apk_jni_rva_is_executable, jni_method_fields)
 
 
-APK_NATIVE_MEMBER_LIMIT: int = 8 * 1024 * 1024
+APK_MEMBER_LIMIT: int = 8 * 1024 * 1024
 APK_FUNCTION_EXPORT_LIMIT: int = 16384
 
 
@@ -333,7 +336,7 @@ def analyze_contents(archive: ZipFile, membership: dict[str, int], trace: ApkJni
             graph.say("member=" + path + " status=ambiguous")
             skipped = skipped + 1
             continue
-        limit: int = 1024 * 1024 if path == "AndroidManifest.xml" else APK_NATIVE_MEMBER_LIMIT
+        limit: int = 1024 * 1024 if path == "AndroidManifest.xml" else APK_MEMBER_LIMIT
         cost: int = entry.size + entry.comp_size if entry.size <= limit \
             and entry.comp_size <= limit else remaining + 1
         if attempts >= 64 or cost > remaining:
@@ -417,31 +420,67 @@ def inspect_apk(path: str, analyze: bool = False, trace_path: str = "", dot: boo
         return 1
 
 
-def apk_export_member(archive: ZipFile, member: str) -> list[int]:
+def read_unique_apk_member(archive: ZipFile, member: str, operation: str) -> list[int]:
     selected_index: int = -1
     member_count: int = 0
     manifest_count: int = 0
+    regular_manifest: bool = False
     for index in range(len(archive.entries)):
         entry = archive.entries[index]
-        if entry.name == "AndroidManifest.xml" and entry.is_regular():
+        if entry.name == "AndroidManifest.xml":
             manifest_count = manifest_count + 1
+            regular_manifest = entry.is_regular()
         if entry.name == member:
             member_count = member_count + 1
             if entry.is_regular():
                 selected_index = index
-    if manifest_count != 1 or member_count != 1 or selected_index < 0:
-        print("APK export requires one manifest and one regular member=" + member)
+    if manifest_count != 1 or not regular_manifest or member_count != 1 or selected_index < 0:
+        print("APK " + operation + " requires one manifest and one regular member=" + member)
         return []
     selected = archive.entries[selected_index]
-    if selected.size > APK_NATIVE_MEMBER_LIMIT or selected.comp_size > APK_NATIVE_MEMBER_LIMIT:
-        print("APK member exceeds export budget bytes=" + str(APK_NATIVE_MEMBER_LIMIT))
+    if selected.size > APK_MEMBER_LIMIT or selected.comp_size > APK_MEMBER_LIMIT:
+        print("APK member exceeds " + operation + " budget bytes=" + str(APK_MEMBER_LIMIT))
         return []
     try:
-        data: list[int] = archive.read(selected_index, APK_NATIVE_MEMBER_LIMIT)
+        data: list[int] = archive.read(selected_index, APK_MEMBER_LIMIT)
         return data
     except Exception as error:
         print("APK member is unreadable=" + member)
         return []
+
+
+def analyze_apk_dex(path: str, member: str, operation: str, offset_text: str = "") -> int:
+    if not is_dex_member(member):
+        print("expected a canonical root DEX member such as classes.dex or classes2.dex")
+        return 2
+    address: int = 0
+    if operation != "dex-symbols":
+        address = parse_decimal(offset_text) if len(offset_text) <= 10 else -1
+        if address <= 0 or address > 0xFFFFFFFF:
+            print("expected a positive decimal DEX code_off")
+            return 2
+    try:
+        archive: ZipFile = ZipFile(path)
+        data: list[int] = read_unique_apk_member(archive, member, "DEX analysis")
+        archive.close()
+        info: BinaryInfo = inspect_bytes(data)
+        if info.format != "DEX":
+            print("expected a readable DEX member=" + member)
+            return 1
+        symbols: list[SymbolInfo] = parse_symbols(data)
+        print("apk_member=" + member + " member_sha256=" + sha256_hex(data))
+        if operation == "dex-symbols":
+            print("symbols=" + str(len(symbols)))
+            for symbol in symbols:
+                print("symbol=" + symbol.name + " code_off=" + str(symbol.address)
+                      + " size=" + str(symbol.size))
+            return 0
+        if operation == "dex-cfg":
+            return report_dex_cfg(data, symbols, address)
+        return decompile_binary(data, info, symbols, address, "", False)
+    except Exception as error:
+        print("APK DEX analysis error: malformed or unreadable archive")
+        return 1
 
 
 def decompile_apk_bytes(data: list[int], member: str, symbol: str, output: str,
@@ -471,7 +510,7 @@ def decompile_apk_member(path: str, member: str, symbol: str, output: str,
         return 2
     try:
         archive: ZipFile = ZipFile(path)
-        data: list[int] = apk_export_member(archive, member)
+        data: list[int] = read_unique_apk_member(archive, member, "export")
         archive.close()
         if abi_path != "":
             contract: ElfDirectCallContract = parse_elf_direct_call_contract(fs.read_bytes(abi_path))
@@ -541,7 +580,7 @@ def decompile_apk_jni(path: str, trace_path: str, method: str, output: str, abi_
             archive.close()
             print("JNI export blocked status=" + status + " " + method)
             return 1
-        data: list[int] = apk_export_member(archive, member)
+        data: list[int] = read_unique_apk_member(archive, member, "export")
         archive.close()
         next_rva: int = 0
         for registered in trace.registrations:
@@ -560,6 +599,13 @@ def decompile_apk_jni(path: str, trace_path: str, method: str, output: str, abi_
 def main() -> None:
     arguments: list[str] = sys.argv
     count: int = len(arguments)
+    if (count == 3 or count == 4) and arguments[count - 3] == "dex-symbols":
+        sys.exit(analyze_apk_dex(arguments[count - 2], arguments[count - 1], "dex-symbols"))
+    if count == 4 or count == 5:
+        dex_command: str = arguments[count - 4]
+        if dex_command == "dex-cfg" or dex_command == "decompile-dex":
+            sys.exit(analyze_apk_dex(arguments[count - 3], arguments[count - 2], dex_command,
+                                     arguments[count - 1]))
     if (count == 9 or count == 10) and arguments[count - 9] == "decompile-jni" \
             and arguments[count - 2] == "--abi" and arguments[count - 1] != "":
         declared_method: str = jni_method_fields(arguments[count - 6], arguments[count - 5], arguments[count - 4])
@@ -589,6 +635,8 @@ def main() -> None:
     print("usage: tigrrev-apk inspect|analyze APK")
     print("       tigrrev-apk analyze-runtime APK TRACE")
     print("       tigrrev-apk graph-dot APK [TRACE]")
+    print("       tigrrev-apk dex-symbols APK MEMBER")
+    print("       tigrrev-apk dex-cfg|decompile-dex APK MEMBER CODE_OFF")
     print("       tigrrev-apk decompile-native APK MEMBER SYMBOL OUTPUT.tg [--call-abi CONTRACT]")
     print("       tigrrev-apk decompile-jni APK TRACE OWNER METHOD DESCRIPTOR OUTPUT.tg [--abi CONTRACT]")
     sys.exit(2)

@@ -1,0 +1,29 @@
+"""CLI reporting shared by standalone and APK-backed DEX analysis."""
+
+from engine.dex_cfg import DexGraph, build_dex_cfg
+from engine.dex_decompiler import decode_dex_method
+from engine.symbols import SymbolInfo, dex_exception_limit
+from formats.dex_code import DexCodeItem, read_dex_code_item
+
+
+def report_dex_cfg(data: list[int], symbols: list[SymbolInfo], address: int) -> int:
+    for symbol in symbols:
+        if symbol.address != address or not symbol.defined:
+            continue
+        item: DexCodeItem = read_dex_code_item(data, address, address + symbol.size)
+        if item.units == 0:
+            break
+        instructions = decode_dex_method(data, item, 65536)
+        graph: DexGraph = build_dex_cfg(data, item, instructions, dex_exception_limit(data, address, symbols))
+        print("function=" + symbol.name + " code_off=" + str(address) + " entry=" + str(item.insns_offset)
+              + " blocks=" + str(len(graph.blocks)) + " edges=" + str(len(graph.edges)))
+        for block in graph.blocks:
+            print("block=" + str(block.start) + " end=" + str(block.end))
+        for edge in graph.edges:
+            print("edge=" + str(edge.source) + " -> " + str(edge.target) + " kind=" + edge.kind
+                  + " status=" + ("resolved" if edge.resolved else "unresolved"))
+        for note in graph.notes:
+            print("note=" + note)
+        return 0
+    print("function not found at DEX code_off=" + str(address))
+    return 1

@@ -59,6 +59,27 @@ to compare a separately packed APK against `aapt dump xmltree`. The
 synthetic manifest fixture also checks both string-pool encodings,
 truncated input, invalid indices and unresolved version resources.
 
+### Analyze a DEX method directly from an APK
+
+```powershell
+.\out\tigrrev-apk.exe dex-symbols work\app.apk classes2.dex
+.\out\tigrrev-apk.exe dex-cfg work\app.apk classes2.dex 400
+.\out\tigrrev-apk.exe decompile-dex work\app.apk classes2.dex 400
+```
+
+Choose the decimal `code_off` from `dex-symbols` for the same member.
+The offset is relative to that DEX member. Each report records the full
+member name and SHA-256 of its decompressed bytes. The commands require
+one regular manifest and one unique regular entry at the requested
+canonical `classes*.dex` path. The member is read into memory under the
+8 MiB compressed and uncompressed size limits. CFG and pseudocode use the
+same bounded method analyzers as standalone DEX. [DEX method analysis](../dex.md)
+
+For a Linux x64 build, put the ZIP checkout's `tests/select_linux` directory
+first in the DaoMai `--path` list, followed by TigrREV and the dependency
+paths from `scripts/test-apk-inventory.ps1`. Build
+`apps/cli/apk_inspect.tg` with `--release --target=linux`.
+
 ### Reconstruct a function directly from an APK
 
 ```powershell

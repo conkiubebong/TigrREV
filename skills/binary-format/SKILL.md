@@ -9,6 +9,11 @@ For Android inputs, start with the [APK inventory](../../docs/architecture/apk-c
 
 Use the DEX native inventory for class, method and prototype evidence. A declaration leaves the implementing library and runtime registration unresolved.
 
+When selecting a method in an APK, bind its `code_off` to the exact
+`classes*.dex` member and its decompressed SHA-256. Use the [APK DEX
+commands](../../docs/architecture/apk-context.md#analyze-a-dex-method-directly-from-an-apk)
+to carry that provenance through CFG and pseudocode reports.
+
 For Dalvik switches, resolve the payload and every case displacement from
 the switch opcode in 16-bit units. Check the payload kind and require a
 decoded executable boundary before emitting an edge. The [DEX fixture

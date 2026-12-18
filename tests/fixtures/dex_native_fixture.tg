@@ -1,4 +1,4 @@
-"""Synthetic DEX tables with a field and two overloaded native declarations."""
+"""Synthetic DEX with two overloaded native declarations and one code item."""
 
 
 def put_word(data: list[int], offset: int, value: int) -> None:
@@ -61,4 +61,12 @@ def native_dex_fixture() -> list[int]:
                           1, 0x81, 2, 0, 1, 1, 0x90, 3]
     for field in range(len(encoded)):
         data[264 + field] = encoded[field]
+    # Instance method with a receiver and one integer argument.
+    data[400] = 2
+    data[402] = 2
+    put_word(data, 412, 6)
+    words: list[int] = [0x0138, 4, 0x1012, 0x000F, 0x0012, 0x000F]
+    for index in range(len(words)):
+        data[416 + index * 2] = words[index] & 255
+        data[417 + index * 2] = words[index] >> 8
     return data

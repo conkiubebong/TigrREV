@@ -54,6 +54,9 @@ The desktop CFG panel draws resolved adjacency for its decoded preview.
 The CLI preserves separate edge labels even when several cases or catches
 reach the same block.
 
+For an APK, use the member-qualified `dex-symbols`, `dex-cfg`, and
+`decompile-dex` commands from the [APK CLI](architecture/apk-context.md#analyze-a-dex-method-directly-from-an-apk).
+
 ## Compare with Android build tools
 
 From the repository root with a JDK and Android build tools available:

@@ -16,9 +16,7 @@ from sdk.version import compatibility_summary
 from engine.project import ProjectState, parse_project, serialize_project
 from engine.cache import CacheIndex, build_cache_index, parse_cache, serialize_cache
 from engine.cfg import build_cfg
-from engine.dex_cfg import DexGraph, build_dex_cfg
-from engine.dex_decompiler import decode_dex_method
-from formats.dex_code import DexCodeItem, read_dex_code_item
+from apps.cli.dex_report import report_dex_cfg
 from engine.functions import (FunctionInfo,
                               add_macho_functions, add_symbol_functions, add_unwind_functions,
                               discover_functions, executable_address,
@@ -55,7 +53,7 @@ from engine.runtime_relocations import annotate_runtime_targets
 from engine.ssa import SsaFunction, build_ssa
 from engine.structs import infer_struct_fields, render_struct_fields
 from engine.syscall_surface import infer_syscalls, render_syscalls
-from engine.symbols import (RelocationInfo, SymbolInfo, dex_exception_limit,
+from engine.symbols import (RelocationInfo, SymbolInfo,
                             parse_elf_relocations, parse_symbols)
 from engine.jni_evidence import analyze_jni_evidence, render_jni_evidence
 from engine.unwind import parse_eh_frame_hdr
@@ -512,26 +510,7 @@ def dex_cfg_file(path: str, offset_text: str) -> int:
         print("expected a DEX file")
         return 1
     symbols: list[SymbolInfo] = parse_symbols(data)
-    for symbol in symbols:
-        if symbol.address != address or not symbol.defined:
-            continue
-        item: DexCodeItem = read_dex_code_item(data, address, address + symbol.size)
-        if item.units == 0:
-            break
-        instructions = decode_dex_method(data, item, 65536)
-        graph: DexGraph = build_dex_cfg(data, item, instructions, dex_exception_limit(data, address, symbols))
-        print("function=" + symbol.name + " code_off=" + str(address) + " entry=" + str(item.insns_offset)
-              + " blocks=" + str(len(graph.blocks)) + " edges=" + str(len(graph.edges)))
-        for block in graph.blocks:
-            print("block=" + str(block.start) + " end=" + str(block.end))
-        for edge in graph.edges:
-            print("edge=" + str(edge.source) + " -> " + str(edge.target) + " kind=" + edge.kind
-                  + " status=" + ("resolved" if edge.resolved else "unresolved"))
-        for note in graph.notes:
-            print("note=" + note)
-        return 0
-    print("function not found at DEX code_off=" + str(address))
-    return 1
+    return report_dex_cfg(data, symbols, address)
 
 
 def dex_native_file(path: str) -> int:
