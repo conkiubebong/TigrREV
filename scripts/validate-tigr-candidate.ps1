@@ -11,7 +11,8 @@ param(
     [string]$AbiArguments = "",
     [int64]$ExpectedValue = 7,
     [switch]$RunAbiSmoke,
-    [switch]$RequireTrace
+    [switch]$RequireTrace,
+    [switch]$RequireElfLinkage
 )
 
 $ErrorActionPreference = "Stop"
@@ -23,6 +24,9 @@ if ($RequireTrace -and $OriginalTrace -eq "") {
 }
 if ($OriginalBinary -ne "" -and $OriginalTrace -eq "") {
     throw "OriginalBinary needs both OriginalTrace and RebuiltTrace"
+}
+if ($RequireElfLinkage -and $OriginalBinary -eq "") {
+    throw "RequireElfLinkage needs OriginalBinary and both traces"
 }
 
 $repoRoot = Split-Path -Parent $PSScriptRoot
@@ -78,8 +82,9 @@ try {
         if (-not (Test-Path -LiteralPath $OriginalBinary -PathType Leaf)) {
             throw "original binary does not exist: $OriginalBinary"
         }
-        & .\out\tigrrev.exe validate-reconstruction `
-            $OriginalBinary $OutputPath $OriginalTrace $RebuiltTrace
+        $validationArgs = @($OriginalBinary, $OutputPath, $OriginalTrace, $RebuiltTrace)
+        if ($RequireElfLinkage) { $validationArgs += "--require-elf-linkage" }
+        & .\out\tigrrev.exe validate-reconstruction @validationArgs
         if ($LASTEXITCODE -ne 0) {
             throw "full reconstruction validation failed"
         }

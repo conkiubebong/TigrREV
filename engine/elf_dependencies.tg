@@ -6,6 +6,7 @@ from engine.binary import read_u16, read_u32
 class ElfDependencies:
     bits: int
     machine: int
+    elf_type: int
     status: str
     soname: str
     names: list[str]
@@ -13,6 +14,7 @@ class ElfDependencies:
     def __init__(self) -> None:
         self.bits = 0
         self.machine = 0
+        self.elf_type = 0
         self.status = "invalid_elf"
         self.soname = ""
         self.names = []
@@ -140,6 +142,7 @@ def read_elf_dependencies(data: list[int]) -> ElfDependencies:
         return result
     result.bits = 64 if wide else 32
     result.machine = read_u16(data, 18)
+    result.elf_type = read_u16(data, 16)
     dynamic: ElfDynamicSegment = read_elf_dynamic_segment(data, wide)
     result.status = dynamic.status
     if dynamic.status != "ok":
@@ -204,3 +207,68 @@ def read_elf_dependencies(data: list[int]) -> ElfDependencies:
         result.soname = soname
     result.status = "ok"
     return result
+
+
+class ElfLinkageComparison:
+    status: str
+    image_match: bool
+    soname_match: bool
+    needed_match: bool
+    original: ElfDependencies
+    rebuilt: ElfDependencies
+
+    def __init__(self, original: ElfDependencies, rebuilt: ElfDependencies) -> None:
+        self.status = "unavailable"
+        self.image_match = False
+        self.soname_match = False
+        self.needed_match = False
+        self.original = original
+        self.rebuilt = rebuilt
+        if (self.original.status != "ok" and self.original.status != "no_dynamic_segment") \
+                or (self.rebuilt.status != "ok" and self.rebuilt.status != "no_dynamic_segment") \
+                or self.original.machine == 0 or self.rebuilt.machine == 0 \
+                or self.original.elf_type == 0 or self.rebuilt.elf_type == 0:
+            return
+        self.image_match = self.original.bits == self.rebuilt.bits and self.original.machine == self.rebuilt.machine \
+            and self.original.elf_type == self.rebuilt.elf_type and self.original.status == self.rebuilt.status
+        self.soname_match = self.original.soname == self.rebuilt.soname
+        self.needed_match = len(self.original.names) == len(self.rebuilt.names)
+        if self.needed_match:
+            for index in range(len(self.original.names)):
+                if self.original.names[index] != self.rebuilt.names[index]:
+                    self.needed_match = False
+                    break
+        self.status = "match" if self.image_match and self.soname_match and self.needed_match else "different"
+
+
+def compare_elf_linkage(original_data: list[int], rebuilt_data: list[int]) -> ElfLinkageComparison:
+    original: ElfDependencies = read_elf_dependencies(original_data)
+    rebuilt: ElfDependencies = read_elf_dependencies(rebuilt_data)
+    return ElfLinkageComparison(original, rebuilt)
+
+
+def render_elf_linkage_comparison(comparison: ElfLinkageComparison) -> str:
+    original: ElfDependencies = comparison.original
+    rebuilt: ElfDependencies = comparison.rebuilt
+    lines: list[str] = [
+        "elf_linkage_status=" + comparison.status,
+        "elf_original_dynamic=" + original.status,
+        "elf_rebuilt_dynamic=" + rebuilt.status,
+        "elf_original_type=" + str(original.elf_type) + " bits=" + str(original.bits)
+        + " machine_id=" + str(original.machine),
+        "elf_rebuilt_type=" + str(rebuilt.elf_type) + " bits=" + str(rebuilt.bits)
+        + " machine_id=" + str(rebuilt.machine),
+    ]
+    if comparison.status != "unavailable":
+        lines.append("elf_header_and_dynamic_presence_match=" + str(comparison.image_match))
+        lines.append("elf_soname_match=" + str(comparison.soname_match))
+        lines.append("elf_needed_sequence_match=" + str(comparison.needed_match))
+    if original.status == "ok":
+        lines.append("elf_original_soname=" + original.soname)
+        for name in original.names:
+            lines.append("elf_original_needed=" + name)
+    if rebuilt.status == "ok":
+        lines.append("elf_rebuilt_soname=" + rebuilt.soname)
+        for name in rebuilt.names:
+            lines.append("elf_rebuilt_needed=" + name)
+    return "\n".join(lines)

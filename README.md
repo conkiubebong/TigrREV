@@ -120,6 +120,10 @@ imported calls can retain API names.
 dynamic tables even when section headers are absent. A malformed table
 returns an error status without publishing partial names.
 
+`tigrrev compare-elf-linkage ORIGINAL REBUILT` compares ELF class,
+machine, type, dynamic-table presence, SONAME and the ordered dependency
+list. It returns exit code 1 when metadata differs or cannot be read.
+
 `tigrrev relocations FILE` prints ELF RELA evidence including slot address,
 relocation type, symbol name, addend, and relative/symbol classification. It
 also reads `PT_DYNAMIC` tables when section headers have been stripped,
@@ -287,6 +291,9 @@ REBUILT_TRACE`. It requires known matching format/architecture/word size and
 non-empty runtime evidence, then requires exact call, effect, register, and
 code-digest comparisons. Static section changes are reported separately and
 are expected when a candidate is relinked at a different layout.
+For ELF inputs the report includes the linkage comparison. Append
+`--require-elf-linkage` when a matching linkage declaration is part of the
+acceptance criteria.
 When trace image bounds are present, the report also counts call/execute sites
 that map into executable static sections versus sites still outside the static
 image (for example JIT or late-unpacked code).

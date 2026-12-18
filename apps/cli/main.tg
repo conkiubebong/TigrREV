@@ -3,7 +3,9 @@
 import sys
 import fs
 from engine.binary import BinaryInfo, SectionInfo, inspect_bytes, read_u32
-from engine.elf_dependencies import ElfDependencies, read_elf_dependencies
+from engine.elf_dependencies import (ElfDependencies, ElfLinkageComparison,
+                                     compare_elf_linkage, read_elf_dependencies,
+                                     render_elf_linkage_comparison)
 from formats.macho_universal import (MachoSlice, MachoUniversal, copy_macho_slice,
                                      read_macho_universal)
 from apps.cli.decompile import (decompile_address_bytes, decompile_file, decompile_name_file, find_range,
@@ -77,6 +79,7 @@ def usage() -> None:
     print("       tigrrev --slice INDEX COMMAND UNIVERSAL_FILE [ARGS]")
     print("       tigrrev symbols FILE")
     print("       tigrrev elf-dependencies FILE")
+    print("       tigrrev compare-elf-linkage ORIGINAL REBUILT")
     print("       tigrrev function-starts FILE [--page OFFSET COUNT]")
     print("       tigrrev wasm-functions FILE")
     print("       tigrrev relocations FILE")
@@ -120,7 +123,7 @@ def usage() -> None:
     print("       tigrrev re-skills-file FILE [RUNTIME_TRACE] [ENCRYPTED_STRINGS]")
     print("       tigrrev runtime-show TRACE")
     print("       tigrrev trace-compare ORIGINAL_TRACE REBUILT_TRACE")
-    print("       tigrrev validate-reconstruction ORIGINAL REBUILT ORIGINAL_TRACE REBUILT_TRACE")
+    print("       tigrrev validate-reconstruction ORIGINAL REBUILT ORIGINAL_TRACE REBUILT_TRACE [--require-elf-linkage]")
     print("       tigrrev runtime-join IMAGE TRACE MAPS")
     print("       tigrrev version")
 
@@ -276,16 +279,34 @@ def trace_compare(original_path: str, rebuilt_path: str) -> int:
         and comparison.same_code_digest_set else 1
 
 
+def compare_elf_linkage_files(original_path: str, rebuilt_path: str) -> int:
+    original_data: list[int] = fs.read_bytes(original_path)
+    rebuilt_data: list[int] = fs.read_bytes(rebuilt_path)
+    comparison: ElfLinkageComparison = compare_elf_linkage(original_data, rebuilt_data)
+    print(render_elf_linkage_comparison(comparison))
+    return 0 if comparison.status == "match" else 1
+
+
 def validate_reconstruction_file(original_path: str, rebuilt_path: str,
                                  original_trace_path: str,
-                                 rebuilt_trace_path: str) -> int:
+                                 rebuilt_trace_path: str,
+                                 require_elf_linkage: bool) -> int:
     original_data: list[int] = fs.read_bytes(original_path)
     rebuilt_data: list[int] = fs.read_bytes(rebuilt_path)
     original_trace = parse_runtime_trace(fs.read_text(original_trace_path))
     rebuilt_trace = parse_runtime_trace(fs.read_text(rebuilt_trace_path))
     result = validate_reconstruction(original_data, rebuilt_data,
                                      original_trace, rebuilt_trace)
+    linkage_report: str = ""
+    if require_elf_linkage or read_u32(original_data, 0) == 0x464C457F \
+            or read_u32(rebuilt_data, 0) == 0x464C457F:
+        comparison: ElfLinkageComparison = compare_elf_linkage(original_data, rebuilt_data)
+        linkage_report = render_elf_linkage_comparison(comparison)
+        if require_elf_linkage and comparison.status != "match":
+            result.passed = False
     print(render_reconstruction_validation(result))
+    if linkage_report != "":
+        print(linkage_report)
     return 0 if result.passed else 1
 
 
@@ -1958,7 +1979,7 @@ def main() -> None:
     args = normalized_args
     base: int = 1
     if len(args) > 0 and (args[0] == "--slice" or args[0] == "inspect" or args[0] == "macho-extract"
-            or args[0] == "symbols" or args[0] == "elf-dependencies"
+            or args[0] == "symbols" or args[0] == "elf-dependencies" or args[0] == "compare-elf-linkage"
             or args[0] == "function-starts" or args[0] == "wasm-functions"
             or args[0] == "relocations"
             or args[0] == "jni" or args[0] == "dex-native" or args[0] == "dex-cfg" or args[0] == "dex-calls"
@@ -2022,6 +2043,8 @@ def main() -> None:
         sys.exit(symbols_file(args[base + 1], slice_text))
     if count == 2 and args[base] == "elf-dependencies":
         sys.exit(elf_dependencies_file(args[base + 1]))
+    if count == 3 and args[base] == "compare-elf-linkage":
+        sys.exit(compare_elf_linkage_files(args[base + 1], args[base + 2]))
     if count >= 2 and args[base] == "function-starts":
         sys.exit(function_starts_file(args, base, slice_text))
     if count == 2 and args[base] == "wasm-functions":
@@ -2192,9 +2215,10 @@ def main() -> None:
         sys.exit(runtime_show(args[base + 1]))
     if count == 3 and args[base] == "trace-compare":
         sys.exit(trace_compare(args[base + 1], args[base + 2]))
-    if count == 5 and args[base] == "validate-reconstruction":
+    if count >= 5 and args[base] == "validate-reconstruction" and (count == 5 \
+            or (count == 6 and args[base + 5] == "--require-elf-linkage")):
         sys.exit(validate_reconstruction_file(
-            args[base + 1], args[base + 2], args[base + 3], args[base + 4]))
+            args[base + 1], args[base + 2], args[base + 3], args[base + 4], count == 6))
     if count == 4 and args[base] == "runtime-join":
         sys.exit(runtime_join_file(args[base + 1], args[base + 2],
                                    args[base + 3]))

@@ -1,4 +1,4 @@
-from engine.elf_dependencies import read_elf_dependencies
+from engine.elf_dependencies import compare_elf_linkage, read_elf_dependencies, render_elf_linkage_comparison
 
 
 def set_u32(data: list[int], offset: int, value: int) -> None:
@@ -13,6 +13,7 @@ def fixture(wide: bool) -> list[int]:
     set_u32(data, 0, 0x464C457F)
     data[4] = 2 if wide else 1
     data[5] = 1
+    data[16] = 3
     data[18] = 183 if wide else 40
     stride: int = 56 if wide else 32
     data[54 if wide else 42] = stride
@@ -98,6 +99,40 @@ def test_soname_and_needed_share_bounded_strings() -> None:
         assert len(identity_only.names) == 0
 
 
+def test_linkage_comparison_uses_dependency_order() -> None:
+    original: list[int] = fixture(True)
+    set_u32(original, 152, 80)  # Five dynamic entries.
+    set_u32(original, 232, 24)  # DT_STRSZ.
+    set_u32(original, 240, 1)   # Second DT_NEEDED.
+    set_u32(original, 248, 11)
+    second_name: str = "libtwo.so"
+    for index in range(len(second_name)):
+        original[331 + index] = ord(second_name[index])
+    rebuilt: list[int] = original[:len(original)]
+    exact = compare_elf_linkage(original, rebuilt)
+    assert exact.status == "match"
+    assert exact.image_match and exact.soname_match and exact.needed_match
+
+    set_u32(rebuilt, 200, 11)
+    set_u32(rebuilt, 248, 1)
+    reordered = compare_elf_linkage(original, rebuilt)
+    assert reordered.status == "different"
+    assert reordered.image_match and reordered.soname_match and not reordered.needed_match
+    report: str = render_elf_linkage_comparison(reordered)
+    assert "elf_rebuilt_needed=libtwo.so\nelf_rebuilt_needed=libdep.so" in report
+
+    set_u32(rebuilt, 248, 24)
+    malformed = compare_elf_linkage(original, rebuilt)
+    assert malformed.status == "unavailable"
+    assert malformed.rebuilt.status == "invalid_dynamic_strings"
+
+    set_u32(rebuilt, 248, 1)
+    rebuilt[16] = 0
+    unspecified = compare_elf_linkage(original, rebuilt)
+    assert unspecified.status == "unavailable"
+
+
 test_needed_names_are_bounded_without_sections()
 test_soname_and_needed_share_bounded_strings()
+test_linkage_comparison_uses_dependency_order()
 print("ELF dependency tests: ok")

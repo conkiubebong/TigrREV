@@ -277,6 +277,11 @@ same workflow. Supply `-AbiArguments "41" -ExpectedValue 42` for the
 one-argument `add_one` example. The ABI smoke is intentionally separate from
 the trace-equivalence gate.
 
+Pass `-RequireElfLinkage` to `validate-tigr-candidate.ps1` when the rebuilt
+ELF must retain the same declared SONAME and dependency order as the
+original. Both trace files and `-OriginalBinary` are required with this
+option. For a static preflight, use `tigrrev compare-elf-linkage ORIGINAL REBUILT`.
+
 ## Latest local ABI smoke
 
 On 2026-12-18, `work\identity.tg` was packaged as a local Linux x86-64

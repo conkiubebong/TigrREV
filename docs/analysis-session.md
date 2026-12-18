@@ -27,6 +27,13 @@ When traces carry proven image bounds, it also reports how many observed
 call/execute sites map into executable static sections; unmapped sites remain
 explicit evidence for runtime-generated or not-yet-reconstructed code.
 
+For ELF inputs, it reports each image's declared SONAME and ordered
+`DT_NEEDED` entries alongside the trace result. The linkage comparison
+reports `match`, `different` or `unavailable`. With
+`--require-elf-linkage`, a difference or unavailable evidence fails the
+gate. Use `compare-elf-linkage ORIGINAL REBUILT` for the static comparison
+before collecting traces.
+
 `tigrrev diff LEFT RIGHT` complements the session with section fingerprints.
 This is important for stripped ELF/PE inputs where named-symbol diff has little
 coverage. Section entries report address, mapped size, file-backed size, and a
