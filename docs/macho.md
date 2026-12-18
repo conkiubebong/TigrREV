@@ -6,16 +6,35 @@ and size, file offset, and file-backed byte count. Zero-fill sections keep
 their virtual size with zero file-backed bytes. Sectionless segments such as
 `__PAGEZERO` and `__LINKEDIT` appear as segment metadata.
 
-`entry` is the virtual address resolved from `LC_MAIN`. The offset must
-point to a unique file-backed instruction section in `__TEXT` and agree with
-that section's virtual-to-file mapping. Files without `LC_MAIN` report
-`entry=0`. `tigrrev symbols` uses each `nlist` section ordinal and address
-to distinguish code and data. Function sizes remain unknown in this table.
+`entry` is the virtual address resolved from the image's entry command.
+For `LC_MAIN`, the offset must point to a unique file-backed instruction
+section in `__TEXT` and agree with that section's virtual-to-file mapping.
+For a thin little-endian x86-64 or ARM64 executable with `LC_UNIXTHREAD`,
+TigrRev reads the initial `rip` or `pc` from the architecture's general-purpose
+thread state. It validates every record's word count against the command
+bounds and requires the entry to lie in unique file-backed code. The ARM64
+entry must be four-byte aligned. Duplicate entry commands and conflicting
+entry command types cause inspection to reject the image. Files without a
+supported entry command report `entry=0`.
+[Apple's entry-command validation](https://raw.githubusercontent.com/apple-oss-distributions/dyld/main/mach_o/UnsafeHeader.cpp),
+[LLVM thread-state layouts](https://raw.githubusercontent.com/llvm/llvm-project/main/llvm/include/llvm/BinaryFormat/MachO.h)
+
+`tigrrev symbols` uses each `nlist` section ordinal and address to distinguish
+code and data. Function sizes remain unknown in this table.
 Apple documents the section records and load commands in its
 [Mach-O loader header](https://github.com/apple-oss-distributions/xnu/blob/main/EXTERNAL_HEADERS/mach-o/loader.h).
 
-Big-endian thin analysis and entry addresses from `LC_UNIXTHREAD` are outside
-this loader's current coverage.
+The [binary loader tests](../tests/binary_test.tg) cover valid `LC_UNIXTHREAD`
+records for both architectures, invalid state sizes, a non-code target, an
+unaligned ARM64 target, supplemental state records, and competing entry
+commands. Big-endian thin analysis and 32-bit `LC_UNIXTHREAD` entry recovery
+are outside the current coverage.
+
+For a CLI check with LLVM 19.1.7, two images linked from
+`tests/fixtures/macho_function_starts.c` were given an `LC_UNIXTHREAD`
+command in place of `LC_MAIN`, preserving the original entry address and
+section offsets. `tigrrev inspect` matched `llvm-objdump --macho
+--private-headers` for x86-64 `rip=0x100000490` and ARM64 `pc=0x100000494`.
 
 ## Function starts in stripped images
 

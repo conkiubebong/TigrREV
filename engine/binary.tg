@@ -583,6 +583,32 @@ def macho_unwind_fallback(data: list[int], info: BinaryInfo, base: int) -> str:
     return decode_macho_unwind_starts(data, info, base, info.sections[index]) if index >= 0 else ""
 
 
+def macho_unixthread_entry(data: list[int], cursor: int, command_size: int, machine: str) -> int:
+    """Read the PC from one matching general-purpose state in LC_UNIXTHREAD."""
+    flavor: int = 6 if machine == "arm64" else 4
+    state_words: int = 68 if machine == "arm64" else 42
+    pc_offset: int = 256 if machine == "arm64" else 128
+    end: int = cursor + command_size
+    record: int = cursor + 8
+    entry: int = -1
+    while record < end:
+        if end - record < 8:
+            return -1
+        kind: int = read_u32(data, record)
+        count: int = read_u32(data, record + 4)
+        record = record + 8
+        if count == 0 or count > (end - record) // 4:
+            return -1
+        if kind == flavor:
+            if count != state_words or entry >= 0:
+                return -1
+            entry = read_u64(data, record + pc_offset)
+            if entry <= 0:
+                return -1
+        record = record + count * 4
+    return entry
+
+
 def inspect_macho(data: list[int]) -> BinaryInfo:
     if len(data) < 28:
         return unknown()
@@ -591,6 +617,8 @@ def inspect_macho(data: list[int]) -> BinaryInfo:
     is64: bool = read_u32(data, 0) == 0xFEEDFACF
     bits: int = 64 if is64 else 32
     machine: str = macho_machine(read_u32(data, 4))
+    file_type: int = read_u32(data, 12)
+    supports_unixthread: bool = is64 and file_type == 2 and (machine == "x86-64" or machine == "arm64")
     command_count: int = read_u32(data, 16)
     command_size: int = read_u32(data, 20)
     cursor: int = 32 if is64 else 28
@@ -600,6 +628,7 @@ def inspect_macho(data: list[int]) -> BinaryInfo:
     alignment: int = 8 if is64 else 4
     segment_command: int = 0x19 if is64 else 1
     entry_offset: int = -1
+    thread_entry: int = -1
     text_base: int = -1
     text_file_size: int = 0
     starts_offset: int = -1
@@ -619,6 +648,12 @@ def inspect_macho(data: list[int]) -> BinaryInfo:
                 return unknown()
             entry_offset = read_u64(data, cursor + 8)
             if entry_offset < 0:
+                return unknown()
+        elif command == 5 and supports_unixthread:
+            if thread_entry >= 0:
+                return unknown()
+            thread_entry = macho_unixthread_entry(data, cursor, command_bytes, machine)
+            if thread_entry < 0:
                 return unknown()
         elif command == 0x26:
             if command_bytes != 16 or starts_offset >= 0:
@@ -643,7 +678,7 @@ def inspect_macho(data: list[int]) -> BinaryInfo:
         return unknown()
     entry: int = 0
     if entry_offset >= 0:
-        if text_base < 0 or entry_offset >= text_file_size:
+        if thread_entry >= 0 or text_base < 0 or entry_offset >= text_file_size:
             return unknown()
         entry = text_base + entry_offset
         entry_matches: int = 0
@@ -654,10 +689,13 @@ def inspect_macho(data: list[int]) -> BinaryInfo:
                 entry_matches = entry_matches + 1
         if entry_matches != 1:
             return unknown()
+    elif thread_entry >= 0:
+        entry = thread_entry
     info: BinaryInfo = BinaryInfo("Mach-O", bits, machine, entry, sections)
+    if thread_entry >= 0 and not macho_start_in_code(info, thread_entry):
+        return unknown()
     if starts_error == "" and starts_offset >= 0 and starts_size != 0:
         starts_error = decode_macho_starts(data, info, text_base, starts_offset, starts_size)
-    file_type: int = read_u32(data, 12)
     if starts_error == "" and len(info.function_starts) == 0 and text_file_size > 0 \
             and (file_type == 2 or file_type == 6 or file_type == 8):
         starts_error = macho_unwind_fallback(data, info, text_base)

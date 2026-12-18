@@ -1,7 +1,7 @@
 """Focused V0.1 tests for bounded binary inspection."""
 
 from engine.binary import BinaryInfo, inspect_bytes
-from tests.fixtures.macho_fixture import macho64_fixture, put_word
+from tests.fixtures.macho_fixture import macho64_fixture, put_word, section64
 
 
 def zeroes(count: int) -> list[int]:
@@ -122,6 +122,63 @@ def test_macho64_header() -> None:
     assert inspect_bytes(image).format == "unknown"
 
 
+def test_macho_unixthread(cpu: int, flavor: int, words: int, pc_offset: int) -> None:
+    source: list[int] = macho64_fixture()
+    image: list[int] = zeroes(0x700)
+    for index in range(32):
+        image[index] = source[index]
+    for index in range(312):
+        image[32 + index] = source[56 + index]
+    base: int = 0x100000000
+    entry: int = base + 0x600
+    command: int = 344
+    size: int = 16 + words * 4
+    end: int = command + size
+    pc: int = command + 16 + pc_offset
+    put_word(image, 4, 4, cpu)
+    put_word(image, 16, 4, 2)
+    put_word(image, 20, 4, end - 32)
+    put_word(image, 80, 8, len(image))  # __TEXT filesize
+    section64(image, 104, "__text", entry, 4, 0x600, 0x80000400)
+    section64(image, 184, "__const", entry + 16, 4, 0x610, 0)
+    put_word(image, command, 4, 5)
+    put_word(image, command + 4, 4, size)
+    put_word(image, command + 8, 4, flavor)
+    put_word(image, command + 12, 4, words)
+    put_word(image, pc, 8, entry)
+    assert inspect_bytes(image).entry == entry
+
+    put_word(image, pc, 8, entry + 16)
+    assert inspect_bytes(image).format == "unknown"
+    put_word(image, pc, 8, entry + 2)
+    if flavor == 6:
+        assert inspect_bytes(image).format == "unknown"
+    put_word(image, pc, 8, entry)
+    put_word(image, command + 12, 4, words - 2)
+    assert inspect_bytes(image).format == "unknown"
+    put_word(image, command + 12, 4, words + 2)
+    assert inspect_bytes(image).format == "unknown"
+    put_word(image, command + 12, 4, words)
+
+    # A bounded supplementary state can follow the general-purpose state.
+    put_word(image, command + 4, 4, size + 16)
+    put_word(image, 20, 4, end - 32 + 16)
+    put_word(image, end, 4, 7)
+    put_word(image, end + 4, 4, 2)
+    assert inspect_bytes(image).entry == entry
+    put_word(image, end, 4, flavor)
+    assert inspect_bytes(image).format == "unknown"
+
+    # Two alternative entry commands in a single executable are ambiguous.
+    put_word(image, command + 4, 4, size)
+    put_word(image, 20, 4, end - 32 + 24)
+    put_word(image, 16, 4, 3)
+    put_word(image, end, 4, 0x80000028)
+    put_word(image, end + 4, 4, 24)
+    put_word(image, end + 8, 8, 0x600)
+    assert inspect_bytes(image).format == "unknown"
+
+
 def put32(data: list[int], offset: int, value: int) -> None:
     data[offset] = value & 0xFF
     data[offset + 1] = (value // 256) & 0xFF
@@ -158,5 +215,7 @@ test_malformed_pe_section()
 test_unsupported_elf_endian()
 test_wasm_sections()
 test_macho64_header()
+test_macho_unixthread(0x01000007, 4, 42, 128)
+test_macho_unixthread(0x0100000C, 6, 68, 256)
 test_dex_header_and_tables()
 print("binary tests: ok")

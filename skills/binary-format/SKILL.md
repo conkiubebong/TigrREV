@@ -10,6 +10,12 @@ bounded view of the selected image for every analysis step. Keep file
 offsets relative to that image and record the slice index, architecture and
 container byte range alongside any exported evidence.
 
+For a 64-bit Mach-O executable with `LC_UNIXTHREAD`, bound each thread-state
+record by its load command and identify the general-purpose state by CPU
+and flavor. Treat `rip` or `pc` as a virtual address and require a unique
+file-backed code mapping. Validate malformed state sizes and competing
+entry commands with the [loader tests](../../tests/binary_test.tg).
+
 For stripped Mach-O exports, bound dyld's trie to a unique `__LINKEDIT`
 mapping and verify each terminal's address relative to the image base.
 Reject repeated or overlapping nodes and preserve nlist definitions when
