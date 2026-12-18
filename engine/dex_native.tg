@@ -3,27 +3,7 @@
 from engine.binary import BinaryInfo, inspect_dex, read_u16, read_u32
 
 
-class DexCursor:
-    offset: int
-    limit: int
-
-    def __init__(self, offset: int, limit: int) -> None:
-        self.offset = offset
-        self.limit = limit
-
-    def uleb32(self, data: list[int]) -> int:
-        value: int = 0
-        for index in range(5):
-            if self.offset >= self.limit:
-                return -1
-            byte: int = data[self.offset]
-            self.offset = self.offset + 1
-            if index == 4 and byte > 15:
-                return -1
-            value = value | ((byte & 127) << (index * 7))
-            if byte < 128:
-                return value
-        return -1
+from formats.dex_code import DexCursor
 
 
 class DexNativeDeclaration:
@@ -191,12 +171,9 @@ def read_dex_native_declarations(data: list[int]) -> DexNativeInventory:
         if remaining < 0:
             result.status = "record_budget"
             return result
-        for field in range(static_fields + instance_fields):
-            field_delta: int = cursor.uleb32(data)
-            field_flags: int = cursor.uleb32(data)
-            if field_delta < 0 or field_flags < 0:
-                result.status = "invalid_class_data"
-                return result
+        if not cursor.skip_fields(data, static_fields + instance_fields):
+            result.status = "invalid_class_data"
+            return result
         for method_list in range(2):
             count: int = direct_methods if method_list == 0 else virtual_methods
             method_index: int = 0

@@ -67,15 +67,11 @@ and i32 memory instructions from bounded module byte ranges. The command
 `tigrrev decompile FILE OFFSET` also provides a bounded stack-aware C-like
 rendering for this subset; unresolved stack effects remain explicit.
 
-The DEX baseline decodes common Dalvik `move`, constants, arithmetic, branches,
-returns, and virtual calls from bounded 16-bit code units. Use `disasm` with a
-DEX bytecode offset; unknown opcodes remain explicit `op_N` records.
-
-When DEX method definitions contain a valid `code_off`,
-`tigrrev decompile FILE CODE_OFF` now renders a bounded C-like method view for
-the supported Dalvik subset. The renderer preserves unknown instructions as
-comments, resolves bounded `method_ids` names for virtual calls, and rejects
-truncated or over-sized code items.
+The DEX baseline decodes common Dalvik moves, constants, arithmetic,
+branches, returns, and invoke forms. `symbols` reports each validated
+`code_off` and the size of its header and instructions.
+`tigrrev decompile FILE CODE_OFF` renders a bounded C-like method view.
+See [DEX method analysis](docs/dex.md) for byte ranges and verification.
 
 An ARMv7/A32 baseline is also available for common immediate data-processing,
 load/store, branch, `bx`/`blx`, `svc`, and `nop` instructions. Thumb-1 and

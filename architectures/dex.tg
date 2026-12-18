@@ -34,17 +34,72 @@ def branch_target(address: int, displacement: int) -> int:
     return address + displacement * 2
 
 
-def decode_one(data: list[int], offset: int, address: int) -> Instruction:
-    unit: int = u16(data, offset)
-    if unit < 0:
+def instruction_bytes(opcode: int) -> int:
+    if opcode == 0x18:
+        return 10
+    if opcode == 0xFA or opcode == 0xFB:
+        return 8
+    if opcode == 0x03 or opcode == 0x06 or opcode == 0x09 or opcode == 0x14 \
+            or opcode == 0x17 or opcode == 0x1B or (opcode >= 0x24 and opcode <= 0x26) \
+            or (opcode >= 0x2A and opcode <= 0x2C) or (opcode >= 0x6E and opcode <= 0x72) \
+            or (opcode >= 0x74 and opcode <= 0x78) or opcode == 0xFC or opcode == 0xFD:
+        return 6
+    if opcode == 0x02 or opcode == 0x05 or opcode == 0x08 or opcode == 0x13 \
+            or opcode == 0x15 or opcode == 0x16 or opcode == 0x19 or opcode == 0x1A \
+            or opcode == 0x1C or opcode == 0x1F or opcode == 0x20 or opcode == 0x22 \
+            or opcode == 0x23 or opcode == 0x29 or (opcode >= 0x2D and opcode <= 0x3D) \
+            or (opcode >= 0x44 and opcode <= 0x6D) or (opcode >= 0x90 and opcode <= 0xAF) \
+            or (opcode >= 0xD0 and opcode <= 0xE2) or opcode >= 0xFE:
+        return 4
+    if opcode <= 0x12 or opcode == 0x1D or opcode == 0x1E or opcode == 0x21 \
+            or opcode == 0x27 or opcode == 0x28 or (opcode >= 0x7B and opcode <= 0x8F) \
+            or (opcode >= 0xB0 and opcode <= 0xCF):
+        return 2
+    return 0
+
+
+def decode_payload(data: list[int], offset: int, address: int, end: int, unit: int) -> Instruction:
+    if offset % 4 != 0 or end - offset < 4:
         return Instruction(address, 0, "invalid", "")
+    count: int = u16(data, offset + 2)
+    width: int = 0
+    kind: str = ""
+    if unit == 0x0100:
+        width = 8 + count * 4
+        kind = "packed-switch-payload"
+    elif unit == 0x0200:
+        width = 4 + count * 8
+        kind = "sparse-switch-payload"
+    elif unit == 0x0300 and end - offset >= 8:
+        element_width: int = count
+        if element_width != 1 and element_width != 2 and element_width != 4 and element_width != 8:
+            return Instruction(address, 0, "invalid", "")
+        count = u16(data, offset + 4) + u16(data, offset + 6) * 65536
+        width = 8 + ((count * element_width + 1) // 2) * 2
+        kind = "fill-array-data-payload"
+    if width == 0 or width > end - offset:
+        return Instruction(address, 0, "invalid", "")
+    return Instruction(address, width, kind, "entries=" + str(count))
+
+
+def decode_one(data: list[int], offset: int, address: int, limit: int = -1) -> Instruction:
+    end: int = len(data) if limit < 0 or limit > len(data) else limit
+    if offset < 0 or end - offset < 2:
+        return Instruction(address, 0, "invalid", "")
+    unit: int = u16(data, offset)
     opcode: int = unit & 0xFF
+    width: int = instruction_bytes(opcode)
+    if width == 0 or width > end - offset:
+        return Instruction(address, 0, "invalid", "")
     if opcode == 0x00:
+        if unit != 0:
+            return decode_payload(data, offset, address, end, unit)
         return Instruction(address, 2, "nop", "")
     if opcode == 0x0E:
         return Instruction(address, 2, "return-void", "")
-    if opcode == 0x0F:
-        return Instruction(address, 2, "return", register((unit >> 8) & 0xFF))
+    if opcode >= 0x0F and opcode <= 0x11:
+        returns: list[str] = ["return", "return-wide", "return-object"]
+        return Instruction(address, 2, returns[opcode - 0x0F], register((unit >> 8) & 0xFF))
     if opcode == 0x0A:
         return Instruction(address, 2, "move-result", register((unit >> 8) & 0xFF))
     if opcode == 0x0C:
@@ -80,53 +135,68 @@ def decode_one(data: list[int], offset: int, address: int) -> Instruction:
         displacement: int = signed((unit >> 8) & 0xFF, 8)
         return Instruction(address, 2, "goto",
                            str(branch_target(address, displacement)))
-    if opcode == 0x32:
+    if opcode == 0x29 or opcode == 0x2A:
+        displacement = u16(data, offset + 2)
+        if opcode == 0x2A:
+            displacement = displacement + u16(data, offset + 4) * 65536
+        return Instruction(address, width, "goto/16" if width == 4 else "goto/32",
+                           str(branch_target(address, signed(displacement, 16 if width == 4 else 32))))
+    if opcode >= 0x32 and opcode <= 0x3D:
         next_unit_if: int = u16(data, offset + 2)
-        if next_unit_if < 0:
-            return Instruction(address, 0, "invalid", "")
-        first_if: int = (unit >> 8) & 0xF
-        second_if: int = (unit >> 12) & 0xF
+        names: list[str] = ["if-eq", "if-ne", "if-lt", "if-ge", "if-gt", "if-le",
+                            "if-eqz", "if-nez", "if-ltz", "if-gez", "if-gtz", "if-lez"]
+        first_if: int = (unit >> 8) & (0xF if opcode <= 0x37 else 0xFF)
+        text: str = register(first_if) + ", "
+        if opcode <= 0x37:
+            text = text + register((unit >> 12) & 0xF) + ", "
         target_if: int = branch_target(address, signed(next_unit_if, 16))
-        return Instruction(address, 4, "if-eq",
-                           register(first_if) + ", " + register(second_if)
-                           + ", " + str(target_if))
+        return Instruction(address, 4, names[opcode - 0x32], text + str(target_if))
     if opcode == 0x90:
         next_unit_add: int = u16(data, offset + 2)
         if next_unit_add < 0:
             return Instruction(address, 0, "invalid", "")
-        destination_add: int = (unit >> 8) & 0xF
+        destination_add: int = (unit >> 8) & 0xFF
         first_add: int = next_unit_add & 0xFF
         second_add: int = (next_unit_add >> 8) & 0xFF
         return Instruction(address, 4, "add-int",
                            register(destination_add) + ", "
                            + register(first_add) + ", "
                            + register(second_add))
-    if opcode == 0x6E:
+    if (opcode >= 0x6E and opcode <= 0x72) or (opcode >= 0x74 and opcode <= 0x78):
         second_invoke: int = u16(data, offset + 2)
         third_invoke: int = u16(data, offset + 4)
-        if second_invoke < 0 or third_invoke < 0:
+        ranged: bool = opcode >= 0x74
+        argument_count: int = (unit >> 8) if ranged else ((unit >> 12) & 0xF)
+        if (not ranged and argument_count > 5) or (ranged and third_invoke + argument_count > 65536):
             return Instruction(address, 0, "invalid", "")
-        argument_count: int = (unit >> 12) & 0xF
-        method_index: int = second_invoke
+        invocations: list[str] = ["invoke-virtual", "invoke-super", "invoke-direct",
+                                  "invoke-static", "invoke-interface"]
+        mnemonic: str = invocations[opcode - (0x74 if ranged else 0x6E)]
+        if ranged:
+            mnemonic = mnemonic + "/range"
         register_list: str = ""
         for index in range(argument_count):
-            register_number: int = (third_invoke >> (index * 4)) & 0xF
+            register_number: int = third_invoke + index if ranged \
+                else ((unit >> 8) & 0xF if index == 4 else ((third_invoke >> (index * 4)) & 0xF))
             if register_list != "":
                 register_list = register_list + ", "
             register_list = register_list + register(register_number)
-        return Instruction(address, 6, "invoke-virtual",
-                           "method@" + str(method_index) + " {"
+        return Instruction(address, 6, mnemonic,
+                           "method@" + str(second_invoke) + " {"
                            + register_list + "}")
-    return Instruction(address, 2, "op_" + str(opcode), str(unit))
+    return Instruction(address, width, "op_" + str(opcode), str(unit))
 
 
 def decode_block(data: list[int], offset: int, address: int,
-                count: int) -> list[Instruction]:
+                count: int, max_bytes: int = -1) -> list[Instruction]:
     result: list[Instruction] = []
     cursor: int = offset
     current_address: int = address
+    end: int = len(data)
+    if offset >= 0 and offset <= end and max_bytes >= 0 and max_bytes < end - offset:
+        end = offset + max_bytes
     for _i in range(count):
-        instruction: Instruction = decode_one(data, cursor, current_address)
+        instruction: Instruction = decode_one(data, cursor, current_address, end)
         if instruction.size == 0:
             break
         instruction_size: int = instruction.size

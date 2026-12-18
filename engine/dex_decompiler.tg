@@ -2,13 +2,7 @@
 
 from architectures.dex import Instruction, decode_block
 from engine.pseudocode import safe_function_name
-from engine.symbols import parse_dex_method_names
-
-
-def read_u16(data: list[int], offset: int) -> int:
-    if offset < 0 or offset + 2 > len(data):
-        return -1
-    return data[offset] + (data[offset + 1] << 8)
+from formats.dex_code import DexCodeItem, read_dex_code_item
 
 
 def operand_values(text: str) -> list[str]:
@@ -35,16 +29,21 @@ def render_dex_instruction(instruction: Instruction,
         return "    " + parts[0] + " = string(" + parts[1] + ");"
     if instruction.mnemonic == "add-int" and len(parts) == 3:
         return "    " + parts[0] + " = " + parts[1] + " + " + parts[2] + ";"
-    if instruction.mnemonic == "goto" and len(parts) == 1:
+    if instruction.mnemonic.startswith("goto") and len(parts) == 1:
         return "    goto dex_" + parts[0] + ";"
-    if instruction.mnemonic == "if-eq" and len(parts) == 3:
-        return "    if (" + parts[0] + " == " + parts[1] \
-            + ") goto dex_" + parts[2] + ";"
-    if instruction.mnemonic == "invoke-virtual" and len(parts) == 1:
-        invocation: str = parts[0]
+    if instruction.mnemonic.startswith("if-") and (len(parts) == 2 or len(parts) == 3):
+        conditions: list[str] = ["eq", "ne", "lt", "ge", "gt", "le"]
+        operators: list[str] = ["==", "!=", "<", ">=", ">", "<="]
+        relation: int = conditions.index(instruction.mnemonic[3:5])
+        if relation >= 0:
+            right: str = parts[1] if len(parts) == 3 else "0"
+            return "    if (" + parts[0] + " " + operators[relation] + " " + right \
+                + ") goto dex_" + parts[len(parts) - 1] + ";"
+    if instruction.mnemonic.startswith("invoke-"):
+        invocation: str = instruction.operands
         separator: int = invocation.find(" ")
         if separator < 0:
-            return "    /* invoke-virtual " + instruction.operands + " */"
+            return "    /* " + instruction.mnemonic + " " + instruction.operands + " */"
         method_token: str = invocation[:separator]
         arguments: str = invocation[separator + 1:]
         if len(arguments) >= 2 and arguments[0] == "{" \
@@ -56,8 +55,8 @@ def render_dex_instruction(instruction: Instruction,
             if method_index >= 0 and method_index < len(method_names) \
                     and method_names[method_index] != "":
                 method_name = safe_function_name(method_names[method_index])
-        return "    call " + method_name + "(" + arguments + ");"
-    if instruction.mnemonic == "return" and len(parts) == 1:
+        return "    call " + method_name + "(" + arguments + "); /* " + instruction.mnemonic + " */"
+    if instruction.mnemonic.startswith("return") and len(parts) == 1:
         return "    return " + parts[0] + ";"
     if instruction.mnemonic == "return-void":
         return "    return;"
@@ -65,28 +64,52 @@ def render_dex_instruction(instruction: Instruction,
         + instruction.operands + " */"
 
 
-def render_dex_method(data: list[int], code_offset: int, name: str,
-                      method_names: list[str]) -> str:
-    if code_offset < 0 or code_offset + 16 > len(data):
-        return ""
-    registers_size: int = read_u16(data, code_offset)
-    insns_size_low: int = read_u16(data, code_offset + 12)
-    insns_size_high: int = read_u16(data, code_offset + 14)
-    if registers_size < 0 or insns_size_low < 0 or insns_size_high < 0:
-        return ""
-    insns_size: int = insns_size_low + (insns_size_high << 16)
-    if insns_size <= 0 or insns_size > 1000000:
-        return ""
-    insns_offset: int = code_offset + 16
-    byte_size: int = insns_size * 2
-    if insns_offset < 0 or insns_offset + byte_size > len(data):
-        return ""
-    instructions: list[Instruction] = decode_block(
-        data, insns_offset, insns_offset, insns_size)
-    lines: list[str] = ["void " + safe_function_name(name) + "() {"]
-    lines.append("    /* dex registers=" + str(registers_size)
-                 + " code_units=" + str(insns_size) + " */")
+def decode_dex_method(data: list[int], item: DexCodeItem, max_instructions: int) -> list[Instruction]:
+    count: int = item.units if item.units < max_instructions else max_instructions
+    return decode_block(data, item.insns_offset, item.insns_offset, count, item.units * 2)
+
+
+def render_dex_body(item: DexCodeItem, instructions: list[Instruction], name: str,
+                    method_names: list[str]) -> str:
+    valid_targets: dict[int, bool] = {}
+    used_targets: dict[int, bool] = {}
+    consumed: int = 0
     for instruction in instructions:
+        consumed = consumed + instruction.size
+        if not instruction.mnemonic.endswith("-payload"):
+            valid_targets[instruction.address] = True
+    for instruction in instructions:
+        if instruction.mnemonic.startswith("goto") or instruction.mnemonic.startswith("if-"):
+            parts: list[str] = operand_values(instruction.operands)
+            target: int = int(parts[len(parts) - 1])
+            if target in valid_targets:
+                used_targets[target] = True
+    lines: list[str] = ["void " + safe_function_name(name) + "() {"]
+    lines.append("    /* dex registers=" + str(item.registers) + " incoming=" + str(item.incoming)
+                 + " outgoing=" + str(item.outgoing) + " code_units=" + str(item.units) + " */")
+    for instruction in instructions:
+        if instruction.address in used_targets:
+            lines.append("dex_" + str(instruction.address) + ":")
+        if instruction.mnemonic.startswith("goto") or instruction.mnemonic.startswith("if-"):
+            parts: list[str] = operand_values(instruction.operands)
+            branch_target: str = parts[len(parts) - 1]
+            if int(branch_target) not in valid_targets:
+                lines.append("    /* unresolved branch target " + branch_target + " */")
+                continue
         lines.append(render_dex_instruction(instruction, method_names))
+    if consumed != item.units * 2:
+        lines.append("    /* incomplete DEX decode within code_item bounds */")
+    if item.tries > 0:
+        lines.append("    /* exception-handler control flow is not rendered */")
     lines.append("}")
     return "\n".join(lines)
+
+
+def render_dex_method(data: list[int], code_offset: int, name: str,
+                      method_names: list[str], limit: int = -1) -> str:
+    end: int = len(data) if limit < 0 else limit
+    item: DexCodeItem = read_dex_code_item(data, code_offset, end)
+    if item.units == 0:
+        return ""
+    instructions: list[Instruction] = decode_dex_method(data, item, 65536)
+    return render_dex_body(item, instructions, name, method_names)

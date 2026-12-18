@@ -2,7 +2,7 @@
 
 import sys
 import fs
-from engine.binary import BinaryInfo, SectionInfo, inspect_bytes
+from engine.binary import BinaryInfo, SectionInfo, inspect_bytes, read_u32
 from formats.macho_universal import (MachoSlice, MachoUniversal, copy_macho_slice,
                                      read_macho_universal)
 from apps.cli.decompile import (decompile_file, decompile_name_file, find_range,
@@ -600,7 +600,11 @@ def disasm_file(path: str, offset_text: str, count_text: str,
             print(wasm_text)
         return 0
     if info.machine == "dex":
-        dex_instructions = decode_dex_block(data, offset, address, count)
+        file_size: int = read_u32(data, 32)
+        if offset < 0 or offset >= file_size:
+            print("error=offset outside DEX file")
+            return 1
+        dex_instructions = decode_dex_block(data, offset, address, count, file_size - offset)
         for dex_instruction in dex_instructions:
             dex_text: str = str(dex_instruction.address) + ": " \
                 + dex_instruction.mnemonic

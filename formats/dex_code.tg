@@ -1,0 +1,68 @@
+"""Bounded DEX class-data cursor and code-item header."""
+
+from engine.binary import dex_range_valid, read_u16, read_u32
+
+
+class DexCursor:
+    offset: int
+    limit: int
+
+    def __init__(self, offset: int, limit: int) -> None:
+        self.offset = offset
+        self.limit = limit
+
+    def uleb32(self, data: list[int]) -> int:
+        value: int = 0
+        for index in range(5):
+            if self.offset < 0 or self.offset >= self.limit or self.offset >= len(data):
+                return -1
+            byte: int = data[self.offset]
+            self.offset = self.offset + 1
+            if index == 4 and byte > 15:
+                return -1
+            value = value | ((byte & 127) << (index * 7))
+            if byte < 128:
+                return value
+        return -1
+
+    def skip_fields(self, data: list[int], count: int) -> bool:
+        if count < 0 or count > (self.limit - self.offset) // 2:
+            return False
+        for _index in range(count):
+            delta: int = self.uleb32(data)
+            flags: int = self.uleb32(data)
+            if delta < 0 or flags < 0:
+                return False
+        return True
+
+
+class DexCodeItem:
+    registers: int
+    incoming: int
+    outgoing: int
+    tries: int
+    insns_offset: int
+    units: int
+
+    def __init__(self) -> None:
+        self.registers = 0
+        self.incoming = 0
+        self.outgoing = 0
+        self.tries = 0
+        self.insns_offset = 0
+        self.units = 0
+
+
+def read_dex_code_item(data: list[int], offset: int, limit: int) -> DexCodeItem:
+    item: DexCodeItem = DexCodeItem()
+    if limit > len(data) or offset % 4 != 0 or not dex_range_valid(offset, 16, limit):
+        return item
+    item.registers = read_u16(data, offset)
+    item.incoming = read_u16(data, offset + 2)
+    item.outgoing = read_u16(data, offset + 4)
+    item.tries = read_u16(data, offset + 6)
+    units: int = read_u32(data, offset + 12)
+    item.insns_offset = offset + 16
+    if units > 0 and units <= (limit - item.insns_offset) // 2 and item.incoming <= item.registers:
+        item.units = units
+    return item

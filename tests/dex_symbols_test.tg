@@ -37,8 +37,10 @@ def test_dex_method_symbols() -> None:
     put_u32(image, 92, 136)
     put_u32(image, 96, 1)
     put_u32(image, 100, 152)
-    put_u32(image, 104, 340)
-    put_u32(image, 108, 172)
+    put_u32(image, 80, 2)
+    put_u32(image, 84, 184)
+    put_u32(image, 104, 312)
+    put_u32(image, 108, 200)
     put_u32(image, 112, 200)
     put_u32(image, 116, 212)
     put_u32(image, 120, 222)
@@ -55,24 +57,22 @@ def test_dex_method_symbols() -> None:
     image[146] = 0
     image[147] = 0
     put_u32(image, 148, 3)
-    put_u32(image, 176, 180)
+    put_u32(image, 176, 280)
     put_string(image, 200, "LExample;")
     put_string(image, 212, "<init>")
     put_string(image, 222, "foo")
     put_string(image, 227, "bar")
     put_string(image, 232, "V")
-    image[180] = 0
-    image[181] = 0
-    image[182] = 1
-    image[183] = 1
-    image[184] = 1
-    image[185] = 1
-    image[186] = 0xF0
-    image[187] = 1
-    image[188] = 0
-    image[189] = 1
-    image[190] = 0x84
-    image[191] = 2
+    # Four counts, followed by a static and an instance field. The first
+    # method list starts only after both encoded_field records.
+    fields_and_methods: list[int] = [1, 1, 1, 1, 0, 8, 1, 1,
+                                   1, 1, 0xF0, 1, 0, 1, 0x84, 2]
+    for index in range(len(fields_and_methods)):
+        image[280 + index] = fields_and_methods[index]
+    put_u32(image, 252, 1)
+    image[256] = 0x0E
+    put_u32(image, 272, 1)
+    image[276] = 0x0E
     symbols: list[SymbolInfo] = parse_symbols(image)
     method_names: list[str] = parse_dex_method_names(image)
     assert method_names[0] == "LExample;->foo"
@@ -80,10 +80,14 @@ def test_dex_method_symbols() -> None:
     assert len(symbols) == 2
     assert symbols[0].name == "LExample;->bar"
     assert symbols[0].address == 240
+    assert symbols[0].size == 18
     assert symbols[0].kind == "func"
     assert symbols[0].defined
     assert symbols[1].name == "LExample;->foo"
     assert symbols[1].address == 260
+    put_u32(image, 252, 1000)
+    remaining: list[SymbolInfo] = parse_symbols(image)
+    assert len(remaining) == 1 and remaining[0].address == 260
 
 
 test_dex_method_symbols()

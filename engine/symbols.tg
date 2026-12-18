@@ -1,7 +1,8 @@
 """Bounded ELF symbol-table parsing for function and data provenance."""
 
 from engine.binary import (BinaryInfo, SectionInfo, inspect_bytes, read_u16,
-                           read_u32, read_u64, read_uleb)
+                           read_u32, read_u64)
+from formats.dex_code import DexCodeItem, DexCursor, read_dex_code_item
 
 
 class SymbolInfo:
@@ -573,26 +574,14 @@ def parse_pe_import_symbols(data: list[int], symbols: list[SymbolInfo]) -> None:
                 symbols.append(candidate)
 
 
-def dex_uleb_width(data: list[int], offset: int, limit: int) -> int:
-    if offset < 0 or limit <= 0 or offset >= len(data):
-        return 0
-    cursor: int = offset
-    while cursor < len(data) and cursor < offset + limit:
-        value: int = data[cursor]
-        cursor = cursor + 1
-        if value & 0x80 == 0:
-            return cursor - offset
-    return 0
-
-
-def dex_string(data: list[int], offset: int) -> str:
-    length_width: int = dex_uleb_width(data, offset, 5)
-    if length_width == 0:
+def dex_string(data: list[int], offset: int, data_start: int, data_end: int) -> str:
+    if offset < data_start or offset >= data_end:
         return ""
-    text_offset: int = offset + length_width
-    if text_offset >= len(data):
+    cursor: DexCursor = DexCursor(offset, data_end)
+    length: int = cursor.uleb32(data)
+    if length < 0 or length >= data_end - cursor.offset:
         return ""
-    return read_cstring(data, text_offset, len(data) - text_offset)
+    return read_cstring(data, cursor.offset, data_end - cursor.offset)
 
 
 def parse_dex_method_names(data: list[int]) -> list[str]:
@@ -619,9 +608,11 @@ def parse_dex_method_names(data: list[int]) -> list[str]:
             or method_offset + method_count * 8 > file_size:
         return []
     strings: list[str] = []
+    data_start: int = read_u32(data, 108)
+    data_end: int = data_start + read_u32(data, 104)
     for i in range(string_count):
         string_data_offset: int = read_u32(data, string_offset + i * 4)
-        strings.append(dex_string(data, string_data_offset))
+        strings.append(dex_string(data, string_data_offset, data_start, data_end))
     types: list[str] = []
     for i in range(type_count):
         string_index: int = read_u32(data, type_offset + i * 4)
@@ -1046,110 +1037,62 @@ def parse_elf_relocations(data: list[int]) -> list[RelocationInfo]:
 
 
 def parse_dex_symbols(data: list[int], symbols: list[SymbolInfo]) -> None:
-    """Read bounded DEX method definitions and their code offsets."""
-    info: BinaryInfo = inspect_bytes(data)
-    if info.format != "DEX":
+    """Read DEX method definitions with validated file-backed code items."""
+    names: list[str] = parse_dex_method_names(data)
+    if len(names) == 0:
         return
-    file_size: int = read_u32(data, 32)
-    string_count: int = read_u32(data, 56)
-    string_offset: int = read_u32(data, 60)
-    type_count: int = read_u32(data, 64)
-    type_offset: int = read_u32(data, 68)
-    method_count: int = read_u32(data, 88)
-    method_offset: int = read_u32(data, 92)
+    types: int = read_u32(data, 64)
+    methods: int = read_u32(data, 92)
     class_count: int = read_u32(data, 96)
-    class_offset: int = read_u32(data, 100)
-    if string_count > 1000000 or type_count > 1000000 \
-            or method_count > 1000000 or class_count > 1000000:
+    classes: int = read_u32(data, 100)
+    data_start: int = read_u32(data, 108)
+    data_end: int = data_start + read_u32(data, 104)
+    if data_start < 112:
         return
-    if string_offset + string_count * 4 > file_size \
-            or type_offset + type_count * 4 > file_size \
-            or method_offset + method_count * 8 > file_size \
-            or class_offset + class_count * 32 > file_size:
-        return
-    strings: list[str] = []
-    for i in range(string_count):
-        string_data_offset: int = read_u32(data, string_offset + i * 4)
-        strings.append(dex_string(data, string_data_offset))
-    types: list[str] = []
-    for i in range(type_count):
-        string_index: int = read_u32(data, type_offset + i * 4)
-        if string_index >= len(strings):
-            types.append("")
-        else:
-            types.append(strings[string_index])
-    method_names: list[str] = []
-    method_classes: list[int] = []
-    for i in range(method_count):
-        method_class: int = read_u16(data, method_offset + i * 8)
-        method_name_index: int = read_u32(data, method_offset + i * 8 + 4)
-        method_classes.append(method_class)
-        if method_name_index < len(strings):
-            method_names.append(strings[method_name_index])
-        else:
-            method_names.append("")
+    budget: int = 1000000
+    seen: dict[int, bool] = {}
     for class_index in range(class_count):
-        class_data_offset: int = read_u32(data, class_offset
-                                           + class_index * 32 + 24)
-        if class_data_offset == 0 or class_data_offset >= file_size:
+        class_def: int = classes + class_index * 32
+        class_type: int = read_u32(data, class_def)
+        offset: int = read_u32(data, class_def + 24)
+        if offset < data_start or offset >= data_end or class_type >= types:
             continue
-        cursor: int = class_data_offset
-        static_count: int = read_uleb(data, cursor, 5)
-        width: int = dex_uleb_width(data, cursor, 5)
-        if static_count < 0 or width == 0:
+        cursor: DexCursor = DexCursor(offset, data_end)
+        static_fields: int = cursor.uleb32(data)
+        instance_fields: int = cursor.uleb32(data)
+        direct_methods: int = cursor.uleb32(data)
+        virtual_methods: int = cursor.uleb32(data)
+        if static_fields < 0 or instance_fields < 0 or direct_methods < 0 or virtual_methods < 0:
             continue
-        cursor = cursor + width
-        instance_count: int = read_uleb(data, cursor, 5)
-        width = dex_uleb_width(data, cursor, 5)
-        if instance_count < 0 or width == 0:
+        budget = budget - static_fields - instance_fields - direct_methods - virtual_methods
+        if budget < 0:
+            return
+        if not cursor.skip_fields(data, static_fields + instance_fields):
             continue
-        cursor = cursor + width
-        direct_count: int = read_uleb(data, cursor, 5)
-        width = dex_uleb_width(data, cursor, 5)
-        if direct_count < 0 or width == 0:
-            continue
-        cursor = cursor + width
-        virtual_count: int = read_uleb(data, cursor, 5)
-        width = dex_uleb_width(data, cursor, 5)
-        if virtual_count < 0 or width == 0:
-            continue
-        cursor = cursor + width
-        total_methods: int = direct_count + virtual_count
-        if total_methods > 1000000:
-            continue
+        malformed: bool = False
         for method_list in range(2):
-            list_count: int = direct_count if method_list == 0 else virtual_count
+            if malformed:
+                break
+            count: int = direct_methods if method_list == 0 else virtual_methods
             method_index: int = 0
-            for _method in range(list_count):
-                index_delta: int = read_uleb(data, cursor, 5)
-                width = dex_uleb_width(data, cursor, 5)
-                if index_delta < 0 or width == 0:
+            for index in range(count):
+                delta: int = cursor.uleb32(data)
+                flags: int = cursor.uleb32(data)
+                code: int = cursor.uleb32(data)
+                if delta < 0 or flags < 0 or code < 0 or (index > 0 and delta == 0):
+                    malformed = True
                     break
-                cursor = cursor + width
-                access_flags: int = read_uleb(data, cursor, 5)
-                width = dex_uleb_width(data, cursor, 5)
-                if access_flags < 0 or width == 0:
+                method_index = method_index + delta
+                if method_index >= len(names) or read_u16(data, methods + method_index * 8) != class_type:
+                    malformed = True
                     break
-                cursor = cursor + width
-                code_offset: int = read_uleb(data, cursor, 5)
-                width = dex_uleb_width(data, cursor, 5)
-                if code_offset < 0 or width == 0:
-                    break
-                cursor = cursor + width
-                method_index = method_index + index_delta
-                if method_index >= len(method_names) or code_offset == 0:
+                if code < data_start or flags & 0x500 != 0 or names[method_index] == "" or method_index in seen:
                     continue
-                class_id: int = method_classes[method_index]
-                class_name: str = types[class_id] if class_id < len(types) else ""
-                method_name: str = method_names[method_index]
-                if method_name == "":
-                    continue
-                name: str = class_name + "->" + method_name \
-                    if class_name != "" else method_name
-                candidate: SymbolInfo = SymbolInfo(name, code_offset, 0,
-                                                    "func", "global", True)
-                if not duplicate_symbol(symbols, candidate):
-                    symbols.append(candidate)
+                item: DexCodeItem = read_dex_code_item(data, code, data_end)
+                if item.units > 0:
+                    seen[method_index] = True
+                    symbols.append(SymbolInfo(names[method_index], code, 16 + item.units * 2,
+                                              "func", "global", True))
 
 
 def parse_symbols(data: list[int]) -> list[SymbolInfo]:

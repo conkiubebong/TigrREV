@@ -30,7 +30,8 @@ from engine.runtime_graph import (join_runtime_calls,
 from engine.memory import parse_maps
 from engine.functions import (FunctionInfo, add_symbol_functions,
                               add_unwind_functions, macho_start_index)
-from engine.dex_decompiler import render_dex_method
+from engine.dex_decompiler import decode_dex_method, render_dex_body
+from formats.dex_code import DexCodeItem, read_dex_code_item
 from architectures.x86_64 import Instruction, decode_block
 from architectures.arm64 import decode_block as decode_arm64_block
 from architectures.arm32 import decode_block as decode_arm32_block
@@ -375,6 +376,7 @@ def snapshot_from_image(path: str, data: list[int], requested_address: int,
             if symbol.kind == "func" and symbol.defined \
                     and (requested_match or first_method):
                 selected_address = symbol.address
+                selected_size = symbol.size
                 selected_name = symbol.name
                 break
     if info.format == "WASM":
@@ -494,18 +496,24 @@ def snapshot_from_image(path: str, data: list[int], requested_address: int,
                     relocation.kind))
         analysis_relocations = bounded_relocations
     if info.format == "DEX" and selected_address > 0:
-        method_names: list[str] = parse_dex_method_names(data)
-        dex_text: str = render_dex_method(data, selected_address,
-                                           selected_name, method_names)
-        if dex_text != "":
-            result.pseudocode_lines.append("Function: " + selected_name)
-            dex_lines: list[str] = dex_text.split("\n")
-            for line in dex_lines:
-                result.pseudocode_lines.append(line)
-            result.status = "Loaded DEX / Dalvik method"
-            if len(result.pseudocode_lines) > 40:
-                result.pseudocode_lines = result.pseudocode_lines[:40]
+        dex_item: DexCodeItem = read_dex_code_item(data, selected_address, selected_address + selected_size)
+        if dex_item.units == 0:
+            result.status = "No bounded DEX code_item at the selected method"
             return result
+        dex_instructions = decode_dex_method(data, dex_item, 40)
+        for instruction in dex_instructions:
+            text: str = str(instruction.address) + ": " + instruction.mnemonic
+            if instruction.operands != "":
+                text = text + " " + instruction.operands
+            result.assembly_lines.append(text)
+        method_names: list[str] = parse_dex_method_names(data)
+        dex_text: str = render_dex_body(dex_item, dex_instructions, selected_name, method_names)
+        result.pseudocode_lines.append("Function: " + selected_name)
+        dex_lines: list[str] = dex_text.split("\n")
+        for line in dex_lines:
+            result.pseudocode_lines.append(line)
+        result.status = "Loaded DEX / Dalvik method"
+        return result
     if requested_section != "":
         result.status = "Ready — section " + requested_section \
             + " (read-only)"

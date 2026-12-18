@@ -32,4 +32,17 @@ call_names: list[str] = ["Lapi;->foo"]
 call_rendered: str = render_dex_method(call_data, 0, "Ldemo;->call",
                                        call_names)
 assert call_rendered.find("call Lapi___foo(v0);") >= 0
+put_u16(data, 16, 0x0128)
+labelled: str = render_dex_method(data, 0, "branch", method_names)
+assert labelled.find("goto dex_18;") >= 0 and labelled.find("\ndex_18:\n") >= 0
+put_u16(data, 16, 0x0228)
+outside: str = render_dex_method(data, 0, "branch", method_names)
+assert outside.find("unresolved branch target 20") >= 0
+assert outside.find("goto dex_20;") < 0
+put_u16(data, 18, 0x0113)
+put_u16(data, 20, 0x1234)
+incomplete: str = render_dex_method(data, 0, "boundary", method_names)
+assert incomplete.find("incomplete DEX decode within code_item bounds") >= 0
+assert incomplete.find("4660") < 0
+assert render_dex_method(data, 0, "boundary", method_names, 18) == ""
 print("DEX decompile tests: ok")

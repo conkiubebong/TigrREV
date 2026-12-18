@@ -37,6 +37,38 @@ def test_branch_and_truncated() -> None:
     assert decode_one([0x13], 0, 0).size == 0
 
 
+def test_code_unit_boundaries() -> None:
+    words: list[int] = [0x10FA, 0x000E, 0x000E, 0x000E, 0xA390, 0x0201, 0x000E]
+    bytes: list[int] = []
+    for word in words:
+        put_u16(bytes, word)
+    decoded = decode_block(bytes, 0, 0, 8)
+    assert len(decoded) == 3 and decoded[0].size == 8
+    assert decoded[1].operands == "v163, v1, v2"
+    assert decoded[2].mnemonic == "return-void"
+    assert len(decode_block(bytes, 8, 8, 8, 2)) == 0
+
+    five: list[int] = []
+    invoke_words: list[int] = [0x5971, 0x0002, 0x4321]
+    for word in invoke_words:
+        put_u16(five, word)
+    call = decode_one(five, 0, 0)
+    assert call.mnemonic == "invoke-static" and call.operands == "method@2 {v1, v2, v3, v4, v9}"
+    five[1] = 0x69
+    assert decode_one(five, 0, 0).size == 0
+    payload: list[int] = []
+    payload_words: list[int] = [0x0100, 1, 0, 0, 0x000E, 0, 0x000E]
+    for word in payload_words:
+        put_u16(payload, word)
+    payload_instructions = decode_block(payload, 0, 0, 8)
+    assert len(payload_instructions) == 2
+    assert payload_instructions[0].mnemonic == "packed-switch-payload"
+    assert payload_instructions[0].size == 12
+    assert payload_instructions[1].address == 12
+    assert len(decode_block(payload, 0, 0, 8, 10)) == 0
+
+
 test_common_dex_instructions()
 test_branch_and_truncated()
+test_code_unit_boundaries()
 print("DEX tests: ok")
