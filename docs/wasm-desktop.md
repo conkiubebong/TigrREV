@@ -14,8 +14,16 @@ tigrrev decompile FILE INSTRUCTION_OFFSET
 
 Use the reported instruction offset with `decompile`. The desktop Function
 Explorer exposes the same bodies and labels them with the module function
-index. Both paths decode only within the chosen body. The renderer covers a
-subset of instructions and marks unsupported bytecode.
+index. Both paths decode only within the chosen body.
+
+For ordinary function signatures, pseudocode uses the declared parameter
+and result types. Each direct call consumes its arguments in stack order and
+produces the declared number of results. Results are named by call-site
+address, including multiple results from one call. An explicit `return` or
+the final `end` of a supported straight-line body emits the result values.
+Unsupported instructions, unresolved signatures, and inconsistent stack
+counts leave an explicit diagnostic. The call and return rules are defined
+in the [WebAssembly execution specification](https://webassembly.github.io/spec/core/exec/instructions.html#function-calls).
 
 Malformed lengths, invalid local declarations, and mismatched declaration
 and body counts suppress the entire index. The loader bounds the integer
@@ -41,3 +49,9 @@ llvm-objdump -h -d work/wasm-index/imported.wasm
 `host_increment` is imported as index 0. The function bodies belong to
 `invoke_host` at index 1 and `constant_value` at index 2. Compare the
 instruction offsets with the first instructions in LLVM's disassembly.
+
+Build `tests/fixtures/wasm_typed_calls.c` with the same command, replacing
+the two export options with `--export=typed_calls`. The body calls a two-argument
+import, passes that result to a void import, and returns the result of a
+second two-argument call. Run `decompile FILE OFFSET` at the instruction
+offset reported by `wasm-functions`.

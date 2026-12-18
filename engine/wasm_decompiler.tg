@@ -2,6 +2,7 @@
 
 from architectures.wasm import Instruction, decode_block
 from engine.pseudocode import safe_function_name
+from engine.wasm_functions import WasmFunction, WasmFunctionIndex, WasmSignature
 
 
 def operand_value(text: str) -> int:
@@ -21,7 +22,68 @@ def push_value(stack: list[str], top: int, value: str) -> int:
     return top + 1
 
 
+def signature_index(module: WasmFunctionIndex, function_index: int) -> int:
+    if function_index < 0 or function_index >= len(module.function_types):
+        return -1
+    type_index: int = module.function_types[function_index]
+    return type_index if type_index >= 0 and type_index < len(module.signatures) else -1
+
+
+def result_text(values: list[str], empty: str) -> str:
+    if len(values) == 0:
+        return empty
+    if len(values) == 1:
+        return values[0]
+    return "(" + ", ".join(values) + ")"
+
+
+def render_typed_call(lines: list[str], stack: list[str], top: int,
+                      instruction: Instruction, module: WasmFunctionIndex) -> int:
+    function_index: int = operand_value(instruction.operands)
+    type_index: int = signature_index(module, function_index)
+    if type_index < 0:
+        lines.append("    /* unresolved signature for call_func_" + instruction.operands + " */")
+        return -1
+    signature: WasmSignature = module.signatures[type_index]
+    argument_start: int = top - len(signature.parameters)
+    if argument_start < 0:
+        lines.append("    /* insufficient call arguments at " + str(instruction.address) + " */")
+        return -1
+    arguments: list[str] = stack[argument_start:top]
+    call: str = "call_func_" + instruction.operands + "(" + ", ".join(arguments) + ")"
+    results: list[str] = []
+    for index in range(len(signature.results)):
+        name: str = "result_" + str(instruction.address) + "_" + str(index)
+        results.append(name)
+        argument_start = push_value(stack, argument_start, name)
+    prefix: str = ""
+    if len(results) > 0:
+        prefix = result_text(results, "") + " = "
+    lines.append("    " + prefix + call + ";")
+    return argument_start
+
+
+def required_operands(mnemonic: str) -> int:
+    if mnemonic == "local.set" or mnemonic == "local.tee" or mnemonic == "i32.load":
+        return 1
+    if mnemonic == "i32.add" or mnemonic == "i32.sub" or mnemonic == "i32.mul" \
+            or mnemonic == "i64.add" or mnemonic == "i32.store":
+        return 2
+    return 0
+
+
+def render_wasm_body(data: list[int], function: WasmFunction, module: WasmFunctionIndex) -> str:
+    return render_wasm_stack(data, function.address, "wasm_function_" + str(function.index),
+                             function.size, module, function.index)
+
+
 def render_wasm_method(data: list[int], offset: int, name: str, size: int = -1) -> str:
+    module: WasmFunctionIndex = WasmFunctionIndex()
+    return render_wasm_stack(data, offset, name, size, module, -1)
+
+
+def render_wasm_stack(data: list[int], offset: int, name: str, size: int,
+                      module: WasmFunctionIndex, function_index: int) -> str:
     if offset < 0 or offset >= len(data) or size == 0 or size > len(data) - offset:
         return ""
     available: int = len(data) - offset
@@ -29,18 +91,41 @@ def render_wasm_method(data: list[int], offset: int, name: str, size: int = -1) 
         available = size
     count: int = 4096 if available > 4096 else available
     instructions: list[Instruction] = decode_block(data, offset, offset, count, available)
-    lines: list[str] = ["void " + safe_function_name(name) + "() {"]
     stack: list[str] = []
     top: int = 0
     locals: dict[int, str] = {}
+    typed: bool = function_index >= 0
+    result_count: int = 0
+    result_type: str = "void"
+    parameters: list[str] = []
+    if typed:
+        type_index: int = signature_index(module, function_index)
+        if type_index < 0:
+            return "/* WebAssembly signature unavailable for " + safe_function_name(name) + " */"
+        signature: WasmSignature = module.signatures[type_index]
+        result_count = len(signature.results)
+        result_type = result_text(signature.results, "void")
+        for index in range(len(signature.parameters)):
+            parameter: str = "param_" + str(index)
+            locals[index] = parameter
+            parameters.append(signature.parameters[index] + " " + parameter)
+    lines: list[str] = [result_type + " " + safe_function_name(name)
+                        + "(" + ", ".join(parameters) + ") {"]
     consumed: int = 0
     unsupported: bool = False
     for instruction in instructions:
         consumed = instruction.address - offset + instruction.size
+        if typed and top < required_operands(instruction.mnemonic):
+            lines.append("    /* insufficient operands at " + str(instruction.address) + " */")
+            unsupported = True
+            break
         if instruction.mnemonic == "nop":
             lines.append("    nop;")
         elif instruction.mnemonic == "unreachable":
             lines.append("    unreachable;")
+            if typed:
+                unsupported = True
+                break
         elif instruction.mnemonic == "local.get":
             local_index: int = operand_value(instruction.operands)
             local_value: str = "local_" + instruction.operands
@@ -79,17 +164,32 @@ def render_wasm_method(data: list[int], offset: int, name: str, size: int = -1) 
                 operator = "-"
             elif instruction.mnemonic.endswith(".mul"):
                 operator = "*"
-            top = push_value(stack, top, "(" + left + " " + operator
-                             + " " + right + ")")
+            expression: str = "(" + left + " " + operator + " " + right + ")"
+            if typed:
+                arithmetic_name: str = "value_" + str(instruction.address)
+                lines.append("    " + arithmetic_name + " = " + instruction.mnemonic
+                             + "(" + left + ", " + right + ");")
+                expression = arithmetic_name
+            top = push_value(stack, top, expression)
         elif instruction.mnemonic == "call":
-            lines.append("    call_func_" + instruction.operands + "();")
-            top = push_value(stack, top, "result_" + instruction.operands)
+            if typed:
+                top = render_typed_call(lines, stack, top, instruction, module)
+                if top < 0:
+                    unsupported = True
+                    break
+            else:
+                lines.append("    call_func_" + instruction.operands + "();")
+                top = push_value(stack, top, "result_" + instruction.operands)
         elif instruction.mnemonic == "i32.load":
             address: str = top_value(stack, top)
             if top > 0:
                 top = top - 1
-            top = push_value(stack, top, "memory[" + address + ", "
-                             + instruction.operands + "]")
+            memory_value: str = "memory[" + address + ", " + instruction.operands + "]"
+            if typed:
+                load_name: str = "value_" + str(instruction.address)
+                lines.append("    " + load_name + " = " + memory_value + ";")
+                memory_value = load_name
+            top = push_value(stack, top, memory_value)
         elif instruction.mnemonic == "i32.store":
             value_store: str = top_value(stack, top)
             if top > 0:
@@ -99,6 +199,17 @@ def render_wasm_method(data: list[int], offset: int, name: str, size: int = -1) 
                 top = top - 1
             lines.append("    memory[" + address_store + ", "
                          + instruction.operands + "] = " + value_store + ";")
+        elif typed and (instruction.mnemonic == "return" or instruction.mnemonic == "end"):
+            if top < result_count or (instruction.mnemonic == "end"
+                                       and (top != result_count or consumed != available)):
+                lines.append("    /* result stack does not match the function signature */")
+            elif result_count > 0:
+                values: list[str] = stack[top - result_count:top]
+                lines.append("    return " + result_text(values, "") + ";")
+            else:
+                lines.append("    return;")
+            unsupported = True
+            break
         elif instruction.mnemonic == "return":
             if top > 0:
                 lines.append("    return " + top_value(stack, top) + ";")

@@ -9,7 +9,7 @@ from engine.ir import (IrInstruction, lift_arm32_block, lift_arm64_block,
                        lift_block, lift_riscv_block)
 from engine.pseudocode import render_function_typed_named_symbols
 from engine.tigr_source import render_tigr_source_named_symbols
-from engine.wasm_decompiler import render_wasm_method
+from engine.wasm_decompiler import render_wasm_body
 from engine.wasm_functions import WasmFunctionIndex, read_wasm_functions
 from engine.ssa import SsaFunction, build_ssa
 from engine.session import build_analysis_session
@@ -389,7 +389,9 @@ def snapshot_from_image(path: str, data: list[int], requested_address: int,
             result.function_addresses.append(wasm_function.address)
             if len(result.function_lines) >= 64:
                 break
-        for wasm_function in wasm_index.functions:
+        selected_wasm_index: int = -1
+        for body_index in range(len(wasm_index.functions)):
+            wasm_function = wasm_index.functions[body_index]
             requested_match = requested_address != 0 \
                 and wasm_function.address == requested_address
             first_function: bool = requested_address == 0 \
@@ -399,8 +401,9 @@ def snapshot_from_image(path: str, data: list[int], requested_address: int,
                 selected_size = wasm_function.size
                 selected_name = "wasm_function_" \
                     + str(wasm_function.index)
+                selected_wasm_index = body_index
                 break
-        if selected_address > 0:
+        if selected_wasm_index >= 0:
             preview_count: int = 40 if selected_size > 40 else selected_size
             wasm_decoded = decode_wasm_block(data, selected_address,
                                               selected_address,
@@ -411,8 +414,8 @@ def snapshot_from_image(path: str, data: list[int], requested_address: int,
                 if wasm_instruction.operands != "":
                     wasm_text = wasm_text + " " + wasm_instruction.operands
                 result.assembly_lines.append(wasm_text)
-            wasm_rendered: str = render_wasm_method(data, selected_address,
-                                                     selected_name, selected_size)
+            selected_body = wasm_index.functions[selected_wasm_index]
+            wasm_rendered: str = render_wasm_body(data, selected_body, wasm_index)
             if wasm_rendered != "":
                 result.pseudocode_lines.append("Function: " + selected_name)
                 wasm_lines: list[str] = wasm_rendered.split("\n")

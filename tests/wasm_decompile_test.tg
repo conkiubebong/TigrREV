@@ -1,6 +1,7 @@
 """WebAssembly stack decompiler tests."""
 
-from engine.wasm_decompiler import render_wasm_method
+from engine.wasm_decompiler import render_wasm_body, render_wasm_method
+from engine.wasm_functions import WasmFunction, WasmFunctionIndex, WasmSignature
 
 
 data: list[int] = [0x41, 3, 0x41, 4, 0x6A, 0x21, 0, 0x20, 0, 0x0F]
@@ -16,4 +17,44 @@ first_body: str = render_wasm_method(bounded, 0, "first", 4)
 assert first_body.find("return 7;") >= 0 and first_body.find("99") < 0
 large_local: list[int] = [0x41, 7, 0x21, 0xFF, 0xFF, 0xFF, 0xFF, 0x0F]
 assert render_wasm_method(large_local, 0, "sparse").find("local_4294967295 = 7;") >= 0
+
+
+def test_typed_calls_and_return() -> None:
+    module: WasmFunctionIndex = WasmFunctionIndex()
+    pair: WasmSignature = WasmSignature()
+    pair.parameters = ["i32", "i64"]
+    pair.results = ["i64", "i32"]
+    observe: WasmSignature = WasmSignature()
+    observe.parameters = ["i32"]
+    body: WasmSignature = WasmSignature()
+    body.parameters = ["i32"]
+    body.results = ["i64", "i32"]
+    module.signatures.append(pair)
+    module.signatures.append(observe)
+    module.signatures.append(body)
+    module.function_types = [0, 1, 2]
+    bytecode: list[int] = [0x20, 0, 0x42, 13, 0x10, 0, 0x41, 4, 0x10, 1, 0x0B]
+    function: WasmFunction = WasmFunction(2, 0, len(bytecode), 2)
+    output: str = render_wasm_body(bytecode, function, module)
+    assert output.find("(i64, i32) wasm_function_2(i32 param_0)") >= 0
+    assert output.find("(result_4_0, result_4_1) = call_func_0(param_0, 13);") >= 0
+    assert output.find("    call_func_1(4);") >= 0
+    assert output.find("return (result_4_0, result_4_1);") >= 0
+
+    bytecode[10] = 0x0F
+    output = render_wasm_body(bytecode, function, module)
+    assert output.find("return (result_4_0, result_4_1);") >= 0
+    module.function_types[0] = 99
+    output = render_wasm_body(bytecode, function, module)
+    assert output.find("unresolved signature for call_func_0") >= 0
+    assert output.find("return ") < 0
+    module.function_types[0] = 0
+    bytecode[0] = 0x01
+    bytecode[1] = 0x01
+    output = render_wasm_body(bytecode, function, module)
+    assert output.find("insufficient call arguments at 4") >= 0
+    assert output.find("return ") < 0
+
+
+test_typed_calls_and_return()
 print("WASM decompile tests: ok")

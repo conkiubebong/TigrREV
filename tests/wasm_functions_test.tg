@@ -16,6 +16,8 @@ data: list[int] = [
 ]
 index: WasmFunctionIndex = read_wasm_functions(data)
 assert index.error == "" and index.imported_functions == 1
+assert len(index.function_types) == 3 and index.function_types[0] == 0
+assert len(index.signatures) == 1 and index.signatures[0].results[0] == "i32"
 assert len(index.functions) == 2 and index.functions[0].type_index == 0
 assert index.functions[0].index == 1 and index.functions[1].index == 2
 assert index.functions[0].address == len(data) - 8 and index.functions[0].size == 3

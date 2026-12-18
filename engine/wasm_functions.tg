@@ -17,14 +17,27 @@ class WasmFunction:
         self.size = size
 
 
+class WasmSignature:
+    parameters: list[str]
+    results: list[str]
+
+    def __init__(self) -> None:
+        self.parameters = []
+        self.results = []
+
+
 class WasmFunctionIndex:
     functions: list[WasmFunction]
     imported_functions: int
+    function_types: list[int]
+    signatures: list[WasmSignature]
     error: str
 
     def __init__(self) -> None:
         self.functions = []
         self.imported_functions = 0
+        self.function_types = []
+        self.signatures = []
         self.error = ""
 
 
@@ -41,6 +54,46 @@ def supported_reference_type(value: int) -> bool:
 
 def supported_value_type(value: int) -> bool:
     return (value >= 0x7B and value <= 0x7F) or supported_reference_type(value)
+
+
+def value_type_name(value: int) -> str:
+    numeric: list[str] = ["v128", "f64", "f32", "i64", "i32"]
+    if value >= 0x7B and value <= 0x7F:
+        return numeric[value - 0x7B]
+    return "funcref" if value == 0x70 else "externref"
+
+
+def read_value_types(data: list[int], start: int, end: int, values: list[str]) -> int:
+    count, cursor = read_wasm_u32(data, start, end)
+    if cursor < 0 or count > 10000 or count > end - cursor:
+        return -1
+    for index in range(count):
+        value: int = data[cursor + index]
+        if not supported_value_type(value):
+            return -1
+        values.append(value_type_name(value))
+    return cursor + count
+
+
+def read_signatures(data: list[int], start: int, end: int) -> list[WasmSignature]:
+    count, cursor = read_wasm_u32(data, start, end)
+    if cursor < 0 or count > 100000:
+        return []
+    signatures: list[WasmSignature] = []
+    for _index in range(count):
+        if cursor >= end or data[cursor] != 0x60:
+            return []
+        signature: WasmSignature = WasmSignature()
+        cursor = read_value_types(data, cursor + 1, end, signature.parameters)
+        if cursor < 0:
+            return []
+        cursor = read_value_types(data, cursor, end, signature.results)
+        if cursor < 0:
+            return []
+        signatures.append(signature)
+    if cursor != end:
+        return []
+    return signatures
 
 
 def skip_limits(data: list[int], start: int, end: int, memory: bool) -> int:
@@ -60,11 +113,11 @@ def skip_limits(data: list[int], start: int, end: int, memory: bool) -> int:
     return cursor
 
 
-def count_function_imports(data: list[int], start: int, end: int) -> int:
+def read_function_import_types(data: list[int], start: int, end: int,
+                               function_types: list[int]) -> int:
     count, cursor = read_wasm_u32(data, start, end)
     if cursor < 0 or count > 100000:
         return -1
-    functions: int = 0
     for _index in range(count):
         module_end: int = skip_name(data, cursor, end)
         if module_end < 0:
@@ -75,8 +128,9 @@ def count_function_imports(data: list[int], start: int, end: int) -> int:
         kind: int = data[name_end]
         cursor = name_end + 1
         if kind == 0:
-            _type, cursor = read_wasm_u32(data, cursor, end)
-            functions = functions + 1
+            import_type, cursor = read_wasm_u32(data, cursor, end)
+            if cursor >= 0:
+                function_types.append(import_type)
         elif kind == 1 and cursor < end and supported_reference_type(data[cursor]):
             cursor = skip_limits(data, cursor + 1, end, False)
         elif kind == 2:
@@ -90,7 +144,7 @@ def count_function_imports(data: list[int], start: int, end: int) -> int:
             return -1
         if cursor < 0:
             return -1
-    return functions if cursor == end else -1
+    return len(function_types) if cursor == end else -1
 
 
 def local_declaration_end(data: list[int], body_start: int, body_end: int) -> int:
@@ -121,11 +175,17 @@ def read_wasm_functions(data: list[int]) -> WasmFunctionIndex:
     for section in info.sections:
         start: int = section.file_offset
         end: int = start + section.file_size
-        if section.flags == 2:
+        if section.flags == 1:
+            if phase != 1:
+                result.error = "WebAssembly type section is out of order"
+                return result
+            result.signatures = read_signatures(data, start, end)
+        elif section.flags == 2:
             if phase > 1:
                 result.error = "WebAssembly import section is out of order"
                 return result
-            result.imported_functions = count_function_imports(data, start, end)
+            result.imported_functions = read_function_import_types(data, start, end,
+                                                                  result.function_types)
             if result.imported_functions < 0:
                 result.error = "malformed or unsupported WebAssembly imports"
                 return result
@@ -172,6 +232,7 @@ def read_wasm_functions(data: list[int]) -> WasmFunctionIndex:
     if len(functions) != len(types):
         result.error = "missing WebAssembly code section"
         return result
+    result.function_types.extend(types)
     result.functions = functions
     return result
 
