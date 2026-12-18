@@ -17,7 +17,7 @@ from engine.project import ProjectState, parse_project, serialize_project
 from engine.cache import CacheIndex, build_cache_index, parse_cache, serialize_cache
 from engine.cfg import build_cfg
 from engine.functions import (FunctionInfo,
-                              add_symbol_functions, add_unwind_functions,
+                              add_macho_functions, add_symbol_functions, add_unwind_functions,
                               discover_functions, executable_address,
                               is_executable)
 from engine.ir import (IrInstruction, lift_arm32_block, lift_arm64_block,
@@ -70,6 +70,7 @@ def usage() -> None:
     print("usage: tigrrev inspect FILE [MACHO_SLICE_INDEX]")
     print("       tigrrev macho-extract FILE SLICE_INDEX OUTPUT")
     print("       tigrrev symbols FILE")
+    print("       tigrrev function-starts MACHO_FILE")
     print("       tigrrev relocations FILE")
     print("       tigrrev jni FILE")
     print("       tigrrev dex-native FILE")
@@ -353,6 +354,10 @@ def print_binary_info(data: list[int]) -> int:
     print("bits=" + str(info.bits))
     print("machine=" + info.machine)
     print("entry=" + str(info.entry))
+    if info.format == "Mach-O":
+        print("function_starts=" + str(len(info.function_starts)))
+        if info.function_starts_error != "":
+            print("warning=" + info.function_starts_error)
     print("sections=" + str(len(info.sections)))
     for section in info.sections:
         print("section=" + section.name + " address=" + str(section.address)
@@ -441,6 +446,21 @@ def symbols_file(path: str) -> int:
               + " size=" + str(symbol.size) + " kind=" + symbol.kind
               + " binding=" + symbol.binding
               + " defined=" + str(symbol.defined) + link)
+    return 0
+
+
+def function_starts_file(path: str) -> int:
+    data: list[int] = fs.read_bytes(path)
+    info: BinaryInfo = inspect_bytes(data)
+    if info.format != "Mach-O":
+        print("error=function-starts requires a thin Mach-O image")
+        return 1
+    if info.function_starts_error != "":
+        print("error=" + info.function_starts_error)
+        return 1
+    print("function_starts=" + str(len(info.function_starts)))
+    for address in info.function_starts:
+        print("address=" + str(address) + " source=macho-function-start")
     return 0
 
 
@@ -1453,6 +1473,16 @@ def export_tigr_index_file(path: str, output_index: str,
                                          True))
             candidate_sources.append("unwind")
             candidate_confidences.append("medium")
+    for start in info.function_starts:
+        if len(candidates) >= max_functions:
+            break
+        if start in seen_addresses:
+            continue
+        seen_addresses.append(start)
+        candidates.append(SymbolInfo("sub_" + str(start), start, 0, "func",
+                                     "macho-function-start", True))
+        candidate_sources.append("macho-function-start")
+        candidate_confidences.append("high")
     if len(candidates) < max_functions and max_bytes > 0 \
             and info.format != "DEX" and info.format != "WASM":
         scanned_sections: list[SectionInfo] = []
@@ -1530,7 +1560,9 @@ def export_tigr_index_file(path: str, output_index: str,
         print("no exportable native function candidates")
         return 1
     boundary_functions: list[FunctionInfo] = []
-    add_symbol_functions(boundary_functions, symbols, info.sections)
+    add_symbol_functions(boundary_functions, symbols, info.sections, len(info.function_starts) == 0)
+    for candidate in candidates:
+        add_macho_functions(boundary_functions, info, candidate.address, candidate.address, True)
     if info.format == "ELF":
         add_unwind_functions(boundary_functions, unwind_starts,
                              info.sections)
@@ -1625,7 +1657,7 @@ def main() -> None:
     args = normalized_args
     base: int = 1
     if len(args) > 0 and (args[0] == "inspect" or args[0] == "macho-extract"
-            or args[0] == "symbols"
+            or args[0] == "symbols" or args[0] == "function-starts"
             or args[0] == "relocations"
             or args[0] == "jni" or args[0] == "dex-native"
             or args[0] == "unwind"
@@ -1666,6 +1698,8 @@ def main() -> None:
         sys.exit(macho_extract_file(args[base + 1], args[base + 2], args[base + 3]))
     if count == 2 and args[base] == "symbols":
         sys.exit(symbols_file(args[base + 1]))
+    if count == 2 and args[base] == "function-starts":
+        sys.exit(function_starts_file(args[base + 1]))
     if count == 2 and args[base] == "relocations":
         sys.exit(relocations_file(args[base + 1]))
     if count == 2 and args[base] == "jni":

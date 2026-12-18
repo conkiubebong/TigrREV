@@ -1,0 +1,73 @@
+"""Linker start offsets, bounded decoding and desktop function windows."""
+
+from apps.desktop.model import macho_preview_window
+from engine.binary import BinaryInfo, inspect_bytes
+from engine.functions import FunctionInfo, add_macho_functions
+from engine.ranges import FunctionRange, infer_ranges
+from tests.fixtures.macho_fixture import macho64_fixture, put_name, put_word
+
+
+def image_with_starts() -> list[int]:
+    image: list[int] = macho64_fixture()
+    put_word(image, 16, 4, 5)
+    put_word(image, 20, 4, 24 + 312 + 24 + 16 + 72)
+    put_word(image, 168, 8, 8)  # __text extent
+    put_word(image, 392, 4, 0x26)
+    put_word(image, 396, 4, 16)
+    put_word(image, 400, 4, 0x2B8)
+    put_word(image, 404, 4, 8)
+    put_word(image, 408, 4, 0x19)
+    put_word(image, 412, 4, 72)
+    put_name(image, 416, "__LINKEDIT")
+    put_word(image, 432, 8, 0x100001000)
+    put_word(image, 440, 8, 8)
+    put_word(image, 448, 8, 0x2B8)
+    put_word(image, 456, 8, 8)
+    image[0x2B8] = 0x80
+    image[0x2B9] = 0x04
+    image[0x2BA] = 4
+    return image
+
+
+image: list[int] = image_with_starts()
+info: BinaryInfo = inspect_bytes(image)
+first: int = 0x100000200
+second: int = first + 4
+assert info.function_starts_error == ""
+assert len(info.function_starts) == 2
+assert info.function_starts[0] == first and info.function_starts[1] == second
+functions: list[FunctionInfo] = []
+add_macho_functions(functions, info, first, first, True)
+assert len(functions) == 2 and functions[0].source == "macho-function-start"
+assert functions[0].size == 0 and functions[1].size == 0
+ranges: list[FunctionRange] = infer_ranges(functions, info.sections)
+assert ranges[0].end == second and ranges[0].end_source == "next-seed"
+assert ranges[1].end_source == "section-end"
+preview: list[int] = macho_preview_window(info, first, "__TEXT,__text")
+assert preview[0] == first and preview[1] == 4
+preview = macho_preview_window(info, second, "")
+assert preview[0] == second and preview[1] == 4
+preview = macho_preview_window(info, 0, "__TEXT,__const")
+assert len(preview) == 0
+
+# A valid prefix is discarded when later evidence is malformed.
+image[0x2BA] = 16
+info = inspect_bytes(image)
+assert info.format == "Mach-O" and len(info.function_starts) == 0
+assert info.function_starts_error == "function-start address is outside unique file-backed code"
+image[0x2BA] = 4
+image[0x2BF] = 1
+info = inspect_bytes(image)
+assert len(info.function_starts) == 0
+assert info.function_starts_error == "nonzero padding after function-start terminator"
+image[0x2BF] = 0
+put_word(image, 404, 4, 1)
+info = inspect_bytes(image)
+assert info.function_starts_error == "invalid function-start ULEB128"
+put_word(image, 404, 4, 3)
+info = inspect_bytes(image)
+assert info.function_starts_error == "missing function-start terminator"
+put_word(image, 400, 4, 0x200)
+info = inspect_bytes(image)
+assert info.function_starts_error == "function-start table is outside __LINKEDIT or has no __TEXT base"
+print("Mach-O function-start tests: ok")

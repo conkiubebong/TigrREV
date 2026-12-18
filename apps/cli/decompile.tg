@@ -5,9 +5,9 @@ from engine.binary import BinaryInfo, inspect_bytes, read_u32
 from engine.cfg import build_cfg
 from engine.dex_decompiler import render_dex_method
 from engine.export_policy import is_export_path_allowed
-from engine.functions import (FunctionInfo, add_function, add_symbol_functions,
+from engine.functions import (FunctionInfo, add_function, add_macho_functions, add_symbol_functions,
                               discover_functions, executable_address, is_executable,
-                              same_executable_section)
+                              macho_start_index, same_executable_section)
 from engine.ir import IrInstruction, lift_arm32_block, lift_arm64_block, lift_block, lift_riscv_block
 from engine.import_contract import CallAbiEntry, bind_call_abis
 from engine.import_prototypes import contracted_call_name
@@ -284,7 +284,11 @@ def decompile_binary(data: list[int], info: BinaryInfo, symbols: list[SymbolInfo
         print(rendered_wasm)
         return 0
     functions: list[FunctionInfo] = []
-    add_symbol_functions(functions, symbols, info.sections)
+    start_index: int = macho_start_index(info.function_starts, address)
+    linker_start: bool = start_index < len(info.function_starts) \
+        and info.function_starts[start_index] == address
+    add_macho_functions(functions, info, address, address, True)
+    add_symbol_functions(functions, symbols, info.sections, len(info.function_starts) == 0)
     if next_trace_address > address and same_executable_section(info.sections, address, next_trace_address):
         add_function(functions, next_trace_address, "runtime-registration", "medium")
     following_unwind: int = 0
@@ -354,7 +358,7 @@ def decompile_binary(data: list[int], info: BinaryInfo, symbols: list[SymbolInfo
                 data, probe_offset, selected.start, probe_size, probe_size)
             probe_instructions = lift_block(
                 probe_decoded_x86)
-        if not trace_entry and len(probe_instructions) > 0:
+        if not trace_entry and not linker_start and len(probe_instructions) > 0:
             merge_function_seeds(functions, discover_functions(
                 probe_instructions, info.sections, 0, [], unwind_starts))
         if len(probe_instructions) > 0:
@@ -375,6 +379,9 @@ def decompile_binary(data: list[int], info: BinaryInfo, symbols: list[SymbolInfo
             return 1
         byte_size = analysis_limit
         selected.end = selected.start + byte_size
+        if linker_start:
+            selected.confidence = "low"
+            selected.end_source = "analysis-limit"
     if byte_size <= 0:
         print("function has no bounded readable range")
         return 1
@@ -425,7 +432,7 @@ def decompile_binary(data: list[int], info: BinaryInfo, symbols: list[SymbolInfo
         print("unsupported machine=" + info.machine)
         return 1
     final_selected: FunctionRange = find_range(final_session.ranges, address)
-    if final_selected.start == address and not trace_entry:
+    if final_selected.start == address and not trace_entry and not linker_start:
         if analysis_limit > 0 \
                 and final_selected.end > final_selected.start + analysis_limit:
             final_selected.end = final_selected.start + analysis_limit
@@ -435,6 +442,8 @@ def decompile_binary(data: list[int], info: BinaryInfo, symbols: list[SymbolInfo
     print("function=" + display_name + " start=" + str(selected.start)
           + " end=" + str(selected.end) + " confidence="
           + selected.confidence)
+    if linker_start:
+        print("start_source=macho-function-start end_source=" + selected.end_source)
     if output_path != "":
         direct: bool = info.machine == "riscv" or info.machine == "arm64"
         abi_error: str = bind_call_abis(function_ssa, symbols, call_abis, direct)

@@ -2,7 +2,7 @@
 
 from engine.binary import BinaryInfo
 from engine.callgraph import CallGraph, build_call_graph
-from engine.functions import (FunctionInfo, add_function, add_symbol_functions,
+from engine.functions import (FunctionInfo, add_function, add_macho_functions, add_symbol_functions,
                               contains_function, discover_functions)
 from engine.ir import IrInstruction
 from engine.ranges import (FunctionRange, infer_ranges_from_instructions)
@@ -44,8 +44,17 @@ def build_analysis_session(instructions: list[IrInstruction],
                                                         info.entry,
                                                         relocations,
                                                         unwind_starts)
+    if len(info.function_starts) > 0 and len(instructions) > 0:
+        first: int = instructions[0].address
+        last: int = first
+        for instruction in instructions:
+            if instruction.address < first:
+                first = instruction.address
+            if instruction.address > last:
+                last = instruction.address
+        add_macho_functions(functions, info, first, last, True)
     add_symbol_functions(functions, symbols, info.sections,
-                         infer_symbol_sizes)
+                         infer_symbol_sizes and len(info.function_starts) == 0)
     if requested_address > 0 and not contains_function(functions,
                                                         requested_address):
         add_function(functions, requested_address, "requested", "low")

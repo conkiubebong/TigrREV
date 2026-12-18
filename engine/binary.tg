@@ -27,6 +27,8 @@ class BinaryInfo:
     machine: str
     entry: int
     sections: list[SectionInfo]
+    function_starts: list[int]
+    function_starts_error: str
 
     def __init__(self, format: str, bits: int, machine: str, entry: int,
                  sections: list[SectionInfo]) -> None:
@@ -35,6 +37,8 @@ class BinaryInfo:
         self.machine = machine
         self.entry = entry
         self.sections = sections
+        self.function_starts = []
+        self.function_starts_error = ""
 
 
 def unknown() -> BinaryInfo:
@@ -398,6 +402,65 @@ def macho_machine(cpu: int) -> str:
     return "unknown"
 
 
+def macho_start_in_code(info: BinaryInfo, address: int) -> bool:
+    instruction_width: int = 4 if info.machine == "arm64" else 1
+    if address % instruction_width != 0:
+        return False
+    matches: int = 0
+    for section in info.sections:
+        if section.flags & 4 != 0 \
+                and macho_span_fits(address, instruction_width, section.address, section.file_size):
+            matches = matches + 1
+    return matches == 1
+
+
+def decode_macho_starts(data: list[int], info: BinaryInfo, base: int,
+                        offset: int, size: int) -> str:
+    linkedit_matches: int = 0
+    for section in info.sections:
+        if section.name == "__LINKEDIT" and section.source_index == 0 \
+                and macho_span_fits(offset, size, section.file_offset, section.file_size):
+            linkedit_matches = linkedit_matches + 1
+    if base < 0 or size <= 0 or linkedit_matches != 1 \
+            or not macho_span_fits(offset, size, 0, len(data)):
+        return "function-start table is outside __LINKEDIT or has no __TEXT base"
+    starts: list[int] = []
+    limit: int = offset + size
+    cursor: int = offset
+    address: int = base
+    terminated: bool = False
+    while cursor < limit:
+        delta: int = 0
+        shift: int = 0
+        while True:
+            if cursor >= limit or shift > 56:
+                return "invalid function-start ULEB128"
+            byte: int = data[cursor]
+            cursor = cursor + 1
+            delta = delta | ((byte & 127) << shift)
+            if byte < 128:
+                break
+            shift = shift + 7
+        if delta == 0:
+            for padding in range(cursor, limit):
+                if data[padding] != 0:
+                    return "nonzero padding after function-start terminator"
+            terminated = True
+            break
+        if delta > 9223372036854775807 - address:
+            return "function-start address overflow"
+        address = address + delta
+        if not macho_start_in_code(info, address):
+            return "function-start address is outside unique file-backed code"
+        if len(starts) >= 1000000:
+            return "function-start count exceeds limit"
+        starts.append(address)
+    if not terminated:
+        return "missing function-start terminator"
+    info.function_starts = starts
+    return ""
+
+
 def inspect_macho(data: list[int]) -> BinaryInfo:
     if len(data) < 28:
         return unknown()
@@ -417,6 +480,9 @@ def inspect_macho(data: list[int]) -> BinaryInfo:
     entry_offset: int = -1
     text_base: int = -1
     text_file_size: int = 0
+    starts_offset: int = -1
+    starts_size: int = 0
+    starts_error: str = ""
     next_index: int = 1
     sections: list[SectionInfo] = []
     for _i in range(command_count):
@@ -432,6 +498,12 @@ def inspect_macho(data: list[int]) -> BinaryInfo:
             entry_offset = read_u64(data, cursor + 8)
             if entry_offset < 0:
                 return unknown()
+        elif command == 0x26:
+            if command_bytes != 16 or starts_offset >= 0:
+                starts_error = "invalid or duplicate LC_FUNCTION_STARTS command"
+            else:
+                starts_offset = read_u32(data, cursor + 8)
+                starts_size = read_u32(data, cursor + 12)
         elif command == segment_command:
             next_index = macho_segment_sections(data, cursor, command_bytes, is64, next_index, sections)
             if next_index < 0:
@@ -460,7 +532,11 @@ def inspect_macho(data: list[int]) -> BinaryInfo:
                 entry_matches = entry_matches + 1
         if entry_matches != 1:
             return unknown()
-    return BinaryInfo("Mach-O", bits, machine, entry, sections)
+    info: BinaryInfo = BinaryInfo("Mach-O", bits, machine, entry, sections)
+    if starts_error == "" and starts_offset >= 0 and starts_size != 0:
+        starts_error = decode_macho_starts(data, info, text_base, starts_offset, starts_size)
+    info.function_starts_error = starts_error
+    return info
 
 
 def dex_range_valid(offset: int, size: int, file_size: int) -> bool:

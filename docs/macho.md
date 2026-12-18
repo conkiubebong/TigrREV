@@ -17,6 +17,42 @@ Apple documents the section records and load commands in its
 Big-endian thin analysis and entry addresses from `LC_UNIXTHREAD` are outside
 this loader's current coverage.
 
+## Function starts in stripped images
+
+`tigrrev function-starts FILE` reads `LC_FUNCTION_STARTS` in a thin image.
+The parser bounds the ULEB128 deltas to the `__LINKEDIT` payload, adds the
+offsets to the `__TEXT` base, and checks each address against file-backed
+instruction sections. A malformed table yields no function starts. Ordinary
+`inspect` keeps the section metadata and reports a warning. The table layout
+and terminator are defined in
+[Apple's dyld implementation](https://raw.githubusercontent.com/apple-oss-distributions/dyld/main/mach_o/FunctionStarts.cpp).
+
+CLI analysis, decompilation, export indexing, and the desktop Function
+Explorer use the linker starts alongside symbols. An anonymous linker start
+is shown as `sub_<address>`. The table supplies starts only. The next start,
+a decoded return, or the end of the code section bounds the analysis window
+with separate evidence for its end.
+
+To verify recovery after stripping the source symbols:
+
+```bash
+mkdir -p work/macho-sections
+for arch in x86_64 arm64; do
+    out="work/macho-sections/$arch-starts"
+    clang --target="$arch-apple-macos11" -O1 -ffreestanding -c \
+        tests/fixtures/macho_function_starts.c -o "$out.o"
+    ld64.lld -arch "$arch" -platform_version macos 11.0 11.0 -e _main \
+        -o "$out.macho" "$out.o"
+    llvm-strip --strip-all -o "$out-stripped.macho" "$out.macho"
+    llvm-objdump --macho --function-starts --syms "$out-stripped.macho"
+    ./out/tigrrev-linux function-starts "$out-stripped.macho"
+    ./out/tigrrev-linux analyze-section "$out-stripped.macho" "__TEXT,__text"
+done
+```
+
+Both linked fixtures expose one entry and two uncalled helpers. LLVM prints
+the addresses in hexadecimal and TigrRev prints them in decimal.
+
 ## Universal containers
 
 `tigrrev inspect FILE` lists a universal container's zero-based slice

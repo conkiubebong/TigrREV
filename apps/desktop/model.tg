@@ -28,7 +28,7 @@ from engine.runtime_graph import (join_runtime_calls,
                                   render_runtime_call_matches)
 from engine.memory import parse_maps
 from engine.functions import (FunctionInfo, add_symbol_functions,
-                              add_unwind_functions)
+                              add_unwind_functions, macho_start_index)
 from engine.dex_decompiler import render_dex_method
 from architectures.x86_64 import Instruction, decode_block
 from architectures.arm64 import decode_block as decode_arm64_block
@@ -168,6 +168,33 @@ def bounded_entry_seed(sections: list[SectionInfo], entry: int,
     return []
 
 
+def macho_preview_window(info: BinaryInfo, requested: int, section_name: str) -> list[int]:
+    if len(info.function_starts) == 0:
+        return []
+    address: int = requested
+    if address == 0 and section_name == "":
+        entry_index: int = macho_start_index(info.function_starts, info.entry)
+        address = info.function_starts[0]
+        if entry_index < len(info.function_starts) and info.function_starts[entry_index] == info.entry:
+            address = info.entry
+    for section in info.sections:
+        if section.flags & 4 == 0 or (section_name != "" and section.name != section_name):
+            continue
+        start: int = address if address != 0 else section.address
+        index: int = macho_start_index(info.function_starts, start)
+        if index >= len(info.function_starts):
+            continue
+        candidate: int = info.function_starts[index]
+        end: int = section.address + section.file_size
+        if candidate < section.address or candidate >= end or (address != 0 and candidate != address):
+            continue
+        if index + 1 < len(info.function_starts) and info.function_starts[index + 1] < end:
+            end = info.function_starts[index + 1]
+        size: int = end - candidate
+        return [candidate, 4096 if size > 4096 else size]
+    return []
+
+
 def snapshot_from_file(path: str, requested_address: int = 0,
                        requested_section: str = "",
                        analysis_limit: int = 0,
@@ -271,6 +298,13 @@ def snapshot_from_file(path: str, requested_address: int = 0,
             result.function_addresses.append(symbol.address)
         if len(result.function_lines) >= 64:
             break
+    for address in info.function_starts:
+        if len(result.function_lines) >= 64:
+            break
+        if address not in result.function_addresses:
+            result.function_lines.append("sub_" + str(address) + "  @"
+                                         + str(address) + " [Mach-O function start]")
+            result.function_addresses.append(address)
     if len(result.function_lines) == 0 and info.format == "ELF":
         unwind_limit: int = 64 if len(unwind_starts) > 64 \
             else len(unwind_starts)
@@ -356,6 +390,16 @@ def snapshot_from_file(path: str, requested_address: int = 0,
             selected_size = symbol.size
             selected_name = symbol.name
             break
+    if selected_address == 0 and len(info.function_starts) > 0:
+        window: list[int] = macho_preview_window(info, requested_address, requested_section)
+        if len(window) == 2:
+            selected_address = window[0]
+            selected_size = window[1]
+            selected_name = "sub_" + str(selected_address)
+            for symbol in symbols:
+                if symbol.address == selected_address and symbol.kind == "func" and symbol.defined:
+                    selected_name = symbol.name
+                    break
     if selected_address == 0:
         # Stripped/shared objects may have no usable function symbols. Keep a
         # bounded entry candidate so the UI can still expose evidence without

@@ -43,7 +43,9 @@ version 1 modules, and DEX 035-style headers/tables. Mach-O inspection reports
 sections such as `__TEXT,__text`, zero-fill ranges, and the virtual entry
 address from a validated `LC_MAIN`. For Mach-O universal files, `inspect`
 lists the architecture slices and `macho-extract` saves a selected slice
-for the ordinary symbols, disassembly, and decompile commands. See the
+for the ordinary symbols, disassembly, and decompile commands.
+`function-starts` reads linker-recorded starts in thin Mach-O images even
+after their function names have been stripped. See the
 [Mach-O verification workflow](docs/macho.md).
 
 `tigrrev disasm FILE OFFSET COUNT [ADDRESS]` selects the x86-64, ARM64, or

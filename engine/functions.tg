@@ -1,6 +1,6 @@
 """Deterministic function-seed discovery from executable sections and IR."""
 
-from engine.binary import SectionInfo
+from engine.binary import BinaryInfo, SectionInfo
 from engine.ir import IrInstruction
 from engine.symbols import SymbolInfo
 from engine.symbols import RelocationInfo
@@ -64,6 +64,44 @@ def add_function(functions: list[FunctionInfo], address: int, source: str,
     if len(functions) == 0 and source == "entry":
         name = "entry_" + str(address)
     functions.append(FunctionInfo(address, name, source, confidence))
+
+
+def macho_start_index(starts: list[int], address: int) -> int:
+    """Find the first linker-recorded start at or after an address."""
+    low: int = 0
+    high: int = len(starts)
+    while low < high:
+        middle: int = low + (high - low) // 2
+        if starts[middle] < address:
+            low = middle + 1
+        else:
+            high = middle
+    return low
+
+
+def add_macho_functions(functions: list[FunctionInfo], info: BinaryInfo,
+                        first: int, last: int, include_next: bool = False) -> None:
+    if len(info.function_starts) == 0:
+        return
+    index: int = macho_start_index(info.function_starts, first)
+    existing: dict[int, int] = {}
+    for position in range(len(functions)):
+        existing[functions[position].address] = position
+    while index < len(info.function_starts):
+        address: int = info.function_starts[index]
+        if address > last and not include_next:
+            break
+        if address in existing:
+            function: FunctionInfo = functions[existing[address]]
+            if function.source != "symbol":
+                function.source = "macho-function-start"
+                function.confidence = "high"
+        else:
+            functions.append(FunctionInfo(address, "sub_" + str(address),
+                                          "macho-function-start", "high"))
+        if address > last:
+            break
+        index = index + 1
 
 
 def has_recent_prologue(instructions: list[IrInstruction],
