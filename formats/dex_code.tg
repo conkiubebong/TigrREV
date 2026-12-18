@@ -25,6 +25,23 @@ class DexCursor:
                 return value
         return -1
 
+    def sleb32(self, data: list[int]) -> int:
+        value: int = 0
+        for index in range(5):
+            if self.offset < 0 or self.offset >= self.limit or self.offset >= len(data):
+                return -2147483649
+            byte: int = data[self.offset]
+            self.offset = self.offset + 1
+            if index == 4 and byte > 7 and byte < 120:
+                return -2147483649
+            if index == 4 and byte > 127:
+                return -2147483649
+            bits: int = (index + 1) * 7
+            value = value | ((byte & 127) << (index * 7))
+            if byte < 128:
+                return value - (1 << bits) if byte & 64 != 0 else value
+        return -2147483649
+
     def skip_fields(self, data: list[int], count: int) -> bool:
         if count < 0 or count > (self.limit - self.offset) // 2:
             return False
@@ -66,3 +83,101 @@ def read_dex_code_item(data: list[int], offset: int, limit: int) -> DexCodeItem:
     if units > 0 and units <= (limit - item.insns_offset) // 2 and item.incoming <= item.registers:
         item.units = units
     return item
+
+
+class DexCatch:
+    type_index: int
+    target: int
+
+    def __init__(self, type_index: int, target: int) -> None:
+        self.type_index = type_index
+        self.target = target
+
+
+class DexTryRegion:
+    start: int
+    end: int
+    handlers: list[DexCatch]
+
+    def __init__(self, start: int, end: int, handlers: list[DexCatch]) -> None:
+        self.start = start
+        self.end = end
+        self.handlers = handlers
+
+
+class DexExceptionTable:
+    regions: list[DexTryRegion]
+    error: str
+
+    def __init__(self, regions: list[DexTryRegion], error: str = "") -> None:
+        self.regions = regions
+        self.error = error
+
+
+def read_dex_exceptions(data: list[int], item: DexCodeItem, limit: int,
+                        type_count: int = -1) -> DexExceptionTable:
+    if item.tries == 0:
+        return DexExceptionTable([])
+    insns_end: int = item.insns_offset + item.units * 2
+    tries_start: int = insns_end + (item.units % 2) * 2
+    handler_start: int = tries_start + item.tries * 8
+    if item.units <= 0 or limit > len(data) or handler_start >= limit:
+        return DexExceptionTable([], "truncated try or handler table")
+    if tries_start != insns_end and read_u16(data, insns_end) != 0:
+        return DexExceptionTable([], "nonzero try table padding")
+    cursor: DexCursor = DexCursor(handler_start, limit)
+    list_count: int = cursor.uleb32(data)
+    if list_count <= 0 or list_count > (limit - cursor.offset) // 2:
+        return DexExceptionTable([], "invalid handler list count")
+    handler_indexes: dict[int, int] = {}
+    handler_counts: dict[int, int] = {}
+    handlers: list[DexCatch] = []
+    remaining: int = 4096
+    for _index in range(list_count):
+        relative: int = cursor.offset - handler_start
+        size: int = cursor.sleb32(data)
+        count: int = size if size > 0 else -size
+        entries: int = count if size > 0 else count + 1
+        if size == -2147483649 or count > (limit - cursor.offset) // 2:
+            return DexExceptionTable([], "invalid handler size")
+        if entries > remaining:
+            return DexExceptionTable([], "exception handler limit reached")
+        remaining = remaining - entries
+        handler_indexes[relative] = len(handlers)
+        handler_counts[relative] = entries
+        for _pair in range(count):
+            type_index: int = cursor.uleb32(data)
+            target: int = cursor.uleb32(data)
+            if type_index < 0 or (type_count >= 0 and type_index >= type_count) \
+                    or target < 0 or target >= item.units:
+                return DexExceptionTable([], "invalid typed handler")
+            handlers.append(DexCatch(type_index, item.insns_offset + target * 2))
+        if size <= 0:
+            catch_all: int = cursor.uleb32(data)
+            if catch_all < 0 or catch_all >= item.units:
+                return DexExceptionTable([], "invalid catch-all handler")
+            handlers.append(DexCatch(-1, item.insns_offset + catch_all * 2))
+    regions: list[DexTryRegion] = []
+    covered_end: int = 0
+    remaining = 4096
+    for index in range(item.tries):
+        offset: int = tries_start + index * 8
+        start: int = read_u32(data, offset)
+        length: int = read_u16(data, offset + 4)
+        handler: int = read_u16(data, offset + 6)
+        if start < covered_end or length == 0 or start + length > item.units:
+            return DexExceptionTable([], "invalid try range")
+        if handler not in handler_indexes:
+            return DexExceptionTable([], "invalid try handler offset")
+        handler_count: int = handler_counts[handler]
+        if handler_count > remaining:
+            return DexExceptionTable([], "exception edge limit reached")
+        remaining = remaining - handler_count
+        first: int = handler_indexes[handler]
+        catches: list[DexCatch] = []
+        for entry in range(first, first + handler_count):
+            catches.append(DexCatch(handlers[entry].type_index, handlers[entry].target))
+        covered_end = start + length
+        regions.append(DexTryRegion(item.insns_offset + start * 2,
+                                    item.insns_offset + covered_end * 2, catches))
+    return DexExceptionTable(regions)

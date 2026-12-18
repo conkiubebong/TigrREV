@@ -1,8 +1,10 @@
 """Bounded baseline pseudocode rendering for Dalvik code items."""
 
 from architectures.dex import Instruction, branch_target, decode_block, signed32, u16
+from engine.binary import inspect_dex, read_u32
 from engine.pseudocode import safe_function_name
-from formats.dex_code import DexCodeItem, read_dex_code_item
+from engine.symbols import dex_type_descriptor
+from formats.dex_code import DexCodeItem, DexExceptionTable, read_dex_code_item, read_dex_exceptions
 
 
 def operand_values(text: str) -> list[str]:
@@ -18,6 +20,10 @@ def render_dex_instruction(instruction: Instruction,
         return "    nop;"
     if instruction.mnemonic == "move" and len(parts) == 2:
         return "    " + parts[0] + " = " + parts[1] + ";"
+    if instruction.mnemonic == "move-exception":
+        return "    " + instruction.operands + " = exception;"
+    if instruction.mnemonic == "throw":
+        return "    throw " + instruction.operands + ";"
     if instruction.mnemonic == "move-result" or \
             instruction.mnemonic == "move-result-object":
         if len(parts) == 1:
@@ -113,8 +119,43 @@ def render_switch(data: list[int], instruction: Instruction, selector: str, payl
     return "\n".join(lines)
 
 
+def render_dex_exceptions(data: list[int], item: DexCodeItem, limit: int, decoded_end: int,
+                          valid_targets: dict[int, bool], payloads: dict[int, str],
+                          used_targets: dict[int, bool]) -> list[str]:
+    if item.tries == 0:
+        return []
+    info = inspect_dex(data)
+    type_count: int = read_u32(data, 64) if info.format == "DEX" else -1
+    table: DexExceptionTable = read_dex_exceptions(data, item, limit, type_count)
+    if table.error != "":
+        return ["    /* DEX exception table: " + table.error + " */"]
+    lines: list[str] = []
+    type_names: dict[int, str] = {}
+    for region in table.regions:
+        label: str = "try [" + str(region.start) + ", " + str(region.end) + ")"
+        if region.start not in valid_targets or (region.end not in valid_targets \
+                and region.end not in payloads and region.end != decoded_end):
+            lines.append("    /* " + label + ": unresolved instruction boundary */")
+            continue
+        for handler in region.handlers:
+            caught: str = "catch-all"
+            if handler.type_index >= 0:
+                if handler.type_index not in type_names:
+                    descriptor: str = dex_type_descriptor(data, handler.type_index) if type_count >= 0 else ""
+                    type_names[handler.type_index] = descriptor.replace("*/", "* /").replace("\n", " ").replace("\r", " ")
+                type_name: str = type_names[handler.type_index]
+                caught = "catch " + (type_name if type_name != "" else "type@" + str(handler.type_index))
+            if handler.target in valid_targets:
+                used_targets[handler.target] = True
+                lines.append("    /* " + label + " " + caught + " -> dex_" + str(handler.target) + " */")
+            else:
+                lines.append("    /* " + label + " " + caught + ": unresolved handler target " \
+                             + str(handler.target) + " */")
+    return lines
+
+
 def render_dex_body(data: list[int], item: DexCodeItem, instructions: list[Instruction], name: str,
-                    method_names: list[str]) -> str:
+                    method_names: list[str], exception_limit: int) -> str:
     valid_targets: dict[int, bool] = {}
     used_targets: dict[int, bool] = {}
     payloads: dict[int, str] = {}
@@ -150,6 +191,9 @@ def render_dex_body(data: list[int], item: DexCodeItem, instructions: list[Instr
     lines: list[str] = ["void " + safe_function_name(name) + "() {"]
     lines.append("    /* dex registers=" + str(item.registers) + " incoming=" + str(item.incoming)
                  + " outgoing=" + str(item.outgoing) + " code_units=" + str(item.units) + " */")
+    exceptions: list[str] = render_dex_exceptions(data, item, exception_limit, item.insns_offset + consumed,
+                                                  valid_targets, payloads, used_targets)
+    lines.extend(exceptions)
     for instruction in instructions:
         if instruction.address in used_targets:
             lines.append("dex_" + str(instruction.address) + ":")
@@ -165,17 +209,16 @@ def render_dex_body(data: list[int], item: DexCodeItem, instructions: list[Instr
         lines.append(render_dex_instruction(instruction, method_names))
     if consumed != item.units * 2:
         lines.append("    /* incomplete DEX decode within code_item bounds */")
-    if item.tries > 0:
-        lines.append("    /* exception-handler control flow is not rendered */")
     lines.append("}")
     return "\n".join(lines)
 
 
 def render_dex_method(data: list[int], code_offset: int, name: str,
-                      method_names: list[str], limit: int = -1) -> str:
+                      method_names: list[str], limit: int = -1, exception_limit: int = -1) -> str:
     end: int = len(data) if limit < 0 else limit
     item: DexCodeItem = read_dex_code_item(data, code_offset, end)
     if item.units == 0:
         return ""
     instructions: list[Instruction] = decode_dex_method(data, item, 65536)
-    return render_dex_body(data, item, instructions, name, method_names)
+    tail_limit: int = end if exception_limit < 0 else exception_limit
+    return render_dex_body(data, item, instructions, name, method_names, tail_limit)

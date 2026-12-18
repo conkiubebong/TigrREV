@@ -15,7 +15,7 @@ from engine.ssa import SsaFunction, build_ssa
 from engine.session import build_analysis_session
 from engine.abi_signature import (apply_known_abi_contract,
                                   infer_abi_signature, render_abi_signature)
-from engine.symbols import (RelocationInfo, SymbolInfo, parse_dex_method_names,
+from engine.symbols import (RelocationInfo, SymbolInfo, dex_exception_limit, parse_dex_method_names,
                             parse_elf_relocations, parse_symbols)
 from engine.jni_evidence import analyze_jni_evidence, render_jni_evidence
 from engine.re_knowledge import recommend_re_skills
@@ -507,7 +507,8 @@ def snapshot_from_image(path: str, data: list[int], requested_address: int,
                 text = text + " " + instruction.operands
             result.assembly_lines.append(text)
         method_names: list[str] = parse_dex_method_names(data)
-        dex_text: str = render_dex_body(data, dex_item, dex_instructions, selected_name, method_names)
+        dex_text: str = render_dex_body(data, dex_item, dex_instructions, selected_name, method_names,
+                                        dex_exception_limit(data, selected_address, symbols))
         result.pseudocode_lines.append("Function: " + selected_name)
         dex_lines: list[str] = dex_text.split("\n")
         for line in dex_lines:

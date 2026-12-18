@@ -109,6 +109,9 @@ def decode_one(data: list[int], offset: int, address: int, limit: int = -1) -> I
     if opcode == 0x0C:
         return Instruction(address, 2, "move-result-object",
                            register((unit >> 8) & 0xFF))
+    if opcode == 0x0D or opcode == 0x27:
+        return Instruction(address, 2, "move-exception" if opcode == 0x0D else "throw",
+                           register(unit >> 8))
     if opcode == 0x01:
         destination: int = (unit >> 8) & 0xF
         source: int = (unit >> 12) & 0xF

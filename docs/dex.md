@@ -18,8 +18,18 @@ match the switch opcode and start at a decoded payload boundary in the same
 method. A destination outside the decoded executable instructions stays
 unresolved. The desktop previews up to 40 records, and pseudocode expands at
 most 4,096 case entries per method. Array-data payloads consume their full
-encoded extent. Array contents and exception-handler edges are outside the
-current pseudocode renderer.
+encoded extent. Array contents remain opaque.
+
+For methods with exception metadata, pseudocode annotates the protected
+half-open byte ranges, ordered typed catches, and catch-all destinations.
+Handlers at decoded executable boundaries receive labels. The table parser
+checks padding, non-overlapping ranges, exact handler-list offsets, type
+indexes, and code-unit bounds. The next indexed method or mapped data
+section limits handler reads, with the DEX data section end as the outer
+bound. Malformed metadata produces a diagnostic while the instruction view
+remains available. Parsing and display are each limited to 4,096 handler
+entries per method. The output records edges as annotations and leaves
+source-level `try`, `catch`, and `finally` reconstruction open.
 
 `tigrrev disasm FILE OFFSET COUNT` starts at a byte offset. Use the
 `code_off` plus 16 for the first instruction in a standard `code_item`.
@@ -53,3 +63,10 @@ fixture. In `dexdump`, payload and case displacements are measured in
 16-bit code units from the corresponding switch instruction. TigrRev
 prints absolute file byte offsets. For either switch, the default starts
 six bytes after the switch opcode.
+
+For `guardedDivide`, compare the protected ranges and handler destinations
+with the `catches` block in `dexdump`. Convert a method-relative code-unit
+offset to a file byte offset using `code_off + 16 + 2 * offset`. The fixture
+has a typed `ArithmeticException` handler and a catch-all shared by two
+protected ranges. The catch-all begins with `move-exception` and ends by
+rethrowing the saved exception.

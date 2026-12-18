@@ -15,7 +15,8 @@ from engine.ranges import FunctionRange, infer_ranges, infer_ranges_from_instruc
 from engine.session import build_analysis_session
 from engine.ssa import SsaFunction, build_ssa
 from engine.structured import render_structured_function_named_symbols
-from engine.symbols import SymbolInfo, append_sectionless_x86_imports, parse_dex_method_names, parse_symbols
+from engine.symbols import (SymbolInfo, append_sectionless_x86_imports, dex_exception_limit,
+                            parse_dex_method_names, parse_symbols)
 from engine.tigr_source import render_register_leaf, render_tigr_source_named_symbols
 from engine.unwind import parse_eh_frame_hdr
 from engine.wasm_decompiler import render_wasm_body
@@ -266,7 +267,8 @@ def decompile_binary(data: list[int], info: BinaryInfo, symbols: list[SymbolInfo
             if symbol.address == address and symbol.defined:
                 rendered_dex: str = render_dex_method(data, address,
                                                        symbol.name,
-                                                       method_names, address + symbol.size)
+                                                       method_names, address + symbol.size,
+                                                       dex_exception_limit(data, address, symbols))
                 if rendered_dex == "":
                     print("function has no readable DEX code item")
                     return 1

@@ -35,4 +35,14 @@ public final class DalvikBoundsFixture {
             default: return -1;
         }
     }
+
+    public static int guardedDivide(int value) {
+        try {
+            return 100 / value;
+        } catch (ArithmeticException exception) {
+            return exception.getMessage() == null ? 91 : 92;
+        } finally {
+            stock++;
+        }
+    }
 }

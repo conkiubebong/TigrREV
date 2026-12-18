@@ -1,6 +1,6 @@
 """Bounded ELF symbol-table parsing for function and data provenance."""
 
-from engine.binary import (BinaryInfo, SectionInfo, inspect_bytes, read_u16,
+from engine.binary import (BinaryInfo, SectionInfo, dex_range_valid, inspect_bytes, read_u16,
                            read_u32, read_u64)
 from formats.dex_code import DexCodeItem, DexCursor, read_dex_code_item
 
@@ -574,14 +574,56 @@ def parse_pe_import_symbols(data: list[int], symbols: list[SymbolInfo]) -> None:
                 symbols.append(candidate)
 
 
-def dex_string(data: list[int], offset: int, data_start: int, data_end: int) -> str:
+def dex_string(data: list[int], offset: int, data_start: int, data_end: int,
+               byte_limit: int = -1) -> str:
     if offset < data_start or offset >= data_end:
         return ""
     cursor: DexCursor = DexCursor(offset, data_end)
     length: int = cursor.uleb32(data)
     if length < 0 or length >= data_end - cursor.offset:
         return ""
-    return read_cstring(data, cursor.offset, data_end - cursor.offset)
+    available: int = data_end - cursor.offset
+    if byte_limit > 0 and available > byte_limit:
+        available = byte_limit
+    value: str = read_cstring(data, cursor.offset, available)
+    if byte_limit > 0 and len(value) == available:
+        return ""
+    return value
+
+
+def dex_type_descriptor(data: list[int], type_index: int) -> str:
+    """Read one descriptor from an inspected DEX."""
+    if type_index < 0 or type_index >= read_u32(data, 64):
+        return ""
+    string_index: int = read_u32(data, read_u32(data, 68) + type_index * 4)
+    if string_index >= read_u32(data, 56):
+        return ""
+    offset: int = read_u32(data, read_u32(data, 60) + string_index * 4)
+    data_start: int = read_u32(data, 108)
+    descriptor: str = dex_string(data, offset, data_start, data_start + read_u32(data, 104), 1024)
+    return descriptor if descriptor.startswith("L") and descriptor.endswith(";") else ""
+
+
+def dex_exception_limit(data: list[int], address: int, symbols: list[SymbolInfo]) -> int:
+    """Find the first indexed item or mapped section following this code item."""
+    data_start: int = read_u32(data, 108)
+    data_end: int = data_start + read_u32(data, 104)
+    end: int = data_end
+    for symbol in symbols:
+        if symbol.defined and symbol.address > address and symbol.address < end:
+            end = symbol.address
+    map_offset: int = read_u32(data, 52)
+    if map_offset < data_start or not dex_range_valid(map_offset, 4, data_end):
+        return end
+    count: int = read_u32(data, map_offset)
+    if count > 65536 or not dex_range_valid(map_offset + 4, count * 12, data_end):
+        return end
+    for index in range(count):
+        entry: int = map_offset + 4 + index * 12
+        offset: int = read_u32(data, entry + 8)
+        if read_u32(data, entry + 4) > 0 and offset > address and offset < end:
+            end = offset
+    return end
 
 
 def parse_dex_method_names(data: list[int]) -> list[str]:

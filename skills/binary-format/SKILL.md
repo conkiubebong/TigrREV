@@ -14,3 +14,8 @@ the switch opcode in 16-bit units. Check the payload kind and require a
 decoded executable boundary before emitting an edge. The [DEX fixture
 workflow](../../docs/dex.md#compare-with-android-build-tools) uses D8,
 `dexdump`, and the Java source to check the recovered edges.
+
+For DEX exception tables, read protected regions and handler destinations
+as code-unit offsets from `insns`. Resolve each `handler_off` from the start
+of the encoded handler list and require the offset to identify a parsed
+handler. Retain handler order and the catch-all flag as separate evidence.

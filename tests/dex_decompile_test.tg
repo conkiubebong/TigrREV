@@ -1,6 +1,7 @@
 """DEX code-item pseudocode rendering tests."""
 
 from engine.dex_decompiler import render_dex_method
+from formats.dex_code import DexCursor
 
 
 def put_u16(data: list[int], offset: int, value: int) -> None:
@@ -85,4 +86,33 @@ assert "unresolved packed-switch payload at 28" in render_dex_method(sparse, 0, 
 put_u16(sparse, 18, 0x002C)
 put_u16(sparse, 12, 15)
 assert "unresolved sparse-switch payload at 28" in render_dex_method(sparse, 0, "short_payload", method_names)
+
+try_data: list[int] = switch_method([0x0013, 25, 0x000F, 0x000D, 0x0027])
+put_u16(try_data, 6, 1)
+# Two bytes of padding, one try_item, then a typed catch and catch-all.
+try_tail: list[int] = [0, 0, 0, 0, 0, 0, 2, 0, 1, 0, 1, 0x7F, 7, 3, 4]
+for byte in try_tail:
+    try_data.append(byte)
+try_text: str = render_dex_method(try_data, 0, "exceptions", method_names)
+assert "try [16, 20) catch type@7 -> dex_22" in try_text
+assert "try [16, 20) catch-all -> dex_24" in try_text
+assert "\ndex_22:\n    v0 = exception;" in try_text
+assert "\ndex_24:\n    throw v0;" in try_text
+assert "invalid catch-all handler" in render_dex_method(try_data, 0, "truncated", method_names, 26, 40)
+try_data[39] = 1
+assert "unresolved handler target 18" in render_dex_method(try_data, 0, "mid_instruction", method_names)
+try_data[32] = 1
+assert "unresolved instruction boundary" in render_dex_method(try_data, 0, "mid_try", method_names)
+try_data[34] = 2
+assert "invalid try handler offset" in render_dex_method(try_data, 0, "inside_leb", method_names)
+try_data[26] = 1
+assert "nonzero try table padding" in render_dex_method(try_data, 0, "padding", method_names)
+
+leb_data: list[int] = [0xC0, 0, 0xBF, 0x7F, 0x80, 0x80, 0x80, 0x80, 0x78,
+                       0x80, 0x80, 0x80, 0x80, 0x08]
+leb: DexCursor = DexCursor(0, len(leb_data))
+assert leb.sleb32(leb_data) == 64
+assert leb.sleb32(leb_data) == -65
+assert leb.sleb32(leb_data) == -2147483648
+assert leb.sleb32(leb_data) == -2147483649
 print("DEX decompile tests: ok")
