@@ -65,6 +65,7 @@ truncated input, invalid indices and unresolved version resources.
 .\out\tigrrev-apk.exe dex-symbols work\app.apk classes2.dex
 .\out\tigrrev-apk.exe dex-cfg work\app.apk classes2.dex 400
 .\out\tigrrev-apk.exe dex-calls work\app.apk classes2.dex 400
+.\out\tigrrev-apk.exe dex-ir work\app.apk classes2.dex 400
 .\out\tigrrev-apk.exe decompile-dex work\app.apk classes2.dex 400
 ```
 

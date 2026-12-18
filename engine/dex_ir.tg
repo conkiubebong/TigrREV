@@ -1,0 +1,156 @@
+"""Lift bounded Dalvik register-word methods into TigrIL and shared SSA."""
+
+from architectures.dex import Instruction, decode_block
+from engine.cfg import ControlFlowGraph, block_index, build_cfg
+from engine.dex_cfg import DexGraph, build_dex_cfg
+from engine.ir import IrInstruction, parse_ir_number
+from engine.ssa import SsaFunction, build_ssa
+from formats.dex_code import DexCodeItem
+
+
+def dex_int_ir(mnemonic: str, parts: list[str], ir: IrInstruction) -> None:
+    operations: list[str] = ["add", "sub", "mul", "rsub", "and", "or", "xor", "shl", "shr", "ushr"]
+    opcodes: list[str] = ["add", "sub", "mul", "rsub", "and", "orr", "eor", "lsl", "asr", "lsr"]
+    operation: str = mnemonic[:mnemonic.find("-")]
+    if operation not in operations:
+        return
+    family: int = operations.index(operation)
+    ir.writes.append(parts[0])
+    ir.reads.append(parts[0] if mnemonic.endswith("/2addr") else parts[1])
+    last: str = parts[len(parts) - 1]
+    if last.startswith("#"):
+        ir.opcode = "reg." + opcodes[family] + "_imm"
+        ir.immediate = parse_ir_number(last[1:])
+    else:
+        ir.opcode = "reg." + opcodes[family] + "_reg"
+        ir.reads.append(last)
+    ir.effects.append("width=32")
+    if family <= 3:
+        ir.effects.append("wrap_i32")
+    elif family >= 7:
+        ir.effects.append("shift_count_mask=31")
+
+
+def lift_dex_instruction(instruction: Instruction) -> IrInstruction:
+    ir: IrInstruction = IrInstruction(instruction.address, instruction.size, "unsupported")
+    ir.architecture = "dex"
+    mnemonic: str = instruction.mnemonic
+    parts: list[str] = instruction.operands.split(", ")
+    if mnemonic == "nop":
+        ir.opcode = "nop"
+    elif mnemonic == "return" or mnemonic == "return-void":
+        ir.opcode = "control.return"
+        if mnemonic == "return":
+            ir.reads.append(parts[0])
+            ir.effects.append("width=32")
+    elif mnemonic == "move" or mnemonic.startswith("move/"):
+        ir.opcode = "reg.move"
+        ir.writes.append(parts[0])
+        ir.reads.append(parts[1])
+        ir.effects.append("width=32")
+    elif mnemonic == "const" or mnemonic.startswith("const/"):
+        ir.opcode = "reg.move"
+        ir.writes.append(parts[0])
+        ir.immediate = parse_ir_number(parts[1][1:])
+        ir.effects.append("width=32")
+    elif mnemonic == "neg-int" or mnemonic == "not-int":
+        ir.opcode = "reg.neg" if mnemonic == "neg-int" else "reg.mvn"
+        ir.writes.append(parts[0])
+        ir.reads.append(parts[1])
+        ir.effects.append("width=32")
+        if mnemonic == "neg-int":
+            ir.effects.append("wrap_i32")
+    elif mnemonic.startswith("goto"):
+        ir.opcode = "control.jump"
+        ir.target = parse_ir_number(parts[0])
+    elif mnemonic.startswith("if-"):
+        ir.opcode = "control.branch_condition"
+        ir.condition = mnemonic[3:5]
+        ir.target = parse_ir_number(parts[len(parts) - 1])
+        ir.reads.append(parts[0])
+        ir.reads.append(parts[1] if len(parts) == 3 else "zero")
+        ir.effects.append("compare_width=32")
+        if ir.condition != "eq" and ir.condition != "ne":
+            ir.effects.append("signed_compare")
+    elif "-int" in mnemonic:
+        dex_int_ir(mnemonic, parts, ir)
+    return ir
+
+
+def valid_dex_registers(registers: list[str], count: int) -> bool:
+    for register in registers:
+        if register == "zero":
+            continue
+        index: int = parse_ir_number(register[1:]) if register.startswith("v") else -1
+        if index < 0 or index >= count:
+            return False
+    return True
+
+
+class DexScalarAnalysis:
+    instructions: list[IrInstruction]
+    ssa: SsaFunction
+    error: str
+
+    def __init__(self) -> None:
+        self.instructions = []
+        self.ssa = SsaFunction(0)
+        self.error = ""
+
+
+def analyze_dex_scalar(data: list[int], item: DexCodeItem) -> DexScalarAnalysis:
+    result: DexScalarAnalysis = DexScalarAnalysis()
+    if item.units <= 0:
+        result.error = "missing bounded code item"
+        return result
+    if item.tries != 0:
+        result.error = "exception handlers require exceptional SSA"
+        return result
+    if item.registers > 256 or item.units > 4096:
+        result.error = "Dalvik SSA register or code-unit budget exceeded"
+        return result
+    decoded: list[Instruction] = decode_block(data, item.insns_offset, item.insns_offset,
+                                              item.units, item.units * 2)
+    flow: DexGraph = build_dex_cfg(data, item, decoded, item.insns_offset + item.units * 2)
+    if len(flow.notes) != 0:
+        result.error = flow.notes[0]
+        return result
+    lifted: list[IrInstruction] = []
+    # Give the method inputs a predecessor even if a branch targets insns[0].
+    entry: IrInstruction = IrInstruction(item.insns_offset - 16, 0, "reg.input")
+    entry.architecture = "dex"
+    entry.effects.append("incoming_words")
+    for index in range(item.registers - item.incoming, item.registers):
+        entry.writes.append("v" + str(index))
+    lifted.append(entry)
+    for instruction in decoded:
+        ir: IrInstruction = lift_dex_instruction(instruction)
+        if ir.opcode == "unsupported":
+            result.error = "unsupported Dalvik instruction " + instruction.mnemonic + " at " + str(instruction.address)
+            return result
+        if not valid_dex_registers(ir.reads, item.registers) or not valid_dex_registers(ir.writes, item.registers):
+            result.error = "invalid Dalvik register at " + str(instruction.address)
+            return result
+        lifted.append(ir)
+    for edge in flow.edges:
+        if not edge.resolved:
+            result.error = "unresolved Dalvik edge " + str(edge.source) + " -> " + str(edge.target)
+            return result
+    graph: ControlFlowGraph = build_cfg(lifted)
+    visited: dict[int, bool] = {}
+    pending: list[int] = [graph.entry]
+    visited[graph.entry] = True
+    cursor: int = 0
+    while cursor < len(pending):
+        block: int = block_index(graph, pending[cursor])
+        cursor = cursor + 1
+        for target in graph.blocks[block].successors:
+            if target not in visited:
+                visited[target] = True
+                pending.append(target)
+    if len(visited) != len(graph.blocks):
+        result.error = "unreachable Dalvik blocks require CFG pruning"
+        return result
+    result.ssa = build_ssa(graph, lifted, False, False, item.registers)
+    result.instructions = lifted
+    return result

@@ -75,6 +75,25 @@ can match unresolved static calls to package candidates in other DEX
 members. Polymorphic invokes and dynamic call-site bootstraps remain open.
 Unreadable identities and out-of-range method IDs remain explicit.
 
+## Dalvik TigrIL and SSA
+
+Run `tigrrev dex-ir FILE CODE_OFF` on a bounded method, or
+`tigrrev-apk dex-ir APK MEMBER CODE_OFF` for a packaged DEX. TigrIL lines
+carry file byte addresses and explicit 32-bit arithmetic semantics. SSA
+lines show register versions. Phi operands include the predecessor block
+offset that supplies each value.
+
+The pass supports 32-bit moves, constants, integer arithmetic with wrap
+semantics, bitwise operations, masked shifts, comparisons, branches and
+returns. The synthetic `reg.input` record has size zero at `code_off`.
+It defines the incoming words in register order so a back edge to the
+first decoded instruction can merge with the actual entry path.
+
+The limit is 256 registers and 4,096 code units. Methods with opaque
+operations, exception regions, unresolved edges, or unreachable blocks
+receive diagnostics. The first pass models register words and leaves
+managed types, calls, memory, exception states, and Tigr emission open.
+
 ## Compare with Android build tools
 
 From the repository root with a JDK and Android build tools available:
@@ -116,3 +135,8 @@ the call in the typed handler shares the catch-all destination.
 For `invokeShapes`, compare the two `adjust` overloads, virtual call to
 `readInstance`, and native declaration for `nativeStep` against
 `dexdump -d`. The two overloads have distinct prototypes and code offsets.
+
+For `scalarJoin`, compare the signed branch, XOR, multiply, and loop
+updates from `dexdump -d` with `dex-ir`. D8 places the merge at the loop
+header. Its phis retain the values from both arms and the updated values
+from the back edge.

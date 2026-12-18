@@ -114,6 +114,29 @@ def decode_payload(data: list[int], offset: int, address: int, end: int, unit: i
     return Instruction(address, width, kind, "entries=" + str(count))
 
 
+def decode_int_binary(data: list[int], offset: int, address: int, unit: int,
+                      width: int) -> Instruction:
+    opcode: int = unit & 255
+    names: list[str] = ["add", "sub", "mul", "div", "rem", "and", "or", "xor", "shl", "shr", "ushr"]
+    high: int = unit >> 8
+    if opcode >= 0xB0 and opcode <= 0xBA:
+        return Instruction(address, width, names[opcode - 0xB0] + "-int/2addr",
+                           register(high & 15) + ", " + register(high >> 4))
+    next_word: int = u16(data, offset + 2)
+    if opcode <= 0x9A:
+        return Instruction(address, width, names[opcode - 0x90] + "-int",
+                           register(high) + ", " + register(next_word & 255) + ", " + register(next_word >> 8))
+    if opcode >= 0xD8:
+        operation: int = opcode - 0xD8
+        mnemonic: str = "rsub-int/lit8" if operation == 1 else names[operation] + "-int/lit8"
+        return Instruction(address, width, mnemonic, register(high) + ", "
+                           + register(next_word & 255) + ", #" + str(signed(next_word >> 8, 8)))
+    operation_16: int = opcode - 0xD0
+    mnemonic_16: str = "rsub-int" if operation_16 == 1 else names[operation_16] + "-int/lit16"
+    return Instruction(address, width, mnemonic_16, register(high & 15) + ", "
+                       + register(high >> 4) + ", #" + str(signed(next_word, 16)))
+
+
 def decode_one(data: list[int], offset: int, address: int, limit: int = -1) -> Instruction:
     end: int = len(data) if limit < 0 or limit > len(data) else limit
     if offset < 0 or end - offset < 2:
@@ -145,6 +168,11 @@ def decode_one(data: list[int], offset: int, address: int, limit: int = -1) -> I
         source: int = (unit >> 12) & 0xF
         return Instruction(address, 2, "move",
                            register(destination) + ", " + register(source))
+    if opcode == 0x02 or opcode == 0x03:
+        move_destination: int = unit >> 8 if opcode == 0x02 else u16(data, offset + 2)
+        move_source: int = u16(data, offset + width - 2)
+        return Instruction(address, width, "move/from16" if opcode == 0x02 else "move/16",
+                           register(move_destination) + ", " + register(move_source))
     if opcode == 0x12:
         destination_4: int = (unit >> 8) & 0xF
         literal_4: int = signed((unit >> 12) & 0xF, 4)
@@ -158,6 +186,10 @@ def decode_one(data: list[int], offset: int, address: int, limit: int = -1) -> I
         return Instruction(address, 4, "const/16",
                            register(destination_16) + ", #"
                            + str(signed(next_unit, 16)))
+    if opcode == 0x14 or opcode == 0x15:
+        literal: int = signed32(data, offset + 2) if opcode == 0x14 else signed(u16(data, offset + 2), 16) * 65536
+        return Instruction(address, width, "const" if opcode == 0x14 else "const/high16",
+                           register(unit >> 8) + ", #" + str(literal))
     if opcode == 0x1A:
         string_index: int = u16(data, offset + 2)
         if string_index < 0:
@@ -189,17 +221,12 @@ def decode_one(data: list[int], offset: int, address: int, limit: int = -1) -> I
             text = text + register((unit >> 12) & 0xF) + ", "
         target_if: int = branch_target(address, signed(next_unit_if, 16))
         return Instruction(address, 4, names[opcode - 0x32], text + str(target_if))
-    if opcode == 0x90:
-        next_unit_add: int = u16(data, offset + 2)
-        if next_unit_add < 0:
-            return Instruction(address, 0, "invalid", "")
-        destination_add: int = (unit >> 8) & 0xFF
-        first_add: int = next_unit_add & 0xFF
-        second_add: int = (next_unit_add >> 8) & 0xFF
-        return Instruction(address, 4, "add-int",
-                           register(destination_add) + ", "
-                           + register(first_add) + ", "
-                           + register(second_add))
+    if opcode == 0x7B or opcode == 0x7C:
+        return Instruction(address, 2, "neg-int" if opcode == 0x7B else "not-int",
+                           register((unit >> 8) & 15) + ", " + register(unit >> 12))
+    if (opcode >= 0x90 and opcode <= 0x9A) or (opcode >= 0xB0 and opcode <= 0xBA) \
+            or (opcode >= 0xD0 and opcode <= 0xE2):
+        return decode_int_binary(data, offset, address, unit, width)
     if (opcode >= 0x6E and opcode <= 0x72) or (opcode >= 0x74 and opcode <= 0x78):
         second_invoke: int = u16(data, offset + 2)
         third_invoke: int = u16(data, offset + 4)

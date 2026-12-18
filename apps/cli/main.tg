@@ -79,6 +79,7 @@ def usage() -> None:
     print("       tigrrev dex-native FILE")
     print("       tigrrev dex-cfg FILE CODE_OFF")
     print("       tigrrev dex-calls FILE CODE_OFF")
+    print("       tigrrev dex-ir FILE CODE_OFF")
     print("       tigrrev unwind FILE")
     print("       tigrrev strings FILE [MIN_LENGTH]")
     print("       tigrrev disasm FILE OFFSET COUNT [ADDRESS]")
@@ -500,7 +501,7 @@ def relocations_file(path: str) -> int:
     return 0
 
 
-def dex_method_file(path: str, offset_text: str, calls_only: bool) -> int:
+def dex_method_file(path: str, offset_text: str, mode: str) -> int:
     address: int = parse_decimal(offset_text)
     if address <= 0:
         print("expected a positive decimal DEX code_off")
@@ -511,7 +512,7 @@ def dex_method_file(path: str, offset_text: str, calls_only: bool) -> int:
         print("expected a DEX file")
         return 1
     symbols: list[SymbolInfo] = parse_symbols(data)
-    return report_dex_method(data, symbols, address, calls_only)
+    return report_dex_method(data, symbols, address, mode)
 
 
 def dex_native_file(path: str) -> int:
@@ -1701,6 +1702,7 @@ def main() -> None:
             or args[0] == "symbols" or args[0] == "function-starts" or args[0] == "wasm-functions"
             or args[0] == "relocations"
             or args[0] == "jni" or args[0] == "dex-native" or args[0] == "dex-cfg" or args[0] == "dex-calls"
+            or args[0] == "dex-ir"
             or args[0] == "unwind"
             or args[0] == "strings"
             or args[0] == "disasm" or args[0] == "analyze"
@@ -1749,8 +1751,8 @@ def main() -> None:
         sys.exit(jni_file(args[base + 1]))
     if count == 2 and args[base] == "dex-native":
         sys.exit(dex_native_file(args[base + 1]))
-    if count == 3 and (args[base] == "dex-cfg" or args[base] == "dex-calls"):
-        sys.exit(dex_method_file(args[base + 1], args[base + 2], args[base] == "dex-calls"))
+    if count == 3 and (args[base] == "dex-cfg" or args[base] == "dex-calls" or args[base] == "dex-ir"):
+        sys.exit(dex_method_file(args[base + 1], args[base + 2], args[base]))
     if count == 2 and args[base] == "unwind":
         sys.exit(unwind_file(args[base + 1]))
     if count == 2 and args[base] == "strings":

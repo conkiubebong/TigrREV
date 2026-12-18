@@ -79,11 +79,16 @@ class SsaFunction:
 
 class RegisterState:
     values: list[str]
+    dex_count: int
 
-    def __init__(self) -> None:
+    def __init__(self, dex_count: int = -1) -> None:
         self.values = []
-        available: list[str] = register_names()
-        for _name in available:
+        self.dex_count = dex_count
+        count: int = dex_count
+        if count < 0:
+            available: list[str] = register_names()
+            count = len(available)
+        for _index in range(count):
             self.values.append("undef")
 
 
@@ -116,7 +121,7 @@ def register_names() -> list[str]:
 
 
 def copy_state(source: RegisterState) -> RegisterState:
-    result: RegisterState = RegisterState()
+    result: RegisterState = RegisterState(source.dex_count)
     for i in range(len(source.values)):
         result.values[i] = source.values[i]
     return result
@@ -166,6 +171,9 @@ def contains_text(values: list[str], value: str) -> bool:
 
 
 def register_index(state: RegisterState, name: str) -> int:
+    if state.dex_count >= 0:
+        number: int = parse_ir_number(name[1:]) if name.startswith("v") else -1
+        return number if number >= 0 and number < state.dex_count else -1
     available: list[str] = register_names()
     for i in range(len(available)):
         if available[i] == name:
@@ -257,8 +265,13 @@ def incoming_state(graph: ControlFlowGraph, block: BasicBlock,
                    outputs: list[RegisterState],
                    counters: RegisterState, result: SsaBlock,
                    current_index: int, provisional_registers: list[str]) -> RegisterState:
-    state: RegisterState = RegisterState()
-    available: list[str] = register_names()
+    state: RegisterState = RegisterState(counters.dex_count)
+    available: list[str] = []
+    if counters.dex_count < 0:
+        available = register_names()
+    else:
+        for index in range(counters.dex_count):
+            available.append("v" + str(index))
     for register in available:
         values: list[str] = []
         has_pending_edge: bool = False
@@ -600,12 +613,13 @@ def promote_rv64_stack_locals(function: SsaFunction,
 
 
 def build_ssa(graph: ControlFlowGraph, instructions: list[IrInstruction],
-              rv64_stack_locals: bool = False, arm64_scalar_calls: bool = False) -> SsaFunction:
-    counters: RegisterState = RegisterState()
+              rv64_stack_locals: bool = False, arm64_scalar_calls: bool = False,
+              dex_register_count: int = -1) -> SsaFunction:
+    counters: RegisterState = RegisterState(dex_register_count)
     outputs: list[RegisterState] = []
     memory_outputs: list[MemoryState] = []
     for _block in graph.blocks:
-        outputs.append(RegisterState())
+        outputs.append(RegisterState(dex_register_count))
         memory_outputs.append(MemoryState())
     function: SsaFunction = SsaFunction(graph.entry)
     function.architecture = infer_architecture(instructions)
@@ -616,6 +630,9 @@ def build_ssa(graph: ControlFlowGraph, instructions: list[IrInstruction],
     rv64_analysis: bool = function.architecture == "riscv"
     arm64_analysis: bool = function.architecture == "arm64" and arm64_scalar_calls
     scalar_analysis: bool = rv64_analysis or arm64_analysis
+    if dex_register_count >= 0:
+        for index in range(dex_register_count):
+            provisional_registers.append("v" + str(index))
     if rv64_analysis:
         call_clobbers = riscv_call_clobbers()
     if arm64_analysis:
@@ -643,7 +660,7 @@ def build_ssa(graph: ControlFlowGraph, instructions: list[IrInstruction],
             ssa_block.predecessors.append(predecessor)
         state: RegisterState = incoming_state(graph, block, outputs, counters, ssa_block,
                                               block_index_value, provisional_registers)
-        if block.start == graph.entry and len(block.predecessors) == 0:
+        if dex_register_count < 0 and block.start == graph.entry and len(block.predecessors) == 0:
             seed_entry_arguments(state, function.architecture)
         memory_state: MemoryState = incoming_memory(graph, block, memory_outputs)
         local_arm64_cmp: int = -1
@@ -732,7 +749,7 @@ def build_ssa(graph: ControlFlowGraph, instructions: list[IrInstruction],
                 if predecessor_index >= 0:
                     value = value_of(outputs[predecessor_index], phi.register)
                 phi.incoming.append(value)
-    if scalar_analysis and len(function.blocks) > 1:
+    if (scalar_analysis or dex_register_count >= 0) and len(function.blocks) > 1:
         simplify_register_phis(function, has_scalar_call)
     elif has_scalar_call:
         resolve_scalar_call_arguments(function)

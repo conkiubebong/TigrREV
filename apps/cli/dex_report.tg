@@ -5,6 +5,7 @@ from engine.apk_graph_dot import ApkGraphOutput
 from engine.apk_jni_trace import jni_fields_from_dex_reference
 from engine.dex_calls import DEX_CALL_SITE_LIMIT, DexCall, read_dex_calls
 from engine.dex_native import DexTables, dex_method_identity
+from engine.dex_ir import DexScalarAnalysis, analyze_dex_scalar
 from engine.dex_decompiler import decode_dex_method
 from engine.symbols import SymbolInfo, dex_exception_limit
 from formats.dex_code import DexCodeItem, read_dex_code_item
@@ -94,9 +95,39 @@ def add_dex_call_graph(graph: ApkGraphOutput, report: DexMethodCallReport, membe
         graph.unresolved(root, "DEX calls", "call_site_limit_reached")
 
 
+def report_scalar_dex(data: list[int], item: DexCodeItem, name: str, address: int) -> int:
+    analysis: DexScalarAnalysis = analyze_dex_scalar(data, item)
+    if analysis.error != "":
+        print("error=" + analysis.error)
+        return 1
+    print("function=" + name + " code_off=" + str(address) + " architecture=dex")
+    for ir in analysis.instructions:
+        values: str = " reads=[" + ", ".join(ir.reads) + "] writes=[" + ", ".join(ir.writes) + "]"
+        if ir.opcode.endswith("_imm") or (ir.opcode == "reg.move" and len(ir.reads) == 0):
+            values = values + " immediate=" + str(ir.immediate)
+        if ir.opcode == "control.branch_condition" or ir.opcode == "control.jump":
+            values = values + " target=" + str(ir.target)
+        if ir.condition != "":
+            values = values + " condition=" + ir.condition
+        print("ir=" + str(ir.address) + " size=" + str(ir.size) + " " + ir.opcode + values
+              + " effects=[" + ", ".join(ir.effects) + "]")
+    for block in analysis.ssa.blocks:
+        print("block=" + str(block.start))
+        for phi in block.phis:
+            inputs: list[str] = []
+            for index in range(len(phi.incoming)):
+                inputs.append(str(block.predecessors[index]) + ":" + phi.incoming[index])
+            print("phi=" + phi.result + " [" + ", ".join(inputs) + "]")
+        for instruction in block.instructions:
+            print("ssa=" + str(instruction.address) + " " + instruction.opcode
+                  + " reads=[" + ", ".join(instruction.reads) + "] writes=["
+                  + ", ".join(instruction.writes) + "]")
+    return 0
+
+
 def report_dex_method(data: list[int], symbols: list[SymbolInfo], address: int,
-                      calls_only: bool = False) -> int:
-    if calls_only:
+                      mode: str = "dex-cfg") -> int:
+    if mode == "dex-calls":
         report: DexMethodCallReport = inspect_dex_method_calls(data, symbols, address)
         return report_dex_calls(report, address)
     for symbol in symbols:
@@ -105,6 +136,8 @@ def report_dex_method(data: list[int], symbols: list[SymbolInfo], address: int,
         item: DexCodeItem = read_dex_code_item(data, address, address + symbol.size)
         if item.units == 0:
             break
+        if mode == "dex-ir":
+            return report_scalar_dex(data, item, symbol.name, address)
         instructions = decode_dex_method(data, item, 65536)
         graph: DexGraph = build_dex_cfg(data, item, instructions, dex_exception_limit(data, address, symbols))
         print("function=" + symbol.name + " code_off=" + str(address) + " entry=" + str(item.insns_offset)

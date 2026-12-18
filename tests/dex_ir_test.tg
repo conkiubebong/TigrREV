@@ -1,0 +1,57 @@
+"""Bounded Dalvik lifting, register SSA and control-flow joins."""
+
+from engine.dex_ir import DexScalarAnalysis, analyze_dex_scalar
+from formats.dex_code import DexCodeItem, read_dex_code_item
+
+
+def analyze_words(words: list[int], registers: int, incoming: int = 0, tries: int = 0) -> DexScalarAnalysis:
+    data: list[int] = []
+    for _index in range(16):
+        data.append(0)
+    data[0] = registers
+    data[2] = incoming
+    data[6] = tries
+    data[12] = len(words)
+    for word in words:
+        data.append(word & 255)
+        data.append((word >> 8) & 255)
+    item: DexCodeItem = read_dex_code_item(data, 0, len(data))
+    return analyze_dex_scalar(data, item)
+
+
+diamond_words: list[int] = [0x0138, 4, 0x1012, 0x0228, 0x2012, 0x000F]
+diamond: DexScalarAnalysis = analyze_words(diamond_words, 2, 1)
+assert diamond.error == "" and diamond.ssa.architecture == "dex"
+assert diamond.instructions[0].size == 0 and diamond.instructions[0].writes[0] == "v1"
+assert diamond.instructions[1].target == 24 and diamond.instructions[1].condition == "eq"
+assert diamond.ssa.blocks[0].instructions[1].reads[0] == "v1#1"
+assert diamond.ssa.blocks[0].instructions[1].reads[1] == "0"
+assert diamond.ssa.blocks[3].phis[0].incoming[0] == "v0#1"
+assert diamond.ssa.blocks[3].phis[0].incoming[1] == "v0#2"
+assert diamond.ssa.blocks[3].instructions[0].reads[0] == diamond.ssa.blocks[3].phis[0].result
+
+loop_words: list[int] = [0x0038, 5, 0x00D8, 0xFF00, 0xFC28, 0x000F]
+loop: DexScalarAnalysis = analyze_words(loop_words, 1, 1)
+assert loop.error == ""
+assert loop.instructions[2].immediate == -1 and "wrap_i32" in loop.instructions[2].effects
+assert loop.ssa.blocks[1].predecessors[0] == 0 and loop.ssa.blocks[1].predecessors[1] == 20
+assert loop.ssa.blocks[1].phis[0].incoming[0] == "v0#1"
+assert loop.ssa.blocks[1].phis[0].incoming[1] == loop.ssa.blocks[2].instructions[0].writes[0]
+assert loop.ssa.blocks[3].instructions[0].reads[0] == loop.ssa.blocks[1].phis[0].result
+
+wide_words: list[int] = [0x0014, 0, 0x8000, 0x0015, 0xFFFF, 0x00E2, 0x3F00, 0x000F]
+wide: DexScalarAnalysis = analyze_words(wide_words, 1)
+assert wide.error == ""
+assert wide.instructions[1].immediate == -2147483648
+assert wide.instructions[2].immediate == -65536
+assert wide.instructions[3].opcode == "reg.lsr_imm" and "shift_count_mask=31" in wide.instructions[3].effects
+
+bad_reg: DexScalarAnalysis = analyze_words([0x020F], 2)
+assert bad_reg.error == "invalid Dalvik register at 16"
+bad_edge: DexScalarAnalysis = analyze_words([0x0328, 0x000E], 1)
+assert bad_edge.error == "unresolved Dalvik edge 16 -> 22"
+division: DexScalarAnalysis = analyze_words([0x0093, 0, 0x000F], 1)
+assert division.error == "unsupported Dalvik instruction div-int at 16"
+exception: DexScalarAnalysis = analyze_words([0x000E], 1, 0, 1)
+assert exception.error == "exception handlers require exceptional SSA"
+print("Dalvik TigrIL and SSA tests: ok")

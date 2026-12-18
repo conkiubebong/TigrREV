@@ -600,8 +600,8 @@ def analyze_apk_dex(path: str, member: str, operation: str, offset_text: str = "
                 print("symbol=" + symbol.name + " code_off=" + str(symbol.address)
                       + " size=" + str(symbol.size))
             return 0
-        if operation == "dex-cfg":
-            return report_dex_method(data, symbols, address)
+        if operation == "dex-cfg" or operation == "dex-ir":
+            return report_dex_method(data, symbols, address, operation)
         return decompile_binary(data, info, symbols, address, "", False)
     except Exception as error:
         print("APK DEX analysis error: malformed or unreadable archive")
@@ -732,7 +732,7 @@ def main() -> None:
     if count == 4 or count == 5:
         dex_command: str = arguments[count - 4]
         if dex_command == "dex-cfg" or dex_command == "dex-calls" or dex_command == "decompile-dex" \
-                or dex_command == "dex-call-dot":
+                or dex_command == "dex-call-dot" or dex_command == "dex-ir":
             sys.exit(analyze_apk_dex(arguments[count - 3], arguments[count - 2], dex_command,
                                      arguments[count - 1]))
     if (count == 9 or count == 10) and arguments[count - 9] == "decompile-jni" \
@@ -765,7 +765,7 @@ def main() -> None:
     print("       tigrrev-apk analyze-runtime APK TRACE")
     print("       tigrrev-apk graph-dot APK [TRACE]")
     print("       tigrrev-apk dex-symbols APK MEMBER")
-    print("       tigrrev-apk dex-cfg|dex-calls|decompile-dex APK MEMBER CODE_OFF")
+    print("       tigrrev-apk dex-cfg|dex-calls|dex-ir|decompile-dex APK MEMBER CODE_OFF")
     print("       tigrrev-apk dex-call-dot APK MEMBER CODE_OFF [TRACE]")
     print("       tigrrev-apk decompile-native APK MEMBER SYMBOL OUTPUT.tg [--call-abi CONTRACT]")
     print("       tigrrev-apk decompile-jni APK TRACE OWNER METHOD DESCRIPTOR OUTPUT.tg [--abi CONTRACT]")

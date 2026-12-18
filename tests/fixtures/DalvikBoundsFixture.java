@@ -60,4 +60,18 @@ public final class DalvikBoundsFixture {
         return adjust(value) + (int) adjust((long) value)
             + receiver.readInstance() + nativeStep(value);
     }
+
+    public static int scalarJoin(int limit, int value) {
+        int result;
+        if (value < 0) {
+            result = value ^ 31;
+        } else {
+            result = value * 3;
+        }
+        while (limit > 0) {
+            result = result + limit;
+            limit--;
+        }
+        return result;
+    }
 }

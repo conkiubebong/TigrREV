@@ -41,3 +41,9 @@ Carry the target's result operands on a block exit and its input operands
 on a loop back-edge. Assign loop operands in parallel. On the false edge
 of `br_if`, remove only the condition. Record exits so that a region can
 remain reachable after its body ends in an unconditional branch.
+
+For Dalvik scalar SSA, define incoming words in the highest-numbered
+registers on a synthetic entry. Verify 32-bit result width, shift-count
+mask, and signed ordered comparisons against `dexdump`. At each phi,
+retain the predecessor that supplies the value, including a backward
+edge to the first instruction.

@@ -420,6 +420,12 @@ try {
         $zip.Dispose()
     }
     $targetHash = (Get-FileHash -LiteralPath $crossTarget).Hash.ToLowerInvariant()
+    $ir = @(& $cli dex-ir $crossApk classes2.dex 400)
+    if ($LASTEXITCODE -ne 0 -or $ir -cnotcontains "apk_member=classes2.dex member_sha256=$targetHash" -or
+            $ir -cnotcontains 'ir=416 size=2 reg.move reads=[] writes=[v0] immediate=1 effects=[width=32]' -or
+            $ir -cnotcontains 'ssa=418 control.return reads=[v0#2] writes=[]') {
+        throw "APK DEX IR did not preserve the selected member's value flow: $ir"
+    }
     $calls = @(& $cli dex-calls $crossApk classes.dex 400)
     $prefix = 'call_site=424 method_index=0 opcode=invoke-static reference=LTarget;->call(I)I status='
     if ($LASTEXITCODE -ne 0 -or $calls -cnotcontains
