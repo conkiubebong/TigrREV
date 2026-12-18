@@ -203,6 +203,33 @@ def macho_preview_window(info: BinaryInfo, requested: int, section_name: str) ->
     return []
 
 
+def unwind_preview_window(info: BinaryInfo, starts: list[int], requested: int,
+                          section_name: str) -> list[int]:
+    """Choose a file-backed preview from unwind start evidence."""
+    if requested != 0 and requested not in starts:
+        return []
+    for section in info.sections:
+        if section.flags & 4 == 0 or (section_name != "" and section.name != section_name):
+            continue
+        available: int = min(section.file_size, section.size)
+        selected: int = 0
+        for start in starts:
+            if start >= section.address and start - section.address < available \
+                    and (requested == 0 or requested == start):
+                if selected == 0 or start < selected or start == info.entry:
+                    selected = start
+                if selected == info.entry:
+                    break
+        if selected == 0:
+            continue
+        size: int = min(4096, available - (selected - section.address))
+        for start in starts:
+            if start > selected:
+                size = min(size, start - selected)
+        return [selected, size]
+    return []
+
+
 def snapshot_from_file(path: str, requested_address: int = 0,
                        requested_section: str = "",
                        analysis_limit: int = 0,
@@ -332,6 +359,7 @@ def snapshot_from_image(path: str, data: list[int], requested_address: int,
     selected_address: int = 0
     selected_size: int = 0
     selected_name: str = ""
+    unwind_preview: bool = False
     for symbol in symbols:
         if symbol.name != "" and (not symbol.defined or symbol.kind == "import"):
             result.import_lines.append(symbol.name + "  kind=" + symbol.kind
@@ -358,17 +386,15 @@ def snapshot_from_image(path: str, data: list[int], requested_address: int,
             result.function_lines.append("sub_" + str(address) + "  @"
                                          + str(address) + " [Mach-O function start]")
             result.function_addresses.append(address)
-    if len(result.function_lines) == 0 and info.format == "ELF":
-        unwind_limit: int = 64 if len(unwind_starts) > 64 \
-            else len(unwind_starts)
-        for unwind_index in range(unwind_limit):
-            unwind_address: int = unwind_starts[unwind_index]
+    if info.format == "ELF":
+        for unwind_address in unwind_starts:
+            if len(result.function_lines) >= 64:
+                break
+            if unwind_address in result.function_addresses:
+                continue
             result.function_lines.append("unwind_" + str(unwind_address)
-                                         + "  @" + str(unwind_address))
+                                         + "  @" + str(unwind_address) + " [unwind seed]")
             result.function_addresses.append(unwind_address)
-            if requested_address == unwind_address and selected_address == 0:
-                selected_address = unwind_address
-                selected_name = "unwind_" + str(unwind_address)
     if info.format == "DEX" and selected_address == 0:
         for symbol in symbols:
             requested_match: bool = requested_address != 0 \
@@ -455,6 +481,18 @@ def snapshot_from_image(path: str, data: list[int], requested_address: int,
             selected_address = window[0]
             selected_size = window[1]
             selected_name = "sub_" + str(selected_address)
+            for symbol in symbols:
+                if symbol.address == selected_address and symbol.kind == "func" and symbol.defined:
+                    selected_name = symbol.name
+                    break
+    if selected_address == 0 and len(unwind_starts) > 0:
+        unwind_window: list[int] = unwind_preview_window(info, unwind_starts, requested_address,
+                                                        requested_section)
+        if len(unwind_window) == 2:
+            selected_address = unwind_window[0]
+            selected_size = unwind_window[1]
+            selected_name = "unwind_" + str(selected_address)
+            unwind_preview = True
             for symbol in symbols:
                 if symbol.address == selected_address and symbol.kind == "func" and symbol.defined:
                     selected_name = symbol.name
@@ -699,6 +737,10 @@ def snapshot_from_image(path: str, data: list[int], requested_address: int,
                                                              symbols)
         tigr_result = render_file_tigr_source(function_ssa, selected_name, symbols,
                                               data, info, file_offset, selected_size)
+        if unwind_preview:
+            tigr_result.complete = False
+            tigr_result.source = tigr_result.source \
+                + "\n# Unwind metadata identifies the start. The end is inferred for this preview.\n"
         result.tigr_source = tigr_result.source
         result.tigr_complete = tigr_result.complete
         result.pseudocode_lines.append("Function: " + selected_name)

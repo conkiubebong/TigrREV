@@ -8,9 +8,9 @@ already present in the loaded image and lifted IR:
 - indirect calls, unresolved targets, and calls outside the decoded image are
   not turned into guessed functions;
 - each seed retains a source and confidence value.
-- common ELF `.eh_frame_hdr` initial locations can be added as medium-confidence
-  `unwind` seeds when they fall inside the currently decoded instruction window;
-  the complete table is never treated as a whole-file disassembly.
+- ELF unwind initial locations can be added as medium-confidence `unwind`
+  seeds inside the currently decoded instruction window. With section headers
+  removed, the loader can read the same table through `PT_GNU_EH_FRAME`.
 
 These are analysis seeds, not claims about the original source-level function
 boundaries. Later passes can add symbol-table, unwind, export, prologue, and
@@ -42,10 +42,36 @@ The same command also prints direct and indirect call edges. An indirect edge
 uses `callee=unknown` until register/data-flow or relocation evidence resolves
 it.
 
-For an ELF `.eh_frame_hdr`, `tigrrev unwind FILE` gives a bounded count and
-sample of executable FDE initial locations. The parser currently accepts the
-common absolute, PC-relative, data-relative, and 32-bit/ULEB forms needed by
-the fixture corpus; it does not interpret the full DWARF CFI program.
+For an ELF, `tigrrev unwind FILE` gives a bounded count and sample of
+file-backed executable FDE initial locations. It uses the named
+`.eh_frame_hdr` section when present. Otherwise it requires a single
+`PT_GNU_EH_FRAME` segment whose virtual and file ranges agree with a
+`PT_LOAD` mapping. All encoded values must fit within the declared header
+span. Direct absolute, PC-relative and data-relative encodings can use
+2-, 4- or 8-byte values, pointer-width addresses, or bounded ULEB128.
+[LSB exception frame format](https://refspecs.linuxfoundation.org/LSB_3.0.0/LSB-PDA/LSB-PDA.junk/ehframechpt.html),
+[LSB ELF program headers](https://refspecs.linuxfoundation.org/LSB_5.0.0/LSB-Core-generic/generic/progheader.html).
+
+An unwind address is a start seed. CLI decompilation can bound an unsized
+range at the next unwind start in the same executable region. The CLI and
+batch export index report this end as `next-unwind-seed`. DaoMaiUI
+shows these seeds and previews at most 4,096 bytes, stopping at the next
+seed when it is closer. The desktop export marks an unwind-only preview
+as incomplete because the end is inferred.
+
+The source-backed ELF fixture can be built with GCC and compared with GNU
+`readelf` before stripping its section headers. `tigrrev unwind` should
+report the same executable starts on both copies.
+
+```sh
+mkdir -p work/sectionless-unwind
+cc -O2 -fno-inline -fasynchronous-unwind-tables -no-pie -Wl,--eh-frame-hdr \
+    tests/fixtures/sectionless-unwind.c -o work/sectionless-unwind/fixture.elf
+readelf --debug-dump=frames work/sectionless-unwind/fixture.elf
+strip --strip-section-headers -o work/sectionless-unwind/sectionless.elf work/sectionless-unwind/fixture.elf
+tigrrev unwind work/sectionless-unwind/fixture.elf
+tigrrev unwind work/sectionless-unwind/sectionless.elf
+```
 
 For symbol evidence, use:
 

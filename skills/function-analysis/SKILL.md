@@ -5,6 +5,13 @@ description: Recover function boundaries, CFGs and call relationships with expli
 
 Check symbols, unwind evidence and decoded control flow before choosing a bounded range. Distinguish CFG predecessors from call graph edges. Preserve unknown targets and verify that a structured transform accounts for all incoming edges.
 
+For an ELF without section headers, locate the unwind search table through
+`PT_GNU_EH_FRAME` and require a matching file-backed `PT_LOAD` mapping.
+Keep every encoded value within the header extent. Use the resulting
+initial locations as start seeds, with an inferred end until other
+evidence establishes it. Compare original and sectionless builds against
+[the unwind fixture](../../docs/functions.md).
+
 For Dalvik, split blocks at protected-range boundaries, decoded handler
 targets, and after each protected instruction that can throw. Record the
 throwing instruction's byte offset on the catch edge. Retain conservative

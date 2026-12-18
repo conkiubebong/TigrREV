@@ -1,146 +1,189 @@
-"""Bounded ELF .eh_frame_hdr function-start evidence."""
+"""Bounded ELF unwind-header function-start evidence."""
 
-from engine.binary import BinaryInfo, SectionInfo, read_u32, read_uleb
-
-
-def signed32(value: int) -> int:
-    if value & 0x80000000 != 0:
-        return value - 4294967296
-    return value
+from engine.binary import (BinaryInfo, SectionInfo, elf_program_sections, elf_program_table,
+                           read_nonnegative_u64, read_u16, read_u32)
 
 
-def section_index(info: BinaryInfo, name: str) -> int:
+def covering_file_range(section: SectionInfo, address: int, size: int,
+                        image_size: int) -> int:
+    if size <= 0 or section.size < size or section.file_size < size or image_size < size \
+            or section.address < 0 or address < section.address or section.file_offset < 0 \
+            or section.file_offset > image_size - size:
+        return -1
+    delta: int = address - section.address
+    if delta > min(section.size, section.file_size) - size \
+            or delta > image_size - size - section.file_offset:
+        return -1
+    return section.file_offset + delta
+
+
+def program_unwind_header(data: list[int], info: BinaryInfo) -> tuple[int, int, int]:
+    """Use a unique PT_GNU_EH_FRAME range backed by a consistent PT_LOAD."""
+    table, stride, count = elf_program_table(data, info.bits)
+    offset: int = -1
+    address: int = 0
+    size: int = 0
+    found: bool = False
+    for index in range(count):
+        header: int = table + index * stride
+        if read_u32(data, header) != 0x6474E550:
+            continue
+        if found:
+            return -1, 0, 0
+        found = True
+        if info.bits == 64:
+            offset = read_nonnegative_u64(data, header + 8)
+            address = read_nonnegative_u64(data, header + 16)
+            size = read_nonnegative_u64(data, header + 32)
+            if read_nonnegative_u64(data, header + 40) < size:
+                return -1, 0, 0
+        else:
+            offset = read_u32(data, header + 4)
+            address = read_u32(data, header + 8)
+            size = read_u32(data, header + 16)
+            if read_u32(data, header + 20) < size:
+                return -1, 0, 0
+    if not found or offset < 0 or address < 0 or size < 8 or offset > len(data) - size:
+        return -1, 0, 0
+    loads: BinaryInfo = elf_program_sections(data, info.bits, info.machine, info.entry)
+    mapped: bool = False
+    for section in loads.sections:
+        location: int = covering_file_range(section, address, size, len(data))
+        if location >= 0:
+            if location != offset:
+                return -1, 0, 0
+            mapped = True
+    if not mapped:
+        return -1, 0, 0
+    return offset, address, size
+
+
+def unwind_header_location(data: list[int], info: BinaryInfo) -> tuple[int, int, int]:
+    section_index: int = -1
     for index in range(len(info.sections)):
-        if info.sections[index].name == name:
-            return index
-    return -1
+        if info.sections[index].name == ".eh_frame_hdr":
+            if section_index >= 0:
+                return -1, 0, 0
+            section_index = index
+    if section_index < 0:
+        return program_unwind_header(data, info)
+    section: SectionInfo = info.sections[section_index]
+    return section.file_offset, section.address, section.file_size
 
 
-def pointer_size(info: BinaryInfo) -> int:
-    return 8 if info.bits == 64 else 4
+def pointer_min_width(encoding: int, bits: int) -> int:
+    application: int = encoding & 0x70
+    if encoding < 0 or encoding >= 0x80 \
+            or (application != 0 and application != 0x10 and application != 0x30):
+        return 0
+    kind: int = encoding & 0x0F
+    if kind == 0:
+        return bits // 8
+    if kind == 1:
+        return 1
+    if kind == 2 or kind == 0x0A:
+        return 2
+    if kind == 3 or kind == 0x0B:
+        return 4
+    if kind == 4 or kind == 0x0C:
+        return 8
+    return 0
 
 
 def decode_pointer(data: list[int], offset: int, encoding: int,
-                   field_address: int, data_base: int, bits: int) \
+                   field_address: int, data_base: int, bits: int, limit: int = -1) \
         -> tuple[int, int]:
-    """Decode common DW_EH_PE absolute/pcrel/datarel values."""
-    if encoding == 0xFF:
+    """Decode direct DW_EH_PE values without crossing the caller's byte limit."""
+    end: int = len(data) if limit < 0 else min(limit, len(data))
+    width: int = pointer_min_width(encoding, bits)
+    if width == 0 or offset < 0 or offset > end - width:
         return -1, 0
-    format_value: int = encoding & 0x0F
-    application: int = encoding & 0x70
+    kind: int = encoding & 0x0F
     value: int = 0
-    consumed: int = 0
-    if format_value == 0x01:
-        value = read_uleb(data, offset, 10)
-        if value < 0:
-            return -1, 0
-        cursor: int = offset
-        while cursor < len(data) and cursor < offset + 10:
-            consumed = consumed + 1
-            if data[cursor] & 0x80 == 0:
+    if kind == 1:
+        width = 0
+        for index in range(min(9, end - offset)):
+            byte: int = data[offset + index]
+            value = value + ((byte & 0x7F) << (index * 7))
+            if byte & 0x80 == 0:
+                width = index + 1
                 break
-            cursor = cursor + 1
-    elif format_value == 0x03:
-        value = read_u32(data, offset)
-        consumed = 4
-    elif format_value == 0x0B:
-        raw: int = read_u32(data, offset)
-        if raw < 0:
+        if width == 0:
             return -1, 0
-        value = signed32(raw)
-        consumed = 4
-    elif format_value == 0x00:
-        size: int = pointer_size(BinaryInfo("ELF", bits, "", 0, []))
-        if size == 8:
-            value = read_u32(data, offset)
-            # .eh_frame_hdr encodings in supported Android/desktop ELF files
-            # use 32-bit relative values; reject ambiguous 64-bit absolute
-            # entries rather than reading beyond a bounded fixture.
-            consumed = 4
-        else:
-            value = read_u32(data, offset)
-            consumed = 4
+    elif width == 2:
+        value = read_u16(data, offset)
+        if kind == 0x0A and value >= 32768:
+            value = value - 65536
+    elif width == 4:
+        value = read_u32(data, offset)
+        if kind == 0x0B and value >= 2147483648:
+            value = value - 4294967296
     else:
+        high: int = read_u32(data, offset + 4)
+        if high >= 2147483648:
+            if kind != 0x0C:
+                return -1, 0
+            high = high - 4294967296
+        value = high * 4294967296 + read_u32(data, offset)
+    application: int = encoding & 0x70
+    base: int = field_address if application == 0x10 else data_base if application == 0x30 else 0
+    if base < 0 or value > 9223372036854775807 - base:
         return -1, 0
-    if value < 0 and format_value != 0x0B:
-        return -1, 0
-    if application == 0x10:
-        value = value + field_address
-    elif application == 0x30:
-        value = value + data_base
-    elif application != 0:
-        return -1, 0
-    return value, consumed
+    return base + value, width
 
 
 def parse_eh_frame_hdr(data: list[int], info: BinaryInfo,
                        max_starts: int = 0) -> list[int]:
-    """Return executable FDE initial locations from common header encodings."""
-    if info.format != "ELF" or info.bits != 64 and info.bits != 32:
+    """Return file-backed executable starts from a section or program header."""
+    if info.format != "ELF" or (info.bits != 64 and info.bits != 32):
         return []
-    header_index: int = section_index(info, ".eh_frame_hdr")
-    if header_index < 0:
+    header_offset, header_address, header_size = unwind_header_location(data, info)
+    if header_size < 8 or header_offset < 0 or header_offset > len(data) - header_size \
+            or header_address < 0 or header_address > 9223372036854775807 - header_size:
         return []
-    header_offset: int = info.sections[header_index].file_offset
-    header_size: int = info.sections[header_index].file_size
-    header_address: int = info.sections[header_index].address
-    if header_size < 8 or header_offset < 0 \
-            or header_offset + header_size > len(data):
+    if data[header_offset] != 1:
         return []
-    cursor: int = header_offset
-    if data[cursor] != 1:
+    limit: int = header_offset + header_size
+    cursor: int = header_offset + 4
+    pointer_encoding: int = data[header_offset + 1]
+    count_encoding: int = data[header_offset + 2]
+    table_encoding: int = data[header_offset + 3]
+    entry_width: int = pointer_min_width(table_encoding, info.bits)
+    if count_encoding & 0xF0 != 0 or entry_width == 0:
         return []
-    pointer_encoding: int = data[cursor + 1]
-    count_encoding: int = data[cursor + 2]
-    table_encoding: int = data[cursor + 3]
-    cursor = cursor + 4
-    field_address: int = header_address + 4
-    _eh_frame, used_pointer = decode_pointer(
-        data, cursor, pointer_encoding, field_address, header_address,
-        info.bits)
-    if used_pointer <= 0:
+    _eh_frame, used_pointer = decode_pointer(data, cursor, pointer_encoding,
+        header_address + 4, header_address, info.bits, limit)
+    if used_pointer == 0:
         return []
     cursor = cursor + used_pointer
-    count, used_count = decode_pointer(
-        data, cursor, count_encoding, header_address + cursor - header_offset,
-        header_address, info.bits)
-    if used_count <= 0 or count < 0 or count > 1000000:
+    count, used_count = decode_pointer(data, cursor, count_encoding,
+        0, 0, info.bits, limit)
+    if used_count == 0 or count < 0 or count > 1000000:
         return []
     cursor = cursor + used_count
-    if table_encoding == 0xFF:
+    if count > (limit - cursor) // (entry_width * 2):
         return []
+
     result: list[int] = []
-    for index in range(count):
-        initial, used_initial = decode_pointer(
-            data, cursor, table_encoding,
-            header_address + cursor - header_offset, header_address,
-            info.bits)
-        if used_initial <= 0:
-            return result
+    seen: dict[int, bool] = {}
+    for _ in range(count):
+        initial, used_initial = decode_pointer(data, cursor, table_encoding,
+            header_address + (cursor - header_offset), header_address, info.bits, limit)
+        if used_initial == 0:
+            return []
         cursor = cursor + used_initial
-        _fde, used_fde = decode_pointer(
-            data, cursor, table_encoding,
-            header_address + cursor - header_offset, header_address,
-            info.bits)
-        if used_fde <= 0:
-            return result
+        fde, used_fde = decode_pointer(data, cursor, table_encoding,
+            header_address + (cursor - header_offset), header_address, info.bits, limit)
+        if used_fde == 0:
+            return []
         cursor = cursor + used_fde
-        if initial > 0:
-            executable: bool = False
-            for section in info.sections:
-                if section.flags & 0x4 != 0 \
-                        and initial >= section.address \
-                        and initial < section.address + section.size:
-                    executable = True
-                    break
-            if executable:
-                duplicate: bool = False
-                for existing in result:
-                    if existing == initial:
-                        duplicate = True
-                        break
-                if not duplicate:
-                    result.append(initial)
-                    if max_starts > 0 and len(result) >= max_starts:
-                        return result
+        if initial <= 0 or fde <= 0 or initial in seen:
+            continue
+        for section in info.sections:
+            if section.flags & 4 != 0 and covering_file_range(section, initial, 1, len(data)) >= 0:
+                seen[initial] = True
+                result.append(initial)
+                break
+        if max_starts > 0 and len(result) >= max_starts:
+            break
     return result

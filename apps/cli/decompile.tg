@@ -273,9 +273,7 @@ def decompile_binary(data: list[int], info: BinaryInfo, symbols: list[SymbolInfo
     for unwind_start in unwind_starts:
         if unwind_start == address:
             add_function(functions, address, "unwind", "medium")
-            if not trace_entry:
-                break
-        if trace_entry and unwind_start > address \
+        if unwind_start > address \
                 and (following_unwind == 0 or unwind_start < following_unwind) \
                 and same_executable_section(info.sections, address, unwind_start):
             following_unwind = unwind_start
@@ -410,19 +408,25 @@ def decompile_binary(data: list[int], info: BinaryInfo, symbols: list[SymbolInfo
     else:
         print("unsupported machine=" + info.machine)
         return 1
+    unwind_bounded: bool = selected.end_source == "next-seed" and selected.end == following_unwind \
+        and not trace_entry
     final_selected: FunctionRange = find_range(final_session.ranges, address)
-    if final_selected.start == address and not trace_entry and not linker_start:
+    if final_selected.start == address and not trace_entry and not linker_start and not unwind_bounded:
         if analysis_limit > 0 \
                 and final_selected.end > final_selected.start + analysis_limit:
             final_selected.end = final_selected.start + analysis_limit
             final_selected.confidence = "low"
         selected = final_selected
+    if unwind_bounded:
+        selected.end_source = "next-unwind-seed"
     display_name: str = output_symbol if output_symbol != "" else selected.name
     print("function=" + display_name + " start=" + str(selected.start)
           + " end=" + str(selected.end) + " confidence="
           + selected.confidence)
     if linker_start:
         print("start_source=macho-function-start end_source=" + selected.end_source)
+    elif unwind_bounded:
+        print("start_source=" + selected.source + " end_source=" + selected.end_source)
     if output_path != "":
         direct: bool = info.machine == "riscv" or info.machine == "arm64"
         abi_error: str = bind_call_abis(function_ssa, symbols, call_abis, direct)
@@ -457,7 +461,7 @@ def decompile_binary(data: list[int], info: BinaryInfo, symbols: list[SymbolInfo
               + str(len(source.warnings)))
         for warning in source.warnings:
             print("warning=" + warning)
-        if linker_start:
+        if linker_start or unwind_bounded:
             range_report.append(selected)
         return 0
     print(render_structured_function_named_symbols(function_ssa, display_name,

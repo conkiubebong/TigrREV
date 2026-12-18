@@ -1,40 +1,129 @@
-"""Bounded .eh_frame_hdr function-start parsing tests."""
+"""Bounded function-start ingestion from ELF unwind sections and segments."""
 
-from engine.binary import BinaryInfo, SectionInfo
-from engine.unwind import parse_eh_frame_hdr
+from apps.desktop.model import AnalysisSnapshot, snapshot_from_bytes
+from engine.binary import BinaryInfo, SectionInfo, inspect_bytes
+from engine.unwind import decode_pointer, parse_eh_frame_hdr
 
 
-def test_common_absolute_table_encoding() -> None:
+def put_field(data: list[int], offset: int, width: int, value: int) -> None:
+    for index in range(width):
+        data[offset + index] = (value >> (8 * index)) & 255
+
+
+def test_absolute_table_encoding() -> None:
     data: list[int] = []
-    for index in range(64):
-        data.append(0)
-    data[0] = 1
-    data[1] = 0
-    data[2] = 3
-    data[3] = 3
-    # eh_frame pointer = 0; FDE count = 2.
-    data[8] = 2
-    # initial-location/FDE pairs: 0x2000/0x3000 and 0x2040/0x3040.
-    data[12] = 0x00
-    data[13] = 0x20
-    data[16] = 0x00
-    data[17] = 0x30
-    data[20] = 0x40
-    data[21] = 0x20
-    data[24] = 0x40
-    data[25] = 0x30
-    info: BinaryInfo = BinaryInfo(
-        "ELF", 64, "arm64", 0,
-        [SectionInfo(".eh_frame_hdr", 0, 28, 0, 28, 4),
-         SectionInfo(".text", 0x2000, 0x100, 0, 0, 4)])
+    data.resize(128)
+    # Eight-byte absolute pointers, including addresses above 4 GiB.
+    data[:4] = [1, 0, 3, 0]
+    put_field(data, 4, 8, 0x100003000)
+    put_field(data, 12, 4, 2)
+    put_field(data, 16, 8, 0x100002000)
+    put_field(data, 24, 8, 0x100003030)
+    put_field(data, 32, 8, 0x100002020)
+    put_field(data, 40, 8, 0x100003050)
+    info: BinaryInfo = BinaryInfo("ELF", 64, "arm64", 0, [
+        SectionInfo(".eh_frame_hdr", 0, 48, 0, 48, 0),
+        SectionInfo(".text", 0x100002000, 64, 64, 64, 4)])
     starts: list[int] = parse_eh_frame_hdr(data, info)
-    assert len(starts) == 2
-    assert starts[0] == 0x2000
-    assert starts[1] == 0x2040
+    assert len(starts) == 2 and starts[0] == 0x100002000 and starts[1] == 0x100002020
     limited: list[int] = parse_eh_frame_hdr(data, info, 1)
-    assert len(limited) == 1
-    assert limited[0] == 0x2000
+    assert len(limited) == 1 and limited[0] == 0x100002000
+    info.sections[0].file_size = 47
+    assert len(parse_eh_frame_hdr(data, info)) == 0
 
 
-test_common_absolute_table_encoding()
+def sectionless_arm(bits: int) -> list[int]:
+    data: list[int] = []
+    data.resize(512)
+    data[:6] = [0x7F, 0x45, 0x4C, 0x46, 2 if bits == 64 else 1, 1]
+    put_field(data, 18, 2, 183 if bits == 64 else 40)
+    # PT_LOAD backs both the header and the code.
+    if bits == 64:
+        put_field(data, 24, 8, 0x1180)
+        put_field(data, 32, 8, 64)
+        put_field(data, 54, 2, 56)
+        put_field(data, 56, 2, 2)
+        put_field(data, 64, 4, 1)
+        put_field(data, 68, 4, 5)
+        put_field(data, 80, 8, 0x1000)
+        put_field(data, 96, 8, 512)
+        put_field(data, 104, 8, 512)
+        put_field(data, 120, 4, 0x6474E550)
+        put_field(data, 128, 8, 0x100)
+        put_field(data, 136, 8, 0x1100)
+        put_field(data, 152, 8, 28)
+        put_field(data, 160, 8, 28)
+    else:
+        put_field(data, 24, 4, 0x1180)
+        put_field(data, 28, 4, 52)
+        put_field(data, 42, 2, 32)
+        put_field(data, 44, 2, 2)
+        put_field(data, 52, 4, 1)
+        put_field(data, 60, 4, 0x1000)
+        put_field(data, 68, 4, 512)
+        put_field(data, 72, 4, 512)
+        put_field(data, 76, 4, 5)
+        put_field(data, 84, 4, 0x6474E550)
+        put_field(data, 88, 4, 0x100)
+        put_field(data, 92, 4, 0x1100)
+        put_field(data, 100, 4, 28)
+        put_field(data, 104, 4, 28)
+    # PC-relative frame pointer, absolute count, data-relative table entries.
+    data[0x100:0x104] = [1, 0x1B, 3, 0x3B]
+    put_field(data, 0x104, 4, 0x3C)
+    put_field(data, 0x108, 4, 2)
+    put_field(data, 0x10C, 4, 0x80)
+    put_field(data, 0x110, 4, 0x40)
+    put_field(data, 0x114, 4, 0x90)
+    put_field(data, 0x118, 4, 0x50)
+    put_field(data, 0x180, 4, 0xD2800020 if bits == 64 else 0xE3A00001)
+    put_field(data, 0x184, 4, 0xD65F03C0 if bits == 64 else 0xE12FFF1E)
+    put_field(data, 0x190, 4, 0xD2800040 if bits == 64 else 0xE3A00002)
+    put_field(data, 0x194, 4, 0xD65F03C0 if bits == 64 else 0xE12FFF1E)
+    return data
+
+
+def test_sectionless_header_and_preview() -> None:
+    data: list[int] = sectionless_arm(64)
+    info: BinaryInfo = inspect_bytes(data)
+    starts: list[int] = parse_eh_frame_hdr(data, info)
+    assert len(starts) == 2 and starts[0] == 0x1180 and starts[1] == 0x1190
+    snapshot: AnalysisSnapshot = snapshot_from_bytes("sectionless.elf", data, 0x1180)
+    assert len(snapshot.function_addresses) == 2
+    assert snapshot.function_addresses[1] == 0x1190
+    assert len(snapshot.assembly_lines) == 4  # Only up to the next unwind start.
+    assert snapshot.assembly_lines[0].startswith("4480: mov")
+    assert not snapshot.tigr_complete and "The end is inferred" in snapshot.tigr_source
+
+    put_field(data, 152, 8, 24)  # The second FDE pointer sits past the segment.
+    assert len(parse_eh_frame_hdr(data, info)) == 0
+    put_field(data, 152, 8, 28)
+    put_field(data, 136, 8, 0x1101)  # Virtual and file offsets no longer agree.
+    assert len(parse_eh_frame_hdr(data, info)) == 0
+    put_field(data, 136, 8, 0x1100)
+    for index in range(8):
+        data[128 + index] = 255  # Unsigned p_offset exceeds the engine's address domain.
+    assert len(parse_eh_frame_hdr(data, info)) == 0
+
+
+def test_sectionless_elf32() -> None:
+    data: list[int] = sectionless_arm(32)
+    info: BinaryInfo = inspect_bytes(data)
+    assert info.machine == "arm"
+    starts: list[int] = parse_eh_frame_hdr(data, info)
+    assert len(starts) == 2 and starts[0] == 0x1180 and starts[1] == 0x1190
+
+
+def test_indirect_and_bounded_uleb() -> None:
+    bytes: list[int] = [0x80, 0x01, 0, 0]
+    _value, consumed = decode_pointer(bytes, 0, 1, 0, 0, 64, 1)
+    assert consumed == 0
+    _indirect, indirect_size = decode_pointer(bytes, 0, 0x83, 0, 0, 64)
+    assert indirect_size == 0
+
+
+test_absolute_table_encoding()
+test_sectionless_header_and_preview()
+test_sectionless_elf32()
+test_indirect_and_bounded_uleb()
 print("unwind tests: ok")
