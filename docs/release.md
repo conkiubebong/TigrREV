@@ -19,8 +19,30 @@ All outputs remain in ignored `out/`. The gate checks the format, machine,
 bitness and native entry point of each artifact and records its byte count
 and SHA-256 in `out/release-manifest.json`. The manifest captures the source
 commit, whether the checkout was clean, and the DaoMai version. It also
-records the Windows CLI and desktop smoke checks and the Linux CLI check in
-WSL. macOS entries have build and header verification.
+records the Windows CLI and desktop smoke checks and a Linux portable-run
+receipt in WSL under `posix_runtime_receipts`. The portable test stages the
+exact artifact under a Unicode path with spaces, runs it outside the checkout
+without the compiler in PATH, and checks version, self-inspection, plugin
+output, and a rejected byte range. The receipt records the artifact SHA-256
+and the host OS and architecture.
+
+The Windows release gate builds and inspects the two Mach-O files. To gather
+runtime evidence, copy the artifact and `scripts/test-release-posix.sh` to a
+matching macOS environment, then run the appropriate command:
+
+```sh
+sh scripts/test-release-posix.sh out macos-arm64 > macos-arm64-receipt.json
+sh scripts/test-release-posix.sh out macos-x64 > macos-x64-receipt.json
+```
+
+Back with the original build, verify each receipt against both the manifest
+and the local artifact bytes. The command takes an existing manifest, so the
+artifact can be verified after transfer without rebuilding.
+
+```powershell
+.\scripts\verify-release-runtime-receipt.ps1 -ManifestPath out/release-manifest.json -ReceiptPath work/macos-arm64-receipt.json
+```
+
 With `-AndroidDeviceSerial SERIAL`, the gate stages both Android CLI
 artifacts on the specified ADB device. It checks the SHA-256 there, runs
 `version` and ELF inspection, and removes the temporary files. The device
