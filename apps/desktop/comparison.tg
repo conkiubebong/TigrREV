@@ -84,6 +84,12 @@ def comparison_view(left: ComparisonInput, right: ComparisonInput) -> Comparison
     for symbol in result.entries:
         if symbol.status != "unchanged":
             view.rows.append(diff_row(symbol, "Symbol"))
+    if result.wasm_error != "":
+        view.rows.append("WebAssembly bodies unavailable · " + result.wasm_error)
+    for body in result.wasm_bodies:
+        entry: DiffEntry = body.comparison
+        if entry.status != "unchanged" or body.signature == "unavailable":
+            view.rows.append(diff_row(entry, "WebAssembly body by index") + " · signature " + body.signature)
     for linker in result.linker_entries:
         entry: DiffEntry = linker.comparison
         view.rows.append("Linker start · " + entry.name + " +" + str(linker.section_offset)
@@ -102,5 +108,5 @@ def comparison_view(left: ComparisonInput, right: ComparisonInput) -> Comparison
         view.rows.append("Exact unwind bytes · " + str(unwind_match.left_address) + " → "
                          + str(unwind_match.right_address) + " · " + str(unwind_match.size) + " bytes")
     if len(view.rows) == 0:
-        view.rows.append("No changed sections, changed symbols, or function matches")
+        view.rows.append("No comparison differences or function matches")
     return view

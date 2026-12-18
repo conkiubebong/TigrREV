@@ -40,6 +40,11 @@ To pair moved anonymous bodies, require unique fingerprints among
 recovered linker ranges on each side and verify exact bytes. Count
 named linker ranges when checking uniqueness.
 
+For WebAssembly body diffs, count imported functions when locating each
+module index. Compare locals and instructions together, and compare the
+resolved signature separately. Matching indices support a positional
+comparison. Table targets and imports still depend on module context.
+
 For Dalvik, split blocks at protected-range boundaries, decoded handler
 targets, and after each protected instruction that can throw. Record the
 throwing instruction's byte offset on the catch edge. Retain conservative

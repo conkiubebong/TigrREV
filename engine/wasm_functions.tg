@@ -48,6 +48,15 @@ class WasmFunctionIndex:
         self.error = ""
 
 
+def equal_types(left: list[str], right: list[str]) -> bool:
+    if len(left) != len(right):
+        return False
+    for index in range(len(left)):
+        if left[index] != right[index]:
+            return False
+    return True
+
+
 def skip_name(data: list[int], start: int, end: int) -> int:
     size, offset = read_wasm_u32(data, start, end)
     if offset < 0 or size > end - offset:

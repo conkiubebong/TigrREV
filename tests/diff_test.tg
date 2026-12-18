@@ -4,6 +4,7 @@ from engine.diff import (DiffEntry, BinaryDiff, symbol_hash, section_hash,
                          append_function_matches, append_section_diffs, diff_bytes)
 from engine.binary import BinaryInfo, SectionInfo
 from engine.symbols import SymbolInfo
+from apps.desktop.comparison import ComparisonInput, ComparisonView, comparison_view
 
 
 def zero_bytes(count: int) -> list[int]:
@@ -132,4 +133,53 @@ assert identical.file_content == "equal"
 with_custom: list[int] = [0, 97, 115, 109, 1, 0, 0, 0, 0, 2, 1, 120]
 edited: BinaryDiff = diff_bytes(wasm, with_custom)
 assert edited.file_content == "different"
+
+
+def wasm_with_body(result_type: int, local_type: int, imported: bool = False) -> list[int]:
+    data: list[int] = [0, 97, 115, 109, 1, 0, 0, 0, 1, 5, 1, 0x60, 0, 1, result_type]
+    if imported:
+        imports: list[int] = [2, 5, 1, 0, 0, 0, 0]
+        data.extend(imports)
+    body: list[int] = [3, 2, 1, 0, 10, 7, 1, 5, 1, 1, local_type, 0, 0x0B]
+    data.extend(body)
+    return data
+
+
+def test_wasm_diff() -> None:
+    left: list[int] = wasm_with_body(0x7F, 0x7F)
+    shifted: list[int] = [0, 97, 115, 109, 1, 0, 0, 0, 0, 2, 1, 120]
+    suffix: list[int] = left[8:len(left)]
+    shifted.extend(suffix)
+    result: BinaryDiff = diff_bytes(left, shifted)
+    assert len(result.wasm_bodies) == 1 and result.wasm_error == ""
+    body: DiffEntry = result.wasm_bodies[0].comparison
+    assert body.status == "changed" and body.content == "equal"
+    assert body.left_size == 5 and body.right_address == body.left_address + 4
+    assert result.wasm_bodies[0].signature == "equal"
+    result = diff_bytes(left, wasm_with_body(0x7E, 0x7F))
+    assert result.wasm_bodies[0].comparison.status == "changed"
+    assert result.wasm_bodies[0].comparison.content == "equal" and result.wasm_bodies[0].signature == "different"
+    right: list[int] = wasm_with_body(0x7F, 0x7E)
+    result = diff_bytes(left, right)
+    assert result.wasm_bodies[0].comparison.content == "different" and result.wasm_bodies[0].signature == "equal"
+    left_input: ComparisonInput = ComparisonInput("left")
+    right_input: ComparisonInput = ComparisonInput("right")
+    left_input.bytes = left[:len(left)]
+    right_input.bytes = right[:len(right)]
+    view: ComparisonView = comparison_view(left_input, right_input)
+    assert len(view.rows) == 2 and view.rows[1].find("WebAssembly body by index") >= 0
+
+    result = diff_bytes(left, wasm_with_body(0x7F, 0x7F, True))
+    assert len(result.wasm_bodies) == 2
+    assert result.wasm_bodies[0].index == 0 and result.wasm_bodies[0].comparison.status == "removed"
+    assert result.wasm_bodies[0].comparison.right_address == -1
+    assert result.wasm_bodies[1].index == 1 and result.wasm_bodies[1].comparison.status == "added"
+    assert result.wasm_bodies[1].comparison.left_address == -1
+    right[len(right) - 1] = 0x0F
+    result = diff_bytes(left, right)
+    assert len(result.section_entries) > 0 and len(result.wasm_bodies) == 0
+    assert result.wasm_error == "right: invalid WebAssembly locals or body terminator"
+
+
+test_wasm_diff()
 print("diff tests: ok")

@@ -26,11 +26,37 @@ file offsets for a matching range leave its content unavailable.
 
 Comparison uses the stored bytes, so relocations can change content.
 
+## WebAssembly bodies
+
+When both inputs are WebAssembly, TigrDiff uses the function index as a
+positional key. Imports count toward the index and have no body. Every
+`wasm_body_change` row reports the file offsets, sizes, and exact byte
+comparison of the locals and instructions, excluding the encoded length
+prefix. The `signature` column compares parameter and result types even
+when the type indices differ between modules. [WebAssembly code section](https://webassembly.github.io/spec/core/binary/modules.html#code-section)
+
+Changing only the file offset gives `changed` with `content=equal`.
+Changed locals or instructions give `content=different`. An absent body
+has offset `-1`. If either body index fails, the CLI reports
+`wasm_body_error` and keeps the section comparison available.
+
+Function order can change between builds. Equal body bytes and signatures
+at the same index establish byte and type agreement only. Imports, tables
+and other functions may behave differently between the two modules.
+
+To reproduce a body-byte change, assemble
+`tests/fixtures/wasm-indirect-call.wat` with `wat2wasm`. In a copy under
+`work/`, replace the one `i32.sub` instruction with `i32.add` and assemble
+that copy. Run `tigrrev diff LEFT RIGHT`. Function 1 reports different
+bytes with an equal signature. Function 3 keeps equal body bytes even
+though `dispatch(19, 7, 1)` now returns 26 instead of 12.
+
 ## Desktop
 
 Open both binaries in TigrRev and choose **Compare tabs**. Set **Left tab**
 and **Right tab**, then choose **Run comparison**. The view reports changed
-sections and symbols, linker-start comparisons, and exact byte matches.
+sections and symbols, WebAssembly bodies, linker-start comparisons, and
+exact byte matches.
 Use the page buttons to browse longer reports and **Back to analysis** to
 return to the active tab.
 

@@ -2,7 +2,7 @@
 
 from architectures.wasm import Instruction, decode_block
 from engine.pseudocode import safe_function_name
-from engine.wasm_functions import WasmFunction, WasmFunctionIndex, WasmSignature, value_type_name
+from engine.wasm_functions import WasmFunction, WasmFunctionIndex, WasmSignature, equal_types, value_type_name
 from formats.wasm_leb import read_wasm_u32
 
 
@@ -49,15 +49,6 @@ def region_signature(block_type: str, module: WasmFunctionIndex, signature: Wasm
             signature.results = declared.results[:len(declared.results)]
             return True
     return False
-
-
-def equal_types(left: list[str], right: list[str]) -> bool:
-    if len(left) != len(right):
-        return False
-    for index in range(len(left)):
-        if left[index] != right[index]:
-            return False
-    return True
 
 
 def wasm_indent(depth: int) -> str:

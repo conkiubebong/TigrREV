@@ -5,6 +5,7 @@ from engine.functions import executable_file_offset, is_executable, macho_start_
 from engine.macho_ranges import cached_macho_body_size, recover_macho_body_sizes, supports_macho_body_recovery
 from engine.symbols import SymbolInfo, parse_symbols
 from engine.unwind import UnwindEvidence, read_unwind_evidence, supports_unwind
+from engine.wasm_functions import WasmFunction, WasmFunctionIndex, WasmSignature, equal_types, read_wasm_functions
 
 
 class DiffEntry:
@@ -78,6 +79,17 @@ class ByteRangeMatch:
         self.size = size
 
 
+class WasmBodyDiff:
+    index: int
+    comparison: DiffEntry
+    signature: str
+
+    def __init__(self, index: int, comparison: DiffEntry, signature: str) -> None:
+        self.index = index
+        self.comparison = comparison
+        self.signature = signature
+
+
 class BinaryDiff:
     left: BinaryInfo
     right: BinaryInfo
@@ -89,6 +101,8 @@ class BinaryDiff:
     unwind_entries: list[DiffEntry]
     unwind_matches: list[ByteRangeMatch]
     function_matches: list[FunctionMatch]
+    wasm_bodies: list[WasmBodyDiff]
+    wasm_error: str
 
     def __init__(self, left: BinaryInfo, right: BinaryInfo) -> None:
         self.left = left
@@ -101,6 +115,8 @@ class BinaryDiff:
         self.unwind_entries = []
         self.unwind_matches = []
         self.function_matches = []
+        self.wasm_bodies = []
+        self.wasm_error = ""
 
 
 def symbol_file_offset(info: BinaryInfo, symbol: SymbolInfo,
@@ -449,6 +465,50 @@ def append_unwind_diffs(result: BinaryDiff, left_data: list[int], right_data: li
                 result.unwind_matches.append(ByteRangeMatch(left_address, right_address, size))
 
 
+def wasm_body_at(module: WasmFunctionIndex, position: int) -> WasmFunction:
+    if position >= 0 and position < len(module.functions):
+        body: WasmFunction = module.functions[position]
+        return WasmFunction(body.index, body.address, body.size, body.type_index, body.locals_offset)
+    return WasmFunction(-1, -1, 0)
+
+
+def wasm_signature_diff(left: WasmFunctionIndex, left_type: int,
+                        right: WasmFunctionIndex, right_type: int) -> str:
+    if left_type < 0 or left_type >= len(left.signatures) or right_type < 0 or right_type >= len(right.signatures):
+        return "unavailable"
+    a: WasmSignature = left.signatures[left_type]
+    b: WasmSignature = right.signatures[right_type]
+    if equal_types(a.parameters, b.parameters) and equal_types(a.results, b.results):
+        return "equal"
+    return "different"
+
+
+def append_wasm_body_diffs(result: BinaryDiff, left_data: list[int], right_data: list[int]) -> None:
+    left: WasmFunctionIndex = read_wasm_functions(left_data)
+    right: WasmFunctionIndex = read_wasm_functions(right_data)
+    if left.error != "" or right.error != "":
+        result.wasm_error = "left: " + left.error if left.error != "" else "right: " + right.error
+        return
+    first: int = min(left.imported_functions, right.imported_functions)
+    end: int = max(left.imported_functions + len(left.functions), right.imported_functions + len(right.functions))
+    for index in range(first, end):
+        a: WasmFunction = wasm_body_at(left, index - left.imported_functions)
+        b: WasmFunction = wasm_body_at(right, index - right.imported_functions)
+        if a.index < 0 and b.index < 0:
+            continue
+        left_size: int = a.address + a.size - a.locals_offset
+        right_size: int = b.address + b.size - b.locals_offset
+        entry: DiffEntry = match_entry("wasm_function_" + str(index), a.index, b.index,
+                                      a.locals_offset, b.locals_offset, left_size, right_size)
+        entry.left_address = a.locals_offset
+        entry.right_address = b.locals_offset
+        compare_content(entry, left_data, a.locals_offset, left_size, right_data, b.locals_offset, right_size)
+        signature: str = wasm_signature_diff(left, a.type_index, right, b.type_index)
+        if entry.status == "unchanged" and (entry.content == "different" or signature == "different"):
+            entry.status = "changed"
+        result.wasm_bodies.append(WasmBodyDiff(index, entry, signature))
+
+
 def diff_bytes(left_data: list[int], right_data: list[int],
                match_functions: bool = False, compare_unwind: bool = False) -> BinaryDiff:
     left_info: BinaryInfo = inspect_bytes(left_data)
@@ -496,6 +556,8 @@ def diff_bytes(left_data: list[int], right_data: list[int],
             entry.status = "changed"
         result.entries.append(entry)
     append_section_diffs(result, left_data, right_data)
+    if result.left.format == "WASM" and result.right.format == "WASM":
+        append_wasm_body_diffs(result, left_data, right_data)
     if compare_unwind:
         append_unwind_diffs(result, left_data, right_data, match_functions)
     if compatible_linker_tables(result.left, result.right):
