@@ -8,6 +8,7 @@ import dialog_win as dialog
 import fs
 from apps.desktop.shell import ShellState, shell_frame
 from apps.desktop.model import AnalysisSnapshot, snapshot_from_file
+from apps.desktop.comparison import ComparisonInput, comparison_view, read_comparison_input
 from engine.memory import (parse_hex, render_memory_read,
                            render_register_read)
 from engine.project import ProjectState, parse_project
@@ -146,6 +147,15 @@ def main() -> None:
             slice_by_path[binary_path] = int(state.action[6:])
             slice_snapshot: AnalysisSnapshot = load_snapshot(binary_path)
             state.apply_snapshot(slice_snapshot)
+        if state.action == "compare":
+            left_path: str = state.tab_paths[state.compare_left]
+            right_path: str = state.tab_paths[state.compare_right]
+            left_slice: int = slice_by_path[left_path] if left_path in slice_by_path else -1
+            right_slice: int = slice_by_path[right_path] if right_path in slice_by_path else -1
+            left: ComparisonInput = read_comparison_input(left_path, left_slice)
+            right: ComparisonInput = read_comparison_input(right_path, right_slice)
+            state.comparison = comparison_view(left, right)
+            state.compare_page = 0
         if state.action == "memory":
             if live_pid > 0 or live_tid > 0:
                 append_live_memory(live_pid, live_tid, live_address,

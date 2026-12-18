@@ -1,6 +1,7 @@
 """Immediate-mode DaoMaiUI shell for the TigrRev analysis workspace."""
 
 from daomaiui.core.context import Ui
+from apps.desktop.comparison import ComparisonView
 from apps.desktop.model import AnalysisSnapshot
 
 
@@ -34,6 +35,11 @@ class ShellState:
     action: str
     tigr_source: str
     tigr_complete: bool
+    comparing: bool
+    compare_left: int
+    compare_right: int
+    compare_page: int
+    comparison: ComparisonView
 
     def __init__(self) -> None:
         self.file_name = "No binary opened"
@@ -65,6 +71,11 @@ class ShellState:
         self.action = ""
         self.tigr_source = ""
         self.tigr_complete = False
+        self.comparing = False
+        self.compare_left = 0
+        self.compare_right = 1
+        self.compare_page = 0
+        self.comparison = ComparisonView()
 
     def apply_snapshot(self, value: AnalysisSnapshot) -> None:
         self.file_name = value.file_name
@@ -225,8 +236,52 @@ def call_graph(ui: Ui, lines: list[str]) -> None:
                   ui.style.col_text)
 
 
+def comparison_frame(ui: Ui, state: ShellState) -> None:
+    ui.label("Binary comparison")
+    ui.begin_row()
+    if ui.button("Back to analysis"):
+        state.comparing = False
+    if state.compare_left != state.compare_right and ui.button("Run comparison"):
+        state.action = "compare"
+    ui.end_row()
+    ui.set_next_width(560)
+    left: int = ui.combo("Left tab", state.compare_left, state.tab_paths)
+    ui.set_next_width(560)
+    right: int = ui.combo("Right tab", state.compare_right, state.tab_paths)
+    if left != state.compare_left or right != state.compare_right:
+        state.compare_left = left
+        state.compare_right = right
+        state.compare_page = 0
+        state.comparison = ComparisonView()
+        state.action = ""
+    if left == right:
+        ui.label("Choose two different tabs")
+        return
+    if state.comparison.left != "":
+        ui.label("Left · " + state.comparison.left)
+        ui.label("Right · " + state.comparison.right)
+    ui.label(state.comparison.status)
+    count: int = len(state.comparison.rows)
+    page_size: int = 14
+    if count > page_size:
+        pages: int = (count + page_size - 1) // page_size
+        ui.begin_row()
+        if state.compare_page > 0 and ui.small_button("Previous page"):
+            state.compare_page = state.compare_page - 1
+        if state.compare_page + 1 < pages and ui.small_button("Next page"):
+            state.compare_page = state.compare_page + 1
+        ui.label("Page " + str(state.compare_page + 1) + " of " + str(pages))
+        ui.end_row()
+    start: int = state.compare_page * page_size
+    for index in range(start, min(start + page_size, count)):
+        ui.label(state.comparison.rows[index])
+
+
 def shell_frame(ui: Ui, state: ShellState) -> int:
     state.action = ""
+    if state.comparing:
+        comparison_frame(ui, state)
+        return 0
     ui.label("TigrRev  |  Native Reverse Engineering Workspace")
     ui.begin_row()
     if ui.button("Open binary"):
@@ -235,6 +290,12 @@ def shell_frame(ui: Ui, state: ShellState) -> int:
     if ui.button("Analyze"):
         state.action = "analyze"
         state.status = "Analysis requested"
+    if len(state.tab_paths) > 1 and ui.button("Compare tabs"):
+        state.comparing = True
+        state.compare_right = state.active_tab
+        state.compare_left = 1 if state.active_tab == 0 else 0
+        state.compare_page = 0
+        state.comparison = ComparisonView()
     if ui.button("Refresh memory"):
         state.action = "memory"
         state.status = "Live memory refresh requested"

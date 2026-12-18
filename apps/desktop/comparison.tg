@@ -1,0 +1,98 @@
+"""Desktop presentation of the shared TigrDiff engine."""
+
+import fs
+from engine.diff import BinaryDiff, DiffEntry, diff_bytes
+from formats.macho_universal import MachoSlice, MachoUniversal, copy_macho_slice, read_macho_universal
+
+
+class ComparisonInput:
+    label: str
+    error: str
+    bytes: list[int]
+
+    def __init__(self, path: str) -> None:
+        self.label = path
+        self.error = ""
+        self.bytes = []
+
+
+class ComparisonView:
+    left: str
+    right: str
+    status: str
+    rows: list[str]
+
+    def __init__(self) -> None:
+        self.left = ""
+        self.right = ""
+        self.status = "Choose two open tabs and run comparison"
+        self.rows = []
+
+
+def comparison_input(path: str, data: list[int], index: int) -> ComparisonInput:
+    result: ComparisonInput = ComparisonInput(path)
+    inventory: MachoUniversal = read_macho_universal(data)
+    if inventory.error != "":
+        result.error = inventory.error
+    elif inventory.table_bits == 0:
+        result.bytes = data[:len(data)]
+    elif index < 0 or index >= len(inventory.slices):
+        result.error = "Choose an architecture slice in its analysis tab"
+    else:
+        selected: MachoSlice = inventory.slices[index]
+        if selected.little_endian:
+            result.bytes = copy_macho_slice(data, selected)
+            result.label = path + " · slice " + str(index) + " · " + selected.machine \
+                + " · container offset " + str(selected.offset)
+        else:
+            result.error = "Comparison requires a little-endian Mach-O slice"
+    return result
+
+
+def read_comparison_input(path: str, index: int) -> ComparisonInput:
+    if not fs.exists(path):
+        result: ComparisonInput = ComparisonInput(path)
+        result.error = "File is unavailable"
+        return result
+    data: list[int] = fs.read_bytes(path)
+    return comparison_input(path, data, index)
+
+
+def diff_row(entry: DiffEntry, kind: str) -> str:
+    return kind + " · " + entry.name + " · " + entry.status + " · bytes " + entry.content \
+        + " · " + str(entry.left_address) + " → " + str(entry.right_address)
+
+
+def comparison_view(left: ComparisonInput, right: ComparisonInput) -> ComparisonView:
+    view: ComparisonView = ComparisonView()
+    view.left = left.label
+    view.right = right.label
+    if left.error != "" or right.error != "":
+        view.status = "Left · " + left.error if left.error != "" else "Right · " + right.error
+        return view
+    result: BinaryDiff = diff_bytes(left.bytes, right.bytes, True)
+    if result.left.format == "unknown" or result.right.format == "unknown":
+        view.status = "Unrecognized binary format on " + ("left" if result.left.format == "unknown" else "right")
+        return view
+    view.status = "Image bytes " + result.file_content + " · " + result.left.machine \
+        + " → " + result.right.machine
+    for section in result.section_entries:
+        if section.status != "unchanged":
+            view.rows.append(diff_row(section, "Section"))
+    for symbol in result.entries:
+        if symbol.status != "unchanged":
+            view.rows.append(diff_row(symbol, "Symbol"))
+    for linker in result.linker_entries:
+        entry: DiffEntry = linker.comparison
+        view.rows.append("Linker start · " + entry.name + " +" + str(linker.section_offset)
+                         + " · bytes " + entry.content + " · "
+                         + str(entry.left_address) + " → " + str(entry.right_address))
+    for match in result.function_matches:
+        view.rows.append("Exact bytes · " + match.left_name + " → " + match.right_name
+                         + " · " + str(match.size) + " bytes")
+    for linker_match in result.linker_matches:
+        view.rows.append("Exact bytes · " + str(linker_match.left_address) + " → "
+                         + str(linker_match.right_address) + " · " + str(linker_match.size) + " bytes")
+    if len(view.rows) == 0:
+        view.rows.append("No changed sections, changed symbols, or function matches")
+    return view

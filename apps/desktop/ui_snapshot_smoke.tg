@@ -85,4 +85,53 @@ def test_macho_slice_control() -> None:
 
 
 test_macho_slice_control()
+
+
+def click_button(ui: Ui, input_state: UiInput, shell: ShellState, ordinal: int) -> None:
+    buttons: list[int] = []
+    for index in range(len(ui.kinds)):
+        if ui.kinds[index] == "button":
+            buttons.append(ui.kind_ids[index])
+    assert ordinal < len(buttons)
+    hit: int = 0
+    while hit < len(ui.hits) and ui.hits[hit] != buttons[ordinal]:
+        hit = hit + 6
+    assert hit < len(ui.hits)
+    input_state.pointer_move(ui.hits[hit + 1] + 5, ui.hits[hit + 2] + 5)
+    input_state.pointer_button(DUI_BTN_PRIMARY, True)
+    replay_frame(ui, input_state, shell)
+    input_state.pointer_button(DUI_BTN_PRIMARY, False)
+    replay_frame(ui, input_state, shell)
+
+
+def test_comparison_control() -> None:
+    view: Ui = Ui()
+    view.inspect = True
+    input_state: UiInput = UiInput()
+    input_state.screen_w = 1280
+    input_state.screen_h = 800
+    shell: ShellState = ShellState()
+    shell.tab_paths = ["baseline.elf", "updated.elf"]
+    shell.active_tab = 1
+    replay_frame(view, input_state, shell)
+    assert "Compare tabs" in dui_debug_snapshot(view)
+    click_button(view, input_state, shell, 2)
+    assert shell.comparing and shell.compare_left == 0 and shell.compare_right == 1
+    replay_frame(view, input_state, shell)
+    assert "Binary comparison" in dui_debug_snapshot(view)
+    click_button(view, input_state, shell, 1)
+    assert shell.action == "compare"
+    shell.comparison.left = "baseline.elf"
+    shell.comparison.right = "updated.elf"
+    shell.comparison.status = "Image bytes different"
+    shell.comparison.rows = ["Section · .text · changed"]
+    replay_frame(view, input_state, shell)
+    snapshot: str = dui_debug_snapshot(view)
+    assert "Section · .text · changed" in snapshot
+    assert "Image bytes different" in snapshot
+    click_button(view, input_state, shell, 0)
+    assert not shell.comparing and shell.active_tab == 1
+
+
+test_comparison_control()
 print("TigrRev DaoMaiUI snapshot smoke: ok")

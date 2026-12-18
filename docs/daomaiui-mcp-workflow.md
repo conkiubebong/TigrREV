@@ -27,7 +27,10 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/test-daomaiui-debug.
 ```
 
 That default check is compiler-compatible and validates the headless snapshot
-and accessibility tree. Validate the MCP tool advertisement separately with:
+and accessibility tree. The snapshot replay includes switching from two open
+analysis tabs to the binary comparison view, running the comparison action,
+inspecting the result, and returning to the original tab.
+Validate the MCP tool advertisement separately with:
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts/test-daomaiui-mcp-contract.ps1

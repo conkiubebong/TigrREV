@@ -26,6 +26,21 @@ file offsets for a matching range leave its content unavailable.
 
 Comparison uses the stored bytes, so relocations can change content.
 
+## Desktop
+
+Open both binaries in TigrRev and choose **Compare tabs**. Set **Left tab**
+and **Right tab**, then choose **Run comparison**. The view reports changed
+sections and symbols, linker-start comparisons, and exact byte matches.
+Use the page buttons to browse longer reports and **Back to analysis** to
+return to the active tab.
+
+For a Mach-O universal file, pick its architecture in the analysis tab
+before comparing. The comparison view shows the selected slice and its
+container offset on each side. The desktop uses the same comparison engine
+as the CLI.
+
+## CLI
+
 The CLI surface is:
 
 ```text

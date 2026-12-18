@@ -3,6 +3,7 @@
 import sys
 
 from apps.desktop.model import AnalysisSnapshot, snapshot_from_bytes, snapshot_from_file
+from apps.desktop.comparison import ComparisonInput, ComparisonView, comparison_input, comparison_view
 from tests.fixtures.arm64_stack_elf import arm64_stack_elf, put_field
 
 
@@ -101,7 +102,25 @@ def test_portable_model() -> None:
     assert not truncated.tigr_complete
 
 
+def test_comparison_model() -> None:
+    original: list[int] = arm64_stack_elf()
+    left: ComparisonInput = comparison_input("original.elf", original, -1)
+    put_field(original, 0x40, 0xD10043FF, 4)
+    right: ComparisonInput = comparison_input("changed.elf", original, -1)
+    result: ComparisonView = comparison_view(left, right)
+    assert result.left == "original.elf" and result.right == "changed.elf"
+    assert "Image bytes different" in result.status
+    assert has_line(result.rows, "Section · .text · changed · bytes different")
+    assert has_line(result.rows, "Symbol · stable_slots · changed · bytes different")
+    assert lacks_line(result.rows, "overlapping_slots")
+    invalid: ComparisonInput = comparison_input("invalid", [], -1)
+    failure: ComparisonView = comparison_view(left, invalid)
+    assert "Unrecognized binary format on right" in failure.status
+    assert len(failure.rows) == 0
+
+
 test_portable_model()
+test_comparison_model()
 if len(sys.argv) > 1:
     test_external_fixture(sys.argv[1])
 print("TigrRev UI model smoke: ok")
