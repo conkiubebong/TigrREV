@@ -1,11 +1,13 @@
 """Tigr source candidate emitter from the architecture-neutral SSA model."""
 
 from engine.pseudocode import render_instruction_with_symbols, safe_function_name
-from engine.ssa import SsaFunction
+from engine.ssa import SsaFunction, build_ssa
 from engine.structured import render_structured_function_named_symbols
 from engine.symbols import SymbolInfo
 from engine.import_prototypes import rendered_prototype
 from engine.abi import argument_value, call_argument_registers
+from engine.cfg import build_cfg
+from engine.ir import IrInstruction
 from architectures.x86_64 import full_register_for_dword
 
 
@@ -318,8 +320,53 @@ def discovered_call_stubs(function: SsaFunction,
     return result
 
 
+def render_rv64_register_leaf(instructions: list[IrInstruction], name: str, arity: int) -> str:
+    """Render a straight-line, register-only body for a declared scalar ABI."""
+    registers: list[str] = call_argument_registers("riscv")
+    if arity < 0 or arity > len(registers) or len(instructions) == 0:
+        return ""
+    temporaries: list[str] = ["x5", "x6", "x7", "x28", "x29", "x30", "x31"]
+    operations: list[str] = ["reg.move", "reg.eor", "reg.orr", "reg.and", "nop"]
+    defined: list[str] = ["x0"]
+    arguments: list[str] = []
+    for argument in range(arity):
+        register: str = registers[argument]
+        defined.append(register)
+        arguments.append(argument_value(register) + ": int")
+    for index in range(len(instructions)):
+        instruction: IrInstruction = instructions[index]
+        if instruction.architecture != "riscv":
+            return ""
+        if index == len(instructions) - 1:
+            if instruction.opcode != "control.return":
+                return ""
+        elif instruction.opcode not in operations:
+            return ""
+        # The current LUI lift leaves a high RV64 immediate zero-extended.
+        if instruction.opcode == "reg.move" and instruction.immediate > 2147483647:
+            return ""
+        for read in instruction.reads:
+            if read not in defined:
+                return ""
+        for write in instruction.writes:
+            if write not in registers and write not in temporaries:
+                return ""
+            if write not in defined:
+                defined.append(write)
+    function: SsaFunction = build_ssa(build_cfg(instructions), instructions)
+    if len(function.blocks) != 1:
+        return ""
+    lines: list[str] = ["def " + name + "(" + ", ".join(arguments) + ") -> int:"]
+    symbols: list[SymbolInfo] = []
+    for instruction_ssa in function.blocks[0].instructions:
+        if instruction_ssa.opcode != "nop":
+            lines.append("    " + tigr_line(render_instruction_with_symbols(instruction_ssa, symbols)))
+    return "\n".join(lines)
+
+
 def render_tigr_source_named_symbols(function: SsaFunction, name: str,
-                                     symbols: list[SymbolInfo]) \
+                                     symbols: list[SymbolInfo],
+                                     linked_calls: dict[str, str] = {}) \
         -> TigrSourceResult:
     result: TigrSourceResult = TigrSourceResult()
     return_type: str = "None"
@@ -544,6 +591,10 @@ def render_tigr_source_named_symbols(function: SsaFunction, name: str,
             if call_stub == built_in:
                 known = True
         if known:
+            continue
+        if call_stub in linked_calls:
+            lines.insert(len(lines) - 1, "")
+            lines.insert(len(lines) - 1, linked_calls[call_stub])
             continue
         prototype = rendered_prototype(symbols, call_stub)
         stub_arguments: str = ""

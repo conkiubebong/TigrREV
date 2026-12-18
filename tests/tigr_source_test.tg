@@ -1,11 +1,13 @@
 """Tigr source candidate emission tests."""
 
 from architectures.arm64 import decode_block
+from architectures.riscv import decode_block as decode_riscv
 from engine.cfg import build_cfg
-from engine.ir import lift_arm64_block
+from engine.ir import lift_arm64_block, lift_riscv_block
 from engine.ssa import SsaBlock, SsaFunction, SsaInstruction, build_ssa
 from engine.symbols import SymbolInfo
 from engine.tigr_source import (normalize_value, render_tigr_source,
+                                 render_rv64_register_leaf,
                                  render_tigr_source_named_symbols,
                                  structured_tigr_lines, tigr_line,
                                  TigrSourceResult)
@@ -293,6 +295,24 @@ def test_adjacent_arm64_signed_compare() -> None:
     assert "shifted or extended compare operand is unresolved" in shifted_result.warnings
 
 
+def test_rv64_linkable_leaf() -> None:
+    # xori a0, a0, 5; ret
+    code: list[int] = [0x13, 0x45, 0x55, 0, 0x82, 0x80]
+    instructions = lift_riscv_block(decode_riscv(code, 0, 0x1000, 3))
+    result: str = render_rv64_register_leaf(instructions, "tigr_local_4096", 1)
+    assert result == "def tigr_local_4096(arg_x10: int) -> int:\n    x10_v1 = arg_x10 ^ 5\n    return x10_v1"
+    assert render_rv64_register_leaf(instructions, "tigr_local_4096", 0) == ""
+    incomplete = lift_riscv_block(decode_riscv(code, 0, 0x1000, 1))
+    assert render_rv64_register_leaf(incomplete, "tigr_local_4096", 1) == ""
+
+    # Reject an ABI-visible register write and a load through the caller's pointer.
+    instructions[0].writes = ["x8"]
+    assert render_rv64_register_leaf(instructions, "tigr_local_4096", 1) == ""
+    load_code: list[int] = [0x03, 0x25, 0x05, 0, 0x82, 0x80]
+    load = lift_riscv_block(decode_riscv(load_code, 0, 0x1000, 3))
+    assert render_rv64_register_leaf(load, "tigr_local_4096", 1) == ""
+
+
 test_straight_line_source()
 test_condition_literals_are_valid_tigr()
 test_condition_runtime_gap_is_explicit()
@@ -308,4 +328,5 @@ test_structured_branch_is_tigr_control_flow()
 test_arm64_cbz_and_sparse_abi()
 test_arm64_move_wide_lanes()
 test_adjacent_arm64_signed_compare()
+test_rv64_linkable_leaf()
 print("Tigr source tests: ok")

@@ -280,10 +280,14 @@ TIGRSTUDIO_ELF_DIRECT_CALL_ABI/1
 ```
 
 TigrRev checks the member digest, executable target, matching defined
-symbol, decoded direct call and required SSA register values. It emits
-the declared argument list and a stub named for the bound target.
-The declaration supplies a register contract. The stub still needs the
-implementation, and unresolved memory effects keep the export incomplete.
+symbol, decoded direct call and required SSA register values. When the
+callee has an exact, file-backed symbol range of at most 128 bytes,
+TigrRev can emit its body directly under the bound adapter name.
+This path covers straight-line RV64 leaves that use register moves or
+bitwise operations and finish with a scalar return. The inputs must come
+from the declared arguments, the zero register or definitions in that
+body. Unsupported callees retain an adapter stub and an explicit warning.
+Other unresolved effects in the caller still keep the export incomplete.
 
 For RISC-V scalar calls, SSA evaluates the arguments before the call,
 records its scalar result in `a0` and invalidates the other caller-saved
@@ -314,9 +318,10 @@ The gate builds a reference executable from the fixture source and checks
 both functions against the RV64 ELF member of the APK. The comparison allows
 the direct call to the same named `mix` symbol to move during linking.
 It runs the reference on QEMU and calls the rebuilt Tigr shared library on
-Linux x86-64. The adapter uses the `mix` body exported from the same member
-and maps reads to a 32-word test buffer. It removes the verified private
-stack saves and restores and rejects a changed stack slot.
+Linux x86-64. The Tigr exporter links the `mix` body from the same ELF
+member. The fixture adapter maps reads to a 32-word test buffer, removes
+the verified private stack saves and restores, and rejects a changed
+stack slot.
 
 The gate compares the full signed 64-bit result for 256 base/count pairs
 against the RV64 reference and a separate expected result. It also checks

@@ -295,12 +295,12 @@ matched the original under QEMU for five calls, including no iterations,
 
 For the compiler-generated `sum_calls`, both the outer branch and loop now
 use structured Tigr control flow. For the shared-library fixture in an APK,
-a digest-bound direct call contract preserves the argument to `mix`. The
-fixture adapter supplies the separately exported `mix` body and a bounded
-guest buffer. It removes saves and restores only for the verified private
-frame. All 256 input pairs matched the full return register of the RV64
-reference under QEMU. The raw export still reports its unresolved memory
-effects and call stub. See [the APK fixture procedure](architecture/apk-context.md#verify-the-rv64-apk-fixture).
+a digest-bound direct call contract preserves the argument to `mix` and
+links its register-only body from the same ELF. The fixture adapter supplies
+a bounded guest buffer and removes saves and restores only for the verified
+private frame. All 256 input pairs matched the full return register of the
+RV64 reference under QEMU. The raw export reports its unresolved memory
+effects. See [the APK fixture procedure](architecture/apk-context.md#verify-the-rv64-apk-fixture).
 
 The mixed-width window also exercises reconstruction. Link
 `acceptance-riscv-runner.s` with `rv.o` and run the result with

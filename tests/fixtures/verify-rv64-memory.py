@@ -67,36 +67,33 @@ def bind_indexed(source_path: Path, bound_path: Path) -> None:
     bound_path.write_text(bind_memory(source, functions, functions["indexed_load"]), encoding="utf-8")
 
 
-def bind_sum(source_path: Path, mix_path: Path, bound_path: Path) -> None:
+def bind_sum(source_path: Path, bound_path: Path) -> None:
     source = source_path.read_text(encoding="utf-8")
     warnings = {line for line in source.splitlines() if line.startswith("# - ")}
     if warnings != {
         MEMORY_WARNING,
-        "# - external call stub requires a target runtime adapter",
         "# - undefined SSA input remains in source",
         "# - conflicting memory values remain at a CFG join",
     }:
         raise SystemExit("unexpected sum_calls warnings")
     functions = functions_in(source)
     entry = functions["sum_calls"]
-    adapters = [name for name in functions if re.fullmatch(r"tigr_local_\d+", name)]
-    if len(adapters) != 1:
+    local_helpers = [name for name in functions if re.fullmatch(r"tigr_local_\d+", name)]
+    if len(local_helpers) != 1:
         raise SystemExit("expected a single declared local call")
-    adapter = functions[adapters[0]]
+    leaf = functions[local_helpers[0]]
     if not re.search(
-        rf"(?m)^\s*\w+ = {adapter.name}\(\w+\) # ELF direct call ABI contract: i64 mix\(i64\)\s*$",
+        rf"(?m)^\s*\w+ = {leaf.name}\(\w+\) # ELF direct call ABI contract: i64 mix\(i64\)\s*$",
         source,
     ):
         raise SystemExit("the local call does not carry the mix declaration")
-    if [arg.arg for arg in adapter.args.args] != ["arg0"] or lines_of(adapter.body) != ["return 0"]:
-        raise SystemExit("unexpected local call stub")
-    mix_source = mix_path.read_text(encoding="utf-8")
-    mix = functions_in(mix_source)["mix"]
-    if [arg.arg for arg in mix.args.args] != ["arg_x10"] or lines_of(mix.body) != [
-        "x10_v1 = arg_x10 ^ 5",
-        "return x10_v1",
-    ] or any(line.startswith("# - ") for line in mix_source.splitlines()):
-        raise SystemExit("expected the warning-free, register-only mix export")
+    if (
+        ast.unparse(leaf.args) != "arg_x10: int"
+        or leaf.returns is None
+        or ast.unparse(leaf.returns) != "int"
+        or lines_of(leaf.body) != ["x10_v1 = arg_x10 ^ 5", "return x10_v1"]
+    ):
+        raise SystemExit("expected the linked register-only mix body")
 
     # The verified fixture saves four registers and restores them only at exit.
     # The guest word buffer is separate from this private ABI frame.
@@ -116,7 +113,7 @@ def bind_sum(source_path: Path, mix_path: Path, bound_path: Path) -> None:
     ]:
         raise SystemExit("sum_calls no longer has the verified private frame")
     scalar_body = body[5:-6] + body[-1:]
-    allowed_calls = {adapter.name, "memory_read_u32_at", "sign_extend_i32"}
+    allowed_calls = {leaf.name, "memory_read_u32_at", "sign_extend_i32"}
     if any(
         (isinstance(node, ast.Name) and node.id in
          {"undef", "stack_entry", "return_link", "x2_v1", "x2_v4", "x1_v3", "x8_v6", "x9_v5", "x18_v4"})
@@ -126,17 +123,13 @@ def bind_sum(source_path: Path, mix_path: Path, bound_path: Path) -> None:
     ):
         raise SystemExit("the private frame is referenced by the remaining body")
     if sum(
-        isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == adapter.name
+        isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == leaf.name
         for statement in scalar_body for node in ast.walk(statement)
     ) != 1:
         raise SystemExit("expected one call to the declared local helper")
     lines = source.splitlines(keepends=True)
     del lines[body[-6].lineno - 1:body[-2].end_lineno]
     del lines[body[0].lineno - 1:body[4].end_lineno]
-    extracted_mix = ast.get_source_segment(mix_source, mix)
-    lines[adapter.lineno - 1:adapter.end_lineno] = [
-        extracted_mix + f"\n\ndef {adapter.name}(arg0: int) -> int:\n    return mix(arg0)\n"
-    ]
     edited = "".join(lines)
     edited_functions = functions_in(edited)
     bound_path.write_text(
@@ -184,13 +177,10 @@ if __name__ == "__main__":
     parser.add_argument("input", type=Path)
     parser.add_argument("output", type=Path)
     parser.add_argument("--function", choices=("indexed_load", "sum_calls"), default="indexed_load")
-    parser.add_argument("--mix", type=Path)
     args = parser.parse_args()
     if args.action == "verify":
         verify(args.input, args.output, args.function)
     elif args.function == "indexed_load":
         bind_indexed(args.input, args.output)
-    elif args.mix is None:
-        parser.error("binding sum_calls requires the mix export")
     else:
-        bind_sum(args.input, args.mix, args.output)
+        bind_sum(args.input, args.output)

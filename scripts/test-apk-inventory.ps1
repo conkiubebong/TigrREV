@@ -198,12 +198,29 @@ try {
             throw 'RV64 direct call contract did not produce an evidence-scoped candidate'
         }
         $source = Get-Content -Raw -LiteralPath $candidate
-        if ($source -cnotmatch "def tigr_local_${target}\(arg0: int\) -> int:" -or
-                $source -cnotmatch "= tigr_local_${target}\(x10_v[0-9]+\) # ELF direct call ABI contract: i64 mix\(i64\)") {
+        if ($source -cnotmatch "= tigr_local_${target}\(x10_v[0-9]+\) # ELF direct call ABI contract: i64 mix\(i64\)") {
             throw 'RV64 direct call did not retain the a0 value or declaration'
+        }
+        if ($source -cnotmatch "(?m)^def tigr_local_${target}\(arg_x10: int\) -> int:[ \t]*\r?\n    x10_v1 = arg_x10 \^ 5[ \t]*\r?\n    return x10_v1[ \t]*\r?$") {
+            throw 'RV64 direct call did not link the register-only mix body'
+        }
+        if ($source -cmatch '(?m)^# - external call stub requires a target runtime adapter[ \t]*\r?$') {
+            throw 'RV64 bound sum retained the external call stub warning'
         }
         & daomai build --strict --release $candidate -o (Join-Path $work 'rv64-bound.exe')
         if ($LASTEXITCODE -ne 0) { throw 'RV64 call candidate failed native build' }
+
+        $fallback = Join-Path $work 'rv64-arity-fallback.tg'
+        [IO.File]::WriteAllLines($contractPath, [string[]]@($header, $digest, "$target|mix|i64|-"))
+        $report = @(& $cli decompile-native $apk $member sum_calls $fallback --call-abi $contractPath)
+        if ($LASTEXITCODE -ne 0 -or -not ($report -cmatch '^exported=.* complete=False warnings=')) {
+            throw 'RV64 body outside the declared ABI did not produce an incomplete candidate'
+        }
+        $fallbackSource = Get-Content -Raw -LiteralPath $fallback
+        if ($fallbackSource -cnotmatch "(?m)^def tigr_local_${target}\(\) -> int:\r?\n    return 0\r?$" -or
+                $fallbackSource -cnotmatch '(?m)^# - external call stub requires a target runtime adapter\r?$') {
+            throw 'RV64 body using an undeclared register was linked instead of retaining its stub'
+        }
 
         $refused = Join-Path $work 'rv64-refused.tg'
         foreach ($invalid in @(
@@ -248,21 +265,16 @@ try {
             $runOracle = 'import pathlib, subprocess, sys; pathlib.Path(sys.argv[2]).write_bytes(subprocess.check_output(sys.argv[3:]))'
             & wsl.exe -- python3 -c $runOracle _ "$wslWork/sum-results.bin" qemu-riscv64 "$wslWork/rv64-sum-original"
             if ($LASTEXITCODE -ne 0) { throw 'native RV64 sum reference failed under QEMU' }
-            $mix = Join-Path $work 'rv64-mix.tg'
-            $callee = @(& $cli decompile-native $apk $member mix $mix)
-            if ($LASTEXITCODE -ne 0 -or $callee -cnotcontains "exported=$mix complete=True warnings=0") {
-                throw 'mix export was incomplete'
-            }
             $verifier = "$wslRepo/tests/fixtures/verify-rv64-memory.py"
             & wsl.exe -- python3 $verifier bind "$wslWork/rv64-bound.tg" `
-                "$wslWork/sum-runtime.tg" --function sum_calls --mix "$wslWork/rv64-mix.tg"
+                "$wslWork/sum-runtime.tg" --function sum_calls
             if ($LASTEXITCODE -ne 0) { throw 'sum runtime adapter rejected the candidate' }
             $altered = $source.Replace('memory[x2, 24]', 'memory[x2, 20]')
             [IO.File]::WriteAllText((Join-Path $work 'bad-frame.tg'), $altered)
             $expectFrameReject = 'import subprocess, sys; result = subprocess.run(sys.argv[2:], capture_output=True, text=True); sys.exit(0 if result.returncode == 1 and sys.argv[1] in result.stderr else 1)'
             & wsl.exe -- python3 -c $expectFrameReject 'sum_calls no longer has the verified private frame' `
                 python3 $verifier bind "$wslWork/bad-frame.tg" `
-                "$wslWork/bad-runtime.tg" --function sum_calls --mix "$wslWork/rv64-mix.tg"
+                "$wslWork/bad-runtime.tg" --function sum_calls
             if ($LASTEXITCODE -ne 0 -or (Test-Path -LiteralPath (Join-Path $work 'bad-runtime.tg'))) {
                 throw 'sum runtime adapter did not report the expected frame rejection'
             }
