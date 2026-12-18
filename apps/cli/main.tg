@@ -385,29 +385,17 @@ def run_plugin_file(path: str, name: str, scope: str = "",
         print("error=input file not found: " + path)
         return 1
     data: list[int] = fs.read_bytes(path)
-    if scope == "--section":
-        info: BinaryInfo = inspect_bytes(data)
-        matches: int = 0
-        for section in info.sections:
-            if section.name == selection:
-                offset = section.file_offset
-                count = section.file_size
-                matches = matches + 1
-        if matches != 1:
-            print("error=section name must match exactly one section: " + selection)
-            return 1
-        if count <= 0:
-            print("error=section has no file contents: " + selection)
-            return 1
     output: PluginOutput = PluginOutput()
     if scope == "":
         output = registry.run(name, data)
+    elif scope == "--section":
+        output = registry.run_section(name, data, selection)
     else:
         output = registry.run_region(name, data, offset, count)
     if not output.ok:
         print("error=" + output.error)
         return 1
-    window: str = "" if scope == "" else " file_offset=" + str(offset) + " byte_count=" + str(count)
+    window: str = "" if scope == "" else " file_offset=" + str(output.file_offset) + " byte_count=" + str(output.byte_count)
     print("plugin=" + name + " lines=" + str(len(output.lines)) + window)
     for line in output.lines:
         print(line)

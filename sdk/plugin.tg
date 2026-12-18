@@ -33,11 +33,15 @@ class PluginOutput:
     ok: bool
     lines: list[str]
     error: str
+    file_offset: int
+    byte_count: int
 
     def __init__(self) -> None:
         self.ok = False
         self.lines = []
         self.error = ""
+        self.file_offset = -1
+        self.byte_count = 0
 
 
 class PluginInput:
@@ -208,9 +212,43 @@ class PluginRegistry:
             return plugin_error("plugin not found: " + name)
         if not plugin_has_capability(self.entries[index].descriptor, "bytes.window"):
             return plugin_error("plugin requires whole-file input: " + name)
+        return self._run_region(index, data, offset, count)
+
+    def run_section(self, name: str, data: list[int], section_name: str) -> PluginOutput:
+        index: int = self.index_of(name)
+        if index < 0:
+            return plugin_error("plugin not found: " + name)
+        if not plugin_has_capability(self.entries[index].descriptor, "bytes.window"):
+            return plugin_error("plugin requires whole-file input: " + name)
+        info: BinaryInfo = inspect_bytes(data)
+        offset: int = -1
+        count: int = 0
+        matches: int = 0
+        for section in info.sections:
+            if section.name == section_name:
+                offset = section.file_offset
+                count = section.file_size
+                matches = matches + 1
+        if matches != 1:
+            return plugin_error("section name must match exactly one section: " + section_name)
+        if count <= 0:
+            return plugin_error("section has no file contents: " + section_name)
+        return self._run_region(index, data, offset, count)
+
+    def _run_region(self, index: int, data: list[int], offset: int, count: int) -> PluginOutput:
         if offset < 0 or count <= 0 or offset > len(data) or count > len(data) - offset:
-            return plugin_error("plugin byte range is outside the input: " + name)
-        return self._run_window(index, data, offset, count, True)
+            return plugin_error("plugin byte range is outside the input: " + self.entries[index].descriptor.name)
+        output: PluginOutput = self._run_window(index, data, offset, count, True)
+        if not output.ok:
+            return output
+        scoped: PluginOutput = PluginOutput()
+        scoped.ok = True
+        for line in output.lines:
+            scoped.lines.append(line)
+        scoped.error = output.error
+        scoped.file_offset = offset
+        scoped.byte_count = count
+        return scoped
 
     def _run_window(self, index: int, data: list[int], offset: int, count: int,
                     is_region: bool) -> PluginOutput:

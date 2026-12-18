@@ -17,7 +17,7 @@ Current versions:
 | --- | --- | --- |
 | Engine API | `1.0` | Public engine records keep field meaning within the 1.x line. |
 | TigrIL | `0.1` | Unknown operations and evidence fields remain explicit. |
-| Plugin SDK | `1.3` | Registries accept the same major version through the host's minor version and require read-only descriptors. Ranged calls require `bytes.window`. Context handlers require `input.context` and SDK 1.3. |
+| Plugin SDK | `1.4` | Registries accept the same major version through the host's minor version and require read-only descriptors. Ranged calls and section selection require `bytes.window`. Context handlers require `input.context` and SDK 1.3 or later. |
 | Project manifest | `3` | Readers accept v1/v2 and write v3. |
 | Cache index | `1` | Readers reject unknown formats; cache is regenerated on mismatch. |
 
@@ -39,6 +39,10 @@ The optional CLI `--page OFFSET COUNT` adds a page header and preserves
 the original row order. Unpaged and plugin reports keep their existing
 layout. SDK callers can request the paged layout with
 `function_starts_report(data, info, max_starts=COUNT, page_offset=OFFSET)`.
+
+SDK 1.4 exposes the CLI's exact-name section selection through
+`PluginRegistry.run_section` and reports file offsets and byte counts on
+successful scoped results. [Plugin SDK](plugins.md#register-a-tigr-plugin-in-an-embedding-application)
 
 Project manifests and cache indexes contain metadata and an optional input
 SHA-256 only. They must not contain executable bytes, APKs, shared libraries,

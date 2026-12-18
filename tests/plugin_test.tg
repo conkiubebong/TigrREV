@@ -4,11 +4,12 @@ from sdk.plugin import (PLUGIN_SDK_VERSION, PluginDescriptor, PluginInput, Plugi
                         PluginRegistry, builtin_plugins, find_plugin,
                         plugin_descriptors, plugin_has_capability,
                         plugin_sdk_compatible, run_plugin)
+from tests.fixtures.macho_fixture import macho64_fixture, put_name
 
 
 descriptors = plugin_descriptors()
 assert len(descriptors) >= 3
-assert PLUGIN_SDK_VERSION == "1.3"
+assert PLUGIN_SDK_VERSION == "1.4"
 
 
 def test_descriptors() -> None:
@@ -80,13 +81,15 @@ def test_registry() -> None:
     writable.capabilities.append("read_only")
     writable.read_only = False
     assert registry.register(writable, fixture_plugin) == "plugin must declare read_only: writable"
-    future: PluginDescriptor = PluginDescriptor("newer", "0.1", "", ["read_only"], "1.4")
+    future: PluginDescriptor = PluginDescriptor("newer", "0.1", "", ["read_only"], "1.5")
     assert registry.register(future, fixture_plugin) == "plugin SDK incompatible: newer"
     future.sdk_version = "2.0"
     assert not plugin_sdk_compatible(future)
     future.sdk_version = "1.invalid"
     assert not plugin_sdk_compatible(future)
     future.sdk_version = "1.1.3"
+    assert plugin_sdk_compatible(future)
+    future.sdk_version = "1.3"
     assert plugin_sdk_compatible(future)
     assert registry.find("newer").name == ""
     oversized: PluginDescriptor = PluginDescriptor("large", "0.1", "", ["read_only"])
@@ -150,6 +153,7 @@ def test_context() -> None:
     data: list[int] = [65, 66, 67, 68, 69, 0, 70, 71, 72, 73]
     output: PluginOutput = registry.run_region("context", data, 3, 2)
     assert output.ok and output.lines[0] == "3:10:2:True" and data[3] == 68
+    assert output.file_offset == 3 and output.byte_count == 2
     output = registry.run("context", data)
     assert output.ok and output.lines[0] == "0:10:10:False" and data[0] == 65
     output = registry.run_region("context", data, 0, len(data))
@@ -168,4 +172,27 @@ def test_context() -> None:
 
 
 test_context()
+
+
+def test_plugin_sections() -> None:
+    registry: PluginRegistry = builtin_plugins()
+    data: list[int] = macho64_fixture()
+    put_name(data, 0x210, "TEST")
+    result: PluginOutput = registry.run_section("string-offsets", data, "__TEXT,__const")
+    assert result.ok and len(result.lines) == 1
+    assert result.lines[0] == "file_offset=528 byte_count=4 text=TEST"
+    assert result.file_offset == 528 and result.byte_count == 4
+    result = registry.run_section("symbols", data, "__TEXT,__const")
+    assert not result.ok and result.error == "plugin requires whole-file input: symbols"
+    result = registry.run_section("string-offsets", data, "__TEXT,__bss")
+    assert not result.ok and result.error == "section has no file contents: __TEXT,__bss"
+    result = registry.run_section("string-offsets", data, "__TEXT,__invalid")
+    assert not result.ok and result.error.find("match exactly one section") >= 0
+    put_name(data, 208, "__text")
+    data[214] = 0
+    result = registry.run_section("string-offsets", data, "__TEXT,__text")
+    assert not result.ok and result.error.find("match exactly one section") >= 0
+
+
+test_plugin_sections()
 print("plugin tests: ok")

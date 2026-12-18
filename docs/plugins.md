@@ -1,8 +1,8 @@
 # TigrScript Plugin SDK
 
 `sdk/plugin.tg` defines the read-only plugin contract. The SDK version is
-`1.3`. Registry hosts accept implementations that declare SDK `1.0`
-through `1.3`, including numeric patch versions. Newer minor versions and other
+`1.4`. Registry hosts accept implementations that declare SDK `1.0`
+through `1.4`, including numeric patch versions. Newer minor versions and other
 major versions are rejected. The descriptor's `version` is the plugin's own
 version.
 
@@ -79,11 +79,18 @@ accept the slice as a standalone byte list. The embedding API is
 and range before invoking the handler. Existing plugins keep using
 `registry.run(name, data)`.
 
+SDK 1.4 adds `registry.run_section(name, data, section_name)`. It resolves
+the section by exact name using the same loader and checks as CLI
+`--section`. Plugins that already advertise `bytes.window` can receive this
+selection without changing their handler. On successful `run_region` and
+`run_section` calls, the registry sets `PluginOutput.file_offset` and
+`PluginOutput.byte_count` to the selected file range.
+
 ### Register a handler with file coordinates
 
 SDK 1.3 adds `registry.register_context(descriptor, handler)` for handlers
 with the signature `Callable[[PluginInput], PluginOutput]`. The descriptor
-must declare SDK 1.3 and `input.context` alongside `read_only`. Declare
+must declare SDK 1.3 or later and `input.context` alongside `read_only`. Declare
 `bytes.window` as well to accept calls through `run_region`.
 
 `PluginInput.bytes` is the handler's private copy of the selected bytes.
