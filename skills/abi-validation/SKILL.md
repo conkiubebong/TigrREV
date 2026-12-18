@@ -5,6 +5,11 @@ description: Check exported ABI signatures and runtime calls for source-backed r
 
 Declare target, argument positions, widths and return contract before calling. Check symbols and run the supported ABI harness. If an argument or side effect falls outside the contract, record it as unresolved.
 
+For ELF shared-library artifacts, check the class, byte order, machine,
+load and dynamic segments, and the case-sensitive export names. Reject
+`DF_1_PIE` even when the ELF type is `ET_DYN`. Use a device call to verify
+Android loader behavior.
+
 When linking a recovered leaf, require an exact executable ELF symbol
 range and verify that the instruction encodings and register effects
 fit the declared scalar ABI.

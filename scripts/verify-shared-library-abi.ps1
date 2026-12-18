@@ -30,10 +30,10 @@ if ($LASTEXITCODE -ne 0 -or $wslArtifact -eq "") {
     throw "cannot convert artifact path for WSL: $resolvedArtifact"
 }
 
-$header = @(& wsl.exe readelf -h $wslArtifact 2>&1)
+$header = @(& wsl.exe env LC_ALL=C readelf -W -h $wslArtifact 2>&1)
 if ($LASTEXITCODE -ne 0) { throw "readelf -h failed for $resolvedArtifact`n$($header -join "`n")" }
 $headerText = $header -join "`n"
-if ($headerText -notmatch 'Type:\s+DYN') {
+if ($headerText -cnotmatch '(?m)^\s*Type:[ \t]+DYN\b') {
     throw "artifact is not ET_DYN: $resolvedArtifact"
 }
 
@@ -42,13 +42,27 @@ $expectedMachine = switch ($Target) {
     "android-arm64" { "AArch64" }
     "android-armv7" { "ARM" }
 }
-if ($headerText -notmatch [regex]::Escape($expectedMachine)) {
-    throw "machine mismatch for $Target; expected $expectedMachine"
+$expectedClass = if ($Target -eq "android-armv7") { "ELF32" } else { "ELF64" }
+if ($headerText -cnotmatch "(?m)^\s*Machine:[ \t]+$([regex]::Escape($expectedMachine))[ \t\r]*$" -or
+        $headerText -cnotmatch "(?m)^\s*Class:[ \t]+$expectedClass[ \t\r]*$" -or
+        $headerText -cnotmatch '(?m)^\s*Data:.*little endian') {
+    throw "ELF ABI mismatch for $Target; expected little-endian $expectedClass $expectedMachine"
 }
 
-$dynamic = @(& wsl.exe readelf -d $wslArtifact 2>&1)
+$segments = @(& wsl.exe env LC_ALL=C readelf -W -l $wslArtifact 2>&1)
+if ($LASTEXITCODE -ne 0) { throw "readelf -l failed for $resolvedArtifact`n$($segments -join "`n")" }
+$segmentText = $segments -join "`n"
+if ($segmentText -cnotmatch '(?m)^[ \t]+LOAD[ \t]+0x' -or
+        $segmentText -cnotmatch '(?m)^[ \t]+DYNAMIC[ \t]+0x') {
+    throw "shared-library artifact requires PT_LOAD and PT_DYNAMIC: $resolvedArtifact"
+}
+
+$dynamic = @(& wsl.exe env LC_ALL=C readelf -W -d $wslArtifact 2>&1)
 if ($LASTEXITCODE -ne 0) { throw "readelf -d failed for $resolvedArtifact`n$($dynamic -join "`n")" }
-$exports = @(& wsl.exe nm -D --defined-only $wslArtifact 2>&1)
+if (($dynamic -join "`n") -cmatch '(?m)^[ \t]*0x[0-9a-f]+[ \t]+\(FLAGS_1\)[ \t]+Flags:[^\r\n]*\bPIE\b') {
+    throw "artifact is an ELF PIE executable (DF_1_PIE): $resolvedArtifact"
+}
+$exports = @(& wsl.exe env LC_ALL=C nm -D --defined-only --format=posix $wslArtifact 2>&1)
 if ($LASTEXITCODE -ne 0) { throw "nm -D failed for $resolvedArtifact`n$($exports -join "`n")" }
 $exportText = $exports -join "`n"
 $normalizedExports = @()
@@ -59,7 +73,7 @@ foreach ($rawName in $ExpectedExport) {
 }
 foreach ($name in $normalizedExports) {
     $escaped = [regex]::Escape($name)
-    if ($exportText -notmatch "(?m)\b$escaped$") {
+    if ($exportText -cnotmatch "(?m)^$escaped[ \t]") {
         throw "required export is missing: $name"
     }
 }

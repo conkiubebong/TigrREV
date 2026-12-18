@@ -1,12 +1,16 @@
+[CmdletBinding(DefaultParameterSetName = "Device")]
 param(
-    [Parameter(Mandatory = $true)]
+    [Parameter(Mandatory = $true, ParameterSetName = "Device")]
     [ValidatePattern('^[a-zA-Z0-9._:-]+$')][string]$DeviceSerial,
-    [string]$Adb = "$env:LOCALAPPDATA/Android/Sdk/platform-tools/adb.exe"
+    [Parameter(ParameterSetName = "Device")]
+    [string]$Adb = "$env:LOCALAPPDATA/Android/Sdk/platform-tools/adb.exe",
+    [Parameter(Mandatory = $true, ParameterSetName = "Host")]
+    [switch]$HostOnly
 )
 
 $ErrorActionPreference = "Stop"
 $repoRoot = Split-Path -Parent $PSScriptRoot
-$adbExecutable = (Get-Command $Adb -CommandType Application).Source
+$adbExecutable = ""
 
 function Invoke-Checked {
     param([string]$Command, [string[]]$Arguments)
@@ -16,9 +20,12 @@ function Invoke-Checked {
     }
 }
 
-$abis = Invoke-Checked $adbExecutable @('-s', $DeviceSerial, 'shell', 'getprop', 'ro.product.cpu.abilist')
-if ('arm64-v8a' -cnotin ($abis -split ',')) {
-    throw "The selected device does not support arm64-v8a"
+if (-not $HostOnly) {
+    $adbExecutable = (Get-Command $Adb -CommandType Application).Source
+    $abis = Invoke-Checked $adbExecutable @('-s', $DeviceSerial, 'shell', 'getprop', 'ro.product.cpu.abilist')
+    if ('arm64-v8a' -cnotin ($abis -split ',')) {
+        throw "The selected device does not support arm64-v8a"
+    }
 }
 
 $id = [Guid]::NewGuid().ToString("N")
@@ -46,6 +53,19 @@ try {
         "$wslWork/replay.o", "$wslWork/$library")
     & .\scripts\verify-shared-library-abi.ps1 -ArtifactPath "$work/$library" `
         -Target android-arm64 -ExpectedExport $symbols
+    try {
+        & .\scripts\verify-shared-library-abi.ps1 -ArtifactPath "$work/reference" -Target android-arm64
+        throw "Expected the shared-library verifier to reject the Android PIE fixture"
+    } catch {
+        if ($_.Exception.Message -notlike '*DF_1_PIE*') { throw }
+    }
+    try {
+        & .\scripts\verify-shared-library-abi.ps1 -ArtifactPath "$work/$library" `
+            -Target android-arm64 -ExpectedExport "PAIR_LOAD_X_FIRST"
+        throw "Expected the shared-library verifier to reject an incorrectly cased export"
+    } catch {
+        if ($_.Exception.Message -notlike 'required export is missing:*') { throw }
+    }
 
     Invoke-Checked daomai @('build', '--strict', '--release', '--path', '.',
         'apps/cli/main.tg', '-o', "$work/tigrrev.exe")
@@ -60,6 +80,11 @@ try {
     Copy-Item -LiteralPath 'tests/fixtures/arm64-stack-pair-load-android.tg' -Destination "$work/replay.tg"
     Invoke-Checked daomai @('build', '--strict', '--release', '--target=android-arm64', '--path', '.',
         "$work/replay.tg", '-o', "$work/candidate")
+    if ($HostOnly) {
+        Write-Host "Android ARM64 host build and static ABI checks: ok"
+        Write-Host "work=$work"
+        return
+    }
 
     $edges = [long[]]@(0, 1, -1, 2147483647, 2147483648, 4294967295, 4294967296,
         [long]::MinValue, [long]::MaxValue)

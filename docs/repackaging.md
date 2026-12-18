@@ -51,6 +51,10 @@ library. An Android reference executable loads the original library through
 the Android linker. A second Android executable calls the five generated
 Tigr functions with the same binary input.
 
+Run the script with `-HostOnly` to build both programs and exercise the
+positive and negative ELF checks without an ADB device. Run with a device
+serial to compare results at runtime.
+
 On Android ARM64 API 36 with DaoMai 0.2.29, both executables produced the same
 1,685 signed 64-bit results over 81 boundary pairs and 256 seeded operand
 pairs. The five functions exercise register aliasing, wrapping subtraction
@@ -261,11 +265,12 @@ For an independent post-build ABI check, run:
   -ExpectedExport identity,tigr_i64_contract,tigr_i64_call_0
 ```
 
-The verifier requires a non-empty `ET_DYN` artifact, checks the expected ELF
-machine with WSL `readelf`, verifies each requested export with `nm -D`,
-records the SHA-256 and writes a local `*.abi-manifest.txt`. For
-`android-arm64` or `android-armv7`, this is host-side ELF/export evidence only;
-it does not prove that Android `dlopen`, JNI loading, or runtime calls work.
+The verifier requires a non-empty `ET_DYN` artifact with `PT_LOAD` and
+`PT_DYNAMIC`. It checks the expected little-endian ELF class and machine
+with WSL `readelf` and rejects executables flagged `DF_1_PIE`. It checks
+case-sensitive export names with `nm -D`, records the SHA-256 and writes a
+local `*.abi-manifest.txt`. Android loader, JNI and runtime call validation
+use a separate on-device gate. [ELF dynamic linking specification](https://gabi.xinuos.com/elf/09-dynamic.html)
 
 Add `-RunAbiSmoke` to the validator to run the WSL export/callback check in the
 same workflow. Supply `-AbiArguments "41" -ExpectedValue 42` for the
