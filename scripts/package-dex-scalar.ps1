@@ -68,9 +68,9 @@ try {
     if ([int64]$Matches[3] -ne $CodeOffset -or $arity -gt 4) {
         throw "The Linux candidate ABI accepts zero to four arguments at the requested DEX code offset"
     }
-    $prototypeRow = @($report -cmatch '^dex_prototype=\([IJ]*\)[IJ]$')
+    $prototypeRow = @($report -cmatch '^dex_prototype=\([BCSIJ]*\)[BCSIJ]$')
     if ($prototypeRow.Count -ne 1) {
-        throw "Expected an exact Dalvik int/long prototype"
+        throw "Expected an exact Dalvik integral prototype"
     }
     $prototype = $prototypeRow[0].Substring("dex_prototype=".Length)
     if ($prototype.Length - 3 -ne $arity) {

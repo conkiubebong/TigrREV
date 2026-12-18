@@ -77,6 +77,16 @@ assert wide.instructions[1].immediate == -2147483648
 assert wide.instructions[2].immediate == -65536
 assert wide.instructions[3].opcode == "reg.lsr_imm" and "shift_count_mask=31" in wide.instructions[3].effects
 
+narrow_words: list[int] = [0x308D, 0x318E, 0x328F, 0x020F]
+narrow: DexScalarAnalysis = analyze_words(narrow_words, 4, 1)
+assert narrow.error == ""
+assert narrow.instructions[1].opcode == "reg.sxtb" and "narrow_width=8" in narrow.instructions[1].effects
+assert narrow.instructions[2].opcode == "reg.uxth" and "zero_extend" in narrow.instructions[2].effects
+assert narrow.instructions[3].opcode == "reg.sxth" and "sign_extend" in narrow.instructions[3].effects
+assert narrow.ssa.blocks[0].instructions[2].reads[0] == "v3#1"
+assert narrow.ssa.blocks[0].instructions[3].writes[0] == "v2#1"
+assert analyze_words([0x208D, 0x000F], 2, 1).error == "invalid Dalvik register at 16"
+
 wide_pair_words: list[int] = [0x0018, 0, 0, 0, 0x8000, 0x0104, 0x0110]
 wide_pair: DexScalarAnalysis = analyze_words(wide_pair_words, 3)
 assert wide_pair.error == ""

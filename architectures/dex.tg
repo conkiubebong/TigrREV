@@ -278,6 +278,9 @@ def decode_one(data: list[int], offset: int, address: int, limit: int = -1) -> I
     if opcode == 0x7B or opcode == 0x7C:
         return Instruction(address, 2, "neg-int" if opcode == 0x7B else "not-int",
                            register((unit >> 8) & 15) + ", " + register(unit >> 12))
+    if opcode >= 0x8D and opcode <= 0x8F:
+        narrow: str = "int-to-byte" if opcode == 0x8D else "int-to-char" if opcode == 0x8E else "int-to-short"
+        return Instruction(address, width, narrow, register((unit >> 8) & 15) + ", " + register(unit >> 12))
     if (opcode >= 0x90 and opcode <= 0x9A) or (opcode >= 0xB0 and opcode <= 0xBA) \
             or (opcode >= 0xD0 and opcode <= 0xE2):
         return decode_int_binary(data, offset, address, unit, width)

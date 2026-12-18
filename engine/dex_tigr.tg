@@ -21,6 +21,16 @@ def dex_tigr_function_name(symbol: SymbolInfo, member: int = -1) -> str:
     return "dex_" + str(member) + "_" + name if member >= 0 else name
 
 
+def dex_integral_boundary(value: str, descriptor: str) -> str:
+    if descriptor == "B":
+        return "((" + value + " & 127) - (" + value + " & 128))"
+    if descriptor == "S":
+        return "((" + value + " & 32767) - (" + value + " & 32768))"
+    if descriptor == "C":
+        return "(" + value + " & 65535)"
+    return value
+
+
 def dex_tigr_expression(instruction: SsaInstruction, helpers: dict[str, bool]) -> str:
     opcode: str = instruction.opcode
     if opcode == "reg.move":
@@ -30,6 +40,8 @@ def dex_tigr_expression(instruction: SsaInstruction, helpers: dict[str, bool]) -
         return "dex_i32(-" + left + ")"
     if opcode == "reg.mvn":
         return "dex_i32(~" + left + ")"
+    if opcode == "reg.sxtb" or opcode == "reg.sxth" or opcode == "reg.uxth":
+        return dex_integral_boundary(left, "B" if opcode == "reg.sxtb" else "S" if opcode == "reg.sxth" else "C")
     right: str = str(instruction.immediate) if opcode.endswith("_imm") else normalize_value(instruction.reads[1])
     operation: str = opcode[4:opcode.find("_")]
     if operation == "div" or operation == "rem":
@@ -263,8 +275,10 @@ def render_dex_tigr_body(analysis: DexScalarAnalysis, identity: str,
             if instruction.opcode == "reg.input":
                 word: int = 0
                 for argument in range(len(parameters)):
+                    arg: str = "arg" + str(argument)
+                    value: str = dex_integral_boundary(arg, parameters[argument])
                     lines.append(indent + normalize_value(instruction.writes[word])
-                                 + " = dex_i32(arg" + str(argument) + ")")
+                                 + " = dex_i32(" + value + ")")
                     word = word + 1
                     if parameters[argument] == "J":
                         lines.append(indent + normalize_value(instruction.writes[word])
@@ -307,6 +321,8 @@ def render_dex_tigr_body(analysis: DexScalarAnalysis, identity: str,
                 value_returned: str = normalize_value(instruction.reads[0])
                 if return_words == 2:
                     value_returned = join_dex_words(instruction.reads, 0, helpers)
+                else:
+                    value_returned = dex_integral_boundary(value_returned, prototype[-1])
                 lines.append(indent + "return " + value_returned)
                 terminal = True
             elif instruction.opcode == "control.jump" or instruction.opcode == "control.dex_rethrow_local":
@@ -370,7 +386,7 @@ def collect_dex_tigr(data: list[int], item: DexCodeItem, symbol: SymbolInfo,
     tables: DexTables = DexTables(data)
     prototype: str = dex_static_integral_prototype(data, tables, symbol)
     if item.units <= 0 or prototype == "" or dex_integral_parameter_words(prototype) != item.incoming:
-        return "Dalvik export requires an exact static int/long prototype with a bounded code item"
+        return "Dalvik export requires an exact static integral prototype with a bounded code item"
     states[key] = 1
     caller_type: int = read_u16(data, tables.methods + method * 8)
     targets: dict[int, DexBundleTarget] = {}

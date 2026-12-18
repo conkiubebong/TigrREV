@@ -669,6 +669,8 @@ def render_instruction_with_symbols(instruction: SsaInstruction,
         return destination + " = sign_extend_i8(" + source + ");"
     if instruction.opcode == "reg.sxth":
         return destination + " = sign_extend_i16(" + source + ");"
+    if instruction.opcode == "reg.uxth":
+        return destination + " = (" + source + " & 65535);"
     if instruction.opcode == "reg.ubfiz":
         lsb_ubfiz: str = "0"
         width_ubfiz: str = "0"

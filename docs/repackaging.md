@@ -15,7 +15,9 @@ prototype, and packages it with the Linux x86-64 library builder.
 The C-facing contract is `tigrrev-i64/1`, with zero to four `int64_t`
 arguments and one `int64_t` result. A Dalvik `int` argument uses the low
 32 bits and an `int` result is sign-extended. A Dalvik `long` uses all
-64 bits. The origin manifest also records the exact DEX prototype. The
+64 bits. A Dalvik `byte` or `short` uses the low 8 or 16 bits as a signed
+value. A Dalvik `char` uses the low 16 bits as an unsigned value. The
+origin manifest also records the exact DEX prototype. The
 artifact includes the function symbol, `tigr_i64_contract`, and
 `tigr_i64_call_0`. The `.dex-origin.txt` sidecar records the input and
 DEX member digests, method offset, source hash and library hash. The

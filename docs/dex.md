@@ -99,7 +99,8 @@ The pass supports 32-bit moves, constants, integer arithmetic with wrap
 semantics, bitwise operations, masked shifts, comparisons, branches,
 packed and sparse switches, and returns. The pass also handles `long`
 moves, constants, add, subtract, multiply, bitwise operations, masked
-shifts, signed comparison, and conversions between `int` and `long`.
+shifts, signed comparison, conversions between `int` and `long`, and the
+`int-to-byte`, `int-to-short`, and `int-to-char` operations.
 Signed division and remainder carry truncation and zero-divisor effects
 for both widths.
 The synthetic `reg.input` record has size zero at `code_off`.
@@ -127,13 +128,13 @@ daomai build --strict work\scalar.tg -o work\scalar.exe
 ```
 
 Export requires a defined static method whose exact DEX prototype uses
-`int` or `long` arguments and return values. It validates the bounded
+`byte`, `char`, `short`, `int`, or `long` arguments and return values. It validates the bounded
 SSA body and rejects undefined values or operations outside the scalar
 subset before writing the file. The exported function name combines
 the sanitized class and method with the decimal `code_off`.
 
 The exporter also bundles an acyclic chain of `invoke-static` and
-`invoke-static/range` targets with `int` or `long` arguments and returns.
+`invoke-static/range` targets with supported integral arguments and returns.
 Each target must have a bounded body in the same DEX member.
 Arguments follow the encoded register-word order and each `long` uses an
 adjacent pair. The result width must match `move-result` or
@@ -158,7 +159,9 @@ The three `guarded` methods exercise rejection before source is written.
 
 Generated Tigr uses signed 32-bit or 64-bit results inside the Tigr `int`
 type and masks shift counts to five or six bits for the corresponding
-operation. Wide operations read both SSA words before splitting the
+operation. Narrow conversions and method boundaries use the low 8 bits
+for `byte` and the low 16 bits for `short` or `char`. The result is signed
+for `byte` and `short` and unsigned for `char`. Wide operations read both SSA words before splitting the
 result, so overlapping register pairs preserve their original values.
 Multi-block methods use a dispatcher.
 Each edge copies its phi inputs through temporaries before updating
@@ -196,6 +199,17 @@ view continues to show conservative exception edges for invokes, while
 Use [Dalvik shared-library packaging](repackaging.md#package-a-reconstructed-dalvik-method)
 to build the exported subset as a Linux x86-64 `.so` and call it through
 the repository's checked integer ABI.
+
+### Replay narrow integer methods against the JVM
+
+```powershell
+.\scripts\test-dex-narrow-scalars.ps1 -D8Jar 'C:\Android\build-tools\35.0.0\lib\d8.jar' -JdkBin 'C:\Java\jdk\bin' -RunLinuxTarget
+```
+
+This test assembles the Java fixture to DEX and compares the exported Tigr
+with the JVM on boundary values and seeded inputs. It covers casts, typed
+static calls, direct entry to narrow signatures, and the order of
+register words for a mixed `long` and `int` signature.
 
 ## Compare with Android build tools
 

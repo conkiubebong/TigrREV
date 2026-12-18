@@ -126,6 +126,14 @@ def lift_dex_instruction(instruction: Instruction) -> IrInstruction:
         ir.effects.append("width=32")
         if mnemonic == "neg-int":
             ir.effects.append("wrap_i32")
+    elif mnemonic == "int-to-byte" or mnemonic == "int-to-short" or mnemonic == "int-to-char":
+        ir.opcode = "reg.sxtb" if mnemonic == "int-to-byte" else "reg.sxth" if mnemonic == "int-to-short" \
+            else "reg.uxth"
+        ir.writes.append(parts[0])
+        ir.reads.append(parts[1])
+        ir.effects.append("width=32")
+        ir.effects.append("narrow_width=8" if mnemonic == "int-to-byte" else "narrow_width=16")
+        ir.effects.append("zero_extend" if mnemonic == "int-to-char" else "sign_extend")
     elif mnemonic.startswith("goto"):
         ir.opcode = "control.jump"
         ir.target = parse_ir_number(parts[0])
@@ -201,10 +209,14 @@ def dex_static_integral_prototype(data: list[int], tables: DexTables, symbol: Sy
     identity: str = dex_method_identity(data, tables, symbol.dex_method_index)
     prototype: int = identity.find("(")
     if symbol.dex_flags & 8 == 0 or symbol.dex_flags & 0x20020 != 0 \
-            or prototype < 0 or (not identity.endswith(")I") and not identity.endswith(")J")):
+            or prototype < 0 or len(identity) - prototype < 3 or identity[-2] != ")" \
+            or identity[-1] not in "BCSIJ":
         return ""
     parameters: str = identity[prototype + 1:-2]
-    return identity[prototype:] if parameters.replace("I", "").replace("J", "") == "" else ""
+    for parameter in parameters:
+        if parameter not in "BCSIJ":
+            return ""
+    return identity[prototype:]
 
 
 def dex_integral_parameter_words(prototype: str) -> int:

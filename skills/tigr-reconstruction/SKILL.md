@@ -12,6 +12,10 @@ assumption that the root method's owner is already initialized.
 Across APK splits, bind static targets by exact method identity and
 verified class ownership. Use the member index and method ID for
 recursion checks, and include archive, member and digest in generated source.
+For narrow Dalvik integers, sign-extend the low 8 or 16 bits for `byte` and
+`short` and zero-extend the low 16 bits for `char`. Reuse this rule for
+casts, input parameters and return values. Replay both the cast instructions
+and the exact narrow prototypes against the JVM.
 
 For an AArch64 private stack frame, verify the complete executable symbol,
 balanced stack adjustment, and each encoded access before rewriting memory
