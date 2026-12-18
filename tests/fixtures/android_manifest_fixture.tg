@@ -56,11 +56,14 @@ def attribute(data: list[int], ns: int, name: int, kind: int, value: int) -> Non
     append32(data, value)
 
 
-def binary_manifest_fixture(utf8: bool) -> list[int]:
+def binary_manifest_fixture(utf8: bool, split: str = "", version: int = 42) -> list[int]:
     strings: list[str] = ["manifest", "package", "org.example.fixture",
         "http://schemas.android.com/apk/res/android", "versionName", "1.2 qa",
         "versionCode", "uses-sdk", "minSdkVersion", "targetSdkVersion",
         "versionCodeMajor", "android"]
+    if split != "":
+        strings.append("split")
+        strings.append(split)
     data: list[int] = []
     indexes: list[int] = []
     pool: list[int] = []
@@ -93,11 +96,13 @@ def binary_manifest_fixture(utf8: bool) -> list[int]:
     node(data, 0x0100, 24)
     append32(data, 11)
     append32(data, 3)
-    start(data, 0, 4)
+    start(data, 0, 4 if split == "" else 5)
     attribute(data, 0xFFFFFFFF, 1, 3, 2)
     attribute(data, 3, 4, 3, 5)
-    attribute(data, 3, 6, 0x10, 42)
+    attribute(data, 3, 6, 0x10, version)
     attribute(data, 3, 10, 0x11, 1)
+    if split != "":
+        attribute(data, 0xFFFFFFFF, 12, 3, 13)
     start(data, 7, 2)
     attribute(data, 3, 8, 0x10, 23)
     attribute(data, 3, 9, 0x10, 35)

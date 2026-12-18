@@ -5,6 +5,7 @@ import sys
 from zip_file import ZipFile
 from zip_sys import sys_open_read, sys_size, sys_read_at, sys_close
 from sha2 import Hasher, new_sha256, sha256_hex
+from apps.cli.apk_native_set import analyze_native_set
 from apps.cli.decompile import decompile_binary, decompile_named_bytes, decompile_output_allowed, decompile_trace_entry
 from apps.cli.dex_report import (DexMethodCallReport, add_dex_call_graph, inspect_dex_method_calls, report_dex_calls,
                                  report_dex_method)
@@ -19,6 +20,7 @@ from engine.unwind import UnwindEvidence, read_unwind_evidence
 from engine.elf_jni_exports import ElfJniExports, read_elf_jni_exports
 from engine.jni_names import jni_short_name, jni_long_name
 from engine.android_manifest import ManifestMetadata, read_android_manifest
+from engine.apk_member_identity import abi_status, component_is_printable, native_abi
 from engine.apk_graph_dot import ApkGraphOutput
 from engine.import_contract import (ApkImportContract, CallAbiEntry, ElfDirectCallContract,
                                     parse_apk_import_contract, parse_elf_direct_call_contract)
@@ -62,16 +64,6 @@ def archive_digest(archive: ZipFile) -> str:
     return hash.hexdigest()
 
 
-def component_is_printable(name: str) -> bool:
-    if name == "" or name == "." or name == "..":
-        return False
-    allowed: str = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._+-"
-    for character in name:
-        if character not in allowed:
-            return False
-    return True
-
-
 def is_dex_member(name: str) -> bool:
     if name == "classes.dex":
         return True
@@ -86,29 +78,6 @@ def is_dex_member(name: str) -> bool:
     return True
 
 
-def native_abi(name: str) -> str:
-    if not name.startswith("lib/") or not name.endswith(".so"):
-        return ""
-    parts: list[str] = name.split("/")
-    if len(parts) != 3 or len(parts[2]) <= 3 \
-            or not component_is_printable(parts[1]) \
-            or not component_is_printable(parts[2]):
-        return ""
-    return parts[1]
-
-
-def abi_status(abi: str, bits: int, machine: int) -> str:
-    if abi == "arm64-v8a":
-        return "match" if bits == 64 and machine == 183 else "mismatch"
-    if abi == "armeabi-v7a" or abi == "armeabi":
-        return "match" if bits == 32 and machine == 40 else "mismatch"
-    if abi == "x86":
-        return "match" if bits == 32 and machine == 3 else "mismatch"
-    if abi == "x86_64":
-        return "match" if bits == 64 and machine == 62 else "mismatch"
-    if abi == "riscv64":
-        return "match" if bits == 64 and machine == 243 else "mismatch"
-    return "unknown"
 
 
 class ApkJniDeclaration:
@@ -775,6 +744,9 @@ def decompile_apk_jni(path: str, trace_path: str, method: str, output: str, abi_
 def main() -> None:
     arguments: list[str] = sys.argv
     count: int = len(arguments)
+    base: int = 0 if count > 0 and (arguments[0] == "native-set" or arguments[0] == "native-set-dot") else 1
+    if count > base and (arguments[base] == "native-set" or arguments[base] == "native-set-dot"):
+        sys.exit(analyze_native_set(arguments, base + 1, arguments[base] == "native-set-dot"))
     if (count == 5 or count == 6) and arguments[count - 5] == "export-dex-tigr":
         sys.exit(analyze_apk_dex(arguments[count - 4], arguments[count - 3], "export-dex-tigr",
                                  arguments[count - 2], "", arguments[count - 1]))
@@ -823,6 +795,7 @@ def main() -> None:
     print("usage: tigrrev-apk inspect|analyze APK")
     print("       tigrrev-apk analyze-runtime APK TRACE")
     print("       tigrrev-apk graph-dot APK [TRACE]")
+    print("       tigrrev-apk native-set|native-set-dot BASE_APK SPLIT_APK [SPLIT_APK ...]")
     print("       tigrrev-apk dex-symbols APK MEMBER")
     print("       tigrrev-apk dex-cfg|dex-calls|dex-ir|decompile-dex APK MEMBER CODE_OFF")
     print("       tigrrev-apk dex-call-dot APK MEMBER CODE_OFF [TRACE]")

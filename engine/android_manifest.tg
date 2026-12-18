@@ -21,6 +21,7 @@ class AxmlStringPool:
 class ManifestMetadata:
     status: str
     package_name: str
+    split_name: str
     version_name: str
     version_code: str
     version_code_major: str
@@ -33,6 +34,7 @@ class ManifestMetadata:
     def __init__(self) -> None:
         self.status = "invalid_binary_xml"
         self.package_name = ""
+        self.split_name = ""
         self.version_name = "absent"
         self.version_code = "absent"
         self.version_code_major = "absent"
@@ -151,6 +153,15 @@ def manifest_attributes(data: list[int], pool: AxmlStringPool, ext: int,
         if element == "":
             continue
         name: str = pool_ascii(data, pool, name_index)
+        if element == "manifest" and name == "split" and ns == 0xFFFFFFFF:
+            if name in result.seen or data[attr + 15] != 3:
+                return False
+            result.seen[name] = 1
+            split_name: str = manifest_value(data, pool, attr)
+            if not manifest_token(split_name):
+                return False
+            result.split_name = split_name
+            continue
         if element == "manifest" and name == "package" and ns == 0xFFFFFFFF:
             if name in result.seen:
                 return False

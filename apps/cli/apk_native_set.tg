@@ -1,0 +1,201 @@
+"""Static DT_NEEDED graph across an explicitly supplied APK base and splits."""
+
+from zip_file import ZipFile
+from sha2 import sha256_hex
+from engine.android_manifest import ManifestMetadata, read_android_manifest
+from engine.apk_graph_dot import ApkGraphOutput, dot_label
+from engine.apk_member_identity import abi_status, component_is_printable, native_abi
+from engine.binary import read_u16
+from engine.elf_dependencies import ElfDependencies, read_elf_dependencies
+
+MANIFEST_LIMIT: int = 1024 * 1024
+MEMBER_LIMIT: int = 32 * 1024 * 1024
+SET_BYTES: int = 128 * 1024 * 1024
+SET_BODIES: int = 256
+SET_ARCHIVES: int = 32
+SET_MEMBERS: int = 65536
+
+
+class SplitLibrary:
+    apk: int
+    split: str
+    member: str
+    abi: str
+    status: str
+    digest: str
+    needed: list[str]
+
+    def __init__(self, apk: int, split: str, member: str, abi: str) -> None:
+        self.apk = apk
+        self.split = split
+        self.member = member
+        self.abi = abi
+        self.status = "unreadable_body"
+        self.digest = ""
+        self.needed = []
+
+    def label(self) -> str:
+        return "APK " + str(self.apk) + " · " + self.split + "\n" + self.member
+
+
+class NativeApkSet:
+    package_name: str
+    version: str
+    paths: list[str]
+    splits: list[str]
+    libraries: list[SplitLibrary]
+    entries: dict[str, int]
+    remaining: int
+    attempts: int
+
+    def __init__(self) -> None:
+        self.package_name = ""
+        self.version = ""
+        self.paths = []
+        self.splits = []
+        self.libraries = []
+        self.entries = {}
+        self.remaining = SET_BYTES
+        self.attempts = 0
+
+    def add_archive(self, archive: ZipFile, path: str) -> bool:
+        apk: int = len(self.paths)
+        manifest: ManifestMetadata = native_set_manifest(archive)
+        if manifest.status != "ok" or manifest.version_code == "unresolved" \
+                or manifest.version_code_major == "unresolved":
+            print("error=unverified manifest apk=" + str(apk))
+            return False
+        split: str = manifest.split_name
+        if (apk == 0 and split != "") or (apk > 0 and split == "") or split in self.splits:
+            print("error=expected base first and unique split names apk=" + str(apk))
+            return False
+        version_code: str = "0" if manifest.version_code == "absent" else manifest.version_code
+        major: str = "0" if manifest.version_code_major == "absent" else manifest.version_code_major
+        version: str = major + "." + version_code
+        if apk == 0:
+            self.package_name = manifest.package_name
+            self.version = version
+        elif manifest.package_name != self.package_name or version != self.version:
+            print("error=package or version mismatch apk=" + str(apk))
+            return False
+        self.paths.append(path)
+        self.splits.append(split)
+
+        for index in range(len(archive.entries)):
+            entry = archive.entries[index]
+            member: str = entry.name
+            abi: str = native_abi(member)
+            if abi == "":
+                continue
+            if len(self.libraries) >= SET_MEMBERS:
+                print("error=APK set native member limit exceeded")
+                return False
+            duplicate: bool = member in self.entries
+            self.entries[member] = -1 if duplicate else len(self.libraries)
+            library: SplitLibrary = SplitLibrary(apk, "base" if split == "" else split, member, abi)
+            if not entry.is_regular():
+                library.status = "not_regular"
+            elif entry.size > MEMBER_LIMIT or entry.comp_size > MEMBER_LIMIT \
+                    or entry.size + entry.comp_size > self.remaining or self.attempts >= SET_BODIES:
+                library.status = "budget_skipped"
+            else:
+                self.attempts = self.attempts + 1
+                self.remaining = self.remaining - entry.size - entry.comp_size
+                read_library(archive, index, library)
+            self.libraries.append(library)
+        return True
+
+    def emit(self, dot: bool) -> None:
+        graph: ApkGraphOutput = ApkGraphOutput(dot)
+        if dot:
+            graph.start("")
+        else:
+            print("TIGRSTUDIO_APK_NATIVE_SET/1")
+        graph.say("package=" + self.package_name + " version=" + self.version)
+        for apk in range(len(self.paths)):
+            identifier: str = "base" if self.splits[apk] == "" else self.splits[apk]
+            graph.say("apk=" + str(apk) + " split=" + identifier + " file=" + dot_label(self.paths[apk]))
+        for library in self.libraries:
+            node: int = graph.node("ELF", library.label())
+            graph.say("library apk=" + str(library.apk) + " member=" + library.member
+                      + " status=" + library.status + " sha256=" + library.digest)
+            if library.status != "verified":
+                graph.unresolved(node, "ELF analysis", library.status)
+            for name in library.needed:
+                self.emit_dependency(graph, library, node, name)
+        graph.finish()
+
+    def emit_dependency(self, graph: ApkGraphOutput, library: SplitLibrary, node: int, name: str) -> None:
+        prefix: str = "edge=DT_NEEDED from_apk=" + str(library.apk) + " from=" + library.member
+        if not component_is_printable(name):
+            graph.say(prefix + " status=unsupported_name")
+            graph.unresolved(node, "DT_NEEDED", "unsupported_name")
+            return
+        candidate: str = "lib/" + library.abi + "/" + name
+        status: str = "not_packaged"
+        target: int = -1
+        if candidate in self.entries:
+            target = self.entries[candidate]
+            status = "ambiguous" if target < 0 else "target_unverified"
+        if target >= 0 and self.libraries[target].status == "verified":
+            status = "package_candidate"
+            target_library: SplitLibrary = self.libraries[target]
+            graph.say(prefix + " name=" + name + " status=" + status + " to_apk="
+                      + str(target_library.apk) + " to=" + candidate)
+            graph.link(node, graph.node("ELF", target_library.label()), "DT_NEEDED " + name, status)
+        else:
+            graph.say(prefix + " name=" + name + " status=" + status)
+            graph.unresolved(node, "DT_NEEDED", status, candidate)
+
+
+def native_set_manifest(archive: ZipFile) -> ManifestMetadata:
+    selected: int = -1
+    for index in range(len(archive.entries)):
+        entry = archive.entries[index]
+        if entry.name != "AndroidManifest.xml":
+            continue
+        if selected >= 0 or not entry.is_regular() or entry.size > MANIFEST_LIMIT or entry.comp_size > MANIFEST_LIMIT:
+            return ManifestMetadata()
+        selected = index
+    if selected < 0:
+        return ManifestMetadata()
+    data: list[int] = archive.read(selected, MANIFEST_LIMIT)
+    return read_android_manifest(data)
+
+
+def read_library(archive: ZipFile, index: int, library: SplitLibrary) -> None:
+    try:
+        data: list[int] = archive.read(index, MEMBER_LIMIT)
+        elf: ElfDependencies = read_elf_dependencies(data)
+        if elf.status == "invalid_elf" or read_u16(data, 16) != 3:
+            library.status = "invalid_elf"
+        elif abi_status(library.abi, elf.bits, elf.machine) != "match":
+            library.status = "abi_unverified"
+        elif elf.status != "ok":
+            library.status = elf.status
+        else:
+            library.status = "verified"
+            library.digest = sha256_hex(data)
+            library.needed = elf.names[:len(elf.names)]
+    except Exception as error:
+        library.status = "unreadable_body"
+
+
+def analyze_native_set(args: list[str], first: int, dot: bool) -> int:
+    count: int = len(args) - first
+    if count < 2 or count > SET_ARCHIVES:
+        print("error=expected a base APK and one to 31 split APKs")
+        return 2
+    result: NativeApkSet = NativeApkSet()
+    try:
+        for index in range(first, len(args)):
+            archive: ZipFile = ZipFile(args[index])
+            accepted: bool = result.add_archive(archive, args[index])
+            archive.close()
+            if not accepted:
+                return 1
+        result.emit(dot)
+        return 0
+    except Exception as error:
+        print("error=unreadable APK set")
+        return 1

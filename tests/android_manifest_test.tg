@@ -10,11 +10,18 @@ def test_binary_manifest() -> None:
         result = read_android_manifest(data)
         assert result.status == "ok"
         assert result.package_name == "org.example.fixture"
+        assert result.split_name == ""
         assert result.version_name == "1.2 qa"
         assert result.version_code == "42" and result.version_code_major == "1"
         assert result.min_sdk == "23" and result.target_sdk == "35"
         assert result.max_sdk == "absent"
+        split: list[int] = binary_manifest_fixture(utf8, "config.arm64_v8a", 314)
+        selected = read_android_manifest(split)
+        assert selected.status == "ok" and selected.split_name == "config.arm64_v8a"
+        assert selected.version_code == "314"
 
+    invalid_split: list[int] = binary_manifest_fixture(True, "not a split")
+    assert read_android_manifest(invalid_split).status == "invalid_binary_xml"
     malformed = binary_manifest_fixture(True)
     root: int = 8 + read_u32(malformed, 12) + 24
     write32(malformed, root + 36 + 4, 99999)

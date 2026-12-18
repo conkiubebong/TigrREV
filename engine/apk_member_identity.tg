@@ -1,0 +1,36 @@
+"""Canonical APK native member paths and Android ELF ABI checks."""
+
+
+def component_is_printable(name: str) -> bool:
+    if name == "" or name == "." or name == "..":
+        return False
+    allowed: str = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._+-"
+    for character in name:
+        if character not in allowed:
+            return False
+    return True
+
+
+def native_abi(name: str) -> str:
+    if not name.startswith("lib/") or not name.endswith(".so"):
+        return ""
+    parts: list[str] = name.split("/")
+    if len(parts) != 3 or len(parts[2]) <= 3 \
+            or not component_is_printable(parts[1]) \
+            or not component_is_printable(parts[2]):
+        return ""
+    return parts[1]
+
+
+def abi_status(abi: str, bits: int, machine: int) -> str:
+    if abi == "arm64-v8a":
+        return "match" if bits == 64 and machine == 183 else "mismatch"
+    if abi == "armeabi-v7a" or abi == "armeabi":
+        return "match" if bits == 32 and machine == 40 else "mismatch"
+    if abi == "x86":
+        return "match" if bits == 32 and machine == 3 else "mismatch"
+    if abi == "x86_64":
+        return "match" if bits == 64 and machine == 62 else "mismatch"
+    if abi == "riscv64":
+        return "match" if bits == 64 and machine == 243 else "mismatch"
+    return "unknown"

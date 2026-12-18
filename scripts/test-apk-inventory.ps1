@@ -2,6 +2,7 @@ param(
     [string]$ModuleRoot,
     [switch]$IncludeElfFixture,
     [switch]$RunNativeRanges,
+    [switch]$RunNativeSet,
     [switch]$RunArm64DirectCalls,
     [string]$WslAapt,
     [string]$WslFramework,
@@ -115,6 +116,81 @@ function Test-NativeRanges {
         throw 'APK was modified during analysis'
     }
     Write-Host 'APK native unwind ranges and address export: ok'
+}
+
+function Write-NativeSplit {
+    param([string]$Apk, [string]$Manifest, [string]$Library, [string]$Member)
+    $zip = [System.IO.Compression.ZipFile]::Open($Apk, [System.IO.Compression.ZipArchiveMode]::Create)
+    try {
+        $null = [System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip, $Manifest, 'AndroidManifest.xml')
+        $null = [System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip, $Library, $Member)
+    } finally {
+        $zip.Dispose()
+    }
+}
+
+function Test-NativeSet {
+    param([string]$Cli, [string]$Work, [string]$WslWork, [string]$WslRepo,
+          [string]$ManifestWriter, [string]$BaseManifest)
+    foreach ($kind in @('main', 'support')) {
+        & wsl.exe -- aarch64-linux-gnu-as "$WslRepo/tests/fixtures/apk-native-$kind.s" -o "$WslWork/set-$kind.o"
+        if ($LASTEXITCODE -ne 0) { throw "could not assemble $kind" }
+    }
+    & wsl.exe -- aarch64-linux-gnu-ld -shared -soname libsupport.so "$WslWork/set-support.o" -o "$WslWork/set-support.so"
+    if ($LASTEXITCODE -ne 0) { throw 'could not link split library' }
+    & wsl.exe -- aarch64-linux-gnu-ld -shared "$WslWork/set-main.o" --no-as-needed "$WslWork/set-support.so" -o "$WslWork/set-main.so"
+    if ($LASTEXITCODE -ne 0) { throw 'could not link base library' }
+    $base = Join-Path $Work 'base-native-set.apk'
+    $source = 'lib/arm64-v8a/libmain.so'
+    $target = 'lib/arm64-v8a/libsupport.so'
+    $support = Join-Path $Work 'set-support.so'
+    Write-NativeSplit $base $BaseManifest (Join-Path $Work 'set-main.so') $source
+    foreach ($case in @(
+        @{ Name='feature'; Split='feature'; Version=42; Member=$target; Library=$support },
+        @{ Name='duplicate'; Split='config.arm64'; Version=42; Member=$target; Library=$support },
+        @{ Name='wrong-version'; Split='older'; Version=41; Member=$target; Library=$support },
+        @{ Name='wrong-abi'; Split='badabi'; Version=42; Member=$target; Library=$BaseManifest },
+        @{ Name='other-abi'; Split='config.x86'; Version=42; Member='lib/x86_64/libsupport.so'; Library=$support }
+    )) {
+        $manifest = Join-Path $Work "$($case.Name)-split.xml"
+        & $ManifestWriter --split $case.Split $case.Version $manifest
+        if ($LASTEXITCODE -ne 0) { throw "could not write $($case.Name) split manifest" }
+        Write-NativeSplit (Join-Path $Work "$($case.Name)-native-set.apk") $manifest $case.Library $case.Member
+    }
+    $split = Join-Path $Work 'feature-native-set.apk'
+    $prefix = "edge=DT_NEEDED from_apk=0 from=$source name=libsupport.so status="
+    $digest = (Get-FileHash -LiteralPath $support).Hash.ToLowerInvariant()
+    $baseDigest = (Get-FileHash -LiteralPath $base).Hash
+    $splitDigest = (Get-FileHash -LiteralPath $split).Hash
+    $report = @(& $Cli native-set $base $split)
+    if ($LASTEXITCODE -ne 0 -or $report -cnotcontains "library apk=1 member=$target status=verified sha256=$digest" -or
+        $report -cnotcontains "$($prefix)package_candidate to_apk=1 to=$target") {
+        throw "split target was not identified: $report"
+    }
+    $dot = @(& $Cli native-set-dot $base $split)
+    if ($LASTEXITCODE -ne 0 -or $dot[0] -cne 'digraph apk {' -or -not ($dot -match 'DT_NEEDED libsupport.so')) {
+        throw 'missing cross-APK graph edge'
+    }
+    $duplicate = @(& $Cli native-set $base $split (Join-Path $Work 'duplicate-native-set.apk'))
+    if ($LASTEXITCODE -ne 0 -or $duplicate -cnotcontains "$($prefix)ambiguous") { throw 'duplicate candidate was accepted' }
+    $unverified = @(& $Cli native-set $base (Join-Path $Work 'wrong-abi-native-set.apk'))
+    if ($LASTEXITCODE -ne 0 -or $unverified -cnotcontains "$($prefix)target_unverified") { throw 'invalid ELF target was accepted' }
+    $absent = @(& $Cli native-set $base (Join-Path $Work 'other-abi-native-set.apk'))
+    if ($LASTEXITCODE -ne 0 -or $absent -cnotcontains "$($prefix)not_packaged") { throw 'other ABI was accepted' }
+    foreach ($bad in @(
+        @{ A=$split; B=$base },
+        @{ A=$base; B=(Join-Path $Work 'wrong-version-native-set.apk') }
+    )) {
+        $invalid = @(& $Cli native-set $bad.A $bad.B)
+        if ($LASTEXITCODE -eq 0 -or ($invalid -match '^edge=')) { throw 'incompatible APK set was accepted' }
+    }
+    $repeatedSplit = @(& $Cli native-set $base $split $split)
+    if ($LASTEXITCODE -eq 0 -or ($repeatedSplit -match '^edge=')) { throw 'duplicate split identity was accepted' }
+    if ((Get-FileHash -LiteralPath $base).Hash -cne $baseDigest -or
+        (Get-FileHash -LiteralPath $split).Hash -cne $splitDigest) {
+        throw 'APK set was modified during analysis'
+    }
+    Write-Host 'APK native set: ok (cross-split dependency, ambiguity, ABI and manifest identity)'
 }
 
 function Test-Arm64DirectCalls {
@@ -554,7 +630,8 @@ try {
     }
     Write-Host 'APK cross-DEX calls: ok (exact overload, duplicate owner and incomplete index)'
 
-    if ($IncludeElfFixture -or $RunArm64DirectCalls -or $RunNativeRanges -or $WslAapt -or $WslFramework -or $WslRv64Clang) {
+    if ($IncludeElfFixture -or $RunArm64DirectCalls -or $RunNativeRanges -or $RunNativeSet -or
+        $WslAapt -or $WslFramework -or $WslRv64Clang) {
         $wslWork = (& wsl.exe -- wslpath -a $work.Replace("\", "/")).Trim()
         $wslRepo = (& wsl.exe -- wslpath -a $repoRoot.Replace("\", "/")).Trim()
         if ($LASTEXITCODE -ne 0 -or -not $wslWork -or -not $wslRepo) {
@@ -563,6 +640,9 @@ try {
     }
     if ($IncludeElfFixture -or $RunNativeRanges) {
         Test-NativeRanges $cli $work $workRelative $wslWork $wslRepo
+    }
+    if ($IncludeElfFixture -or $RunNativeSet) {
+        Test-NativeSet $cli $work $wslWork $wslRepo $manifestWriter $manifestPath
     }
     if ($WslRv64Clang) {
         $library = Join-Path $work 'libcall-contract.so'

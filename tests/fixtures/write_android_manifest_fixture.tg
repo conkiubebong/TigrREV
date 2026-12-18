@@ -11,7 +11,12 @@ def main() -> None:
     target: str = args[len(args) - 1]
     if not is_export_path_allowed(target):
         sys.exit(2)
-    data: list[int] = binary_manifest_fixture(True)
+    split: str = ""
+    version: int = 42
+    if len(args) >= 4 and args[len(args) - 4] == "--split":
+        split = args[len(args) - 3]
+        version = int(args[len(args) - 2])
+    data: list[int] = binary_manifest_fixture(True, split, version)
     fs.write_bytes(target, data)
 
 

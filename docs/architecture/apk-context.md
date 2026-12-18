@@ -34,6 +34,32 @@ or duplicated paths remain explicit. These edges describe package evidence,
 while runtime resolution depends on the loader and its environment.
 [ELF dynamic linking specification](https://gabi.xinuos.com/elf/08-dynamic.html)
 
+### Native dependencies across split APKs
+
+Pass a base APK first and list the splits to inspect. Both commands check
+the package and version metadata and require unique split names. They
+identify libraries by archive index and full member path, with a SHA-256
+for each verified ELF member. [Android package-set parsing](https://android.googlesource.com/platform/frameworks/base/+/master/core/java/android/content/pm/parsing/ApkLiteParseUtils.java)
+
+```powershell
+.\out\tigrrev-apk.exe native-set work\base.apk work\split_config.arm64_v8a.apk
+.\out\tigrrev-apk.exe native-set-dot work\base.apk work\split_config.arm64_v8a.apk |
+    Set-Content -Encoding utf8 work\native-set.dot
+```
+
+Dependency candidates use the same ABI and `DT_NEEDED` basename. A unique
+regular ELF with a matching ABI is a `package_candidate`. Duplicate member
+paths are `ambiguous` and unreadable, skipped or incompatible targets
+are `target_unverified`. Edges describe the APKs supplied on the command
+line. Signing and loader namespace resolution require separate evidence.
+
+The native-set scan supports up to 32 APKs, 256 member body reads,
+32 MiB per library and 128 MiB combined compressed and uncompressed bytes.
+It inventories canonical native paths before reporting edges, including
+paths whose bodies exceed the analysis budget.
+Run `scripts\test-apk-inventory.ps1 -RunNativeSet` for a source-backed
+base and split replay.
+
 Analysis attempts at most 64 bodies, with an 8 MiB limit for either
 compressed or uncompressed size, a 1 MiB manifest limit, and a 32 MiB
 combined budget. It reports

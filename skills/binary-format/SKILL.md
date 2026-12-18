@@ -14,6 +14,9 @@ For Android inputs, start with the [APK inventory](../../docs/architecture/apk-c
 For a native export by address, select the unique library member, verify
 its ELF ABI and range, and carry its decompressed digest into the source.
 Treat FDE evidence as coverage even when it bounds the export.
+For split APK dependency analysis, validate package/version and unique
+split identities before joining same-ABI member paths. Preserve the
+origin archive and keep duplicates or unverified targets unresolved.
 
 Use the DEX native inventory for class, method and prototype evidence. A declaration leaves the implementing library and runtime registration unresolved.
 
