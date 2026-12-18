@@ -1517,7 +1517,7 @@ def lift_riscv_shift(ir: IrInstruction, instruction: RiscvInstruction, parts: li
         ir.effects.append("sign_extend_i32_result")
 
 
-def lift_riscv_division(ir: IrInstruction, instruction: RiscvInstruction, parts: list[str]) -> None:
+def lift_riscv_multiply_divide(ir: IrInstruction, instruction: RiscvInstruction, parts: list[str]) -> None:
     if len(parts) != 3:
         return
     if parts[0] == "x0":
@@ -1525,15 +1525,24 @@ def lift_riscv_division(ir: IrInstruction, instruction: RiscvInstruction, parts:
         return
     mnemonic: str = instruction.mnemonic
     word: bool = mnemonic.endswith("w")
-    ir.opcode = "reg.riscv_division"
+    multiply: bool = mnemonic.startswith("mul")
+    ir.opcode = "reg.riscv_multiply" if multiply else "reg.riscv_division"
     ir.writes.append(parts[0])
     ir.reads.append(parts[1])
     ir.reads.append(parts[2])
     ir.effects.append("width=32" if word or instruction.register_width == 32 else "width=64")
-    if "u" in mnemonic:
-        ir.effects.append("unsigned")
-    if mnemonic.startswith("rem"):
-        ir.effects.append("remainder")
+    if multiply:
+        if mnemonic.startswith("mulh"):
+            ir.effects.append("high_product")
+        if mnemonic == "mulh" or mnemonic == "mulhsu":
+            ir.effects.append("signed_left_operand")
+        if mnemonic == "mulh":
+            ir.effects.append("signed_right_operand")
+    else:
+        if "u" in mnemonic:
+            ir.effects.append("unsigned")
+        if mnemonic.startswith("rem"):
+            ir.effects.append("remainder")
     if word:
         ir.effects.append("sign_extend_i32_result")
     elif instruction.register_width == 32:
@@ -1619,8 +1628,10 @@ def lift_riscv_instruction(instruction: RiscvInstruction) -> IrInstruction:
             or mnemonic == "sllw" or mnemonic == "srlw" or mnemonic == "sraw":
         lift_riscv_shift(ir, instruction, parts)
     elif mnemonic == "div" or mnemonic == "divu" or mnemonic == "rem" or mnemonic == "remu" \
-            or mnemonic == "divw" or mnemonic == "divuw" or mnemonic == "remw" or mnemonic == "remuw":
-        lift_riscv_division(ir, instruction, parts)
+            or mnemonic == "divw" or mnemonic == "divuw" or mnemonic == "remw" or mnemonic == "remuw" \
+            or mnemonic == "mul" or mnemonic == "mulh" or mnemonic == "mulhsu" \
+            or mnemonic == "mulhu" or mnemonic == "mulw":
+        lift_riscv_multiply_divide(ir, instruction, parts)
     elif mnemonic == "lw" or mnemonic == "c.lw" or mnemonic == "c.lwsp":
         if len(parts) == 2 and is_register(parts[0]):
             base: str = memory_base_register(parts[1])

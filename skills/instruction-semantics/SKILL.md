@@ -22,6 +22,12 @@ to truncate towards zero and sign-extend all RV64 word results. Check
 high-bit unsigned operands against the
 [RV64 replay fixture](../../docs/objdump-comparison.md#integer-division-and-remainder).
 
+For RISC-V multiplication, select the result half and preserve each
+operand's signedness. Replay `MULHSU` with a negative left operand and a
+right operand with its high bit set. Check low-word overflow and RV64
+sign extension separately with the
+[RV32 and RV64 fixtures](../../docs/objdump-comparison.md#integer-multiplication).
+
 For AArch64 logical register operations, keep the shift kind, amount,
 operand inversion and register width together in the lift. Verify the
 W-register result as a full-width scalar return to catch sign-extension

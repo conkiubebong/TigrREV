@@ -272,6 +272,55 @@ overflow. The bound adapter also rejected a read past its buffer.
 
 ## RISC-V reconstruction
 
+### Integer multiplication
+
+TigrRev reconstructs the low product (`MUL`), signed high product (`MULH`),
+mixed signed-by-unsigned high product (`MULHSU`), unsigned high product
+(`MULHU`), and sign-extended low word on RV64 (`MULW`). Generated RV64
+code uses 32-bit partial products and propagates their carries so each
+intermediate fits in 64 bits. [RISC-V M extension](https://docs.riscv.org/reference/isa/unpriv/m-st-ext.html)
+
+Build both versions of the same fixture in WSL:
+
+```sh
+mkdir -p work/rv32-multiply work/rv64-multiply
+riscv64-linux-gnu-as -march=rv32g --defsym RV32=1 -o work/rv32-multiply/fixture.o tests/fixtures/acceptance-riscv-multiply.s
+riscv64-linux-gnu-ld -m elf32lriscv -static -o work/rv32-multiply/fixture work/rv32-multiply/fixture.o
+riscv64-linux-gnu-as -march=rv64g -o work/rv64-multiply/fixture.o tests/fixtures/acceptance-riscv-multiply.s
+riscv64-linux-gnu-ld -m elf64lriscv -static -o work/rv64-multiply/fixture work/rv64-multiply/fixture.o
+```
+
+Run the Windows CLI and package the exported scalar functions for Linux x64:
+
+```powershell
+.\scripts\compare-objdump.ps1 -InputPath work/rv32-multiply/fixture.o -FileOffset 52 `
+  -Address 0 -InstructionCount 8 -Architecture riscv -StrictCount
+.\scripts\compare-objdump.ps1 -InputPath work/rv64-multiply/fixture.o -FileOffset 64 `
+  -Address 0 -InstructionCount 10 -Architecture riscv -StrictCount
+foreach ($width in 32, 64) {
+    $dir = "work/rv$width-multiply"
+    $suffixes = @('mul', 'mulh', 'mulhsu', 'mulhu')
+    if ($width -eq 64) { $suffixes += 'mulw' }
+    foreach ($suffix in $suffixes) {
+        $name = "rv_$suffix"
+        .\out\tigrrev.exe decompile-name "$dir/fixture" $name "$dir/$name.tg"
+        if ($LASTEXITCODE -ne 0) { throw "Export failed for $name" }
+        .\scripts\package-tigr-candidate.ps1 -CandidatePath "$dir/$name.tg" `
+          -FunctionName $name -Arity 2 -ProjectDir "$dir/$name-project" -OutputPath "$dir/$name.so"
+        if ($LASTEXITCODE -ne 0) { throw "Packaging failed for $name" }
+    }
+    wsl.exe -- python3 tests/fixtures/verify-riscv-multiply.py "$dir/fixture" --bits $width --candidate-dir $dir
+    if ($LASTEXITCODE -ne 0) { throw "Multiplication replay failed for RV$width" }
+}
+```
+
+GNU `objdump` matched all 18 instruction boundaries and mnemonics in the
+two windows. QEMU, the Python model and the Tigr shared libraries agreed
+on 1,600 results for RV32 and 4,405 results for RV64, including mixed-sign
+operands, high-bit unsigned values and low-word overflow. The RV32
+candidates return the register bits in the low 32 bits of the host
+scalar. The RV64 `MULW` candidate returns a sign-extended 64-bit scalar.
+
 ### Integer division and remainder
 
 TigrRev preserves signedness, operand width and both register inputs for

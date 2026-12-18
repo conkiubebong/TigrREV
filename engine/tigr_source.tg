@@ -443,6 +443,49 @@ def emit_riscv_register_shift(lines: list[str]) -> None:
     lines.extend(helper)
 
 
+def emit_riscv_i64_bits(lines: list[str]) -> None:
+    lines.append("")
+    lines.append("def riscv_i64_bits(value: u64) -> int:")
+    lines.append("    low: int = int(value & u64(9223372036854775807))")
+    lines.append("    return low + (-9223372036854775807 - 1) if (value >> 63) != u64(0) else low")
+
+
+def emit_riscv_multiply(lines: list[str]) -> None:
+    helpers: list[str] = [
+        "",
+        "def riscv_multiply(left: int, right: int, width: int, high: bool,",
+        "                   signed_left: bool, signed_right: bool) -> int:",
+        "    mask: u64 = u64(4294967295)",
+        "    a: u64 = u64(left & 4294967295)",
+        "    b: u64 = u64(right & 4294967295)",
+        "    low_product: u64 = a * b",
+        "    if width == 32:",
+        "        if not high:",
+        "            return int(low_product & mask)",
+        "        upper_word: int = int(low_product >> 32)",
+        "        if signed_left and (a >> 31) != u64(0):",
+        "            upper_word = upper_word - int(b)",
+        "        if signed_right and (b >> 31) != u64(0):",
+        "            upper_word = upper_word - int(a)",
+        "        return upper_word & 4294967295",
+        "    a_high: u64 = u64((left >> 32) & 4294967295)",
+        "    b_high: u64 = u64((right >> 32) & 4294967295)",
+        "    # Carry each 32-bit column before adding the next partial product.",
+        "    first_cross: u64 = a_high * b + (low_product >> 32)",
+        "    second_cross: u64 = a * b_high + (first_cross & mask)",
+        "    if not high:",
+        "        return riscv_i64_bits(((second_cross & mask) << 32) | (low_product & mask))",
+        "    upper: int = riscv_i64_bits(a_high * b_high + (first_cross >> 32) + (second_cross >> 32))",
+        "    # A negative operand is its unsigned value minus 2**64.",
+        "    if signed_left and left < 0:",
+        "        upper = wrap_sub_i64(upper, right)",
+        "    if signed_right and right < 0:",
+        "        upper = wrap_sub_i64(upper, left)",
+        "    return upper",
+    ]
+    lines.extend(helpers)
+
+
 def emit_riscv_division(lines: list[str]) -> None:
     helpers: list[str] = [
         "",
@@ -462,8 +505,7 @@ def emit_riscv_division(lines: list[str]) -> None:
         "        a: u64 = riscv_unsigned_bits(dividend)",
         "        b: u64 = riscv_unsigned_bits(divisor)",
         "        value: u64 = a % b if remainder else a // b",
-        "        low: int = int(value & u64(9223372036854775807))",
-        "        return low + (-9223372036854775807 - 1) if (value >> 63) != u64(0) else low",
+        "        return riscv_i64_bits(value)",
         "    if dividend == (-9223372036854775807 - 1) and divisor == -1:",
         "        return 0 if remainder else dividend",
         "    quotient: int = dividend // divisor",
@@ -493,6 +535,7 @@ def render_tigr_source_named_symbols(function: SsaFunction, name: str,
     has_pointer_auth: bool = False
     has_riscv_register_shift: bool = False
     has_riscv_division: bool = False
+    has_riscv_multiply: bool = False
     for block_return in function.blocks:
         for instruction_return in block_return.instructions:
             if instruction_return.opcode == "control.return" \
@@ -519,6 +562,8 @@ def render_tigr_source_named_symbols(function: SsaFunction, name: str,
                 has_riscv_register_shift = True
             if instruction_return.opcode == "reg.riscv_division":
                 has_riscv_division = True
+            if instruction_return.opcode == "reg.riscv_multiply":
+                has_riscv_multiply = True
     arguments: list[str] = known_abi_arguments(name, function.convention)
     if minimum_argument_slots > len(arguments):
         registers: list[str] = call_argument_registers(function.architecture, function.convention)
@@ -544,6 +589,11 @@ def render_tigr_source_named_symbols(function: SsaFunction, name: str,
         lines.append("# ABI contract: JNI_OnUnload(JavaVM*, void*) -> void")
     if has_riscv_register_shift:
         emit_riscv_register_shift(lines)
+    if has_riscv_division or has_riscv_multiply:
+        emit_riscv_i64_bits(lines)
+    if has_riscv_multiply:
+        emit_riscv_multiply(lines)
+        has_wrapped_subtraction = True
     if has_riscv_division:
         emit_riscv_division(lines)
         has_sign_extension = True

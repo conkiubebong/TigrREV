@@ -55,6 +55,20 @@ def riscv_shift_expression(instruction: SsaInstruction, source: str) -> str:
     return integer_shift_expression(instruction.opcode[4:], source, instruction.immediate, wide)
 
 
+def riscv_m_expression(instruction: SsaInstruction, source: str) -> str:
+    width: str = "32" if "width=32" in instruction.effects else "64"
+    operands: str = source + ", " + second(instruction.reads, "undef") + ", " + width
+    if instruction.opcode == "reg.riscv_multiply":
+        high: str = "True" if "high_product" in instruction.effects else "False"
+        signed_left: str = "True" if "signed_left_operand" in instruction.effects else "False"
+        signed_right: str = "True" if "signed_right_operand" in instruction.effects else "False"
+        return result_expression(instruction, "riscv_multiply(" + operands + ", "
+                                 + high + ", " + signed_left + ", " + signed_right + ")")
+    unsigned: str = "True" if "unsigned" in instruction.effects else "False"
+    remainder: str = "True" if "remainder" in instruction.effects else "False"
+    return result_expression(instruction, "riscv_division(" + operands + ", " + unsigned + ", " + remainder + ")")
+
+
 def integer_shift_expression(operation: str, source: str, amount: int, wide: bool) -> str:
     if amount == 0:
         return source if wide else "(" + source + " & 4294967295)"
@@ -771,13 +785,8 @@ def render_instruction_with_symbols(instruction: SsaInstruction,
         return destination + " = umaddl(" + source + ", " \
             + second(instruction.reads, "unknown") + ", " \
             + accumulator_long + ");"
-    if instruction.opcode == "reg.riscv_division":
-        width: str = "32" if "width=32" in instruction.effects else "64"
-        unsigned: str = "True" if "unsigned" in instruction.effects else "False"
-        remainder: str = "True" if "remainder" in instruction.effects else "False"
-        division: str = "riscv_division(" + source + ", " + second(instruction.reads, "undef") \
-            + ", " + width + ", " + unsigned + ", " + remainder + ")"
-        return destination + " = " + result_expression(instruction, division) + ";"
+    if instruction.opcode == "reg.riscv_multiply" or instruction.opcode == "reg.riscv_division":
+        return destination + " = " + riscv_m_expression(instruction, source) + ";"
     if instruction.opcode == "reg.smaddl" or instruction.opcode == "reg.umull" \
             or instruction.opcode == "reg.udiv" or instruction.opcode == "reg.sdiv":
         if instruction.opcode == "reg.udiv":

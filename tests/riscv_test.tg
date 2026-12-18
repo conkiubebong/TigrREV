@@ -79,10 +79,46 @@ def test_division() -> None:
     discarded_ir = lift_riscv_block(discarded_rows)
     assert discarded_ir[0].opcode == "nop"
     nearby: list[int] = [0x33, 0x05, 0xB5, 0x02]  # MUL uses the same funct7
-    assert decode_one(nearby, 0, 0).mnemonic == "word"
+    assert decode_one(nearby, 0, 0).mnemonic == "mul"
 
 
 test_division()
+
+
+def test_multiply() -> None:
+    names: list[str] = ["mul", "mulh", "mulhsu", "mulhu", "mulw"]
+    for index in range(len(names)):
+        opcode: int = 0x33 if index < 4 else 0x3B
+        funct3: int = index % 4
+        code: list[int] = [opcode, 5 | (funct3 << 4), 0xB5, 0x02, 0x67, 0x80, 0x00, 0x00]
+        rows = decode_block(code, 0, 0, 2)
+        assert rows[0].mnemonic == names[index]
+        lifted: list[IrInstruction] = lift_riscv_block(rows)
+        assert lifted[0].opcode == "reg.riscv_multiply"
+        assert lifted[0].reads[0] == "x10" and lifted[0].reads[1] == "x11"
+        assert ("high_product" in lifted[0].effects) == (funct3 != 0)
+        assert ("signed_left_operand" in lifted[0].effects) == (funct3 == 1 or funct3 == 2)
+        assert ("signed_right_operand" in lifted[0].effects) == (funct3 == 1)
+        assert ("sign_extend_i32_result" in lifted[0].effects) == (index == 4)
+        source = render_tigr_source(build_ssa(build_cfg(lifted), lifted))
+        assert source.complete and "def riscv_multiply(" in source.source
+        assert ("sign_extend_i32(riscv_multiply(" in source.source) == (index == 4)
+        rows32 = decode_block(code, 0, 0, 2, -1, 32)
+        if index < 4:
+            lifted32: list[IrInstruction] = lift_riscv_block(rows32)
+            assert rows32[0].mnemonic == names[index]
+            assert "width=32" in lifted32[0].effects and "wrap_u32" in lifted32[0].effects
+        else:
+            assert rows32[0].mnemonic == "word"
+    discarded: list[int] = [0x33, 0x10, 0xB5, 0x02]
+    discarded_rows = decode_block(discarded, 0, 0, 1)
+    discarded_ir = lift_riscv_block(discarded_rows)
+    assert discarded_ir[0].opcode == "nop"
+    reserved: list[int] = [0x3B, 0x15, 0xB5, 0x02]
+    assert decode_one(reserved, 0, 0).mnemonic == "word"
+
+
+test_multiply()
 
 
 def test_common_instructions() -> None:
@@ -170,7 +206,7 @@ def test_compiler_compressed_instructions() -> None:
     assert rv32[3].mnemonic == "c.half"
     assert rv32[6].mnemonic == "c.jal" and rv32[6].operands == "1582"
     assert rv32[7].mnemonic == "c.half" and rv32[8].mnemonic == "c.half"
-    assert decode_one([0x33, 0x85, 0xB5, 0x02], 0, 0).mnemonic == "word"  # MUL
+    assert decode_one([0x33, 0x85, 0xB5, 0x02], 0, 0).mnemonic == "mul"
     alternate_link = decode_one([0xEF, 0x02, 0x40, 0x00], 0, 0)
     assert alternate_link.mnemonic == "jal" and alternate_link.operands == "x5, 4"
     assert decode_one([0x01, 0x61], 0, 0).mnemonic == "c.half"  # reserved zero C.ADDI16SP

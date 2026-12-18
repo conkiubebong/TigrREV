@@ -196,14 +196,12 @@ def decode_one(data: list[int], offset: int, address: int, bits: int = 64) -> In
             return Instruction(address, 4, name + ("w" if word_shift else ""),
                                reg_name(rd) + ", " + reg_name(rs1) + ", #" + str(amount),
                                bits)
-    if (opcode == 0x33 or (opcode == 0x3B and bits == 64)) and funct7 == 1 and funct3 >= 4:
-        division: str = "div" if funct3 < 6 else "rem"
-        if funct3 & 1 != 0:
-            division = division + "u"
-        if opcode == 0x3B:
-            division = division + "w"
-        return Instruction(address, 4, division,
-                           reg_name(rd) + ", " + reg_name(rs1) + ", " + reg_name(rs2), bits)
+    if funct7 == 1 and (opcode == 0x33 or (opcode == 0x3B and bits == 64)):
+        if opcode == 0x33 or funct3 == 0 or funct3 >= 4:
+            operations: list[str] = ["mul", "mulh", "mulhsu", "mulhu", "div", "divu", "rem", "remu"]
+            operation: str = operations[funct3] + ("w" if opcode == 0x3B else "")
+            return Instruction(address, 4, operation,
+                               reg_name(rd) + ", " + reg_name(rs1) + ", " + reg_name(rs2), bits)
     if opcode == 0x3B and bits == 64 and funct3 == 0 and (funct7 == 0 or funct7 == 0x20):
         arithmetic: str = "subw" if funct7 == 0x20 else "addw"
         return Instruction(address, 4, arithmetic, reg_name(rd) + ", "
