@@ -906,6 +906,7 @@ def lift_arm64_instruction(instruction: Arm64Instruction) -> IrInstruction:
                 ir.immediate = int(parts[2])
             if parts[0].startswith("w"):
                 ir.effects.append("wrap_u32")
+                ir.effects.append("arm64_word_operands")
             else:
                 ir.effects.append("wrap_add_i64" if addition else "wrap_sub_i64")
             if instruction.mnemonic == "adds" or instruction.mnemonic == "subs":
@@ -950,7 +951,11 @@ def lift_arm64_instruction(instruction: Arm64Instruction) -> IrInstruction:
                 ir.writes.append(parts[0])
             if is_register(parts[1]):
                 ir.reads.append(parts[1])
-            ir.effects.append("wrap_u32" if parts[0].startswith("w") else "wrap_sub_i64")
+            if parts[0].startswith("w"):
+                ir.effects.append("wrap_u32")
+                ir.effects.append("arm64_word_operands")
+            else:
+                ir.effects.append("wrap_sub_i64")
         if len(parts) == 3:
             modifier_negation: str = arm64_logical_shift_effect(parts[2])
             if modifier_negation != "":

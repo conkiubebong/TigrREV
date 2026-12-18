@@ -41,7 +41,7 @@ def arithmetic_operand(instruction: SsaInstruction, operand: str) -> str:
     # while computing a result that small-width machine arithmetic truncates.
     if "sign_extend_i32_result" in instruction.effects:
         return "sign_extend_i32(" + operand + ")"
-    if "wrap_u32" in instruction.effects:
+    if "arm64_word_operands" in instruction.effects:
         return "(" + operand + " & 4294967295)"
     return operand
 
