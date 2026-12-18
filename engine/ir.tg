@@ -432,13 +432,15 @@ def attach_arm64_arithmetic_modifier(ir: IrInstruction, operand: str) -> bool:
     return True
 
 
-def attach_arm64_stack_pair(ir: IrInstruction, parts: list[str], slot: str) -> None:
+def attach_arm64_stack_pair(ir: IrInstruction, parts: list[str], slot: str, load: bool) -> None:
     if len(parts) != 3 or not parts[2].endswith("]") or not slot.startswith("stack"):
         return
     if not is_register(parts[0]) or not is_register(parts[1]):
         return
     register_class: str = parts[0][0]
     if register_class not in ["x", "w"] or not parts[1].startswith(register_class):
+        return
+    if load and (parts[0] == parts[1] or parts[0].endswith("zr") or parts[1].endswith("zr")):
         return
     displacement: str = slot[5:]
     if displacement.startswith("+"):
@@ -447,9 +449,14 @@ def attach_arm64_stack_pair(ir: IrInstruction, parts: list[str], slot: str) -> N
     if displacement != "" and str(offset) != displacement:
         return
     lane_bytes: int = 8 if register_class == "x" else 4
-    ir.memory_writes[0] = arm64_stack_slot(offset)
-    ir.memory_writes.append(arm64_stack_slot(offset + lane_bytes))
-    ir.effects.append("arm64_stack_pair")
+    if load:
+        ir.memory_reads[0] = arm64_stack_slot(offset)
+        ir.memory_reads.append(arm64_stack_slot(offset + lane_bytes))
+        ir.effects.append("arm64_stack_pair_load")
+    else:
+        ir.memory_writes[0] = arm64_stack_slot(offset)
+        ir.memory_writes.append(arm64_stack_slot(offset + lane_bytes))
+        ir.effects.append("arm64_stack_pair")
     ir.effects.append("width=" + str(lane_bytes * 8))
 
 
@@ -469,7 +476,7 @@ def lift_arm64_instruction(instruction: Arm64Instruction) -> IrInstruction:
             if is_register(parts[1]):
                 ir.reads.append(parts[1])
             add_arm64_memory_base(ir, parts[2], parts[3] if len(parts) > 3 else "")
-            attach_arm64_stack_pair(ir, parts, slot)
+            attach_arm64_stack_pair(ir, parts, slot, False)
     elif instruction.mnemonic == "fmov":
         ir.opcode = "reg.fmove"
         if len(parts) == 2:
@@ -779,12 +786,14 @@ def lift_arm64_instruction(instruction: Arm64Instruction) -> IrInstruction:
         ir.opcode = "stack.restore"
         ir.effects.append("read_memory")
         if len(parts) >= 3:
-            ir.memory_reads.append(memory_slot(parts[2]))
+            load_slot: str = memory_slot(parts[2])
+            ir.memory_reads.append(load_slot)
             if is_register(parts[0]):
                 ir.writes.append(parts[0])
             if is_register(parts[1]):
                 ir.writes.append(parts[1])
             add_arm64_memory_base(ir, parts[2], parts[3] if len(parts) > 3 else "")
+            attach_arm64_stack_pair(ir, parts, load_slot, True)
     elif instruction.mnemonic == "ldarb":
         ir.opcode = "memory.atomic_load"
         ir.effects.append("read_memory")

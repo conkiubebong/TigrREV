@@ -37,7 +37,8 @@ Conflicting covering values keep the memory-join warning.
 A store through an unmodeled address, an opaque call, or an unknown encoding
 can invalidate prior memory evidence. Pair loads and stores preserve their
 pre- or post-index writeback in TigrIL, so an identical displacement after
-writeback refers to a different stack version.
+writeback refers to a different stack version. The pair forwarding below
+uses the fixed-offset encodings.
 
 Regression cases cover a disjoint halfword store, an overlapping halfword
 store, and stack changes by arithmetic and by `ldp` writeback. The
@@ -151,6 +152,46 @@ foreach ($name in 'pair_x_first', 'pair_x_second', 'pair_w_first', 'pair_w_secon
     if ($LASTEXITCODE -ne 0) { throw "Packaging failed for $name" }
 }
 wsl.exe -- python3 tests/fixtures/verify-arm64-stack-pair.py "$dir/fixture" --candidate-dir $dir
+```
+
+### Scalar pair loads in private AArch64 frames
+
+An offset-only `LDP` relative to `SP` can resolve each destination
+independently. The two source values come from the memory state before the
+load. For W destinations each result is masked to 32 bits, clearing the
+upper half of the corresponding X register. If the two W lanes read the
+low and high halves of one X spill, each carries its own bit shift.
+Promotion requires two distinct destinations, two known source values,
+and both lane ranges wholly inside the private frame. Writeback forms,
+vector pairs and pairs with a zero or repeated destination remain explicit
+in the analysis.
+[Arm LDP instruction reference](https://documentation-service.arm.com/static/6245c734b059dc5ff9a8bdab#page=911)
+
+The fixture covers both X lanes, reversed destination order, and low and
+high W results from a single X store. GNU `objdump` matched all 29
+instructions in the five leaf functions. QEMU AArch64, a Python model,
+and the Linux x64 libraries agreed on 2,405 results across 481 argument pairs.
+The checked ABI callbacks matched on the same corpus.
+
+```sh
+mkdir -p work/arm64-stack-pair-load
+aarch64-linux-gnu-as tests/fixtures/arm64-stack-pair-load.s -o work/arm64-stack-pair-load/fixture.o
+aarch64-linux-gnu-ld -static work/arm64-stack-pair-load/fixture.o -o work/arm64-stack-pair-load/fixture
+```
+
+```powershell
+$dir = 'work/arm64-stack-pair-load'
+.\scripts\compare-objdump.ps1 -InputPath "$dir/fixture" -FileOffset 0xb0 `
+  -Address 0x4000b0 -InstructionCount 29 -Architecture arm64 -StrictCount
+foreach ($name in 'pair_load_x_first', 'pair_load_x_second', 'pair_load_x_cross', 'pair_load_w_low', 'pair_load_w_high') {
+    $arity = if ($name -like 'pair_load_x_*') { 2 } else { 1 }
+    .\out\tigrrev.exe decompile-name "$dir/fixture" $name "$dir/$name.tg"
+    if ($LASTEXITCODE -ne 0) { throw "Export failed for $name" }
+    .\scripts\package-tigr-candidate.ps1 -CandidatePath "$dir/$name.tg" `
+      -FunctionName $name -Arity $arity -ProjectDir "$dir/$name-project" -OutputPath "$dir/$name.so"
+    if ($LASTEXITCODE -ne 0) { throw "Packaging failed for $name" }
+}
+wsl.exe -- python3 tests/fixtures/verify-arm64-stack-pair-load.py "$dir/fixture" --candidate-dir $dir
 ```
 
 ### Register joins and analysis limits

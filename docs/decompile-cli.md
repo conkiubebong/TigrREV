@@ -38,10 +38,11 @@ For a named AArch64 ELF leaf, the CLI and desktop can emit private stack spills 
 Tigr values. It requires the full executable symbol range, one straight-line
 body, a balanced 16-byte-aligned frame, and a canonical `ret`. It checks each
 immediate stack access against the frame and requires SSA to identify a store
-to the same byte range. A 64-bit load takes the stored value directly.
-Loads of 8, 16, and 32 bits take the low bits of the stored value. A signed
+covering each load. A 64-bit load takes the stored value directly. Loads of
+8, 16, and 32 bits extract their byte range from the stored value. A signed
 load extends to its encoded destination width. A W destination clears the
-upper 32 bits of the corresponding X register. Register-only instructions
+upper 32 bits of the corresponding X register. Fixed-offset scalar pair
+transfers are checked one lane at a time. Register-only instructions
 cannot observe or modify the private frame. Incoming ABI slots referenced
 by removed stores remain in the generated signature.
 

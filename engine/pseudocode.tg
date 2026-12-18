@@ -382,6 +382,22 @@ def extended_load_value(source: str, mask: int, effects: list[str], shift: int) 
     return value
 
 
+def render_stack_restore(instruction: SsaInstruction) -> str:
+    if "arm64_stack_pair_load" not in instruction.effects or len(instruction.writes) != 2 \
+            or len(instruction.memory_values) != 2 or len(instruction.memory_lane_shifts) != 2:
+        return "stack_restore();"
+    for value in instruction.memory_values:
+        if value == "undef" or value.startswith("memory_"):
+            return "stack_restore(); /* unresolved pair at " + ", ".join(instruction.memory_reads) + " */"
+    values: list[str] = []
+    mask: int = narrow_transfer_mask(instruction.effects)
+    for lane in range(2):
+        source: str = instruction.memory_values[lane]
+        values.append(extended_load_value(source, mask, instruction.effects, instruction.memory_lane_shifts[lane])
+                      if mask != 0 else source)
+    return ", ".join(instruction.writes) + " = (" + ", ".join(values) + ");"
+
+
 def render_memory_load(instruction: SsaInstruction, destination: str, source: str) -> str:
     memory_read: str = first(instruction.memory_reads, "memory")
     resolved_memory: str = first(instruction.memory_values, "undef")
@@ -969,7 +985,7 @@ def render_instruction_with_symbols(instruction: SsaInstruction,
     if instruction.opcode == "stack.save":
         return "stack_save();"
     if instruction.opcode == "stack.restore":
-        return "stack_restore();"
+        return render_stack_restore(instruction)
     if instruction.opcode == "nop":
         return "nop;"
     if instruction.opcode == "control.call":

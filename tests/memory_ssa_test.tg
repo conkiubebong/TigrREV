@@ -165,10 +165,26 @@ def test_arm64_pair_store() -> None:
     check_arm64_load([0xF90007E2, 0xA9000420, 0xF94007E0], 2, "undef")
 
 
+def test_arm64_pair_load() -> None:
+    swapped: SsaFunction = arm64_memory_ssa([0xA90007E0, 0xA94003E1, 0xD65F03C0])
+    assert swapped.blocks[0].instructions[1].memory_values == ["arg_x0", "arg_x1"]
+    assert swapped.blocks[0].instructions[1].writes == ["x1#1", "x0#1"]
+    assert "x1#1, x0#1 = (arg_x0, arg_x1);" in render_function(swapped)
+    words: SsaFunction = arm64_memory_ssa([0xF90007E0, 0x294103E1, 0xD65F03C0])
+    assert words.blocks[0].instructions[1].memory_values == ["arg_x0", "arg_x0"]
+    assert words.blocks[0].instructions[1].memory_lane_shifts == [0, 32]
+    assert words.blocks[0].instructions[1].writes == ["x1#1", "x0#1"]
+    assert "x1#1, x0#1 = (arg_x0 & 4294967295, (arg_x0 >> 32) & 4294967295);" in render_function(words)
+    missing: SsaFunction = arm64_memory_ssa([0xF90003E0, 0xA94007E0, 0xD65F03C0])
+    assert missing.blocks[0].instructions[1].memory_values == ["arg_x0", "undef"]
+    assert "unresolved pair" in render_function(missing)
+
+
 test_store_then_load()
 test_conflicting_memory_join_is_explicit()
 test_opaque_call_invalidates_memory_facts()
 test_decoded_arm64_stack_ranges()
 test_arm64_stack_slice_join()
 test_arm64_pair_store()
+test_arm64_pair_load()
 print("memory SSA tests: ok")

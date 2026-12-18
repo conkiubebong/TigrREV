@@ -101,4 +101,10 @@ check_frame([0xD10043FF, 0xA9007FE0, 0xF94007E0, 0x910043FF, 0xD65F03C0],
 # The second lane falls outside the declared frame even if only the first is read.
 check_frame([0xD10043FF, 0xA90087E0, 0xF94007E0, 0x910043FF, 0xD65F03C0],
             True, -1, pair_signature)
+check_frame([0xD10043FF, 0xA90007E0, 0xA94003E1, 0x910043FF, 0xD65F03C0],
+            True, 2, pair_signature)
+check_frame([0xD10043FF, 0xF90007E0, 0x294103E1, 0x910043FF, 0xD65F03C0],
+            True, 1, signature)
+check_frame([0xD10043FF, 0xF90003E0, 0xA94007E0, 0x910043FF, 0xD65F03C0],
+            True, -1, signature)
 print("ARM64 private stack export tests: ok")

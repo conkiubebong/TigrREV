@@ -26,6 +26,13 @@ the same private frame. Check both lanes, a disjoint spill and a store that
 extends past the frame in the
 [pair-store fixture](../../docs/ssa.md#scalar-pair-stores-in-private-aarch64-frames).
 
+For scalar `LDP`, capture both values from the same incoming memory state
+and retain a separate byte shift for each lane. Before eliminating the
+load, verify two distinct registers and two initialized ranges wholly
+inside the private frame. Replay exchanged destinations and an X spill
+read as two W lanes with the
+[pair-load fixture](../../docs/ssa.md#scalar-pair-loads-in-private-aarch64-frames).
+
 At an opaque call, capture operand values before applying ABI clobbers.
 For the RISC-V scalar path, define the result in `a0` and invalidate the
 other caller-saved integer registers. Track undefined inputs through

@@ -76,11 +76,12 @@ def arm64_private_stack_access(word: int, frame_size: int, item: SsaInstruction)
 
 
 def arm64_private_stack_pair(word: int, frame_size: int, item: SsaInstruction) -> bool:
-    # Require offset-only STP with SP as the base and two scalar lanes.
-    encoding: int = word & 0xFFC003E0
-    if encoding != 0xA90003E0 and encoding != 0x290003E0:
+    # Require offset-only LDP or STP with SP as the base and two scalar lanes.
+    load: bool = item.opcode == "stack.restore"
+    if load != ((word & 0x00400000) != 0):
         return False
-    if "arm64_stack_pair" not in item.effects or len(item.memory_writes) != 2:
+    encoding: int = word & 0xFF8003E0
+    if encoding != 0xA90003E0 and encoding != 0x290003E0:
         return False
     first: int = word & 31
     second: int = (word >> 10) & 31
@@ -90,9 +91,21 @@ def arm64_private_stack_pair(word: int, frame_size: int, item: SsaInstruction) -
     offset: int = ((word >> 15) & 127) * width
     if offset >= 64 * width or offset > frame_size - 2 * width:
         return False
-    return "width=" + str(width * 8) in item.effects \
-        and item.memory_writes[0] == arm64_stack_slot(offset) \
-        and item.memory_writes[1] == arm64_stack_slot(offset + width)
+    if "width=" + str(width * 8) not in item.effects:
+        return False
+    first_slot: str = arm64_stack_slot(offset)
+    second_slot: str = arm64_stack_slot(offset + width)
+    if load:
+        if first == second or first == 31 or second == 31 or "arm64_stack_pair_load" not in item.effects \
+                or len(item.memory_values) != 2 or len(item.memory_lane_shifts) != 2 or len(item.writes) != 2 \
+                or (width == 4) != ("arm64_w_load" in item.effects):
+            return False
+        for value in item.memory_values:
+            if value == "undef" or value.startswith("memory_"):
+                return False
+        return len(item.memory_reads) == 2 and item.memory_reads[0] == first_slot and item.memory_reads[1] == second_slot
+    return "arm64_stack_pair" in item.effects and len(item.memory_writes) == 2 \
+        and item.memory_writes[0] == first_slot and item.memory_writes[1] == second_slot
 
 
 def count_arm64_store_argument(register: int, written: int, observed: int) -> int:
@@ -121,11 +134,17 @@ def promote_arm64_private_stack(data: list[int], offset: int, size: int,
     for index in range(1, count - 2):
         word: int = read_u32(data, offset + index * 4)
         item: SsaInstruction = block.instructions[index]
-        if item.opcode == "stack.save":
+        if item.opcode == "stack.save" or item.opcode == "stack.restore":
             if not arm64_private_stack_pair(word, frame_size, item):
                 return -1
-            preserved_arguments = count_arm64_store_argument(word & 31, written_registers, preserved_arguments)
-            preserved_arguments = count_arm64_store_argument((word >> 10) & 31, written_registers, preserved_arguments)
+            first: int = word & 31
+            second: int = (word >> 10) & 31
+            if item.opcode == "stack.restore":
+                written_registers = written_registers | (1 << first) | (1 << second)
+                has_load = True
+            else:
+                preserved_arguments = count_arm64_store_argument(first, written_registers, preserved_arguments)
+                preserved_arguments = count_arm64_store_argument(second, written_registers, preserved_arguments)
             continue
         if item.opcode == "memory.store" or item.opcode == "memory.load":
             if not arm64_private_stack_access(word, frame_size, item):
