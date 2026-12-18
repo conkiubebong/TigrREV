@@ -136,6 +136,26 @@ digests, addresses, byte counts, and individual SSA samples. Separate CLI
 runs produced identical pseudocode for the native samples and identical
 Dalvik IR and pseudocode for the checked switch and rethrow methods.
 
+### CFG lookup comparison
+
+Both Windows x64 harnesses were built in release mode with DaoMai 0.2.29.
+They alternated order across five batches of 20 timed passes per input. The
+table reports the median for CFG construction on identical lifted TigrIL
+windows. The baseline is commit `790253e`.
+
+| AArch64 input | Bytes | Baseline ms | Indexed ms |
+| --- | ---: | ---: | ---: |
+| `cfg_branch_chain` with 511 conditional branches | 4,092 | 6.304 | 1.229 |
+| Authorized `libmediapage.so` `JNI_OnLoad` | 3,748 | 0.671 | 0.356 |
+| `arm64_difference` with one conditional branch | 24 | 0.003 | 0.008 |
+
+The 24-byte sample took 5 µs more with the indexes. The CSV under
+`work/cfg-index/` records all samples, input and executable SHA-256 digests,
+and window bounds. CLI comparisons on the branch chain, native fixtures,
+both authorized JNI windows, and the Dalvik switch and rethrow cases
+produced identical reports.
+[CFG fixture and build commands](cfg.md)
+
 ## Source-backed decoder, DEX and UI baseline
 
 Build the AArch64 fixture with GNU Binutils in WSL. The decimal address

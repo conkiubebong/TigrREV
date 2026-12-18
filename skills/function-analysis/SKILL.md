@@ -5,6 +5,11 @@ description: Recover function boundaries, CFGs and call relationships with expli
 
 Check symbols, unwind evidence and decoded control flow before choosing a bounded range. Distinguish CFG predecessors from call graph edges. Preserve unknown targets and verify that a structured transform accounts for all incoming edges.
 
+When indexing CFG construction, preserve the first instruction and block at
+each address. Keep branches and switch edges in their original order. Verify
+that repeated cases, equal destinations, and absent targets leave the
+expected predecessor lists. [CFG fixture and benchmark](../../docs/cfg.md)
+
 For an ELF without section headers, locate the unwind search table through
 `PT_GNU_EH_FRAME` and require a matching file-backed `PT_LOAD` mapping.
 Keep every encoded value within the header extent. Use the resulting

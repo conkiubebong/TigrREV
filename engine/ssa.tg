@@ -1,6 +1,6 @@
 """Register SSA construction over the TigrRev control-flow graph."""
 
-from engine.cfg import BasicBlock, ControlFlowGraph
+from engine.cfg import BasicBlock, ControlFlowGraph, block_indices, instruction_indices
 from engine.abi import (argument_registers, argument_value, arm64_scalar_call_clobbers, call_argument_registers,
                          call_return_register, infer_architecture, riscv_call_clobbers)
 from engine.ir import IrInstruction, parse_ir_number
@@ -267,21 +267,8 @@ def set_value(layout: RegisterLayout, state: RegisterState, name: str, value: st
         state.values[index] = value
 
 
-def first_source_indices(instructions: list[IrInstruction]) -> dict[int, int]:
-    indices: dict[int, int] = {}
-    for index in range(len(instructions)):
-        address: int = instructions[index].address
-        if address not in indices:
-            indices[address] = index
-    return indices
-
-
 def predecessor_indices(graph: ControlFlowGraph) -> list[list[int]]:
-    indices: dict[int, int] = {}
-    for index in range(len(graph.blocks)):
-        start: int = graph.blocks[index].start
-        if start not in indices:
-            indices[start] = index
+    indices: dict[int, int] = block_indices(graph)
     ordered_indices: list[list[int]] = []
     for block in graph.blocks:
         predecessors: list[int] = []
@@ -659,7 +646,7 @@ def build_ssa(graph: ControlFlowGraph, instructions: list[IrInstruction],
               dex_register_count: int = -1, convention: str = "") -> SsaFunction:
     layout: RegisterLayout = RegisterLayout(dex_register_count)
     counters: RegisterState = RegisterState(len(layout.names))
-    source_indices: dict[int, int] = first_source_indices(instructions)
+    source_indices: dict[int, int] = instruction_indices(instructions)
     predecessors_per_block: list[list[int]] = predecessor_indices(graph)
     outputs: list[RegisterState] = []
     memory_outputs: list[MemoryState] = []

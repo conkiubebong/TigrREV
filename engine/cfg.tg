@@ -25,25 +25,11 @@ class ControlFlowGraph:
         self.blocks = []
 
 
-class EdgeInfo:
-    opcode: str
-    target: int
-
-    def __init__(self, opcode: str, target: int) -> None:
-        self.opcode = opcode
-        self.target = target
-
-
 def contains(values: list[int], value: int) -> bool:
     for item in values:
         if item == value:
             return True
     return False
-
-
-def add_leader(leaders: list[int], value: int) -> None:
-    if not contains(leaders, value):
-        leaders.append(value)
 
 
 def is_branch(opcode: str) -> bool:
@@ -59,74 +45,83 @@ def is_terminal(opcode: str) -> bool:
         or opcode == "control.dex_rethrow_local"
 
 
-def block_index(graph: ControlFlowGraph, start: int) -> int:
-    for i in range(len(graph.blocks)):
-        if graph.blocks[i].start == start:
-            return i
-    return -1
+def block_indices(graph: ControlFlowGraph) -> dict[int, int]:
+    indices: dict[int, int] = {}
+    for index in range(len(graph.blocks)):
+        start: int = graph.blocks[index].start
+        if start not in indices:
+            indices[start] = index
+    return indices
 
 
-def add_successor(graph: ControlFlowGraph, block: BasicBlock, target: int) -> None:
-    if block_index(graph, target) >= 0 and not contains(block.successors, target):
+def add_successor(indices: dict[int, int], block: BasicBlock, target: int) -> None:
+    if target in indices and not contains(block.successors, target):
         block.successors.append(target)
 
 
-def instruction_at(instructions: list[IrInstruction], address: int) -> EdgeInfo:
-    for instruction in instructions:
-        if instruction.address == address:
-            return EdgeInfo(instruction.opcode, instruction.target)
-    return EdgeInfo("unknown", 0)
+def instruction_indices(instructions: list[IrInstruction]) -> dict[int, int]:
+    indices: dict[int, int] = {}
+    for index in range(len(instructions)):
+        address: int = instructions[index].address
+        if address not in indices:
+            indices[address] = index
+    return indices
 
 
 def build_cfg(instructions: list[IrInstruction],
               switch_targets: dict[int, list[int]] = {}) -> ControlFlowGraph:
     if len(instructions) == 0:
         return ControlFlowGraph(0)
-    leaders: list[int] = [instructions[0].address]
+    leaders: dict[int, bool] = {instructions[0].address: True}
     for i in range(len(instructions)):
         instruction: IrInstruction = instructions[i]
         if instruction.opcode == "control.jump" \
                 or instruction.opcode == "control.indirect_jump" \
                 or instruction.opcode == "control.dex_rethrow_local" \
                 or is_branch(instruction.opcode):
-            add_leader(leaders, instruction.target)
+            leaders[instruction.target] = True
             if i + 1 < len(instructions):
-                add_leader(leaders, instructions[i + 1].address)
+                leaders[instructions[i + 1].address] = True
         elif instruction.opcode == "control.return" or instruction.opcode == "control.switch" \
                 or instruction.opcode == "control.dex_throw":
             if instruction.opcode == "control.switch" and instruction.address in switch_targets:
                 for case_index in range(len(switch_targets[instruction.address])):
-                    add_leader(leaders, switch_targets[instruction.address][case_index])
+                    leaders[switch_targets[instruction.address][case_index]] = True
             if i + 1 < len(instructions):
-                add_leader(leaders, instructions[i + 1].address)
+                leaders[instructions[i + 1].address] = True
     graph: ControlFlowGraph = ControlFlowGraph(instructions[0].address)
     for instruction in instructions:
-        if len(graph.blocks) == 0 or contains(leaders, instruction.address):
+        if instruction.address in leaders:
             graph.blocks.append(BasicBlock(instruction.address))
         graph.blocks[len(graph.blocks) - 1].addresses.append(instruction.address)
+    source_indices: dict[int, int] = instruction_indices(instructions)
+    blocks_by_start: dict[int, int] = block_indices(graph)
     for i in range(len(graph.blocks)):
         block: BasicBlock = graph.blocks[i]
-        if len(block.addresses) == 0:
-            continue
         last_address: int = block.addresses[len(block.addresses) - 1]
-        last: EdgeInfo = instruction_at(instructions, last_address)
+        last: IrInstruction = instructions[source_indices[last_address]]
         if last.opcode == "control.jump" or last.opcode == "control.dex_rethrow_local":
-            add_successor(graph, block, last.target)
+            add_successor(blocks_by_start, block, last.target)
         elif last.opcode == "control.switch":
             if last_address in switch_targets:
+                seen_targets: dict[int, bool] = {}
                 for case_index in range(len(switch_targets[last_address])):
-                    add_successor(graph, block, switch_targets[last_address][case_index])
+                    case_target: int = switch_targets[last_address][case_index]
+                    if case_target in blocks_by_start and case_target not in seen_targets:
+                        seen_targets[case_target] = True
+                        block.successors.append(case_target)
         elif last.opcode == "control.indirect_jump":
             pass
         elif is_branch(last.opcode):
-            add_successor(graph, block, last.target)
+            add_successor(blocks_by_start, block, last.target)
             if i + 1 < len(graph.blocks):
-                add_successor(graph, block, graph.blocks[i + 1].start)
+                add_successor(blocks_by_start, block, graph.blocks[i + 1].start)
         elif not is_terminal(last.opcode) and i + 1 < len(graph.blocks):
-            add_successor(graph, block, graph.blocks[i + 1].start)
+            add_successor(blocks_by_start, block, graph.blocks[i + 1].start)
+    unique_starts: bool = len(blocks_by_start) == len(graph.blocks)
     for block in graph.blocks:
         for target in block.successors:
-            target_index: int = block_index(graph, target)
-            if target_index >= 0 and not contains(graph.blocks[target_index].predecessors, block.start):
+            target_index: int = blocks_by_start[target]
+            if unique_starts or not contains(graph.blocks[target_index].predecessors, block.start):
                 graph.blocks[target_index].predecessors.append(block.start)
     return graph
