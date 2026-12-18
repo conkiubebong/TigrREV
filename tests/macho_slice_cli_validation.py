@@ -217,6 +217,30 @@ def check(cli: Path, inputs: Path, artifacts: Path, stripped: bool,
         assert "file_content=different" in unavailable_starts
         assert not any(line.startswith("linker_") for line in unavailable_starts)
 
+        # The assembly aligns each entry to 32 bytes. Move the two local-branch
+        # bodies between their established linker slots without altering the table.
+        stripped_address = int(re.search(r"address=(\d+) ", stripped_section).group(1))
+        first = stripped_offset + branch_offset
+        second = first + 32
+        source_bytes = stripped_image.read_bytes()
+        moved = artifacts / f"{arch}-stripped-moved.macho"
+        moved.write_bytes(source_bytes[:first] + source_bytes[second:second + 32]
+                          + source_bytes[first:second] + source_bytes[second + 32:])
+        assert not any(line.startswith("linker_match=") for line in run("diff", stripped_image, moved))
+        moved_comparison = run("diff", stripped_image, moved, "--match-functions")
+        expected = (f"linker_match=identical-bytes left_address={stripped_address + branch_offset} "
+                    f"right_address={stripped_address + branch_offset + 32} "
+                    f"size={size} size_source=reachable-return")
+        assert "linker_matches=1" in moved_comparison and expected in moved_comparison
+        assert expected in run("diff", original, moved, "--match-functions")
+
+        duplicate = artifacts / f"{arch}-stripped-duplicate.macho"
+        duplicate.write_bytes(source_bytes[:second] + source_bytes[first:second] + source_bytes[second + 32:])
+        for lhs, rhs in ((stripped_image, duplicate), (duplicate, stripped_image),
+                         (original, stripped_image), (stripped_image, stripped_image)):
+            assert not any(line.startswith("linker_match=")
+                           for line in run("diff", lhs, rhs, "--match-functions"))
+
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)

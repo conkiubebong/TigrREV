@@ -456,6 +456,12 @@ def diff_files(args: list[str], base: int) -> int:
                   + " right_address=" + str(match.right_address)
                   + " size=" + str(match.size)
                   + diff_size_sources(match.left_size_source, match.right_size_source))
+        if len(diff.linker_matches) > 0:
+            print("linker_matches=" + str(len(diff.linker_matches)))
+            for linker_match in diff.linker_matches:
+                print("linker_match=identical-bytes left_address=" + str(linker_match.left_address)
+                      + " right_address=" + str(linker_match.right_address)
+                      + " size=" + str(linker_match.size) + " size_source=reachable-return")
     return 0
 
 

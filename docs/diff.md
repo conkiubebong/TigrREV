@@ -70,7 +70,15 @@ executable section. Both images must supply a validated linker start
 at that position. Entries can report `equal`, `different`, or
 `unavailable`, along with each virtual address and recovered size.
 These rows also appear when only one of the two inputs retains names.
-They compare positions and do not claim a relocated function was matched.
+These rows describe position-based comparisons.
+
+With `--match-functions`, `linker_match=identical-bytes` can pair
+recovered bodies at different positions when at least one start is
+unnamed. A pair must have different virtual addresses and must fall
+outside the same-position comparison above. It needs a unique size and
+fingerprint on each side followed by exact byte equality. Named linker
+starts participate in the uniqueness check. Each row reports both virtual
+addresses and the recovered body size.
 
 The extra `function_match=identical-bytes` rows record names, addresses, and
 size. The original added and removed rows are preserved. An exact byte

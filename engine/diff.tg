@@ -2,7 +2,7 @@
 
 from engine.binary import BinaryInfo, SectionInfo, inspect_bytes
 from engine.functions import executable_file_offset, is_executable, macho_start_index
-from engine.macho_ranges import macho_body_size, recover_macho_body_sizes, supports_macho_body_recovery
+from engine.macho_ranges import cached_macho_body_size, recover_macho_body_sizes, supports_macho_body_recovery
 from engine.symbols import SymbolInfo, parse_symbols
 
 
@@ -66,6 +66,17 @@ class LinkerEntry:
         self.comparison = comparison
 
 
+class LinkerMatch:
+    left_address: int
+    right_address: int
+    size: int
+
+    def __init__(self, left_address: int, right_address: int, size: int) -> None:
+        self.left_address = left_address
+        self.right_address = right_address
+        self.size = size
+
+
 class BinaryDiff:
     left: BinaryInfo
     right: BinaryInfo
@@ -73,6 +84,7 @@ class BinaryDiff:
     entries: list[DiffEntry]
     section_entries: list[DiffEntry]
     linker_entries: list[LinkerEntry]
+    linker_matches: list[LinkerMatch]
     function_matches: list[FunctionMatch]
 
     def __init__(self, left: BinaryInfo, right: BinaryInfo) -> None:
@@ -82,6 +94,7 @@ class BinaryDiff:
         self.entries = []
         self.section_entries = []
         self.linker_entries = []
+        self.linker_matches = []
         self.function_matches = []
 
 
@@ -276,13 +289,15 @@ def recovered_size_source(symbol: SymbolInfo, recovered: dict[int, int]) -> str:
     return ""
 
 
+def compatible_linker_tables(left: BinaryInfo, right: BinaryInfo) -> bool:
+    return supports_macho_body_recovery(left) and supports_macho_body_recovery(right) \
+        and left.machine == right.machine and left.bits == right.bits \
+        and len(left.function_starts) > 0 and len(right.function_starts) > 0
+
+
 def append_linker_entries(result: BinaryDiff, left_data: list[int], right_data: list[int],
                           left_named: dict[int, bool], right_named: dict[int, bool],
                           left_recovered: dict[int, int], right_recovered: dict[int, int]) -> None:
-    if not supports_macho_body_recovery(result.left) or not supports_macho_body_recovery(result.right) \
-            or result.left.machine != result.right.machine or result.left.bits != result.right.bits \
-            or len(result.left.function_starts) == 0 or len(result.right.function_starts) == 0:
-        return
     names: list[str] = []
     left_indices: dict[str, int] = {}
     right_indices: dict[str, int] = {}
@@ -311,10 +326,8 @@ def append_linker_entries(result: BinaryDiff, left_data: list[int], right_data: 
                     or result.right.function_starts[right_index] != right_address \
                     or (left_address in left_named and right_address in right_named):
                 continue
-            left_size: int = left_recovered[left_address] if left_address in left_recovered \
-                else macho_body_size(left_data, result.left, left_address)
-            right_size: int = right_recovered[right_address] if right_address in right_recovered \
-                else macho_body_size(right_data, result.right, right_address)
+            left_size: int = cached_macho_body_size(left_data, result.left, left_address, left_recovered)
+            right_size: int = cached_macho_body_size(right_data, result.right, right_address, right_recovered)
             comparison: DiffEntry = DiffEntry(section_name, right_address, left_size, right_size,
                                                "", left_address=left_address, right_address=right_address)
             compare_content(comparison, left_data,
@@ -324,6 +337,40 @@ def append_linker_entries(result: BinaryDiff, left_data: list[int], right_data: 
             comparison.left_size_source = "reachable-return" if left_size > 0 else ""
             comparison.right_size_source = "reachable-return" if right_size > 0 else ""
             result.linker_entries.append(LinkerEntry(offset, comparison))
+
+
+def linker_body_index(data: list[int], info: BinaryInfo, recovered: dict[int, int]) -> dict[str, int]:
+    bodies: dict[str, int] = {}
+    for address in info.function_starts:
+        size: int = cached_macho_body_size(data, info, address, recovered)
+        offset: int = executable_file_offset(info, address, size, len(data))
+        if not valid_file_range(data, offset, size):
+            continue
+        key: str = str(size) + "/" + str(section_hash(data, offset, size))
+        bodies[key] = -1 if key in bodies else address
+    return bodies
+
+
+def append_linker_matches(result: BinaryDiff, left_data: list[int], right_data: list[int],
+                          left_named: dict[int, bool], right_named: dict[int, bool],
+                          left_recovered: dict[int, int], right_recovered: dict[int, int]) -> None:
+    left_bodies: dict[str, int] = linker_body_index(left_data, result.left, left_recovered)
+    right_bodies: dict[str, int] = linker_body_index(right_data, result.right, right_recovered)
+    positional: dict[int, int] = {}
+    for linker in result.linker_entries:
+        positional[linker.comparison.left_address] = linker.comparison.right_address
+    for key in left_bodies.keys():
+        left: int = left_bodies[key]
+        right: int = right_bodies[key] if key in right_bodies else -1
+        if left < 0 or right < 0 or left == right \
+                or (left in positional and positional[left] == right) \
+                or (left in left_named and right in right_named):
+            continue
+        size: int = left_recovered[left]
+        left_offset: int = executable_file_offset(result.left, left, size, len(left_data))
+        right_offset: int = executable_file_offset(result.right, right, size, len(right_data))
+        if equal_bytes(left_data, left_offset, right_data, right_offset, size):
+            result.linker_matches.append(LinkerMatch(left, right, size))
 
 
 def diff_bytes(left_data: list[int], right_data: list[int],
@@ -373,8 +420,12 @@ def diff_bytes(left_data: list[int], right_data: list[int],
             entry.status = "changed"
         result.entries.append(entry)
     append_section_diffs(result, left_data, right_data)
-    append_linker_entries(result, left_data, right_data, left_named, right_named,
-                          left_recovered, right_recovered)
+    if compatible_linker_tables(result.left, result.right):
+        append_linker_entries(result, left_data, right_data, left_named, right_named,
+                              left_recovered, right_recovered)
+        if match_functions:
+            append_linker_matches(result, left_data, right_data, left_named, right_named,
+                                  left_recovered, right_recovered)
     if match_functions:
         append_function_matches(result, left_data, right_data, left_symbols, right_symbols,
                                 left_indices, right_indices, left_recovered, right_recovered)

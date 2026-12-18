@@ -38,6 +38,13 @@ def supports_macho_body_recovery(info: BinaryInfo) -> bool:
     return info.format == "Mach-O" and (info.machine == "arm64" or info.machine == "x86-64")
 
 
+def cached_macho_body_size(data: list[int], info: BinaryInfo, address: int,
+                           sizes: dict[int, int]) -> int:
+    if address not in sizes:
+        sizes[address] = macho_body_size(data, info, address)
+    return sizes[address]
+
+
 def recover_macho_body_sizes(data: list[int], info: BinaryInfo,
                             symbols: list[SymbolInfo]) -> dict[int, int]:
     sizes: dict[int, int] = {}
@@ -47,9 +54,7 @@ def recover_macho_body_sizes(data: list[int], info: BinaryInfo,
         symbol: SymbolInfo = symbols[index]
         if not symbol.defined or symbol.kind != "func" or symbol.size != 0:
             continue
-        address: int = symbol.address
-        if address not in sizes:
-            sizes[address] = macho_body_size(data, info, address)
-        if sizes[address] > 0:
-            symbols[index].size = sizes[address]
+        size: int = cached_macho_body_size(data, info, symbol.address, sizes)
+        if size > 0:
+            symbols[index].size = size
     return sizes

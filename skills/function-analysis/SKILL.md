@@ -26,6 +26,9 @@ matches.
 For anonymous starts, a shared section-relative offset provides a
 positional comparison only. Require a unique section name and a
 validated linker start in both images.
+To pair moved anonymous bodies, require unique fingerprints among
+recovered linker ranges on each side and verify exact bytes. Count
+named linker ranges when checking uniqueness.
 
 For Dalvik, split blocks at protected-range boundaries, decoded handler
 targets, and after each protected instruction that can throw. Record the
