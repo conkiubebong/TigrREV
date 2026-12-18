@@ -6,7 +6,7 @@ from zip_file import ZipFile
 from zip_sys import sys_open_read, sys_size, sys_read_at, sys_close
 from sha2 import Hasher, new_sha256, sha256_hex
 from apps.cli.decompile import decompile_binary, decompile_named_bytes, decompile_output_allowed, decompile_trace_entry
-from apps.cli.dex_report import (DexMethodCallReport, inspect_dex_method_calls, report_dex_calls,
+from apps.cli.dex_report import (DexMethodCallReport, add_dex_call_graph, inspect_dex_method_calls, report_dex_calls,
                                  report_dex_method)
 from engine.binary import BinaryInfo, inspect_bytes, read_u16
 from engine.dex_native import (DexNativeInventory, read_dex_native_declarations,
@@ -22,7 +22,8 @@ from engine.apk_graph_dot import ApkGraphOutput
 from engine.import_contract import (ApkImportContract, CallAbiEntry, ElfDirectCallContract,
                                     parse_apk_import_contract, parse_elf_direct_call_contract)
 from engine.apk_jni_trace import (ApkJniTrace, ApkJniRegistration, read_apk_jni_trace,
-                                  apk_jni_rva_is_executable, jni_method_fields)
+                                  apk_jni_rva_is_executable, jni_fields_from_dex_reference,
+                                  jni_method_fields)
 
 
 APK_MEMBER_LIMIT: int = 8 * 1024 * 1024
@@ -489,7 +490,78 @@ def resolve_apk_dex_calls(archive: ZipFile, member: str, source: list[int],
     context.annotate(report.calls)
 
 
-def analyze_apk_dex(path: str, member: str, operation: str, offset_text: str = "") -> int:
+def add_call_trace_bindings(archive: ZipFile, member: str, report: DexMethodCallReport,
+                            trace: ApkJniTrace, graph: ApkGraphOutput) -> None:
+    declared: dict[str, int] = {}
+    for call in report.calls:
+        if call.status == "native_declaration":
+            fields: str = jni_fields_from_dex_reference(call.reference)
+            declared[fields] = graph.declaration(fields, member)
+    targets: dict[str, bool] = {}
+    for observation in trace.registrations:
+        if observation.method in declared:
+            targets[observation.member] = True
+    jni: ApkJniIndex = ApkJniIndex()
+    if len(targets) != 0:
+        membership: dict[str, int] = {}
+        for entry in archive.entries:
+            path: str = entry.name
+            if is_dex_member(path) or (path in targets and native_abi(path) != ""):
+                membership[path] = membership[path] + 1 if path in membership else 1
+                if is_dex_member(path) and not entry.is_regular():
+                    jni.dex_complete = False
+        quiet: ApkGraphOutput = ApkGraphOutput(False, True)
+        analyze_contents(archive, membership, trace, quiet, jni)
+    for method in declared:
+        declaration: int = declared[method]
+        chosen: int = -1
+        conflict: bool = False
+        status: str = "registration_missing"
+        for index in range(len(trace.registrations)):
+            observation: ApkJniRegistration = trace.registrations[index]
+            if observation.method != method:
+                continue
+            status = jni.registration_status(observation)
+            if status != "trace_matched":
+                continue
+            if jni.dex_paths[method] != member:
+                status = "declaration_member_mismatch"
+                continue
+            if chosen >= 0 and (observation.member != trace.registrations[chosen].member \
+                    or observation.rva != trace.registrations[chosen].rva):
+                conflict = True
+            chosen = index
+        if conflict:
+            graph.unresolved(declaration, "JNI_REGISTER", "conflicting_registrations")
+        elif chosen < 0:
+            graph.unresolved(declaration, "JNI_REGISTER", status)
+        else:
+            matched: ApkJniRegistration = trace.registrations[chosen]
+            callback: int = graph.node("Native callback", matched.member + "\nRVA " + str(matched.rva))
+            graph.link(declaration, callback, "JNI_REGISTER", "trace_matched")
+            graph.link(callback, graph.node("ELF", matched.member), "in library")
+
+
+def report_apk_dex_call_dot(archive: ZipFile, member: str, digest: str, address: int,
+                            report: DexMethodCallReport, trace_path: str) -> int:
+    if report.name == "":
+        print("function not found at DEX code_off=" + str(address))
+        return 1
+    trace: ApkJniTrace = read_runtime_trace(trace_path) if trace_path != "" else ApkJniTrace()
+    if trace_path != "" and (trace.digest == "" or archive_digest(archive) != trace.digest):
+        print("apk JNI trace error: invalid trace or APK SHA-256 mismatch")
+        return 1
+    graph: ApkGraphOutput = ApkGraphOutput(True)
+    graph.start(trace.digest)
+    add_dex_call_graph(graph, report, member, digest, address)
+    if trace_path != "":
+        add_call_trace_bindings(archive, member, report, trace, graph)
+    graph.finish()
+    return 0
+
+
+def analyze_apk_dex(path: str, member: str, operation: str, offset_text: str = "",
+                    trace_path: str = "") -> int:
     if not is_dex_member(member):
         print("expected a canonical root DEX member such as classes.dex or classes2.dex")
         return 2
@@ -508,7 +580,14 @@ def analyze_apk_dex(path: str, member: str, operation: str, offset_text: str = "
             print("expected a readable DEX member=" + member)
             return 1
         symbols: list[SymbolInfo] = parse_symbols(data)
-        print("apk_member=" + member + " member_sha256=" + sha256_hex(data))
+        digest: str = sha256_hex(data)
+        if operation == "dex-call-dot":
+            dot_calls: DexMethodCallReport = inspect_dex_method_calls(data, symbols, address)
+            resolve_apk_dex_calls(archive, member, data, dot_calls)
+            result: int = report_apk_dex_call_dot(archive, member, digest, address, dot_calls, trace_path)
+            archive.close()
+            return result
+        print("apk_member=" + member + " member_sha256=" + digest)
         if operation == "dex-calls":
             calls: DexMethodCallReport = inspect_dex_method_calls(data, symbols, address)
             resolve_apk_dex_calls(archive, member, data, calls)
@@ -645,11 +724,15 @@ def decompile_apk_jni(path: str, trace_path: str, method: str, output: str, abi_
 def main() -> None:
     arguments: list[str] = sys.argv
     count: int = len(arguments)
+    if (count == 5 or count == 6) and arguments[count - 5] == "dex-call-dot" and arguments[count - 1] != "":
+        sys.exit(analyze_apk_dex(arguments[count - 4], arguments[count - 3], "dex-call-dot",
+                                 arguments[count - 2], arguments[count - 1]))
     if (count == 3 or count == 4) and arguments[count - 3] == "dex-symbols":
         sys.exit(analyze_apk_dex(arguments[count - 2], arguments[count - 1], "dex-symbols"))
     if count == 4 or count == 5:
         dex_command: str = arguments[count - 4]
-        if dex_command == "dex-cfg" or dex_command == "dex-calls" or dex_command == "decompile-dex":
+        if dex_command == "dex-cfg" or dex_command == "dex-calls" or dex_command == "decompile-dex" \
+                or dex_command == "dex-call-dot":
             sys.exit(analyze_apk_dex(arguments[count - 3], arguments[count - 2], dex_command,
                                      arguments[count - 1]))
     if (count == 9 or count == 10) and arguments[count - 9] == "decompile-jni" \
@@ -683,6 +766,7 @@ def main() -> None:
     print("       tigrrev-apk graph-dot APK [TRACE]")
     print("       tigrrev-apk dex-symbols APK MEMBER")
     print("       tigrrev-apk dex-cfg|dex-calls|decompile-dex APK MEMBER CODE_OFF")
+    print("       tigrrev-apk dex-call-dot APK MEMBER CODE_OFF [TRACE]")
     print("       tigrrev-apk decompile-native APK MEMBER SYMBOL OUTPUT.tg [--call-abi CONTRACT]")
     print("       tigrrev-apk decompile-jni APK TRACE OWNER METHOD DESCRIPTOR OUTPUT.tg [--abi CONTRACT]")
     sys.exit(2)

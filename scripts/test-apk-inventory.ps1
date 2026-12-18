@@ -426,6 +426,14 @@ try {
             "${prefix}apk_static_candidate target_member=classes2.dex target_member_sha256=$targetHash target_code_off=400") {
         throw "cross-member call did not select the matching overload: $calls"
     }
+    $callDot = @(& $cli dex-call-dot $crossApk classes.dex 400)
+    if ($LASTEXITCODE -ne 0 -or $callDot[0] -cne 'digraph apk {' -or $callDot[-1] -cne '}' -or
+            !($callDot -cmatch 'DEX method\\nLExample;->work\(I\)I\\nclasses.dex code_off 400') -or
+            !($callDot -cmatch 'DEX method\\nLTarget;->call\(I\)I\\nclasses2.dex code_off 400') -or
+            !($callDot -cmatch "classes2.dex\\nSHA-256 $targetHash") -or
+            !($callDot -cmatch 'invoke-static\\nDEX byte 424\\napk_static_candidate')) {
+        throw "cross-member DOT lost the method identity, member, or call site: $callDot"
+    }
     foreach ($variant in @('duplicate', 'unreadable')) {
         $variantPath = Join-Path $work "cross-$variant.apk"
         [IO.File]::Copy($crossApk, $variantPath)
@@ -741,6 +749,33 @@ try {
             throw "a trace from a different APK was accepted"
         }
         Write-Host "APK JNI trace join: ok (digest binding, DEX signatures, executable RVA and ABI)"
+
+        $methodDot = @(& $cli dex-call-dot $nativeApk classes.dex 400 $tracePath)
+        if ($LASTEXITCODE -ne 0 -or $methodDot[0] -cne 'digraph apk {' -or $methodDot[-1] -cne '}' -or
+                !($methodDot -cmatch 'invoke-static\\nDEX byte 424\\nnative_declaration') -or
+                !($methodDot -cmatch 'DEX native\\nowner=LExample;\\ncall \(I\)I\\nclasses.dex') -or
+                @($methodDot -cmatch 'label="JNI_REGISTER\\ntrace_matched"').Count -ne 1 -or
+                !($methodDot -cmatch "Native callback\\nlib/arm64-v8a/libmain.so\\nRVA $rva") -or
+                $methodDot -match 'call \(J\)I|lib/x86_64') {
+            throw "method DOT did not preserve the exact call-to-registration path: $methodDot"
+        }
+        $untrustedDot = @(& $cli dex-call-dot $dexApk classes2.dex 400 $tracePath)
+        if ($LASTEXITCODE -ne 1 -or $untrustedDot -cmatch '^digraph ' -or
+                $untrustedDot -cnotcontains 'apk JNI trace error: invalid trace or APK SHA-256 mismatch') {
+            throw 'method DOT accepted a registration trace from another APK'
+        }
+        $conflictCallTrace = Join-Path $work 'call-conflict.trace'
+        [IO.File]::WriteAllLines($conflictCallTrace, [string[]]@(
+            'TIGRSTUDIO_APK_JNI_TRACE/1', $nativeBefore.ToLowerInvariant(),
+            "LExample;|call|(I)I|lib/arm64-v8a/libmain.so|$rva",
+            "LExample;|call|(I)I|lib/arm64-v8a/libmain.so|$($rva + 4)"
+        ))
+        $ambiguousCallDot = @(& $cli dex-call-dot $nativeApk classes.dex 400 $conflictCallTrace)
+        if ($LASTEXITCODE -ne 0 -or !($ambiguousCallDot -cmatch 'conflicting_registrations') -or
+                $ambiguousCallDot -match 'trace_matched') {
+            throw 'method DOT selected a callback from conflicting executable registrations'
+        }
+        Write-Host 'APK method DOT: ok (call-site provenance, exact JNI path and conflict checks)'
 
         $dot = @(& $cli graph-dot $nativeApk $tracePath)
         if ($LASTEXITCODE -ne 0 -or $dot[0] -cne 'digraph apk {' -or $dot[-1] -cne '}' -or

@@ -99,6 +99,28 @@ Compare both calls in `invokeOverloads` with `dexdump -d` and the target
 member's `dex-symbols` report. The two overloads should select separate
 target offsets.
 
+### Draw a method's outgoing calls
+
+```powershell
+.\out\tigrrev-apk.exe dex-call-dot work\app.apk classes2.dex 400 |
+    Set-Content -Encoding utf8 work\method-calls.dot
+dot -Tsvg work\method-calls.dot -o work\method-calls.svg
+```
+
+`dex-call-dot` emits a standalone Graphviz graph for one method, with edges
+labelled by opcode and DEX file byte offset. Each target method includes
+its full identity and its member-relative `code_off`. The DEX nodes record
+member digests. The graph also shows native declarations, unresolved
+dispatch, and incomplete analysis.
+
+Pass a JNI registration trace as the final positional argument to connect
+a reached native declaration to a recorded ELF callback. The trace must
+match the APK digest. The join checks the exact owner, name and prototype,
+the source DEX member, and a packaged ELF target with a verified
+executable RVA. Conflicting verified registrations produce an unresolved
+node. Call-site edges describe static bytecode, and JNI registration edges
+describe the callback binding observed in the trace.
+
 For a Linux x64 build, put the ZIP checkout's `tests/select_linux` directory
 first in the DaoMai `--path` list, followed by TigrREV and the dependency
 paths from `scripts/test-apk-inventory.ps1`. Build

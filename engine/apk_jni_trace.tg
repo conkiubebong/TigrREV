@@ -30,6 +30,14 @@ def jni_method_fields(owner: str, name: str, signature: str) -> str:
     return "owner=" + owner + " name=" + name + " signature=" + signature
 
 
+def jni_fields_from_dex_reference(reference: str) -> str:
+    separator: int = reference.find("->")
+    signature: int = reference.find("(")
+    if separator <= 0 or signature <= separator + 2:
+        return ""
+    return jni_method_fields(reference[:separator], reference[separator + 2:signature], reference[signature:])
+
+
 def read_apk_jni_trace(raw: list[int]) -> ApkJniTrace:
     result: ApkJniTrace = ApkJniTrace()
     if len(raw) > 16384:

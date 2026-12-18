@@ -60,7 +60,7 @@ class ApkGraphOutput:
             return
         self.edges[key] = True
         title: str = relation if status == "" else relation + "\n" + status
-        style: str = ", style=dashed" if status != "" and status != "trace_matched" else ""
+        style: str = ", style=dashed" if status != "" and status != "trace_matched" and status != "local_code" else ""
         print("  n" + str(origin) + " -> n" + str(target) + " [label=" + dot_label(title) + style + "];")
 
     def declaration(self, method: str, path: str) -> int:

@@ -1,7 +1,10 @@
 """CLI reporting shared by standalone and APK-backed DEX analysis."""
 
 from engine.dex_cfg import DexGraph, build_dex_cfg
+from engine.apk_graph_dot import ApkGraphOutput
+from engine.apk_jni_trace import jni_fields_from_dex_reference
 from engine.dex_calls import DEX_CALL_SITE_LIMIT, DexCall, read_dex_calls
+from engine.dex_native import DexTables, dex_method_identity
 from engine.dex_decompiler import decode_dex_method
 from engine.symbols import SymbolInfo, dex_exception_limit
 from formats.dex_code import DexCodeItem, read_dex_code_item
@@ -11,11 +14,13 @@ class DexMethodCallReport:
     name: str
     calls: list[DexCall]
     incomplete: bool
+    identity: str
 
-    def __init__(self, name: str, calls: list[DexCall], incomplete: bool) -> None:
+    def __init__(self, name: str, calls: list[DexCall], incomplete: bool, identity: str = "") -> None:
         self.name = name
         self.calls = calls
         self.incomplete = incomplete
+        self.identity = identity
 
 
 def inspect_dex_method_calls(data: list[int], symbols: list[SymbolInfo],
@@ -31,7 +36,9 @@ def inspect_dex_method_calls(data: list[int], symbols: list[SymbolInfo],
         for instruction in instructions:
             consumed = consumed + instruction.size
         calls: list[DexCall] = read_dex_calls(data, symbols, instructions)
-        return DexMethodCallReport(symbol.name, calls, consumed != item.units * 2)
+        tables: DexTables = DexTables(data)
+        identity: str = dex_method_identity(data, tables, symbol.dex_method_index)
+        return DexMethodCallReport(symbol.name, calls, consumed != item.units * 2, identity)
     return DexMethodCallReport("", [], False)
 
 
@@ -55,6 +62,36 @@ def report_dex_calls(report: DexMethodCallReport, address: int) -> int:
     if report.incomplete:
         print("note=incomplete DEX decode")
     return 0
+
+
+def add_dex_call_graph(graph: ApkGraphOutput, report: DexMethodCallReport, member: str,
+                       digest: str, address: int) -> None:
+    source_file: int = graph.node("DEX", member + "\nSHA-256 " + digest)
+    identity: str = report.identity if report.identity != "" else report.name
+    root: int = graph.node("DEX method", identity + "\n" + member + " code_off " + str(address))
+    graph.link(source_file, root, "defines")
+    for call in report.calls:
+        relation: str = call.opcode + "\nDEX byte " + str(call.site)
+        if call.code_offset >= 0:
+            target_member: str = call.target_member if call.target_member != "" else member
+            target_digest: str = call.target_digest if call.target_digest != "" else digest
+            target_file: int = graph.node("DEX", target_member + "\nSHA-256 " + target_digest)
+            definition: int = graph.node("DEX method", call.reference + "\n"
+                                         + target_member + " code_off " + str(call.code_offset))
+            graph.link(target_file, definition, "defines")
+            graph.link(root, definition, relation, call.status)
+        elif call.status == "native_declaration":
+            method: str = jni_fields_from_dex_reference(call.reference)
+            declaration: int = graph.declaration(method, member)
+            graph.link(source_file, declaration, "declares")
+            graph.link(root, declaration, relation, call.status)
+        else:
+            reference: str = call.reference if call.reference != "" else "method@" + str(call.method_index)
+            graph.unresolved(root, relation, call.status, reference)
+    if report.incomplete:
+        graph.unresolved(root, "DEX decode", "incomplete")
+    if len(report.calls) == DEX_CALL_SITE_LIMIT:
+        graph.unresolved(root, "DEX calls", "call_site_limit_reached")
 
 
 def report_dex_method(data: list[int], symbols: list[SymbolInfo], address: int,
