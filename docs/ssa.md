@@ -249,6 +249,10 @@ restore and frame release. It verifies both original linkage values at
 the restore and reserves their 16 bytes from local spill accesses. The
 proof applies to bounded leaf functions with this frame layout. A local
 load or store covering the saved linkage keeps the frame warning.
+The exporter also recognizes a separate `SUB SP`, an offset `STP X29, X30`,
+and `ADD X29, SP, #offset` bound to that saved pair. This form must restore
+the pair from the same offset before `ADD SP`. The checked byte ranges
+include locals below X29, and returning branches must reach the restore.
 [AAPCS64 frame records](https://github.com/ARM-software/abi-aa/blob/main/aapcs64/aapcs64.rst#the-frame-pointer)
 
 The fixture mixes SP and FP accesses and includes a signed halfword read
@@ -278,6 +282,12 @@ foreach ($name in 'fp_mix', 'fp_narrow_half') {
 }
 wsl.exe -- python3 tests/fixtures/verify-arm64-frame-pointer.py "$dir/fixture" --candidate-dir $dir
 ```
+
+To replay the separate-allocation variant, assemble with
+`--defsym displaced_frame=1` and use 20 instructions in the strict
+disassembly comparison. The same two signatures, export commands and
+differential corpus apply. This variant also matched 904 results over
+452 input pairs and preserved SP, FP and LR on the AArch64 return path.
 
 ### Private frames across forward branches
 

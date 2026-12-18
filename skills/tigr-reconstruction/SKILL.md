@@ -31,6 +31,9 @@ When an AArch64 frame pointer is bound with `add/sub x29, sp, #imm`, include
 that displacement when comparing X29-relative and SP-relative memory
 ranges. Check overlapping writes and loop back edges. A recovered local
 load before an opaque call leaves the call's memory effects unresolved.
+For a separate SP allocation and offset frame-record save, verify that X29
+points to the saved pair, local accesses avoid both linkage slots, and all
+returning paths restore the same pair before releasing SP.
 
 For x86-64 SysV scalar `LEA` into a dword register, render the base and
 index from SSA and reduce the result modulo 2^32. Use the ABI order even

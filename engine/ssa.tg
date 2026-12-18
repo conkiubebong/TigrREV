@@ -848,12 +848,12 @@ def promote_arm64_pair_load(item: SsaInstruction) -> SsaInstruction:
 
 
 def apply_stack_local_promotion(block: SsaBlock, allocation_index: int, release_index: int,
-                                bind_index: int = -1, link_release: bool = False) -> None:
+                                bind_index: int = -1, link_restore_index: int = -1) -> None:
     """Rewrite a proven private frame after every memory access is checked."""
     count: int = len(block.instructions)
     for ssa_index in range(count - 1, -1, -1):
         item: SsaInstruction = block.instructions[ssa_index]
-        frame_link_only: bool = ssa_index == bind_index or (link_release and ssa_index == release_index)
+        frame_link_only: bool = ssa_index == bind_index or ssa_index == link_restore_index
         if "arm64_stack_pair_load" in item.effects and not frame_link_only:
             second: SsaInstruction = promote_arm64_pair_load(item)
             block.instructions.insert(ssa_index + 1, second)

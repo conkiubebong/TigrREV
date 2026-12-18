@@ -3,26 +3,51 @@
 .global fp_mix
 .type fp_mix, %function
 fp_mix:
+.ifdef displaced_frame
+    sub sp, sp, #32
+    stp x29, x30, [sp, #16]
+    add x29, sp, #16
+    str x0, [sp]
+    stur x1, [x29, #-8]
+    ldur x0, [x29, #-16]
+    ldr x1, [sp, #8]
+.else
     stp x29, x30, [sp, #-32]!
     mov x29, sp
     str x0, [sp, #16]
     str x1, [x29, #24]
     ldr x0, [x29, #16]
     ldr x1, [sp, #24]
+.endif
     sub x0, x0, x1
     mov x30, #0                // The epilogue must recover the live return link.
+.ifdef displaced_frame
+    ldp x29, x30, [sp, #16]
+    add sp, sp, #32
+.else
     ldp x29, x30, [sp], #32
+.endif
     ret
 .size fp_mix, .-fp_mix
 
 .global fp_narrow_half
 .type fp_narrow_half, %function
 fp_narrow_half:
+.ifdef displaced_frame
+    sub sp, sp, #32
+    stp x29, x30, [sp, #16]
+    add x29, sp, #16
+    stur x0, [x29, #-16]
+    ldrsh x0, [sp, #4]
+    ldp x29, x30, [sp, #16]
+    add sp, sp, #32
+.else
     stp x29, x30, [sp, #-32]!
     mov x29, sp
     str x0, [x29, #16]
     ldrsh x0, [sp, #20]
     ldp x29, x30, [sp], #32
+.endif
     ret
 .size fp_narrow_half, .-fp_narrow_half
 

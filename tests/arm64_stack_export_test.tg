@@ -131,6 +131,24 @@ check_frame([0xA9BE7BFD, 0x910003FD, 0xF90007A0, 0xF94007E0, 0xA8C27BFD, 0xD65F0
             True, -1, signature)
 check_frame([0xA9BE7BFD, 0x910003FD, 0xF90013A0, 0xF94013A0, 0xA8C27BFD, 0xD65F03C0],
             True, -1, signature)
+split_frame: list[int] = [0xD10083FF, 0xA9017BFD, 0x910043FD, 0xF90003E0, 0xF81F83A1,
+                          0xF85F03A0, 0xF94007E1, 0xCB010000, 0xD280001E, 0xA9417BFD,
+                          0x910083FF, 0xD65F03C0]
+check_frame(split_frame, True, 2, pair_signature, "", "", "x0_v2")
+split_frame[5] = 0xF84003A0  # Read the saved X29 instead of a local.
+check_frame(split_frame, True, -1, pair_signature)
+split_frame[5] = 0xF85E83A0  # The effective address is below the frame.
+check_frame(split_frame, True, -1, pair_signature)
+split_frame[5] = 0xF85F03A0
+split_frame[9] = 0xA9407BFD  # Restore from the wrong location.
+check_frame(split_frame, True, -1, pair_signature)
+split_frame[9] = 0xA9417BFD
+split_frame[2] = 0x910023FD  # Bind X29 to a different slot.
+check_frame(split_frame, True, -1, pair_signature)
+split_frame[2] = 0x910043FD
+split_frame[8] = 0xB4000040  # cbz x0, after the saved link restore.
+check_frame(split_frame, True, -1, pair_signature)
+
 branch_signature: str = "def candidate(arg_x0: int, arg_x1: int, arg_x2: int) -> int:"
 diamond: list[int] = [0xD10043FF, 0xA90007E0, 0x34000062, 0xF94007E0, 0x14000002,
                       0xF94003E0, 0x910043FF, 0xD65F03C0]
