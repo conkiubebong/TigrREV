@@ -401,8 +401,10 @@ def snapshot_from_image(path: str, data: list[int], requested_address: int,
         if len(result.function_lines) >= 64:
             break
         if address not in result.function_addresses:
+            label: str = "Mach-O compact unwind" if info.function_starts_source == "macho-compact-unwind" \
+                else "Mach-O function start"
             result.function_lines.append("sub_" + str(address) + "  @"
-                                         + str(address) + " [Mach-O function start]")
+                                         + str(address) + " [" + label + "]")
             result.function_addresses.append(address)
     if info.format == "ELF":
         for unwind_address in unwind_starts:

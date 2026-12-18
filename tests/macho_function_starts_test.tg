@@ -80,4 +80,57 @@ auth_info: BinaryInfo = inspect_bytes(auth_image)
 assert auth_info.machine == "arm64" and len(auth_info.function_starts) == 2
 assert macho_body_size(auth_image, auth_info, first) == 4
 assert macho_body_size(auth_image, auth_info, second) == 4
+
+
+def image_with_unwind() -> list[int]:
+    data: list[int] = macho64_fixture()
+    for _index in range(len(data), 0x400):
+        data.append(0)
+    put_word(data, 104, 8, 0x400)
+    put_word(data, 4, 4, 0x0100000C)
+    put_word(data, 168, 8, 16)
+    put_name(data, 208, "__unwind_info")
+    put_word(data, 240, 8, 0x100000300)
+    put_word(data, 248, 8, 128)
+    put_word(data, 256, 4, 0x300)
+    put_word(data, 380, 4, 0)
+    for index in range(4):
+        put_word(data, 0x200 + index * 4, 4, 0xD65F03C0)
+    # One shared encoding, two indexed pages, and the index sentinel.
+    header: list[int] = [1, 28, 1, 32, 0, 32, 3, 0x02000000,
+                         0x200, 68, 68, 0x208, 100, 68, 0x210, 0, 68]
+    for index in range(len(header)):
+        put_word(data, 0x300 + index * 4, 4, header[index])
+    regular: list[int] = [2, 0x00020008, 0x200, 0x02000000, 0x204, 0x82000000]
+    for index in range(len(regular)):
+        put_word(data, 0x344 + index * 4, 4, regular[index])
+    compressed: list[int] = [3, 0x0002000C, 0x00010014, 0, 0x01000004, 0x03000000]
+    for index in range(len(compressed)):
+        put_word(data, 0x364 + index * 4, 4, compressed[index])
+    return data
+
+
+unwind_image: list[int] = image_with_unwind()
+unwind_info: BinaryInfo = inspect_bytes(unwind_image)
+assert unwind_info.function_starts_error == ""
+assert unwind_info.function_starts_source == "macho-compact-unwind"
+unwind_starts: list[int] = [first, first + 8, first + 12]
+assert unwind_info.function_starts == unwind_starts
+unwind_functions: list[FunctionInfo] = []
+add_macho_functions(unwind_functions, unwind_info, first, first + 12)
+assert unwind_functions[1].source == "macho-compact-unwind" and unwind_functions[1].confidence == "medium"
+assert macho_body_size(unwind_image, unwind_info, first) == 4
+unwind_preview: list[int] = macho_preview_window(unwind_info, first + 8, "")
+assert unwind_preview[1] == 4
+# A bad encoding index in the second page discards the first page as well.
+put_word(unwind_image, 0x374, 4, 0x02000004)
+unwind_info = inspect_bytes(unwind_image)
+assert unwind_info.format == "Mach-O" and len(unwind_info.function_starts) == 0
+assert unwind_info.function_starts_error == "invalid Mach-O compact unwind page entries"
+put_word(unwind_image, 0x374, 4, 0x01000004)
+put_word(unwind_image, 0x36A, 2, 8)  # Entry array cannot cross the section end.
+assert inspect_bytes(unwind_image).function_starts_error == "invalid Mach-O compact unwind page entries"
+put_word(unwind_image, 0x36A, 2, 2)
+put_word(unwind_image, 0x340, 4, 0x8000)  # Sentinel LSDA offset lies outside the section.
+assert inspect_bytes(unwind_image).function_starts_error == "invalid Mach-O compact unwind sentinel"
 print("Mach-O function-start tests: ok")

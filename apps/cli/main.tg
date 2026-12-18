@@ -625,7 +625,7 @@ def function_starts_file(path: str, slice_text: str = "") -> int:
         return 1
     print("function_starts=" + str(len(info.function_starts)))
     for address in info.function_starts:
-        print("address=" + str(address) + " source=macho-function-start")
+        print("address=" + str(address) + " source=" + info.function_starts_source)
     return 0
 
 
@@ -1723,9 +1723,9 @@ def write_tigr_index(data: list[int], path: str, output_index: str,
             continue
         seen_addresses.append(start)
         candidates.append(SymbolInfo("sub_" + str(start), start, 0, "func",
-                                     "macho-function-start", True))
-        candidate_sources.append("macho-function-start")
-        candidate_confidences.append("high")
+                                     info.function_starts_source, True))
+        candidate_sources.append(info.function_starts_source)
+        candidate_confidences.append("high" if info.function_starts_source == "macho-function-start" else "medium")
     if len(candidates) < max_functions and max_bytes > 0 \
             and info.format != "DEX" and info.format != "WASM":
         scanned_sections: list[SectionInfo] = []

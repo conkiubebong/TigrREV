@@ -102,6 +102,8 @@ def add_macho_functions(functions: list[FunctionInfo], info: BinaryInfo,
     if len(info.function_starts) == 0:
         return
     index: int = macho_start_index(info.function_starts, first)
+    source: str = info.function_starts_source
+    confidence: str = "high" if source == "macho-function-start" else "medium"
     existing: dict[int, int] = {}
     for position in range(len(functions)):
         existing[functions[position].address] = position
@@ -112,11 +114,11 @@ def add_macho_functions(functions: list[FunctionInfo], info: BinaryInfo,
         if address in existing:
             function: FunctionInfo = functions[existing[address]]
             if function.source != "symbol":
-                function.source = "macho-function-start"
-                function.confidence = "high"
+                function.source = source
+                function.confidence = confidence
         else:
             functions.append(FunctionInfo(address, "sub_" + str(address),
-                                          "macho-function-start", "high"))
+                                          source, confidence))
         if address > last:
             break
         index = index + 1

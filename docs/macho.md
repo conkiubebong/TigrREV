@@ -68,6 +68,45 @@ return paths followed by alignment padding. The second has a return path
 and an unresolved indirect jump. `export-tigr-index FILE OUTPUT_INDEX 3`
 records the ends selected for both functions.
 
+### Compact unwind fallback
+
+When a linked executable, dylib, or bundle supplies no function starts,
+TigrRev can seed function starts from `__TEXT,__unwind_info`. It reads
+regular and compressed second-level pages, checks that offsets stay in
+order and within the indexed page, and requires each reported address to
+map to unique file-backed code. It skips zero encodings and entries marked
+as continuations. A malformed page discards the fallback table and leaves
+ordinary Mach-O inspection available. [LLVM compact unwind layout](https://github.com/llvm/llvm-project/blob/main/libunwind/include/mach-o/compact_unwind_encoding.h)
+
+The CLI, export index, and Function Explorer identify this source as
+compact unwind. The CLI uses `source=macho-compact-unwind` and gives these
+anonymous candidates medium confidence. Entries supply start evidence.
+Ends still depend on separate evidence, such as a closed decoded region
+with a reachable return. A linker can fold adjacent unwind entries, so
+the fallback may omit some functions. [LLD unwind folding](https://github.com/llvm/llvm-project/blob/main/lld/MachO/UnwindInfoSection.cpp)
+
+This fixture uses LLVM 19.1.7 to hide exported names, omit
+`LC_FUNCTION_STARTS`, and strip the symbol table. Both TigrRev starts
+match the offsets shown by `llvm-objdump` after adding the image base.
+
+```bash
+mkdir -p work/macho-sections
+for arch in x86_64 arm64; do
+    out="work/macho-sections/$arch-unwind-starts"
+    options=()
+    if [ "$arch" = arm64 ]; then options=(-defsym=ARM64=1); fi
+    llvm-mc -triple="$arch-apple-macos11" "${options[@]}" -filetype=obj \
+        tests/fixtures/macho_compact_unwind.s -o "$out.o"
+    ld64.lld -arch "$arch" -platform_version macos 11.0 11.0 -e _main \
+        -no_function_starts -no_exported_symbols -o "$out.macho" "$out.o"
+    llvm-strip --strip-all -o "$out-stripped.macho" "$out.macho"
+    llvm-objdump --macho --unwind-info "$out-stripped.macho"
+    tigrrev function-starts "$out-stripped.macho"
+    tigrrev analyze-section "$out-stripped.macho" __TEXT,__text
+    tigrrev export-tigr-index "$out-stripped.macho" "$out-index.txt" 2
+done
+```
+
 ### ARM64 authenticated returns
 
 `RETAA` and `RETAB` authenticate the link register using the stack pointer

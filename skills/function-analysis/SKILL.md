@@ -38,6 +38,9 @@ start and require a closed, bounded decoded region with a reachable
 return. Record the inferred byte extent separately from a declared
 symbol size. Keep unresolved indirect flow out of byte-based function
 matches.
+For Mach-O compact unwind, keep a separate start source and confidence.
+Filter zero encodings and continuation records. A linker can fold entries
+across functions, so use decoded control flow or other evidence for ends.
 For anonymous starts, a shared section-relative offset provides a
 positional comparison only. Require a unique section name and a
 validated linker start in both images.

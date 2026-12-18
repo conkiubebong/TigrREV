@@ -350,6 +350,7 @@ def recovered_size_source(symbol: SymbolInfo, recovered: dict[int, int]) -> str:
 def compatible_linker_tables(left: BinaryInfo, right: BinaryInfo) -> bool:
     return supports_macho_body_recovery(left) and supports_macho_body_recovery(right) \
         and left.machine == right.machine and left.bits == right.bits \
+        and left.function_starts_source == "macho-function-start" and right.function_starts_source == "macho-function-start" \
         and len(left.function_starts) > 0 and len(right.function_starts) > 0
 
 

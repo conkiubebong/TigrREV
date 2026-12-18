@@ -17,6 +17,12 @@ both sources give a name. Re-exports and resolvers lack ordinary local
 definition evidence. Check both load-command forms with the
 [stripped dylib fixture](../../docs/macho.md#exported-names-in-stripped-images).
 
+For a linked Mach-O with missing function starts, validate the compact
+unwind index, sentinel and both page layouts before reporting a seed.
+Resolve compressed encoding indices against the bounded shared or local
+array and require each reported address to map to file-backed code.
+Run the [stripped Mach-O fixture](../../docs/macho.md#compact-unwind-fallback).
+
 For PE exports, check each name ordinal against the address table count.
 Use the ordinal base plus the slot index for ordinal-only entries and
 skip holes. Bound forwarder strings to the export directory and keep

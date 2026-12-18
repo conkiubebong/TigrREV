@@ -457,7 +457,7 @@ def decompile_binary(data: list[int], info: BinaryInfo, symbols: list[SymbolInfo
           + " end=" + str(selected.end) + " confidence="
           + selected.confidence)
     if linker_start:
-        print("start_source=macho-function-start end_source=" + selected.end_source)
+        print("start_source=" + info.function_starts_source + " end_source=" + selected.end_source)
     elif unwind_bounded or fde_bounded:
         print("start_source=" + selected.source + " end_source=" + selected.end_source)
     if output_path != "":
