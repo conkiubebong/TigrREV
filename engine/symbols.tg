@@ -18,6 +18,8 @@ class SymbolInfo:
     dex_method_index: int
     dex_flags: int
     source: str
+    pe_ordinal: int
+    pe_forwarder: str
 
     def __init__(self, name: str, address: int, size: int, kind: str,
                  binding: str, defined: bool, link_slot: int = -1, abi_arity: int = -1,
@@ -33,12 +35,16 @@ class SymbolInfo:
         self.dex_method_index = dex_method_index
         self.dex_flags = dex_flags
         self.source = ""
+        self.pe_ordinal = -1
+        self.pe_forwarder = ""
 
     def copy(self) -> SymbolInfo:
         result: SymbolInfo = SymbolInfo(self.name, self.address, self.size, self.kind,
                                        self.binding, self.defined, self.link_slot, self.abi_arity,
                                        self.dex_method_index, self.dex_flags)
         result.source = self.source
+        result.pe_ordinal = self.pe_ordinal
+        result.pe_forwarder = self.pe_forwarder
         return result
 
 
@@ -551,53 +557,113 @@ def pe_x64_runtime_sizes(data: list[int], info: BinaryInfo) -> dict[int, int]:
     return sizes
 
 
+def pe_export_text(data: list[int], info: BinaryInfo, rva: int, max_size: int) -> str:
+    offset: int = pe_rva_offset(data, info, rva, 1, True)
+    if offset < 0:
+        return ""
+    limit: int = min(4096, min(max_size, len(data) - offset))
+    result: str = ""
+    for index in range(limit):
+        value: int = data[offset + index]
+        if value == 0:
+            return result if pe_rva_offset(data, info, rva, index + 1, True) == offset else ""
+        if value < 32 or value > 126:
+            return ""
+        result = result + chr(value)
+    return ""
+
+
+def append_pe_export(data: list[int], info: BinaryInfo, symbols: list[SymbolInfo],
+                     runtime_sizes: dict[int, int], export_rva: int, export_end: int,
+                     name: str, rva: int, ordinal: int) -> None:
+    if rva <= 0:
+        return
+    if rva >= export_rva and rva < export_end:
+        forwarder: str = pe_export_text(data, info, rva, export_end - rva)
+        if forwarder != "":
+            reference: SymbolInfo = SymbolInfo(name, rva, 0, "forwarder", "global", False)
+            reference.pe_ordinal = ordinal
+            reference.pe_forwarder = forwarder
+            symbols.append(reference)
+        return
+    if pe_rva_offset(data, info, rva, 1, True) < 0:
+        return
+    size: int = runtime_sizes[rva] if rva in runtime_sizes else 0
+    kind: str = "func" if pe_rva_offset(data, info, rva, 1, True, True) >= 0 else "object"
+    candidate: SymbolInfo = SymbolInfo(name, rva, size, kind, "global", True)
+    candidate.pe_ordinal = ordinal
+    symbols.append(candidate)
+
+
 def parse_pe_symbols(data: list[int], symbols: list[SymbolInfo]) -> None:
-    """Read bounded named exports from a little-endian PE image."""
+    """Read bounded address and name tables from a little-endian PE image."""
     info: BinaryInfo = inspect_bytes(data)
     if info.format != "PE":
         return
     pe_offset: int = read_u32(data, 0x3C)
     optional: int = pe_offset + 24
     directory_offset: int = optional + (112 if info.bits == 64 else 96)
-    if directory_offset < 0 or directory_offset + 8 > len(data):
+    if directory_offset + 8 > optional + read_u16(data, pe_offset + 20) \
+            or read_u32(data, directory_offset - 4) < 1:
         return
     export_rva: int = read_u32(data, directory_offset)
     export_size: int = read_u32(data, directory_offset + 4)
-    export_offset: int = pe_rva_offset(data, info, export_rva, 40)
-    if export_offset < 0 or export_size <= 0:
+    export_end: int = export_rva + export_size
+    if export_rva <= 0 or export_size < 40 or export_end > 4294967296:
         return
+    export_offset: int = pe_rva_offset(data, info, export_rva, export_size, True)
+    if export_offset < 0:
+        return
+    ordinal_base: int = read_u32(data, export_offset + 16)
+    function_count: int = read_u32(data, export_offset + 20)
     name_count: int = read_u32(data, export_offset + 24)
     functions_rva: int = read_u32(data, export_offset + 28)
     names_rva: int = read_u32(data, export_offset + 32)
     ordinals_rva: int = read_u32(data, export_offset + 36)
-    if name_count > 1000000:
+    if name_count > 1000000 or function_count <= 0 or function_count > 1000000 \
+            or ordinal_base + function_count > 4294967296:
         return
-    functions_offset: int = pe_rva_offset(data, info, functions_rva,
-                                           name_count * 4)
-    names_offset: int = pe_rva_offset(data, info, names_rva, name_count * 4)
-    ordinals_offset: int = pe_rva_offset(data, info, ordinals_rva,
-                                         name_count * 2)
-    if functions_offset < 0 or names_offset < 0 or ordinals_offset < 0:
+    functions_offset: int = pe_rva_offset(data, info, functions_rva, function_count * 4, True)
+    if functions_offset < 0:
         return
+    names_offset: int = 0
+    ordinals_offset: int = 0
+    if name_count > 0:
+        names_offset = pe_rva_offset(data, info, names_rva, name_count * 4, True)
+        ordinals_offset = pe_rva_offset(data, info, ordinals_rva, name_count * 2, True)
+        if names_offset < 0 or ordinals_offset < 0:
+            return
     runtime_sizes: dict[int, int] = pe_x64_runtime_sizes(data, info)
+    named_slots: dict[int, bool] = {}
+    written: dict[str, bool] = {}
+    public_names: dict[str, bool] = {}
     for i in range(name_count):
         name_rva: int = read_u32(data, names_offset + i * 4)
-        name_offset: int = pe_rva_offset(data, info, name_rva, 1)
-        ordinal: int = read_u16(data, ordinals_offset + i * 2)
-        if name_offset < 0 or ordinal < 0 or ordinal >= name_count:
+        slot: int = read_u16(data, ordinals_offset + i * 2)
+        if slot < 0 or slot >= function_count:
             continue
-        function_rva: int = read_u32(data, functions_offset + ordinal * 4)
-        name: str = read_cstring(data, name_offset, len(data) - name_offset)
-        # An RVA inside the export directory is a forwarder string, not code.
-        is_forwarder: bool = function_rva >= export_rva \
-            and function_rva < export_rva + export_size
-        if name == "" or function_rva <= 0 or is_forwarder:
+        name: str = pe_export_text(data, info, name_rva, 4096)
+        if name == "":
             continue
-        size: int = runtime_sizes[function_rva] if function_rva in runtime_sizes else 0
-        candidate: SymbolInfo = SymbolInfo(name, function_rva, size, "func",
-                                            "global", True)
-        if not duplicate_symbol(symbols, candidate):
-            symbols.append(candidate)
+        public_names[name] = True
+        named_slots[slot] = True
+        key: str = str(slot) + ":" + name
+        if key not in written:
+            written[key] = True
+            rva: int = read_u32(data, functions_offset + slot * 4)
+            append_pe_export(data, info, symbols, runtime_sizes, export_rva, export_end,
+                             name, rva, ordinal_base + slot)
+    for slot in range(function_count):
+        if slot not in named_slots:
+            rva = read_u32(data, functions_offset + slot * 4)
+            ordinal: int = ordinal_base + slot
+            label: str = "#" + str(ordinal)
+            suffix: int = 0
+            while label in public_names:
+                label = "ordinal_" + str(ordinal) + "_" + str(suffix)
+                suffix = suffix + 1
+            append_pe_export(data, info, symbols, runtime_sizes, export_rva, export_end,
+                             label, rva, ordinal)
 
 
 def parse_pe_import_symbols(data: list[int], symbols: list[SymbolInfo]) -> None:

@@ -1,0 +1,5 @@
+LIBRARY fixture.dll
+EXPORTS
+    fixture_ordinal_only @5 NONAME
+    fixture_named @11
+    fixture_forward=fixture_peer.metadata_target @19

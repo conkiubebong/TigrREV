@@ -17,6 +17,12 @@ both sources give a name. Re-exports and resolvers lack ordinary local
 definition evidence. Check both load-command forms with the
 [stripped dylib fixture](../../docs/macho.md#exported-names-in-stripped-images).
 
+For PE exports, check each name ordinal against the address table count.
+Use the ordinal base plus the slot index for ordinal-only entries and
+skip holes. Bound forwarder strings to the export directory and keep
+them out of executable function selection.
+[PE ordinal fixture](../../docs/functions.md#pe-exports-by-ordinal)
+
 For Android inputs, start with the [APK inventory](../../docs/architecture/apk-context.md). A packaged library path establishes membership and a declared ABI. Record ELF and JNI evidence separately.
 For a native export by address, select the unique library member, verify
 its ELF ABI and range, and carry its decompressed digest into the source.

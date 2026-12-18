@@ -80,6 +80,50 @@ def test_arm64_unwind(image: list[int]) -> None:
     assert len(evidence.starts) == 0
 
 
+def test_pe_sparse_exports(image: list[int]) -> None:
+    put_u32(image, 0x210, 5)
+    put_u32(image, 0x214, 5)
+    put_u32(image, 0x218, 2)
+    put_u32(image, 0x21C, 0x1080)
+    put_u32(image, 0x240, 0x1060)
+    put_u32(image, 0x244, 0x1068)
+    put_u16(image, 0x248, 4)
+    put_u16(image, 0x24A, 2)
+    put_u32(image, 0x280, 0x1100)
+    put_u32(image, 0x288, 0x1070)
+    put_u32(image, 0x290, 0x1110)
+    image[0x268:0x26C] = [104, 111, 112, 0]
+    text: str = "fixture.#7"
+    for index in range(len(text)):
+        image[0x270 + index] = ord(text[index])
+
+    symbols: list[SymbolInfo] = parse_symbols(image)
+    assert len(symbols) == 4
+    assert symbols[0].name == "demo" and symbols[0].pe_ordinal == 9 and symbols[0].address == 0x1110
+    assert symbols[1].kind == "forwarder" and not symbols[1].defined and symbols[1].pe_ordinal == 7
+    assert symbols[1].pe_forwarder == "fixture.#7"
+    assert symbols[2].name == "#5" and symbols[2].defined and symbols[2].address == 0x1100
+    image[0x260:0x263] = [35, 53, 0]
+    symbols = parse_symbols(image)
+    assert symbols[0].name == "#5" and symbols[0].pe_ordinal == 9
+    assert symbols[2].name == "ordinal_5_0" and symbols[2].pe_ordinal == 5
+
+    # Ordinal-only directories require neither a name pointer nor an ordinal table.
+    put_u32(image, 0x218, 0)
+    put_u32(image, 0x220, 0)
+    put_u32(image, 0x224, 0)
+    symbols = parse_symbols(image)
+    assert symbols[0].name == "#5" and symbols[1].name == "#7" and symbols[2].name == "#9"
+    for offset in range(0x27A, 0x280):
+        image[offset] = ord("X")
+    symbols = parse_symbols(image)
+    assert len(symbols) == 3 and symbols[1].name == "#9"
+
+    put_u32(image, 0x98 + 108, 0)
+    symbols = parse_symbols(image)
+    assert len(symbols) == 1 and symbols[0].kind == "import"
+
+
 def test_pe_exports() -> None:
     image: list[int] = []
     for _i in range(1024):
@@ -94,6 +138,7 @@ def test_pe_exports() -> None:
     optional: int = 0x98
     put_u16(image, optional, 0x20B)
     put_u32(image, optional + 16, 0x1000)
+    put_u32(image, optional + 108, 16)
     put_u32(image, optional + 112, 0x1000)
     put_u32(image, optional + 116, 0x80)
     section: int = optional + 0xF0
@@ -108,6 +153,8 @@ def test_pe_exports() -> None:
     put_u32(image, section + 16, 0x200)
     put_u32(image, section + 20, 0x200)
     put_u32(image, section + 36, 0x60000020)
+    put_u32(image, 0x200 + 16, 1)
+    put_u32(image, 0x200 + 20, 1)
     put_u32(image, 0x200 + 24, 1)
     put_u32(image, 0x200 + 28, 0x1050)
     put_u32(image, 0x200 + 32, 0x1040)
@@ -147,6 +194,14 @@ def test_pe_exports() -> None:
     assert symbols[1].name == "impfunc"
     assert symbols[1].kind == "import"
     assert not symbols[1].defined
+    sparse: list[int] = image[:]
+    put_u32(sparse, optional + 16, 0)
+    sparse_info: BinaryInfo = inspect_bytes(sparse)
+    assert sparse_info.format == "unknown"
+    put_u16(sparse, 0x96, 0x2000)
+    sparse_info = inspect_bytes(sparse)
+    assert sparse_info.format == "PE" and sparse_info.entry == 0
+    test_pe_sparse_exports(sparse)
 
     put_u32(image, optional + 108, 16)
     put_u32(image, optional + 136, 0x1140)

@@ -109,7 +109,7 @@ evidence-backed function and call relationships. Unknown indirect targets
 remain `unknown`; the command does not invent dispatcher edges.
 
 `tigrrev symbols FILE` lists bounded ELF symbol-table records from `.dynsym`
-and `.symtab`, PE named exports, Mach-O `LC_SYMTAB` entries, and DEX method
+and `.symtab`, [PE names and ordinals](docs/functions.md#pe-exports-by-ordinal), Mach-O symbols, and DEX method
 definitions with `code_off`, retaining names, addresses, sizes, kind, binding,
 and defined state. PE imports are retained as non-code IAT symbols, while ELF
 64-bit AArch64 and x86-64 `.rela.plt` entries are mapped to `.plt` slots so

@@ -155,3 +155,29 @@ or low confidence.
 DEX analysis uses the same explicit range contract but reports method seeds by
 their file-relative `code_off`; it does not pretend that a DEX offset is a
 native executable address.
+
+## PE exports by ordinal
+
+`tigrrev symbols` reports the ordinal of each bounded PE export. Named
+exports keep their names. When an occupied address table slot has no name,
+the tool displays `#N`, where `N` is the ordinal base plus the slot index.
+If the DLL already exports that literal name, TigrRev chooses an unused
+ordinal label and still reports the numeric ordinal.
+Empty slots are skipped. A forwarder appears as an undefined reference
+with its target text, so it cannot seed a local function. DLLs with an entry
+RVA of zero can still supply function seeds through their exports.
+[Microsoft PE export tables](https://learn.microsoft.com/en-us/windows/win32/debug/pe-format#the-edata-section-image-only)
+
+```bash
+mkdir -p work/pe-ordinal-exports
+x86_64-w64-mingw32-as -o work/pe-ordinal-exports/fixture.o tests/fixtures/pe-ordinal-exports.S
+x86_64-w64-mingw32-ld --shared --entry 0 -s -o work/pe-ordinal-exports/fixture.dll \
+    work/pe-ordinal-exports/fixture.o tests/fixtures/pe-ordinal-exports.def
+x86_64-w64-mingw32-objdump -p work/pe-ordinal-exports/fixture.dll
+tigrrev symbols work/pe-ordinal-exports/fixture.dll
+tigrrev decompile-name work/pe-ordinal-exports/fixture.dll '#5'
+```
+
+This fixture uses ordinal base 5, 15 address slots, and two names.
+Ordinal 5 is an unnamed function that returns 42. The name at ordinal 11
+uses an address-table index of 6. Ordinal 19 is a forwarder.

@@ -117,8 +117,8 @@ def elf_section_name(data: list[int], string_offset: int,
 
 
 def pe_sections_valid(data: list[int], table: int, count: int,
-                      entry: int) -> bool:
-    entry_ok: bool = False
+                      entry: int, dll: bool) -> bool:
+    entry_ok: bool = dll and entry == 0 and count > 0
     for i in range(count):
         header: int = table + i * 40
         size: int = read_u32(data, header + 8)
@@ -173,7 +173,8 @@ def inspect_pe(data: list[int]) -> BinaryInfo:
     table: int = optional + optional_size
     if table + section_count * 40 > len(data):
         return unknown()
-    if not pe_sections_valid(data, table, section_count, entry):
+    dll: bool = read_u16(data, pe_offset + 22) & 0x2000 != 0
+    if not pe_sections_valid(data, table, section_count, entry, dll):
         return unknown()
     sections: list[SectionInfo] = []
     for i in range(section_count):

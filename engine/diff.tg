@@ -605,7 +605,8 @@ def diff_bytes(left_data: list[int], right_data: list[int],
         compare_content(entry, left_data, symbol_file_offset(result.left, left), left.size,
                         right_data, symbol_file_offset(result.right, right), right.size)
         if entry.status == "unchanged" and (entry.content == "different" \
-                or left.kind != right.kind or left.binding != right.binding):
+                or left.kind != right.kind or left.binding != right.binding \
+                or left.pe_ordinal != right.pe_ordinal):
             entry.status = "changed"
         result.entries.append(entry)
     append_section_diffs(result, left_data, right_data)

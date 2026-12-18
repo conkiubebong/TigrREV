@@ -584,10 +584,12 @@ def symbols_file(path: str, slice_text: str = "") -> int:
     for symbol in symbols:
         link: str = " link_slot=" + str(symbol.link_slot) if symbol.link_slot >= 0 else ""
         source: str = " source=" + symbol.source if symbol.source != "" else ""
+        ordinal: str = " ordinal=" + str(symbol.pe_ordinal) if symbol.pe_ordinal >= 0 else ""
+        forwarder: str = " forwarder=" + symbol.pe_forwarder if symbol.pe_forwarder != "" else ""
         print("symbol=" + symbol.name + " address=" + str(symbol.address)
               + " size=" + str(symbol.size) + " kind=" + symbol.kind
               + " binding=" + symbol.binding
-              + " defined=" + str(symbol.defined) + link + source)
+              + " defined=" + str(symbol.defined) + link + source + ordinal + forwarder)
     return 0
 
 
