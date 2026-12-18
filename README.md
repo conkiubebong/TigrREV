@@ -185,7 +185,8 @@ unavailable. This also provides byte evidence for stripped images. See
 
 The versioned read-only plugin contract is in `sdk/plugin.tg`. Built-in Tigr
 plugins can be listed with `tigrrev plugins` (including SDK version and
-capabilities) and run with `tigrrev plugin FILE NAME`.
+capabilities) and run with `tigrrev plugin FILE NAME`. Tigr applications can
+register compiled plugins in their own [Plugin SDK registry](docs/plugins.md).
 
 The RE playbook set can be inspected with
 `tigrrev re-skills [RUNTIME_TRACE] [UNKNOWN_CODE]`. It exposes static, JNI,

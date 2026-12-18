@@ -16,11 +16,11 @@ class PluginDescriptor:
     read_only: bool
 
     def __init__(self, name: str, version: str, description: str,
-                 capabilities: list[str]) -> None:
+                 capabilities: list[str], sdk_version: str = PLUGIN_SDK_VERSION) -> None:
         self.name = name
         self.version = version
         self.description = description
-        self.sdk_version = PLUGIN_SDK_VERSION
+        self.sdk_version = sdk_version
         self.capabilities = capabilities
         self.read_only = True
 
@@ -36,28 +36,40 @@ class PluginOutput:
         self.error = ""
 
 
-def plugin_descriptors() -> list[PluginDescriptor]:
-    return [
-        PluginDescriptor("strings", "0.1", "Extract printable byte strings",
-                         ["bytes.scan", "read_only"]),
-        PluginDescriptor("sections", "0.1", "Report bounded binary sections",
-                         ["binary.inspect", "read_only"]),
-        PluginDescriptor("symbols", "0.1", "Report bounded symbol metadata",
-                         ["symbols.read", "read_only"]),
-    ]
+def version_component(value: str) -> int:
+    if len(value) == 0 or len(value) > 9:
+        return -1
+    for index in range(len(value)):
+        digit: int = ord(value[index])
+        if digit < 48 or digit > 57:
+            return -1
+    return int(value)
 
 
 def major_version(value: str) -> int:
     separator: int = value.find(".")
     text: str = value if separator < 0 else value[:separator]
-    if text == "":
+    return version_component(text)
+
+
+def minor_version(value: str) -> int:
+    separator: int = value.find(".")
+    if separator < 0:
+        return 0
+    tail: str = value[separator + 1:]
+    patch_separator: int = tail.find(".")
+    if patch_separator < 0:
+        return version_component(tail)
+    if version_component(tail[patch_separator + 1:]) < 0:
         return -1
-    return int(text)
+    return version_component(tail[:patch_separator])
 
 
 def plugin_sdk_compatible(descriptor: PluginDescriptor) -> bool:
+    minor: int = minor_version(descriptor.sdk_version)
     return major_version(descriptor.sdk_version) \
-        == major_version(PLUGIN_SDK_VERSION)
+        == major_version(PLUGIN_SDK_VERSION) and minor >= 0 \
+        and minor <= minor_version(PLUGIN_SDK_VERSION)
 
 
 def plugin_has_capability(descriptor: PluginDescriptor,
@@ -68,46 +80,133 @@ def plugin_has_capability(descriptor: PluginDescriptor,
     return False
 
 
-def find_plugin(name: str) -> PluginDescriptor:
-    result: PluginDescriptor = PluginDescriptor("", "", "", [])
-    descriptors: list[PluginDescriptor] = plugin_descriptors()
-    for descriptor in descriptors:
-        if descriptor.name == name:
-            result.name = descriptor.name
-            result.version = descriptor.version
-            result.description = descriptor.description
-            result.sdk_version = descriptor.sdk_version
-            result.read_only = descriptor.read_only
-            for capability in descriptor.capabilities:
-                result.capabilities.append(capability)
-            return result
+def copy_descriptor(descriptor: PluginDescriptor) -> PluginDescriptor:
+    capabilities: list[str] = []
+    for capability in descriptor.capabilities:
+        capabilities.append(capability)
+    result: PluginDescriptor = PluginDescriptor(descriptor.name, descriptor.version,
+                                                descriptor.description, capabilities,
+                                                descriptor.sdk_version)
+    result.read_only = descriptor.read_only
     return result
+
+
+class PluginRegistration:
+    descriptor: PluginDescriptor
+    handler: Callable[[list[int]], PluginOutput]
+
+    def __init__(self, descriptor: PluginDescriptor,
+                 handler: Callable[[list[int]], PluginOutput]) -> None:
+        self.descriptor = copy_descriptor(descriptor)
+        self.handler = handler
+
+
+class PluginRegistry:
+    entries: list[PluginRegistration]
+
+    def __init__(self) -> None:
+        self.entries = []
+
+    def index_of(self, name: str) -> int:
+        for index in range(len(self.entries)):
+            if self.entries[index].descriptor.name == name:
+                return index
+        return -1
+
+    def register(self, descriptor: PluginDescriptor,
+                 handler: Callable[[list[int]], PluginOutput]) -> str:
+        name: str = descriptor.name
+        if name == "":
+            return "plugin name required"
+        if not descriptor.read_only or not plugin_has_capability(descriptor, "read_only"):
+            return "plugin must declare read_only: " + name
+        if not plugin_sdk_compatible(descriptor):
+            return "plugin SDK incompatible: " + name
+        if self.index_of(name) >= 0:
+            return "plugin already registered: " + name
+        entry: PluginRegistration = PluginRegistration(descriptor, handler)
+        self.entries.append(entry)
+        return ""
+
+    def descriptors(self) -> list[PluginDescriptor]:
+        result: list[PluginDescriptor] = []
+        for entry in self.entries:
+            result.append(copy_descriptor(entry.descriptor))
+        return result
+
+    def find(self, name: str) -> PluginDescriptor:
+        index: int = self.index_of(name)
+        if index < 0:
+            return PluginDescriptor("", "", "", [])
+        entry: PluginRegistration = self.entries[index]
+        return copy_descriptor(entry.descriptor)
+
+    def run(self, name: str, data: list[int]) -> PluginOutput:
+        index: int = self.index_of(name)
+        if index < 0:
+            missing: PluginOutput = PluginOutput()
+            missing.error = "plugin not found: " + name
+            return missing
+        entry: PluginRegistration = self.entries[index]
+        handler: Callable[[list[int]], PluginOutput] = entry.handler
+        input_bytes: list[int] = data[:len(data)]
+        output: PluginOutput = handler(input_bytes)
+        if len(output.lines) > 4096:
+            rejected: PluginOutput = PluginOutput()
+            rejected.error = "plugin output exceeds 4096 lines: " + name
+            return rejected
+        return output
+
+
+def run_strings(data: list[int]) -> PluginOutput:
+    result: PluginOutput = PluginOutput()
+    result.lines = extract_strings(data)
+    result.ok = True
+    return result
+
+
+def run_sections(data: list[int]) -> PluginOutput:
+    result: PluginOutput = PluginOutput()
+    info = inspect_bytes(data)
+    if info.format == "unknown":
+        result.error = "unsupported or malformed binary"
+        return result
+    result.lines = section_lines(info)
+    result.ok = True
+    return result
+
+
+def run_symbols(data: list[int]) -> PluginOutput:
+    result: PluginOutput = PluginOutput()
+    result.lines = symbol_lines(data)
+    result.ok = True
+    return result
+
+
+def builtin_plugins() -> PluginRegistry:
+    registry: PluginRegistry = PluginRegistry()
+    strings: PluginDescriptor = PluginDescriptor("strings", "0.1", "Extract printable byte strings",
+                                                ["bytes.scan", "read_only"])
+    sections: PluginDescriptor = PluginDescriptor("sections", "0.1", "Report bounded binary sections",
+                                                 ["binary.inspect", "read_only"])
+    symbols: PluginDescriptor = PluginDescriptor("symbols", "0.1", "Report bounded symbol metadata",
+                                                ["symbols.read", "read_only"])
+    registry.register(strings, run_strings)
+    registry.register(sections, run_sections)
+    registry.register(symbols, run_symbols)
+    return registry
+
+
+def plugin_descriptors() -> list[PluginDescriptor]:
+    registry: PluginRegistry = builtin_plugins()
+    return registry.descriptors()
+
+
+def find_plugin(name: str) -> PluginDescriptor:
+    registry: PluginRegistry = builtin_plugins()
+    return registry.find(name)
 
 
 def run_plugin(name: str, data: list[int]) -> PluginOutput:
-    result: PluginOutput = PluginOutput()
-    descriptor: PluginDescriptor = find_plugin(name)
-    if descriptor.name == "":
-        result.error = "plugin not found: " + name
-        return result
-    if not plugin_sdk_compatible(descriptor):
-        result.error = "plugin SDK incompatible: " + name
-        return result
-    if name == "strings":
-        result.lines = extract_strings(data)
-        result.ok = True
-        return result
-    if name == "sections":
-        info = inspect_bytes(data)
-        if info.format == "unknown":
-            result.error = "unsupported or malformed binary"
-            return result
-        result.lines = section_lines(info)
-        result.ok = True
-        return result
-    if name == "symbols":
-        result.lines = symbol_lines(data)
-        result.ok = True
-        return result
-    result.error = "plugin not found: " + name
-    return result
+    registry: PluginRegistry = builtin_plugins()
+    return registry.run(name, data)

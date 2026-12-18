@@ -1,13 +1,14 @@
 """TigrRev plugin registry and strings plugin tests."""
 
-from sdk.plugin import (PLUGIN_SDK_VERSION, PluginOutput, find_plugin,
+from sdk.plugin import (PLUGIN_SDK_VERSION, PluginDescriptor, PluginOutput,
+                        PluginRegistry, builtin_plugins, find_plugin,
                         plugin_descriptors, plugin_has_capability,
                         plugin_sdk_compatible, run_plugin)
 
 
 descriptors = plugin_descriptors()
 assert len(descriptors) >= 3
-assert PLUGIN_SDK_VERSION == "1.0"
+assert PLUGIN_SDK_VERSION == "1.1"
 
 
 def test_descriptors() -> None:
@@ -31,4 +32,63 @@ assert len(symbols.lines) == 0
 missing: PluginOutput = run_plugin("missing", [])
 assert not missing.ok
 assert missing.error.find("not found") >= 0
+
+
+def fixture_plugin(data: list[int]) -> PluginOutput:
+    result: PluginOutput = PluginOutput()
+    result.ok = True
+    result.lines.append("first=" + str(data[0]))
+    data[0] = 99
+    return result
+
+
+def oversized_plugin(data: list[int]) -> PluginOutput:
+    result: PluginOutput = PluginOutput()
+    result.ok = True
+    for index in range(4097):
+        result.lines.append("x")
+    return result
+
+
+def test_registry() -> None:
+    registry: PluginRegistry = builtin_plugins()
+    custom: PluginDescriptor = PluginDescriptor("fixture", "0.1", "Synthetic byte report",
+                                              ["read_only", "bytes.scan"], "1.0")
+    assert registry.register(custom, fixture_plugin) == ""
+    assert registry.register(custom, oversized_plugin) == "plugin already registered: fixture"
+    custom.name = "mutated"
+    custom.capabilities[0] = "memory.write"
+    descriptor: PluginDescriptor = registry.find("fixture")
+    assert plugin_has_capability(descriptor, "read_only")
+    descriptor.name = "changed"
+    assert registry.find("fixture").name == "fixture"
+    other: PluginRegistry = builtin_plugins()
+    assert other.find("fixture").name == ""
+    input_bytes: list[int] = [7]
+    output: PluginOutput = registry.run("fixture", input_bytes)
+    assert output.ok and output.lines[0] == "first=7"
+    assert input_bytes[0] == 7
+
+    writable: PluginDescriptor = PluginDescriptor("writable", "0.1", "", [])
+    assert registry.register(writable, fixture_plugin) == "plugin must declare read_only: writable"
+    writable.capabilities.append("read_only")
+    writable.read_only = False
+    assert registry.register(writable, fixture_plugin) == "plugin must declare read_only: writable"
+    future: PluginDescriptor = PluginDescriptor("newer", "0.1", "", ["read_only"], "1.2")
+    assert registry.register(future, fixture_plugin) == "plugin SDK incompatible: newer"
+    future.sdk_version = "2.0"
+    assert not plugin_sdk_compatible(future)
+    future.sdk_version = "1.invalid"
+    assert not plugin_sdk_compatible(future)
+    future.sdk_version = "1.1.3"
+    assert plugin_sdk_compatible(future)
+    assert registry.find("newer").name == ""
+    oversized: PluginDescriptor = PluginDescriptor("large", "0.1", "", ["read_only"])
+    assert registry.register(oversized, oversized_plugin) == ""
+    rejected: PluginOutput = registry.run("large", input_bytes)
+    assert not rejected.ok and len(rejected.lines) == 0
+    assert rejected.error == "plugin output exceeds 4096 lines: large"
+
+
+test_registry()
 print("plugin tests: ok")
