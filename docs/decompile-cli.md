@@ -37,11 +37,12 @@ macros, templates, or source structure were recovered.
 For a named AArch64 ELF leaf, the CLI and desktop can emit private stack spills as plain
 Tigr values. It requires the full executable symbol range, one straight-line
 body, a balanced 16-byte-aligned frame, and a canonical `ret`. It checks each
-immediate stack access against the frame and permits a 64-bit integer load
-only when SSA identifies the value stored there. Stores may be narrower
-when they leave the subsequent loads resolvable. Register-only instructions
-cannot observe or modify the private frame. Incoming ABI slots referenced by
-removed stores remain in the generated signature.
+immediate stack access against the frame and requires SSA to identify a store
+to the same byte range. A 64-bit load takes the stored value directly.
+Unsigned 8-, 16-, and 32-bit loads take the low bits and zero-extend into
+the corresponding X register. Register-only instructions cannot observe or
+modify the private frame. Incoming ABI slots referenced by removed stores
+remain in the generated signature.
 
 Functions with a call, an out-of-frame access, a changed stack base in the
 body, or a load with unresolved memory retain the corresponding warnings.

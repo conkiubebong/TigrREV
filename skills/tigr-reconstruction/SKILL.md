@@ -20,8 +20,11 @@ and the exact narrow prototypes against the JVM.
 For an AArch64 private stack frame, verify the complete executable symbol,
 balanced stack adjustment, and each encoded access before rewriting memory
 as SSA values. Keep the incoming argument positions observed in eliminated
-stores. Replay both boundary and random inputs against the original before
-claiming equivalent behavior on the tested cases.
+stores. For unsigned byte, halfword, and word spills, match the same stack
+version, displacement, and width. Mask the stored value to the transfer
+width before assigning the zero-extended X-register result. Replay both
+boundary and random inputs against the original before claiming equivalent
+behavior on the tested cases.
 
 For x86-64 SysV scalar `LEA` into a dword register, render the base and
 index from SSA and reduce the result modulo 2^32. Use the ABI order even

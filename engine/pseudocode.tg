@@ -1,6 +1,6 @@
 """Semantic-equivalent C-like rendering from TigrRev SSA."""
 
-from engine.ssa import SsaBlock, SsaFunction, SsaInstruction
+from engine.ssa import SsaBlock, SsaFunction, SsaInstruction, unsigned_load_mask
 from engine.symbols import SymbolInfo
 from engine.types import TypeFact, infer_types
 from engine.import_prototypes import (prototype_for, prototype_text, rendered_prototype,
@@ -357,6 +357,47 @@ def render_pointer_auth(instruction: SsaInstruction) -> str:
     return "return " + call + ";" if returns else first(instruction.writes, "unknown") + " = " + call + ";"
 
 
+def render_memory_load(instruction: SsaInstruction, destination: str, source: str) -> str:
+    memory_read: str = first(instruction.memory_reads, "memory")
+    resolved_memory: str = first(instruction.memory_values, "undef")
+    memory_name: str = memory_access_name(instruction)
+    if "word_load_at" in instruction.effects:
+        address_width: str = "32" if "address_width=32" in instruction.effects else "64"
+        value_at: str = "memory_read_u32_at(" + source + ", " \
+            + str(instruction.immediate) + ", " + address_width + ")"
+        if len(instruction.writes) == 0:
+            return value_at + ";"
+        value_at = result_expression(instruction, value_at) \
+            if "sign_extend_i32_result" in instruction.effects \
+            else "(" + value_at + " & 4294967295)"
+        return destination + " = " + value_at + ";"
+    if "x86_dword" in instruction.effects:
+        value: str = "memory_read_u32_slot(\"" + memory_read + "\")"
+        if "sign_extend" in instruction.effects:
+            value = "sign_extend_i32(" + value + ")"
+        else:
+            value = "(" + value + " & 4294967295)"
+        return destination + " = " + value + ";"
+    if resolved_memory.startswith("memory_phi_"):
+        return destination + " = memory_read(0); /* uncertain memory join: " \
+            + memory_read + " */"
+    if resolved_memory.startswith("memory_call_unknown_"):
+        return destination + " = memory_read(0); /* uncertain memory after call: " \
+            + memory_read + " */"
+    if resolved_memory != "undef":
+        mask: int = unsigned_load_mask(instruction.effects)
+        if "arm64_unsigned_w_load" in instruction.effects:
+            return destination + " = " + resolved_memory + " & " + str(mask) + "; /* " \
+                + memory_read + " */"
+        if memory_name == "memory":
+            return destination + " = " + resolved_memory + "; /* " \
+                + memory_read + " */"
+        return destination + " = " + memory_name + "(" \
+                + resolved_memory + "); /* " \
+                + memory_read + " */"
+    return destination + " = " + memory_name + "[" + memory_read + "];"
+
+
 def render_instruction_with_symbols(instruction: SsaInstruction,
                                     symbols: list[SymbolInfo]) -> str:
     if "pointer_auth" in instruction.effects:
@@ -365,7 +406,6 @@ def render_instruction_with_symbols(instruction: SsaInstruction,
     source: str = first(instruction.reads, "unknown")
     memory_read: str = first(instruction.memory_reads, "memory")
     memory_write: str = first(instruction.memory_writes, "memory")
-    resolved_memory: str = first(instruction.memory_values, "undef")
     memory_name: str = memory_access_name(instruction)
     if instruction.opcode == "reg.move":
         if len(instruction.reads) == 0:
@@ -887,37 +927,7 @@ def render_instruction_with_symbols(instruction: SsaInstruction,
         return atomic_store_name + "(" + memory_write + ", " \
             + source + ");"
     if instruction.opcode == "memory.load":
-        if "word_load_at" in instruction.effects:
-            address_width: str = "32" if "address_width=32" in instruction.effects else "64"
-            value_at: str = "memory_read_u32_at(" + source + ", " \
-                + str(instruction.immediate) + ", " + address_width + ")"
-            if len(instruction.writes) == 0:
-                return value_at + ";"
-            value_at = result_expression(instruction, value_at) \
-                if "sign_extend_i32_result" in instruction.effects \
-                else "(" + value_at + " & 4294967295)"
-            return destination + " = " + value_at + ";"
-        if "x86_dword" in instruction.effects:
-            value: str = "memory_read_u32_slot(\"" + memory_read + "\")"
-            if "sign_extend" in instruction.effects:
-                value = "sign_extend_i32(" + value + ")"
-            else:
-                value = "(" + value + " & 4294967295)"
-            return destination + " = " + value + ";"
-        if resolved_memory.startswith("memory_phi_"):
-            return destination + " = memory_read(0); /* uncertain memory join: " \
-                + memory_read + " */"
-        if resolved_memory.startswith("memory_call_unknown_"):
-            return destination + " = memory_read(0); /* uncertain memory after call: " \
-                + memory_read + " */"
-        if resolved_memory != "undef":
-            if memory_name == "memory":
-                return destination + " = " + resolved_memory + "; /* " \
-                    + memory_read + " */"
-            return destination + " = " + memory_name + "(" \
-                    + resolved_memory + "); /* " \
-                    + memory_read + " */"
-        return destination + " = " + memory_name + "[" + memory_read + "];"
+        return render_memory_load(instruction, destination, source)
     if instruction.opcode == "stack.save":
         return "stack_save();"
     if instruction.opcode == "stack.restore":

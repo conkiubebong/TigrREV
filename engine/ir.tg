@@ -911,7 +911,7 @@ def lift_arm64_instruction(instruction: Arm64Instruction) -> IrInstruction:
                 or instruction.mnemonic == "ldurb" \
                 or instruction.mnemonic == "ldursb":
             ir.effects.append("width=8")
-            if instruction.mnemonic == "ldrsb":
+            if instruction.mnemonic == "ldrsb" or instruction.mnemonic == "ldursb":
                 ir.effects.append("sign_extend")
         elif instruction.mnemonic == "ldrh" or instruction.mnemonic == "ldrsh" \
                 or instruction.mnemonic == "ldurh" \

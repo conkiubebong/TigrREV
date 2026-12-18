@@ -14,10 +14,12 @@ into an explicit uncertain-memory read, and Tigr source export reports a
 semantic-gap warning instead of emitting the slot expression as if it were a
 known value.
 
-For AArch64 scalar stack spills, a 64-bit integer store can supply a later
-64-bit load only when the same incoming `SP` version and displacement
-identify both ranges. Disjoint immediate stack stores preserve the fact.
-Overlapping stores invalidate it, including writes of 8, 16, or 32 bits.
+For AArch64 scalar stack spills, an integer store can supply a later
+64-bit or unsigned 8-, 16-, or 32-bit load when the incoming `SP` version,
+displacement, and width agree. For a narrow load, rendering masks the stored
+value to the transfer width and the result defines the full X register.
+Disjoint immediate stack stores preserve the fact. Overlapping stores
+invalidate it, and loads of a different width require their own evidence.
 A store through an unmodeled address, an opaque call, or an unknown encoding
 can invalidate prior memory evidence. Pair loads and stores preserve their
 pre- or post-index writeback in TigrIL, so an identical displacement after
@@ -38,6 +40,27 @@ qemu-aarch64 work/arm64-stack-memory/fixture.elf
 daomai run --strict --path . tests/memory_ssa_test.tg
 daomai run --strict --path . tests/arm64_stack_export_test.tg
 ```
+
+The narrow-stack fixture contains `narrow_byte`, `narrow_half`, and
+`narrow_word`. Its runner consumes binary little-endian signed 64-bit inputs
+and writes one three-result record per input in that order. Build and run it
+with GNU Binutils and QEMU:
+
+```sh
+mkdir -p work/arm64-stack-narrow
+aarch64-linux-gnu-as tests/fixtures/arm64-stack-narrow.s -o work/arm64-stack-narrow/fixture.o
+aarch64-linux-gnu-ld work/arm64-stack-narrow/fixture.o -o work/arm64-stack-narrow/fixture
+qemu-aarch64 work/arm64-stack-narrow/fixture < work/arm64-stack-narrow/samples.i64le \
+    > work/arm64-stack-narrow/results.i64le
+```
+
+Export each symbol by address with `export-tigr` and package it with the
+one-argument `tigrrev-i64/1` contract. Pair each input with the corresponding
+result column as a CSV for `scripts/candidate_abi_harness.py --cases`.
+The direct Linux x86-64 exports and checked ABI callbacks each matched QEMU
+on 4,137 inputs per function, including signed 64-bit boundaries and values
+around the 8-, 16-, and 32-bit truncation boundaries.
+[Candidate packaging and replay](repackaging.md#replay-a-native-x86-64-scalar-candidate)
 
 Register phi inputs from completed
 back-edges are refreshed after the forward pass, so loop-carried values are

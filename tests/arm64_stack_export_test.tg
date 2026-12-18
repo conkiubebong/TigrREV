@@ -4,6 +4,7 @@ from engine.arm64_frame import promote_arm64_private_stack
 from architectures.arm64 import decode_block
 from engine.cfg import build_cfg
 from engine.ir import lift_arm64_block
+from engine.pseudocode import render_function
 from engine.ssa import build_ssa
 from engine.symbols import SymbolInfo
 from engine.tigr_source import render_tigr_source_named_symbols
@@ -17,6 +18,11 @@ def check_private_frame(halfword_store: int, use_frame_address: bool,
                         0x910083FF, 0xD65F03C0]
     if use_frame_address:
         words.insert(3, 0x910003E2)  # mov x2, sp
+    check_frame(words, declared, expected, "def candidate(arg_x0: int, arg_x1: int) -> int:")
+
+
+def check_frame(words: list[int], declared: bool, expected: int, signature: str,
+                mask: str = "") -> None:
     data: list[int] = []
     for word in words:
         for shift in range(4):
@@ -24,6 +30,8 @@ def check_private_frame(halfword_store: int, use_frame_address: bool,
     decoded = decode_block(data, 0, 0x4000, len(words))
     instructions = lift_arm64_block(decoded)
     function = build_ssa(build_cfg(instructions), instructions)
+    if mask != "":
+        assert "x0#1 = arg_x0 & " + mask in render_function(function)
     symbols: list[SymbolInfo] = [
         SymbolInfo("candidate", 0x4000, len(data) if declared else 0, "func", "global", True)
     ]
@@ -34,8 +42,10 @@ def check_private_frame(halfword_store: int, use_frame_address: bool,
                                                minimum_argument_slots=max(0, argument_slots))
     assert source.complete == (expected >= 0)
     if expected >= 0:
-        assert "def candidate(arg_x0: int, arg_x1: int) -> int:" in source.source
+        assert signature in source.source
         assert "return x0_v1" in source.source
+        if mask != "":
+            assert "arg_x0 & " + mask in source.source
     else:
         assert "memory operations require a target runtime adapter" in source.warnings
 
@@ -48,4 +58,19 @@ check_private_frame(0x790017E1, False, True, -1)
 check_private_frame(0x790043E1, False, True, -1)
 check_private_frame(0x790023E1, True, True, -1)
 check_private_frame(0x790023E1, False, False, -1)
+
+signature: str = "def candidate(arg_x0: int) -> int:"
+check_frame([0xD10083FF, 0x390023E0, 0x394023E0, 0x910083FF, 0xD65F03C0],
+            True, 1, signature, "255")
+check_frame([0xD10083FF, 0x780083E0, 0x784083E0, 0x910083FF, 0xD65F03C0],
+            True, 1, signature, "65535")
+check_frame([0xD10083FF, 0xB9000BE0, 0xB9400BE0, 0x910083FF, 0xD65F03C0],
+            True, 1, signature, "4294967295")
+# A wide reload, signed reload, or overlapping store lacks a proven unsigned value.
+check_frame([0xD10083FF, 0xB9000BE0, 0xF94007E0, 0x910083FF, 0xD65F03C0],
+            True, -1, signature)
+check_frame([0xD10083FF, 0x390023E0, 0x398023E0, 0x910083FF, 0xD65F03C0],
+            True, -1, signature)
+check_frame([0xD10083FF, 0xB9000BE0, 0x390027E1, 0xB9400BE0, 0x910083FF, 0xD65F03C0],
+            True, -1, signature)
 print("ARM64 private stack export tests: ok")
