@@ -1,0 +1,82 @@
+"""Boundaries and exception metadata for DEX method comparisons."""
+
+from engine.binary import read_u32
+from engine.dex_native import DexTables, dex_descriptor, dex_method_identity
+from engine.symbols import SymbolInfo, dex_mapped_offsets
+from formats.dex_code import DexCodeItem, DexExceptionTable, read_dex_code_item, read_dex_exceptions
+
+
+class DexDiffIndex:
+    methods: dict[str, int]
+    limits: dict[int, int]
+    tables: DexTables
+
+    def __init__(self, data: list[int], symbols: list[SymbolInfo]) -> None:
+        self.methods = {}
+        self.limits = {}
+        self.tables = DexTables(data)
+        start: int = read_u32(data, 108)
+        end: int = start + read_u32(data, 104)
+        boundaries: list[int] = dex_mapped_offsets(data, start, end)
+        for index in range(len(symbols)):
+            symbol: SymbolInfo = symbols[index]
+            if symbol.defined and symbol.address >= start and symbol.address < end:
+                boundaries.append(symbol.address)
+                name: str = dex_method_identity(data, self.tables, symbol.dex_method_index)
+                if name != "":
+                    self.methods[name] = -2 if name in self.methods else index
+        ordered: list[int] = sorted(boundaries)
+        limit: int = end
+        for position in range(len(ordered) - 1, -1, -1):
+            offset: int = ordered[position]
+            if offset < limit:
+                self.limits[offset] = limit
+                limit = offset
+
+
+class DexDiffBody:
+    offset: int
+    instructions: int
+    size: int
+    frame: str
+    handlers: str
+
+    def __init__(self) -> None:
+        self.offset = -1
+        self.instructions = -1
+        self.size = 0
+        self.frame = "?"
+        self.handlers = "?"
+
+
+def dex_handler_key(data: list[int], tables: DexTables, item: DexCodeItem, limit: int) -> str:
+    exceptions: DexExceptionTable = read_dex_exceptions(data, item, limit, tables.type_count)
+    if exceptions.error != "":
+        return "?"
+    key: list[str] = []
+    for region in exceptions.regions:
+        key.append(str(region.start - item.insns_offset) + ":" + str(region.end - item.insns_offset))
+        for handler in region.handlers:
+            descriptor: str = "*" if handler.type_index < 0 else dex_descriptor(data, tables, handler.type_index)
+            if descriptor != "*" and not descriptor.startswith("L"):
+                return "?"
+            key.append(descriptor + "@" + str(handler.target - item.insns_offset))
+    return " ".join(key)
+
+
+def read_dex_diff_body(data: list[int], lookup: DexDiffIndex,
+                      symbols: list[SymbolInfo], index: int) -> DexDiffBody:
+    result: DexDiffBody = DexDiffBody()
+    if index < 0:
+        return result
+    symbol: SymbolInfo = symbols[index]
+    result.offset = symbol.address
+    limit: int = lookup.limits[symbol.address]
+    item: DexCodeItem = read_dex_code_item(data, symbol.address, limit)
+    if item.units > 0:
+        result.instructions = item.insns_offset
+        result.size = item.units * 2
+        result.frame = str(item.registers) + ":" + str(item.incoming) + ":" + str(item.outgoing) \
+            + ":" + str(symbol.dex_flags)
+        result.handlers = dex_handler_key(data, lookup.tables, item, limit)
+    return result

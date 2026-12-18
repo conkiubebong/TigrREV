@@ -5,6 +5,7 @@ from engine.diff import (DiffEntry, BinaryDiff, symbol_hash, section_hash,
 from engine.binary import BinaryInfo, SectionInfo
 from engine.symbols import SymbolInfo
 from apps.desktop.comparison import ComparisonInput, ComparisonView, comparison_view
+from tests.fixtures.dex_native_fixture import caught_division_fixture, cross_member_dex_fixture
 
 
 def zero_bytes(count: int) -> list[int]:
@@ -182,4 +183,51 @@ def test_wasm_diff() -> None:
 
 
 test_wasm_diff()
+
+
+def test_dex_method_diff() -> None:
+    left: list[int] = caught_division_fixture()
+    right: list[int] = caught_division_fixture()
+    right[444] = 7  # The debug_info_off field is outside the method comparison.
+    result: BinaryDiff = diff_bytes(left, right)
+    assert len(result.dex_methods) == 2
+    assert result.dex_methods[1].comparison.name == "LExample;->work(I)I"
+    assert result.dex_methods[1].comparison.status == "unchanged"
+    assert result.dex_methods[1].comparison.left_address == 436 and result.dex_methods[1].comparison.left_size == 12
+    assert result.dex_methods[1].comparison.content == "equal"
+    assert result.dex_methods[1].frame == "equal" and result.dex_methods[1].handlers == "equal"
+    right[474] = 5
+    result = diff_bytes(left, right)
+    assert result.dex_methods[1].comparison.status == "changed"
+    assert result.dex_methods[1].comparison.content == "equal" and result.dex_methods[1].handlers == "different"
+    left_input: ComparisonInput = ComparisonInput("left")
+    right_input: ComparisonInput = ComparisonInput("right")
+    left_input.bytes = left[:len(left)]
+    right_input.bytes = right[:len(right)]
+    view: ComparisonView = comparison_view(left_input, right_input)
+    assert view.rows[1].find("DEX method · LExample;->work(I)I") >= 0
+    assert view.rows[1].find("handlers different") >= 0
+    right[474] = 7
+    result = diff_bytes(left, right)
+    assert result.dex_methods[1].comparison.status == "unavailable"
+    assert result.dex_methods[1].comparison.content == "equal" and result.dex_methods[1].handlers == "unavailable"
+    right[474] = 4
+    right[436] = 3
+    result = diff_bytes(left, right)
+    assert result.dex_methods[1].comparison.status == "changed"
+    assert result.dex_methods[1].frame == "different" and result.dex_methods[1].handlers == "equal"
+
+
+test_dex_method_diff()
+
+overloads: list[int] = cross_member_dex_fixture(False)
+overload_diff: BinaryDiff = diff_bytes(overloads, overloads)
+assert len(overload_diff.dex_methods) == 2
+assert overload_diff.dex_methods[0].comparison.name == "LTarget;->call(I)I"
+assert overload_diff.dex_methods[1].comparison.name == "LTarget;->call(J)I"
+overloads[194] = 0  # Two definitions now claim the same identity.
+overload_diff = diff_bytes(overloads, overloads)
+assert len(overload_diff.dex_methods) == 1
+assert overload_diff.dex_methods[0].comparison.status == "ambiguous"
+assert overload_diff.dex_methods[0].comparison.content == "unavailable"
 print("diff tests: ok")

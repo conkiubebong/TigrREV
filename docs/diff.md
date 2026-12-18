@@ -51,11 +51,49 @@ that copy. Run `tigrrev diff LEFT RIGHT`. Function 1 reports different
 bytes with an equal signature. Function 3 keeps equal body bytes even
 though `dispatch(19, 7, 1)` now returns 26 instead of 12.
 
+## Dalvik methods
+
+For two standalone DEX files, TigrDiff pairs defined bodies by owner,
+method name, parameter descriptor, and return descriptor. The
+`dex_method_change` rows distinguish overloads and report each side's
+`code_off`. Duplicate identities are ambiguous.
+[DEX method and code-item format](https://source.android.com/docs/core/runtime/dex-format#code-item)
+
+- `content` compares the stored instruction array, including payloads.
+- `frame` compares register counts, argument words, outgoing words, and
+  access flags.
+- `handlers` compares bounded try ranges and ordered catch targets relative
+  to the method's instruction array. Typed catches use resolved class
+  descriptors so type-table renumbering alone preserves the comparison.
+
+Each field reports `equal`, `different`, or `unavailable`. A new file
+offset can mark a method as changed while its content stays equal.
+Debug offsets and debug records are outside the body comparison. The same
+instruction bytes can still refer to different strings, methods, or fields
+after an index table changes.
+
+To replay the overload fixture, compile each version separately:
+
+```bash
+for side in left right; do
+    mkdir -p "work/dex-method-diff/$side"
+    javac --release 8 -d "work/dex-method-diff/$side" \
+        "tests/fixtures/dex-method-diff/$side/DexDiffFixture.java"
+    d8 --min-api 23 --output "work/dex-method-diff/$side" \
+        "work/dex-method-diff/$side/DexDiffFixture.class"
+done
+tigrrev diff work/dex-method-diff/left/classes.dex work/dex-method-diff/right/classes.dex
+```
+
+`pick(I)I` changes its instructions, `pick(J)J` keeps identical instruction
+bytes, and `guarded(I)I` changes which exception type it catches while the
+instruction bytes stay equal.
+
 ## Desktop
 
 Open both binaries in TigrRev and choose **Compare tabs**. Set **Left tab**
 and **Right tab**, then choose **Run comparison**. The view reports changed
-sections and symbols, WebAssembly bodies, linker-start comparisons, and
+sections and symbols, DEX method comparisons, WebAssembly bodies, linker-start comparisons, and
 exact byte matches.
 Use the page buttons to browse longer reports and **Back to analysis** to
 return to the active tab.

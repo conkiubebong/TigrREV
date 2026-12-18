@@ -84,6 +84,11 @@ def comparison_view(left: ComparisonInput, right: ComparisonInput) -> Comparison
     for symbol in result.entries:
         if symbol.status != "unchanged":
             view.rows.append(diff_row(symbol, "Symbol"))
+    for method in result.dex_methods:
+        entry: DiffEntry = method.comparison
+        if entry.status != "unchanged" or method.handlers == "unavailable":
+            view.rows.append(diff_row(entry, "DEX method") + " · frame " + method.frame
+                             + " · handlers " + method.handlers)
     if result.wasm_error != "":
         view.rows.append("WebAssembly bodies unavailable · " + result.wasm_error)
     for body in result.wasm_bodies:

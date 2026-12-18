@@ -1,6 +1,7 @@
 """Deterministic symbol-level binary diff for authorized analysis."""
 
 from engine.binary import BinaryInfo, SectionInfo, inspect_bytes
+from engine.dex_diff import DexDiffBody, DexDiffIndex, read_dex_diff_body
 from engine.functions import executable_file_offset, is_executable, macho_start_index
 from engine.macho_ranges import cached_macho_body_size, recover_macho_body_sizes, supports_macho_body_recovery
 from engine.symbols import SymbolInfo, parse_symbols
@@ -90,6 +91,17 @@ class WasmBodyDiff:
         self.signature = signature
 
 
+class DexMethodDiff:
+    comparison: DiffEntry
+    frame: str
+    handlers: str
+
+    def __init__(self, comparison: DiffEntry, frame: str, handlers: str) -> None:
+        self.comparison = comparison
+        self.frame = frame
+        self.handlers = handlers
+
+
 class BinaryDiff:
     left: BinaryInfo
     right: BinaryInfo
@@ -103,6 +115,7 @@ class BinaryDiff:
     function_matches: list[FunctionMatch]
     wasm_bodies: list[WasmBodyDiff]
     wasm_error: str
+    dex_methods: list[DexMethodDiff]
 
     def __init__(self, left: BinaryInfo, right: BinaryInfo) -> None:
         self.left = left
@@ -117,6 +130,7 @@ class BinaryDiff:
         self.function_matches = []
         self.wasm_bodies = []
         self.wasm_error = ""
+        self.dex_methods = []
 
 
 def symbol_file_offset(info: BinaryInfo, symbol: SymbolInfo,
@@ -509,6 +523,41 @@ def append_wasm_body_diffs(result: BinaryDiff, left_data: list[int], right_data:
         result.wasm_bodies.append(WasmBodyDiff(index, entry, signature))
 
 
+def compare_dex_metadata(left: str, right: str) -> str:
+    if left == "?" or right == "?":
+        return "unavailable"
+    return "equal" if left == right else "different"
+
+
+def append_dex_method_diffs(result: BinaryDiff, left_data: list[int], right_data: list[int],
+                            left_symbols: list[SymbolInfo], right_symbols: list[SymbolInfo]) -> None:
+    left: DexDiffIndex = DexDiffIndex(left_data, left_symbols)
+    right: DexDiffIndex = DexDiffIndex(right_data, right_symbols)
+    names: list[str] = []
+    for name in left.methods.keys():
+        names.append(name)
+    for name in right.methods.keys():
+        if name not in left.methods:
+            names.append(name)
+    for name in names:
+        left_index: int = left.methods[name] if name in left.methods else -1
+        right_index: int = right.methods[name] if name in right.methods else -1
+        a: DexDiffBody = read_dex_diff_body(left_data, left, left_symbols, left_index)
+        b: DexDiffBody = read_dex_diff_body(right_data, right, right_symbols, right_index)
+        entry: DiffEntry = match_entry(name, left_index, right_index, a.offset, b.offset, a.size, b.size)
+        entry.left_address = a.offset
+        entry.right_address = b.offset
+        compare_content(entry, left_data, a.instructions, a.size, right_data, b.instructions, b.size)
+        frame: str = compare_dex_metadata(a.frame, b.frame)
+        handlers: str = compare_dex_metadata(a.handlers, b.handlers)
+        if entry.status == "unchanged":
+            if entry.content == "different" or frame == "different" or handlers == "different":
+                entry.status = "changed"
+            elif entry.content == "unavailable" or frame == "unavailable" or handlers == "unavailable":
+                entry.status = "unavailable"
+        result.dex_methods.append(DexMethodDiff(entry, frame, handlers))
+
+
 def diff_bytes(left_data: list[int], right_data: list[int],
                match_functions: bool = False, compare_unwind: bool = False) -> BinaryDiff:
     left_info: BinaryInfo = inspect_bytes(left_data)
@@ -521,6 +570,10 @@ def diff_bytes(left_data: list[int], right_data: list[int],
         result.file_content = "equal"
     left_symbols: list[SymbolInfo] = parse_symbols(left_data)
     right_symbols: list[SymbolInfo] = parse_symbols(right_data)
+    if result.left.format == "DEX" and result.right.format == "DEX":
+        append_dex_method_diffs(result, left_data, right_data, left_symbols, right_symbols)
+        append_section_diffs(result, left_data, right_data)
+        return result
     left_recovered: dict[int, int] = recover_macho_body_sizes(left_data, result.left, left_symbols)
     right_recovered: dict[int, int] = recover_macho_body_sizes(right_data, result.right, right_symbols)
     names: list[str] = []

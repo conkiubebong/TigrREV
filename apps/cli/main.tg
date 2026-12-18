@@ -463,6 +463,15 @@ def diff_files(args: list[str], base: int) -> int:
                   + " left_size=" + str(entry.left_size) + " right_size=" + str(entry.right_size)
                   + " left_hash=" + str(entry.left_hash) + " right_hash=" + str(entry.right_hash)
                   + " content=" + entry.content + " signature=" + body.signature)
+    if diff.left.format == "DEX" and diff.right.format == "DEX":
+        print("dex_methods=" + str(len(diff.dex_methods)) + " pairing=method-identity")
+        for method in diff.dex_methods:
+            entry = method.comparison
+            print("dex_method_change=" + entry.status + " name=" + entry.name
+                  + " left_code_off=" + str(entry.left_address) + " right_code_off=" + str(entry.right_address)
+                  + " left_instruction_bytes=" + str(entry.left_size) + " right_instruction_bytes=" + str(entry.right_size)
+                  + " left_hash=" + str(entry.left_hash) + " right_hash=" + str(entry.right_hash)
+                  + " content=" + entry.content + " frame=" + method.frame + " handlers=" + method.handlers)
     print("file_content=" + diff.file_content)
     if compare_unwind:
         print("unwind_entries=" + str(len(diff.unwind_entries)))

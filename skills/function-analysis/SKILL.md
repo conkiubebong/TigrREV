@@ -45,6 +45,11 @@ module index. Compare locals and instructions together, and compare the
 resolved signature separately. Matching indices support a positional
 comparison. Table targets and imports still depend on module context.
 
+For DEX method diffs, key bodies by the class descriptor, method name and
+full prototype. Bound each body by the next known code or mapped item.
+Compare instruction bytes and frame fields separately from the catch list.
+Use relative targets and resolved catch descriptors for the latter.
+
 For Dalvik, split blocks at protected-range boundaries, decoded handler
 targets, and after each protected instruction that can throw. Record the
 throwing instruction's byte offset on the catch edge. Retain conservative

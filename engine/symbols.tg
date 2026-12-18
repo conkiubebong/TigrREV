@@ -689,6 +689,22 @@ def dex_type_descriptor(data: list[int], type_index: int) -> str:
     return descriptor if descriptor.startswith("L") and descriptor.endswith(";") else ""
 
 
+def dex_mapped_offsets(data: list[int], data_start: int, data_end: int) -> list[int]:
+    offsets: list[int] = []
+    map_offset: int = read_u32(data, 52)
+    if map_offset < data_start or not dex_range_valid(map_offset, 4, data_end):
+        return offsets
+    count: int = read_u32(data, map_offset)
+    if count > 65536 or not dex_range_valid(map_offset + 4, count * 12, data_end):
+        return offsets
+    for index in range(count):
+        entry: int = map_offset + 4 + index * 12
+        offset: int = read_u32(data, entry + 8)
+        if read_u32(data, entry + 4) > 0 and offset >= data_start and offset < data_end:
+            offsets.append(offset)
+    return offsets
+
+
 def dex_exception_limit(data: list[int], address: int, symbols: list[SymbolInfo]) -> int:
     """Find the first indexed item or mapped section following this code item."""
     data_start: int = read_u32(data, 108)
@@ -697,16 +713,9 @@ def dex_exception_limit(data: list[int], address: int, symbols: list[SymbolInfo]
     for symbol in symbols:
         if symbol.defined and symbol.address > address and symbol.address < end:
             end = symbol.address
-    map_offset: int = read_u32(data, 52)
-    if map_offset < data_start or not dex_range_valid(map_offset, 4, data_end):
-        return end
-    count: int = read_u32(data, map_offset)
-    if count > 65536 or not dex_range_valid(map_offset + 4, count * 12, data_end):
-        return end
-    for index in range(count):
-        entry: int = map_offset + 4 + index * 12
-        offset: int = read_u32(data, entry + 8)
-        if read_u32(data, entry + 4) > 0 and offset > address and offset < end:
+    offsets: list[int] = dex_mapped_offsets(data, data_start, data_end)
+    for offset in offsets:
+        if offset > address and offset < end:
             end = offset
     return end
 
