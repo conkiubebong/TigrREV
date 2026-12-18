@@ -18,8 +18,17 @@ section is supplied, `analyze-section` is also measured. Pass
 `-AnalysisLimit` when positive, otherwise 8 MiB. Each run records minimum,
 average, and maximum wall-clock milliseconds. Results default to
 `work\benchmarks\*.csv`, which is
-ignored by Git; the report includes the input SHA-256 so results are not
-mistakenly compared across different binaries.
+ignored by Git. Rows include the input and executable SHA-256 digests,
+input format and architecture, target, and the selected scope.
+
+Use `-DisasmOffset` and `-DisasmCount` (1–4,096 instructions) for a
+decoder window. `-FunctionAddress` adds function decompilation and, for
+DEX, separate `dex-cfg` and `dex-ir` rows at that `code_off`. `dex-ir`
+includes lifting, CFG construction, SSA and report generation. On native
+binaries, `decompile` includes the analysis used to render pseudocode.
+These rows are end-to-end process timings and include binary loading and
+CLI output. Get the decimal address from `tigrrev symbols` and the file
+offset from the executable section mapping before measuring a window.
 
 `-AnalysisLimit` accepts `0` (use the command default) through `67108864`
 bytes (64 MiB). Negative values and larger values are rejected before the
@@ -38,10 +47,50 @@ measured by the headless DaoMaiUI/model harness:
 ```
 
 It builds the two benchmark executables once and measures their native runs,
-so compiler startup is not mistaken for UI/model latency. Each CSV row carries
-the input SHA-256. This is a repeatable responsiveness baseline, not a claim
-about interactive GPU/input latency; those measurements require a
-platform-specific interactive runner.
+so compiler startup is outside the timed runs. The `desktop-model` row
+uses the selected file and records its SHA-256. The `ui-smoke` row draws
+one frame using the embedded fixture and leaves the file hash blank.
+Both rows record the hash of the executable they ran. The timings include
+process startup and omit interactive input and GPU presentation latency.
+
+## Source-backed decoder, DEX and UI baseline
+
+Build the AArch64 fixture with GNU Binutils in WSL. The decimal address
+and file offset below are for the linked `arm64_difference` function with
+GNU ld 2.44. Verify them with `symbols` and `inspect` after rebuilding.
+
+```powershell
+New-Item -ItemType Directory -Force work/benchmark-v1
+wsl.exe -- aarch64-linux-gnu-as -o work/benchmark-v1/branch.o tests/fixtures/acceptance-aarch64-branch.s
+wsl.exe -- aarch64-linux-gnu-ld -o work/benchmark-v1/branch.elf work/benchmark-v1/branch.o
+.\scripts\benchmark.ps1 -InputPath work/benchmark-v1/branch.elf -Iterations 5 `
+  -Section .text -AnalysisLimit 92 -IncludeCallgraph `
+  -FunctionAddress 4194424 -DisasmOffset 120 -DisasmCount 6 -OutputPath work/benchmark-v1/native.csv
+```
+
+Build `DalvikBoundsFixture.java` using the [D8 fixture workflow](dex.md#compare-with-android-build-tools)
+and use the `nestedRethrow` code offset from `symbols`. The sample measured
+`code_off=1416` in a DEX with SHA-256 prefix `3F97401E03A7`.
+
+```powershell
+.\scripts\benchmark.ps1 -InputPath work/dex-bounds/classes.dex -Iterations 5 `
+  -FunctionAddress 1416 -OutputPath work/benchmark-v1/dex.csv
+.\scripts\benchmark-ui.ps1 -InputPath work/dex-bounds/classes.dex -Iterations 5 `
+  -OutputPath work/benchmark-v1/ui.csv
+```
+
+Five Windows x64 runs with native executables built using DaoMai 0.2.29
+produced the following wall-clock averages:
+
+| Fixture | Operation | Mean ms | Min–max ms |
+| --- | --- | ---: | ---: |
+| AArch64 | Decode six instructions | 27.550 | 16.170–53.861 |
+| AArch64 | Decompile `arm64_difference` | 25.348 | 19.349–36.183 |
+| DEX | CFG for `nestedRethrow` | 15.809 | 12.809–21.448 |
+| DEX | TigrIL and SSA for `nestedRethrow` | 17.611 | 9.939–26.865 |
+| DEX | Decompile `nestedRethrow` | 16.452 | 10.018–20.818 |
+| DEX | Desktop snapshot | 34.828 | 16.784–76.467 |
+| Embedded UI data | Headless frame | 61.911 | 15.143–234.824 |
 
 ## Verified callgraph sample
 

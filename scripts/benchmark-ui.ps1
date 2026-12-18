@@ -15,7 +15,8 @@ $hash = (Get-FileHash -LiteralPath $resolvedInput -Algorithm SHA256).Hash
 $rows = @()
 
 function Measure-Executable([string]$label, [string]$program,
-                            [string[]]$arguments) {
+                            [string[]]$arguments, [string]$inputSha256) {
+    $executableSha256 = (Get-FileHash -LiteralPath $program -Algorithm SHA256).Hash
     $samples = @()
     for ($iteration = 0; $iteration -lt $Iterations; $iteration++) {
         $watch = [System.Diagnostics.Stopwatch]::StartNew()
@@ -27,10 +28,16 @@ function Measure-Executable([string]$label, [string]$program,
         }
         $samples += $watch.Elapsed.TotalMilliseconds
     }
+    if ((Get-FileHash -LiteralPath $program -Algorithm SHA256).Hash -cne $executableSha256) {
+        throw "The UI benchmark executable changed during $label"
+    }
     return [pscustomobject]@{
         Command = $label
         Iterations = $Iterations
-        InputSha256 = $hash
+        InputSha256 = $inputSha256
+        InputKind = $(if ($inputSha256) { "file" } else { "embedded fixture" })
+        ExecutableSha256 = $executableSha256
+        Target = "windows-x64"
         MinMs = [math]::Round((($samples | Measure-Object -Minimum).Minimum), 3)
         AvgMs = [math]::Round((($samples | Measure-Object -Average).Average), 3)
         MaxMs = [math]::Round((($samples | Measure-Object -Maximum).Maximum), 3)
@@ -49,11 +56,15 @@ try {
     & daomai build --release apps\desktop\model_benchmark.tg --path . `
         -o $modelExecutable *> $null
     if ($LASTEXITCODE -ne 0) { throw "desktop model build failed" }
-    $rows += Measure-Executable "ui-smoke" $uiExecutable @()
-    $rows += Measure-Executable "desktop-model" $modelExecutable @($resolvedInput)
+    $rows += Measure-Executable "ui-smoke" $uiExecutable @() ""
+    $rows += Measure-Executable "desktop-model" $modelExecutable @($resolvedInput) $hash
 }
 finally {
     Pop-Location
+}
+
+if ((Get-FileHash -LiteralPath $resolvedInput -Algorithm SHA256).Hash -cne $hash) {
+    throw "The input changed during the UI benchmark"
 }
 
 if ($OutputPath -eq "") {

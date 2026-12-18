@@ -5,6 +5,9 @@ param(
     [string]$Section = "",
     [long]$AnalysisLimit = 0,
     [switch]$IncludeCallgraph,
+    [long]$FunctionAddress = -1,
+    [long]$DisasmOffset = -1,
+    [int]$DisasmCount = 0,
     [string]$OutputPath = ""
 )
 
@@ -15,6 +18,11 @@ if ($Iterations -lt 1 -or $Iterations -gt 100) {
 if ($AnalysisLimit -lt 0 -or $AnalysisLimit -gt 67108864) {
     throw "AnalysisLimit must be between 0 and 67108864 bytes (64 MiB)"
 }
+if ($FunctionAddress -lt -1) { throw "FunctionAddress must be nonnegative when supplied" }
+if ($DisasmOffset -lt -1 -or $DisasmCount -lt 0 -or $DisasmCount -gt 4096 -or
+        (($DisasmOffset -ge 0) -ne ($DisasmCount -gt 0))) {
+    throw "DisasmOffset and DisasmCount must be paired with a nonnegative offset and 1 to 4096 instructions"
+}
 
 $repoRoot = Split-Path -Parent $PSScriptRoot
 $resolvedInput = (Resolve-Path -LiteralPath $InputPath -ErrorAction Stop).Path
@@ -24,6 +32,13 @@ if (-not (Test-Path -LiteralPath $cli -PathType Leaf)) {
 }
 
 $hash = (Get-FileHash -LiteralPath $resolvedInput -Algorithm SHA256).Hash
+$cliHash = (Get-FileHash -LiteralPath $cli -Algorithm SHA256).Hash
+$inputBytes = (Get-Item -LiteralPath $resolvedInput).Length
+if ($DisasmOffset -ge $inputBytes) { throw "DisasmOffset must be inside the input" }
+$report = @(& $cli inspect $resolvedInput)
+if ($LASTEXITCODE -ne 0) { throw "Could not inspect the benchmark input" }
+$format = ($report | Where-Object { $_ -cmatch '^format=' } | Select-Object -First 1) -replace '^format=', ''
+$machine = ($report | Where-Object { $_ -cmatch '^machine=' } | Select-Object -First 1) -replace '^machine=', ''
 $commands = @()
 $commands += ,@("inspect", $resolvedInput)
 $commands += ,@("symbols", $resolvedInput)
@@ -40,6 +55,19 @@ if ($Section -ne "") {
     } else {
         $commands += ,@("analyze-section", $resolvedInput, $Section)
     }
+}
+if ($DisasmCount -gt 0) {
+    $window = @("disasm", $resolvedInput, [string]$DisasmOffset, [string]$DisasmCount)
+    if ($FunctionAddress -ge 0) { $window += [string]$FunctionAddress }
+    $commands += ,$window
+}
+if ($FunctionAddress -ge 0) {
+    $addressText = [string]$FunctionAddress
+    if ($format -ceq "DEX") {
+        $commands += ,@("dex-cfg", $resolvedInput, $addressText)
+        $commands += ,@("dex-ir", $resolvedInput, $addressText)
+    }
+    $commands += ,@("decompile", $resolvedInput, $addressText)
 }
 
 $rows = @()
@@ -60,10 +88,25 @@ foreach ($command in $commands) {
         Command = $label
         Iterations = $Iterations
         InputSha256 = $hash
+        InputBytes = $inputBytes
+        InputFormat = $format
+        InputMachine = $machine
+        ExecutableSha256 = $cliHash
+        Target = "windows-x64"
+        Section = $(if ($label -eq "analyze-section") { $Section })
+        AnalysisLimit = $(if ($label -eq "callgraph") { $graphLimit } elseif ($label -eq "analyze-section") { $AnalysisLimit })
+        FunctionAddress = $(if ($FunctionAddress -ge 0 -and $label -in @("disasm", "dex-cfg", "dex-ir", "decompile")) { $FunctionAddress })
+        DisasmOffset = $(if ($label -eq "disasm") { $DisasmOffset })
+        DisasmCount = $(if ($label -eq "disasm") { $DisasmCount })
         MinMs = [math]::Round((($samples | Measure-Object -Minimum).Minimum), 3)
         AvgMs = [math]::Round((($samples | Measure-Object -Average).Average), 3)
         MaxMs = [math]::Round((($samples | Measure-Object -Maximum).Maximum), 3)
     }
+}
+
+if ((Get-FileHash -LiteralPath $resolvedInput -Algorithm SHA256).Hash -cne $hash -or
+        (Get-FileHash -LiteralPath $cli -Algorithm SHA256).Hash -cne $cliHash) {
+    throw "The input or benchmark executable changed during the benchmark"
 }
 
 if ($OutputPath -eq "") {
