@@ -386,6 +386,18 @@ def macho_segment_sections(data: list[int], cursor: int, command_bytes: int,
     return next_index + count
 
 
+def macho_machine(cpu: int) -> str:
+    if cpu == 0x01000007:
+        return "x86-64"
+    if cpu == 0x0100000C:
+        return "arm64"
+    if cpu == 7:
+        return "x86"
+    if cpu == 12:
+        return "arm"
+    return "unknown"
+
+
 def inspect_macho(data: list[int]) -> BinaryInfo:
     if len(data) < 28:
         return unknown()
@@ -393,16 +405,7 @@ def inspect_macho(data: list[int]) -> BinaryInfo:
         return unknown()
     is64: bool = read_u32(data, 0) == 0xFEEDFACF
     bits: int = 64 if is64 else 32
-    cpu: int = read_u32(data, 4)
-    machine: str = "unknown"
-    if cpu == 0x01000007:
-        machine = "x86-64"
-    elif cpu == 0x0100000C:
-        machine = "arm64"
-    elif cpu == 7:
-        machine = "x86"
-    elif cpu == 12:
-        machine = "arm"
+    machine: str = macho_machine(read_u32(data, 4))
     command_count: int = read_u32(data, 16)
     command_size: int = read_u32(data, 20)
     cursor: int = 32 if is64 else 28

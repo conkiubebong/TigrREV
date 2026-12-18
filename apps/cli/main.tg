@@ -3,6 +3,8 @@
 import sys
 import fs
 from engine.binary import BinaryInfo, SectionInfo, inspect_bytes
+from formats.macho_universal import (MachoSlice, MachoUniversal, copy_macho_slice,
+                                     read_macho_universal)
 from apps.cli.decompile import (decompile_file, decompile_name_file, find_range,
                                 merge_function_seeds, normalize_thumb_addresses)
 from engine.callgraph import callee_label, indirect_slot_target
@@ -65,7 +67,8 @@ from architectures.wasm import decode_block as decode_wasm_block
 
 
 def usage() -> None:
-    print("usage: tigrrev inspect FILE")
+    print("usage: tigrrev inspect FILE [MACHO_SLICE_INDEX]")
+    print("       tigrrev macho-extract FILE SLICE_INDEX OUTPUT")
     print("       tigrrev symbols FILE")
     print("       tigrrev relocations FILE")
     print("       tigrrev jni FILE")
@@ -340,8 +343,7 @@ def diff_file(left_path: str, right_path: str) -> int:
     return 0
 
 
-def inspect_file(path: str) -> int:
-    data: list[int] = fs.read_bytes(path)
+def print_binary_info(data: list[int]) -> int:
     info: BinaryInfo = inspect_bytes(data)
     if info.format == "unknown":
         print("format=unknown")
@@ -357,6 +359,71 @@ def inspect_file(path: str) -> int:
               + " size=" + str(section.size) + " file=" + str(section.file_offset)
               + " raw=" + str(section.file_size) + " flags=" + str(section.flags))
     print("size=" + str(len(data)))
+    return 0
+
+
+def print_macho_slice(index: int, selected: MachoSlice) -> None:
+    endian: str = "little" if selected.little_endian else "big"
+    print("slice=" + str(index) + " machine=" + selected.machine + " bits=" + str(selected.bits)
+          + " endian=" + endian + " cpu=" + str(selected.cpu) + " subtype=" + str(selected.subtype)
+          + " offset=" + str(selected.offset) + " size=" + str(selected.size)
+          + " align_power=" + str(selected.alignment))
+
+
+def macho_slice_index(inventory: MachoUniversal, value: str) -> int:
+    if inventory.error != "":
+        print("error=" + inventory.error)
+        return -1
+    if inventory.table_bits == 0:
+        print("error=not a Mach-O universal file")
+        return -1
+    index: int = parse_decimal(value) if len(value) <= 18 else -1
+    if index < 0 or index >= len(inventory.slices):
+        print("error=invalid Mach-O slice index")
+        return -1
+    return index
+
+
+def inspect_file(path: str, slice_text: str = "") -> int:
+    data: list[int] = fs.read_bytes(path)
+    inventory: MachoUniversal = read_macho_universal(data)
+    if slice_text != "":
+        index: int = macho_slice_index(inventory, slice_text)
+        if index < 0:
+            return 1
+        selected: MachoSlice = inventory.slices[index]
+        print_macho_slice(index, selected)
+        bytes: list[int] = copy_macho_slice(data, selected)
+        return print_binary_info(bytes)
+    if inventory.table_bits == 0:
+        return print_binary_info(data)
+    if inventory.error != "":
+        print("format=unknown")
+        print("error=" + inventory.error)
+        return 1
+    print("format=Mach-O universal")
+    print("table_bits=" + str(inventory.table_bits))
+    print("slices=" + str(len(inventory.slices)))
+    for index in range(len(inventory.slices)):
+        print_macho_slice(index, inventory.slices[index])
+    print("size=" + str(len(data)))
+    return 0
+
+
+def macho_extract_file(path: str, slice_text: str, output: str) -> int:
+    data: list[int] = fs.read_bytes(path)
+    inventory: MachoUniversal = read_macho_universal(data)
+    index: int = macho_slice_index(inventory, slice_text)
+    if index < 0:
+        return 1
+    if fs.exists(output):
+        print("error=Mach-O output already exists")
+        return 1
+    selected: MachoSlice = inventory.slices[index]
+    bytes: list[int] = copy_macho_slice(data, selected)
+    fs.write_bytes(output, bytes)
+    print_macho_slice(index, selected)
+    print("extracted=" + output)
     return 0
 
 
@@ -1557,7 +1624,8 @@ def main() -> None:
         normalized_args.append(normalize_cli_argument(argument))
     args = normalized_args
     base: int = 1
-    if len(args) > 0 and (args[0] == "inspect" or args[0] == "symbols"
+    if len(args) > 0 and (args[0] == "inspect" or args[0] == "macho-extract"
+            or args[0] == "symbols"
             or args[0] == "relocations"
             or args[0] == "jni" or args[0] == "dex-native"
             or args[0] == "unwind"
@@ -1592,6 +1660,10 @@ def main() -> None:
     count: int = len(args) - base
     if count == 2 and args[base] == "inspect":
         sys.exit(inspect_file(args[base + 1]))
+    if count == 3 and args[base] == "inspect":
+        sys.exit(inspect_file(args[base + 1], args[base + 2]))
+    if count == 4 and args[base] == "macho-extract":
+        sys.exit(macho_extract_file(args[base + 1], args[base + 2], args[base + 3]))
     if count == 2 and args[base] == "symbols":
         sys.exit(symbols_file(args[base + 1]))
     if count == 2 and args[base] == "relocations":

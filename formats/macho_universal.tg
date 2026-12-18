@@ -1,0 +1,110 @@
+"""Read a bounded Mach-O universal architecture table."""
+
+from engine.binary import macho_machine, macho_span_fits, read_u32
+
+
+class MachoSlice:
+    cpu: int
+    subtype: int
+    machine: str
+    bits: int
+    little_endian: bool
+    offset: int
+    size: int
+    alignment: int
+
+    def __init__(self, cpu: int, subtype: int, bits: int, little_endian: bool,
+                 offset: int, size: int, alignment: int) -> None:
+        self.cpu = cpu
+        self.subtype = subtype
+        self.machine = macho_machine(cpu)
+        self.bits = bits
+        self.little_endian = little_endian
+        self.offset = offset
+        self.size = size
+        self.alignment = alignment
+
+
+class MachoUniversal:
+    table_bits: int
+    slices: list[MachoSlice]
+    error: str
+
+    def __init__(self) -> None:
+        self.table_bits = 0
+        self.slices = []
+        self.error = ""
+
+
+def read_be(data: list[int], offset: int, bytes: int) -> int:
+    if not macho_span_fits(offset, bytes, 0, len(data)):
+        return -1
+    if bytes == 8 and data[offset] >= 128:
+        return -1
+    value: int = 0
+    for index in range(bytes):
+        value = value * 256 + data[offset + index]
+    return value
+
+
+def read_macho_universal(data: list[int]) -> MachoUniversal:
+    result: MachoUniversal = MachoUniversal()
+    magic: int = read_be(data, 0, 4)
+    if magic != 0xCAFEBABE and magic != 0xCAFEBABF:
+        return result
+    wide: bool = magic == 0xCAFEBABF
+    result.table_bits = 64 if wide else 32
+    record_size: int = 32 if wide else 20
+    count: int = read_be(data, 4, 4)
+    limit: int = 8 + count * record_size
+    if count <= 0 or count > 256 or limit > len(data):
+        result.error = "invalid Mach-O universal architecture table"
+        return result
+
+    slices: list[MachoSlice] = []
+    for index in range(count):
+        record: int = 8 + index * record_size
+        width: int = 8 if wide else 4
+        cpu: int = read_be(data, record, 4)
+        subtype: int = read_be(data, record + 4, 4)
+        offset: int = read_be(data, record + 8, width)
+        size: int = read_be(data, record + 8 + width, width)
+        alignment: int = read_be(data, record + 8 + width * 2, 4)
+        if not macho_span_fits(offset, size, limit, len(data) - limit) or size < 28:
+            result.error = "out-of-bounds Mach-O slice " + str(index)
+            return result
+        if alignment > 31 or offset % (1 << alignment) != 0 \
+                or (wide and read_be(data, record + 28, 4) != 0):
+            result.error = "invalid alignment or reserved field for Mach-O slice " + str(index)
+            return result
+        for existing in slices:
+            if offset < existing.offset + existing.size and existing.offset < offset + size:
+                result.error = "overlapping Mach-O slice " + str(index)
+                return result
+            if cpu == existing.cpu and (subtype & 0xFFFFFF) == (existing.subtype & 0xFFFFFF):
+                result.error = "duplicate Mach-O architecture at slice " + str(index)
+                return result
+
+        inner_magic: int = read_u32(data, offset)
+        little: bool = inner_magic == 0xFEEDFACE or inner_magic == 0xFEEDFACF
+        if not little:
+            inner_magic = read_be(data, offset, 4)
+        inner_wide: bool = inner_magic == 0xFEEDFACF
+        if (inner_magic != 0xFEEDFACE and not inner_wide) or (inner_wide and size < 32):
+            result.error = "invalid Mach-O header in slice " + str(index)
+            return result
+        inner_cpu: int = read_u32(data, offset + 4) if little else read_be(data, offset + 4, 4)
+        inner_subtype: int = read_u32(data, offset + 8) if little else read_be(data, offset + 8, 4)
+        if cpu != inner_cpu or (subtype & 0xFFFFFF) != (inner_subtype & 0xFFFFFF):
+            result.error = "Mach-O architecture does not match header in slice " + str(index)
+            return result
+        bits: int = 64 if inner_wide else 32
+        slices.append(MachoSlice(cpu, subtype, bits, little, offset, size, alignment))
+    result.slices = slices
+    return result
+
+
+def copy_macho_slice(data: list[int], selected: MachoSlice) -> list[int]:
+    if not macho_span_fits(selected.offset, selected.size, 0, len(data)):
+        return []
+    return data[selected.offset:selected.offset + selected.size]

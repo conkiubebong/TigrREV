@@ -1,0 +1,107 @@
+"""Bounded Mach-O universal inventory and exact slice selection."""
+
+from engine.binary import BinaryInfo, inspect_bytes
+from formats.macho_universal import MachoUniversal, copy_macho_slice, read_macho_universal
+from tests.fixtures.macho_fixture import macho64_fixture, put_word
+
+
+def put_be(data: list[int], offset: int, width: int, value: int) -> None:
+    for index in range(width):
+        data[offset + index] = (value >> (8 * (width - index - 1))) & 255
+
+
+def make_universal(wide: bool) -> list[int]:
+    data: list[int] = []
+    for _index in range(0x700):
+        data.append(0)
+    thin: list[int] = macho64_fixture()
+    put_be(data, 0, 4, 0xCAFEBABF if wide else 0xCAFEBABE)
+    put_be(data, 4, 4, 2)
+    width: int = 8 if wide else 4
+    stride: int = 32 if wide else 20
+    for index in range(2):
+        record: int = 8 + index * stride
+        offset: int = 0x80 + index * 0x300
+        cpu: int = 0x01000007 if index == 0 else 0x0100000C
+        subtype: int = 3 if index == 0 else 0
+        put_be(data, record, 4, cpu)
+        put_be(data, record + 4, 4, subtype)
+        put_be(data, record + 8, width, offset)
+        put_be(data, record + 8 + width, width, len(thin))
+        put_be(data, record + 8 + width * 2, 4, 7)
+        for cursor in range(len(thin)):
+            data[offset + cursor] = thin[cursor]
+        put_word(data, offset + 4, 4, cpu)
+        put_word(data, offset + 8, 4, subtype)
+    return data
+
+
+def test_slices(wide: bool) -> None:
+    data: list[int] = make_universal(wide)
+    inventory: MachoUniversal = read_macho_universal(data)
+    assert inventory.error == ""
+    assert inventory.table_bits == (64 if wide else 32)
+    assert len(inventory.slices) == 2
+    assert inventory.slices[0].machine == "x86-64"
+    assert inventory.slices[0].subtype == 3
+    assert inventory.slices[1].machine == "arm64"
+    assert inventory.slices[1].bits == 64 and inventory.slices[1].little_endian
+    for selected in inventory.slices:
+        thin: list[int] = copy_macho_slice(data, selected)
+        assert len(thin) == 0x2C0
+        assert thin[0x200] == 0xC3
+        info: BinaryInfo = inspect_bytes(thin)
+        assert info.machine == selected.machine and info.entry == 0x100000200
+        assert info.sections[0].file_offset == 0x200
+
+
+def test_bad_tables() -> None:
+    data: list[int] = make_universal(False)
+    put_be(data, 4, 4, 0xFFFFFFFF)
+    assert read_macho_universal(data).error == "invalid Mach-O universal architecture table"
+    put_be(data, 4, 4, 2)
+    put_be(data, 16, 4, 16)
+    assert read_macho_universal(data).error == "out-of-bounds Mach-O slice 0"
+    put_be(data, 16, 4, 0x81)
+    assert read_macho_universal(data).error == "invalid alignment or reserved field for Mach-O slice 0"
+    put_be(data, 16, 4, 0x80)
+    put_be(data, 20, 4, 0x340)
+    assert read_macho_universal(data).error == "overlapping Mach-O slice 1"
+    put_be(data, 20, 4, 0x2C0)
+    put_be(data, 28, 4, 0x01000007)
+    assert read_macho_universal(data).error == "Mach-O architecture does not match header in slice 1"
+    put_be(data, 32, 4, 0x80000003)
+    invalid: MachoUniversal = read_macho_universal(data)
+    assert invalid.error == "duplicate Mach-O architecture at slice 1"
+    assert len(invalid.slices) == 0
+
+    wide: list[int] = make_universal(True)
+    put_be(wide, 36, 4, 1)
+    assert read_macho_universal(wide).error == "invalid alignment or reserved field for Mach-O slice 0"
+    put_be(wide, 36, 4, 0)
+    put_be(wide, 16, 8, 0x7FFFFFFFFFFFFFFF)
+    assert read_macho_universal(wide).error == "out-of-bounds Mach-O slice 0"
+
+
+def test_selected_boundary() -> None:
+    data: list[int] = make_universal(False)
+    put_be(data, 20, 4, 32)
+    inventory: MachoUniversal = read_macho_universal(data)
+    assert inventory.error == ""
+    selected = inventory.slices[0]
+    thin: list[int] = copy_macho_slice(data, selected)
+    info: BinaryInfo = inspect_bytes(thin)
+    assert len(thin) == 32 and info.format == "unknown"
+
+    put_be(data, 0x80, 4, 0xFEEDFACF)
+    put_be(data, 0x84, 4, 0x01000007)
+    put_be(data, 0x88, 4, 3)
+    inventory = read_macho_universal(data)
+    assert inventory.error == "" and not inventory.slices[0].little_endian
+
+
+test_slices(False)
+test_slices(True)
+test_bad_tables()
+test_selected_boundary()
+print("Mach-O universal tests: ok")

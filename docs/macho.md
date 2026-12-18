@@ -1,4 +1,4 @@
-# Thin Mach-O inspection
+# Mach-O inspection
 
 `tigrrev inspect FILE` reads little-endian thin Mach-O 32-bit and 64-bit
 files. It reports sections as `segment,section` pairs with virtual address
@@ -14,8 +14,40 @@ to distinguish code and data. Function sizes remain unknown in this table.
 Apple documents the section records and load commands in its
 [Mach-O loader header](https://github.com/apple-oss-distributions/xnu/blob/main/EXTERNAL_HEADERS/mach-o/loader.h).
 
-Universal Mach-O containers, big-endian images, and entry addresses from
-`LC_UNIXTHREAD` are outside this loader's current coverage.
+Big-endian thin analysis and entry addresses from `LC_UNIXTHREAD` are outside
+this loader's current coverage.
+
+## Universal containers
+
+`tigrrev inspect FILE` lists a universal container's zero-based slice
+indexes, CPU types and subtypes, offsets, lengths, and alignment exponents.
+The loader accepts up to 256 slices with thin Mach-O headers.
+The `table_bits` field describes the width of the FAT records. The `bits`
+field on each slice describes that slice's Mach-O header. The reader checks
+each range against the container and compares the table's CPU type and base
+subtype with the embedded header. It rejects overlapping slices and duplicate
+architecture identities. The on-disk layouts are documented in
+[Apple's FAT header](https://github.com/apple-oss-distributions/xnu/blob/main/EXTERNAL_HEADERS/mach-o/fat.h)
+and [LLVM's FAT64 definitions](https://raw.githubusercontent.com/llvm/llvm-project/main/llvm/include/llvm/BinaryFormat/MachO.h).
+
+`tigrrev inspect FILE SLICE_INDEX` inspects a selected slice in memory.
+Section offsets are relative to the selected slice, whose position in the
+container appears on the preceding `slice` line.
+`tigrrev macho-extract FILE SLICE_INDEX OUTPUT` copies the selected bytes to a
+fresh output path. For example, with files and outputs under `work/`:
+
+```text
+tigrrev inspect work/example.universal
+tigrrev inspect work/example.universal 1
+tigrrev macho-extract work/example.universal 1 work/example-arm64.macho
+tigrrev symbols work/example-arm64.macho
+tigrrev analyze-section work/example-arm64.macho __TEXT,__text
+```
+
+Use the index shown by inventory for the architecture you want. Extraction
+preserves the original slice bytes, including a big-endian thin slice when
+one is present. The thin loader checks load commands within the selected
+slice's byte range.
 
 ## Compare with LLVM
 
@@ -47,3 +79,17 @@ section table. Verify that the constants and zero-filled variables appear as
 objects. The i386 file exercises 32-bit section and symbol records, including
 a valid code symbol at address zero. Only the x86-64 and ARM64 samples
 exercise instruction analysis.
+
+To check both universal table layouts with those same compiled slices:
+
+```bash
+python3 tests/fixtures/macho_universal_fixture.py work/macho-sections
+for table in 32 64; do
+    file="work/macho-sections/universal$table.macho"
+    llvm-objdump --macho --universal-headers "$file"
+    ./out/tigrrev-linux inspect "$file"
+    ./out/tigrrev-linux inspect "$file" 1
+    ./out/tigrrev-linux macho-extract "$file" 1 "work/macho-sections/extracted$table.macho"
+    cmp "work/macho-sections/extracted$table.macho" work/macho-sections/arm64.macho
+done
+```
