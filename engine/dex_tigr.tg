@@ -1,9 +1,11 @@
 """Emit Tigr for the scalar Dalvik SSA subset with an exact method prototype."""
 
+from architectures.dex import decode_block
 from engine.binary import read_u16
 from engine.dex_ir import (DexScalarAnalysis, analyze_dex_scalar, dex_body_indices,
                             dex_exception_values, dex_integral_parameter_words, dex_static_integral_prototype)
-from engine.dex_native import DexTables, dex_method_identity
+from engine.dex_native import DexTables, dex_descriptor, dex_method_identity
+from engine.dex_tigr_set import DexBundle, DexBundleMember, DexBundleTarget
 from engine.pseudocode import safe_function_name
 from engine.ssa import SsaBlock, SsaInstruction
 from engine.symbols import SymbolInfo
@@ -14,8 +16,9 @@ from formats.dex_code import DexCodeItem, read_dex_code_item
 DEX_ARITHMETIC_ERROR: str = "raise ZeroDivisionError(\"Dalvik ArithmeticException: division by zero\")"
 
 
-def dex_tigr_function_name(symbol: SymbolInfo) -> str:
-    return safe_function_name(symbol.name) + "_" + str(symbol.address)
+def dex_tigr_function_name(symbol: SymbolInfo, member: int = -1) -> str:
+    name: str = safe_function_name(symbol.name) + "_" + str(symbol.address)
+    return "dex_" + str(member) + "_" + name if member >= 0 else name
 
 
 def dex_tigr_expression(instruction: SsaInstruction, helpers: dict[str, bool]) -> str:
@@ -181,7 +184,7 @@ def emit_dex_helpers(lines: list[str], helpers: dict[str, bool]) -> None:
 
 def render_dex_tigr_body(analysis: DexScalarAnalysis, identity: str,
                           symbol: SymbolInfo, prototype: str, callees: dict[int, str],
-                          helpers: dict[str, bool]) -> TigrSourceResult:
+                          helpers: dict[str, bool], member: int) -> TigrSourceResult:
     result: TigrSourceResult = TigrSourceResult()
     locals: list[str] = []
     indices: dict[int, int] = {}
@@ -235,7 +238,7 @@ def render_dex_tigr_body(analysis: DexScalarAnalysis, identity: str,
     arguments: list[str] = []
     for index in range(len(parameters)):
         arguments.append("arg" + str(index) + ": int")
-    name: str = dex_tigr_function_name(symbol)
+    name: str = dex_tigr_function_name(symbol, member)
     lines.append("def " + name + "(" + ", ".join(arguments) + ") -> int:")
     for value in locals:
         lines.append("    " + value + ": int = 0")
@@ -356,19 +359,42 @@ def render_dex_tigr_body(analysis: DexScalarAnalysis, identity: str,
 
 def collect_dex_tigr(data: list[int], item: DexCodeItem, symbol: SymbolInfo,
                      symbols: list[SymbolInfo], methods: dict[int, int],
-                     states: dict[int, int], lines: list[str], helpers: dict[str, bool], depth: int) -> str:
+                     states: dict[str, int], lines: list[str], helpers: dict[str, bool],
+                     depth: int, bundle: DexBundle, member: int) -> str:
     method: int = symbol.dex_method_index
-    if method in states:
-        return "recursive Dalvik call chain at " + symbol.name if states[method] == 1 else ""
+    key: str = str(member) + "/" + str(method)
+    if key in states:
+        return "recursive Dalvik call chain at " + symbol.name if states[key] == 1 else ""
     if len(states) >= 64 or depth >= 16:
         return "Dalvik export call graph budget exceeded"
     tables: DexTables = DexTables(data)
     prototype: str = dex_static_integral_prototype(data, tables, symbol)
     if item.units <= 0 or prototype == "" or dex_integral_parameter_words(prototype) != item.incoming:
         return "Dalvik export requires an exact static int/long prototype with a bounded code item"
-    states[method] = 1
+    states[key] = 1
     caller_type: int = read_u16(data, tables.methods + method * 8)
-    analysis: DexScalarAnalysis = analyze_dex_scalar(data, item, caller_type, symbols, methods)
+    targets: dict[int, DexBundleTarget] = {}
+    external_prototypes: dict[int, str] = {}
+    if member >= 0:
+        owner: str = dex_descriptor(data, tables, caller_type)
+        if owner not in bundle.owners or bundle.owners[owner] != member:
+            return "ambiguous Dalvik class in APK set: " + owner
+        if item.units <= 4096:
+            decoded = decode_block(data, item.insns_offset, item.insns_offset, item.units, item.units * 2)
+            checked: dict[int, bool] = {}
+            for decoded_instruction in decoded:
+                id: int = decoded_instruction.method_index
+                if id in checked or not decoded_instruction.mnemonic.startswith("invoke-static"):
+                    continue
+                if id in methods and read_u16(data, tables.methods + id * 8) == caller_type:
+                    continue
+                checked[id] = True
+                resolution: DexBundleTarget = bundle.target(dex_method_identity(data, tables, id),
+                                                            owner, bundle.members[member].apk)
+                if resolution.member >= 0:
+                    external_prototypes[id] = resolution.prototype
+                    targets[id] = resolution
+    analysis: DexScalarAnalysis = analyze_dex_scalar(data, item, caller_type, symbols, methods, external_prototypes)
     if analysis.error != "":
         return analysis.error
     callees: dict[int, str] = {}
@@ -378,35 +404,63 @@ def collect_dex_tigr(data: list[int], item: DexCodeItem, symbol: SymbolInfo,
                 or instruction.immediate in callees:
             continue
         callee_ids.append(instruction.immediate)
-        callees[instruction.immediate] = dex_tigr_function_name(symbols[methods[instruction.immediate]])
+        callees[instruction.immediate] = ""
     for callee_id in callee_ids:
-        callee: SymbolInfo = symbols[methods[callee_id]]
-        callee_item: DexCodeItem = read_dex_code_item(data, callee.address, callee.address + callee.size)
-        error: str = collect_dex_tigr(data, callee_item, callee, symbols, methods, states, lines, helpers, depth + 1)
-        if error != "":
-            return "callee " + callee.name + ": " + error
+        if callee_id in targets:
+            target_member: int = targets[callee_id].member
+            target_symbol: int = targets[callee_id].symbol_index
+            destination: DexBundleMember = bundle.members[target_member]
+            external: SymbolInfo = destination.symbols[target_symbol]
+            external_item: DexCodeItem = read_dex_code_item(destination.data, external.address,
+                                                            external.address + external.size)
+            external_error: str = collect_dex_tigr(destination.data, external_item, external, destination.symbols,
+                                                    destination.methods, states, lines, helpers, depth + 1,
+                                                    bundle, target_member)
+            if external_error != "":
+                return "callee " + external.name + ": " + external_error
+            callees[callee_id] = dex_tigr_function_name(external, target_member)
+        else:
+            callee: SymbolInfo = symbols[methods[callee_id]]
+            callee_item: DexCodeItem = read_dex_code_item(data, callee.address, callee.address + callee.size)
+            error: str = collect_dex_tigr(data, callee_item, callee, symbols, methods, states, lines, helpers,
+                                         depth + 1, bundle, member)
+            if error != "":
+                return "callee " + callee.name + ": " + error
+            callees[callee_id] = dex_tigr_function_name(callee, member)
     identity: str = dex_method_identity(data, tables, method)
-    body: TigrSourceResult = render_dex_tigr_body(analysis, identity, symbol, prototype, callees, helpers)
+    body: TigrSourceResult = render_dex_tigr_body(analysis, identity, symbol, prototype, callees, helpers, member)
     if not body.complete:
         return body.warnings[0]
+    if member >= 0:
+        lines.append("# " + bundle.members[member].origin)
     lines.append(body.source)
-    states[method] = 2
+    states[key] = 2
     return ""
 
 
 def render_dex_tigr(data: list[int], item: DexCodeItem, symbol: SymbolInfo,
                     symbols: list[SymbolInfo] = []) -> TigrSourceResult:
-    result: TigrSourceResult = TigrSourceResult()
     methods: dict[int, int] = dex_body_indices(symbols)
+    bundle: DexBundle = DexBundle()
+    return render_dex_bundle(data, item, symbol, symbols, methods, bundle, -1)
+
+
+def render_dex_bundle(data: list[int], item: DexCodeItem, symbol: SymbolInfo, symbols: list[SymbolInfo],
+                      methods: dict[int, int], bundle: DexBundle, member: int) -> TigrSourceResult:
+    result: TigrSourceResult = TigrSourceResult()
+    if member >= 0 and not bundle.complete:
+        result.complete = False
+        result.warnings.append("APK set DEX inventory is incomplete")
+        return result
     lines: list[str] = [
         "def dex_i32(value: int) -> int:",
         "    return (value & 2147483647) - (value & 2147483648)",
         "",
     ]
-    states: dict[int, int] = {}
+    states: dict[str, int] = {}
     helpers: dict[str, bool] = {}
     bodies: list[str] = []
-    error: str = collect_dex_tigr(data, item, symbol, symbols, methods, states, bodies, helpers, 0)
+    error: str = collect_dex_tigr(data, item, symbol, symbols, methods, states, bodies, helpers, 0, bundle, member)
     if error != "":
         result.complete = False
         result.warnings.append(error)

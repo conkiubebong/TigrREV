@@ -151,6 +151,37 @@ The scan uses one shared budget of 64 DEX members, 8 MiB per member, and
 `scripts\test-apk-inventory.ps1` for both directions between the base and
 a feature split.
 
+### Export a static DEX bundle from a split set
+
+```powershell
+.\out\tigrrev-apk.exe export-dex-set-tigr 0 classes.dex CODE_OFF work\bundle.tg work\base.apk work\feature.apk
+```
+
+This command packages the reachable, acyclic static calls in the
+[scalar Tigr subset](../dex.md#export-a-scalar-method-to-tigr) into one
+source file. It uses the same DEX member budget as the split call report.
+Every body has an APK index, member name and decompressed SHA-256 in its
+source comment. Generated function names include the bundle member
+index so DEX-local offsets can repeat. The export report names the root
+function and states its exact prototype.
+
+Cross-APK calls require a public class and public method. Each target's
+initialization must be proven free of executable initializers across its
+verified superclass chain. Duplicate owners, incomplete DEX inventories,
+unresolved calls and recursive bundles are rejected before source is
+written. The generated source models calls under the supplied package
+set and an already initialized root class.
+
+The Java fixture in `tests/fixtures/dex-apk-set` builds one DEX per APK.
+The inventory test compares the emitted Tigr with JVM results for a
+three-APK call chain and an arithmetic exception caught across splits.
+It also checks that missing call targets, executable class initializers
+and recursive calls leave no Tigr output.
+
+```powershell
+.\scripts\test-apk-inventory.ps1 -D8Jar 'C:\Android\build-tools\35.0.0\lib\d8.jar' -JdkBin 'C:\Java\jdk\bin'
+```
+
 ### Draw a method's outgoing calls
 
 ```powershell

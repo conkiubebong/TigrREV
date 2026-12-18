@@ -9,6 +9,9 @@ For Dalvik scalar calls into another class in the same DEX, check access
 and prove that the target and its superclass chain have no initialization
 code, encoded static values or unmodeled interfaces. Preserve the
 assumption that the root method's owner is already initialized.
+Across APK splits, bind static targets by exact method identity and
+verified class ownership. Use the member index and method ID for
+recursion checks, and include archive, member and digest in generated source.
 
 For an AArch64 private stack frame, verify the complete executable symbol,
 balanced stack adjustment, and each encoded access before rewriting memory

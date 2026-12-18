@@ -1,0 +1,130 @@
+"""Member-scoped definitions and class initialization evidence for DEX bundles."""
+
+from engine.binary import inspect_dex, read_u32
+from engine.dex_class_init import OBJECT_DESCRIPTOR, dex_package, uninitialized_dex_parent
+from engine.dex_ir import dex_body_indices, dex_static_integral_prototype
+from engine.dex_native import DexTables, dex_descriptor, dex_method_identity
+from engine.symbols import SymbolInfo, parse_symbols
+
+
+class DexBundleMember:
+    data: list[int]
+    symbols: list[SymbolInfo]
+    methods: dict[int, int]
+    named_methods: dict[str, int]
+    origin: str
+    apk: int
+
+    def __init__(self, origin: str, apk: int) -> None:
+        self.data = []
+        self.symbols = []
+        self.methods = {}
+        self.named_methods = {}
+        self.origin = origin
+        self.apk = apk
+
+    def index_methods(self) -> None:
+        self.symbols = parse_symbols(self.data)
+        self.methods = dex_body_indices(self.symbols)
+        tables: DexTables = DexTables(self.data)
+        for index in range(len(self.symbols)):
+            symbol: SymbolInfo = self.symbols[index]
+            if symbol.defined:
+                identity: str = dex_method_identity(self.data, tables, symbol.dex_method_index)
+                if identity != "":
+                    self.named_methods[identity] = -1 if identity in self.named_methods else index
+
+
+class DexBundleTarget:
+    member: int
+    symbol_index: int
+    prototype: str
+
+    def __init__(self) -> None:
+        self.member = -1
+        self.symbol_index = -1
+        self.prototype = ""
+
+
+class DexBundle:
+    members: list[DexBundleMember]
+    owners: dict[str, int]
+    definitions: dict[str, int]
+    types: dict[str, int]
+    initialization: dict[str, bool]
+    complete: bool
+
+    def __init__(self) -> None:
+        self.members = []
+        self.owners = {}
+        self.definitions = {}
+        self.types = {}
+        self.initialization = {}
+        self.complete = True
+
+    def index_member(self, member: DexBundleMember, index: int) -> None:
+        info = inspect_dex(member.data)
+        count: int = read_u32(member.data, 96)
+        if info.format != "DEX" or count > 65536:
+            self.complete = False
+            return
+        tables: DexTables = DexTables(member.data)
+        start: int = read_u32(member.data, 100)
+        for i in range(count):
+            definition: int = start + i * 32
+            class_type: int = read_u32(member.data, definition)
+            descriptor: str = dex_descriptor(member.data, tables, class_type)
+            if not descriptor.startswith("L") or not descriptor.endswith(";"):
+                self.complete = False
+            elif descriptor in self.owners:
+                self.owners[descriptor] = -1
+            else:
+                self.owners[descriptor] = index
+                self.definitions[descriptor] = definition
+                self.types[descriptor] = class_type
+
+    def initialization_free(self, descriptor: str) -> bool:
+        seen: dict[str, bool] = {}
+        for _ in range(64):
+            if descriptor == OBJECT_DESCRIPTOR:
+                return descriptor not in self.owners
+            if descriptor in seen or descriptor not in self.owners or self.owners[descriptor] < 0:
+                return False
+            seen[descriptor] = True
+            member: DexBundleMember = self.members[self.owners[descriptor]]
+            tables: DexTables = DexTables(member.data)
+            parent: int = uninitialized_dex_parent(member.data, tables, self.types[descriptor],
+                                                   self.definitions[descriptor])
+            if parent < 0:
+                return False
+            descriptor = dex_descriptor(member.data, tables, parent)
+        return False
+
+    def target(self, identity: str, caller: str, source_apk: int) -> DexBundleTarget:
+        result: DexBundleTarget = DexBundleTarget()
+        separator: int = identity.find("->")
+        if not self.complete or separator < 0:
+            return result
+        owner: str = identity[:separator]
+        if owner not in self.owners or self.owners[owner] < 0:
+            return result
+        index: int = self.owners[owner]
+        member: DexBundleMember = self.members[index]
+        if identity not in member.named_methods or member.named_methods[identity] < 0:
+            return result
+        symbol_index: int = member.named_methods[identity]
+        symbol: SymbolInfo = member.symbols[symbol_index]
+        flags: int = read_u32(member.data, self.definitions[owner] + 4)
+        if symbol.dex_flags & 2 != 0 or ((flags & 1 == 0 or symbol.dex_flags & 1 == 0) \
+                and (source_apk != member.apk or dex_package(caller) != dex_package(owner))):
+            return result
+        if owner not in self.initialization:
+            self.initialization[owner] = self.initialization_free(owner)
+        if not self.initialization[owner]:
+            return result
+        tables: DexTables = DexTables(member.data)
+        result.prototype = dex_static_integral_prototype(member.data, tables, symbol)
+        if result.prototype != "":
+            result.member = index
+            result.symbol_index = symbol_index
+        return result

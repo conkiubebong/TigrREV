@@ -245,7 +245,8 @@ def dex_exception_values(ssa: SsaFunction) -> dict[str, bool]:
 
 
 def analyze_dex_scalar(data: list[int], item: DexCodeItem, caller_type: int = -1,
-                       symbols: list[SymbolInfo] = [], methods: dict[int, int] = {}) -> DexScalarAnalysis:
+                       symbols: list[SymbolInfo] = [], methods: dict[int, int] = {},
+                       external_prototypes: dict[int, str] = {}) -> DexScalarAnalysis:
     result: DexScalarAnalysis = DexScalarAnalysis()
     if item.units <= 0:
         result.error = "missing bounded code item"
@@ -265,7 +266,12 @@ def analyze_dex_scalar(data: list[int], item: DexCodeItem, caller_type: int = -1
                 arithmetic_sites[instruction.address] = True
                 continue
             method: int = instruction.method_index
-            if caller_type < 0 or not instruction.mnemonic.startswith("invoke-static") or method not in methods:
+            if caller_type < 0 or not instruction.mnemonic.startswith("invoke-static"):
+                continue
+            if method in external_prototypes:
+                arithmetic_sites[instruction.address] = True
+                continue
+            if method not in methods:
                 continue
             # Export checks these callees recursively against the same scalar model.
             target_symbol: SymbolInfo = symbols[methods[method]]
@@ -332,18 +338,25 @@ def analyze_dex_scalar(data: list[int], item: DexCodeItem, caller_type: int = -1
             return result
         if caller_type >= 0 and instruction.mnemonic.startswith("invoke-static"):
             method: int = instruction.method_index
-            if method not in methods:
+            if method not in methods and method not in external_prototypes:
                 result.error = "unresolved static Dalvik call at " + str(instruction.address)
                 return result
-            target_symbol: SymbolInfo = symbols[methods[method]]
-            prototype: str = dex_static_integral_prototype(data, tables, target_symbol)
+            prototype: str = ""
+            target_address: int = -1
+            if method in external_prototypes:
+                prototype = external_prototypes[method]
+            else:
+                target_symbol: SymbolInfo = symbols[methods[method]]
+                target_type: int = read_u16(data, tables.methods + method * 8)
+                prototype = dex_static_integral_prototype(data, tables, target_symbol)
+                if prototype != "" and not initialization.allows_call(data, tables, caller_type,
+                                                                        target_type, target_symbol.dex_flags):
+                    result.error = "cross-class Dalvik call requires initialization semantics at " + str(instruction.address)
+                    return result
+                target_address = target_symbol.address
             words: int = len(instruction.argument_words)
             if prototype == "" or dex_integral_parameter_words(prototype) != words:
                 result.error = "unsupported static Dalvik call prototype at " + str(instruction.address)
-                return result
-            target_type: int = read_u16(data, tables.methods + method * 8)
-            if not initialization.allows_call(data, tables, caller_type, target_type, target_symbol.dex_flags):
-                result.error = "cross-class Dalvik call requires initialization semantics at " + str(instruction.address)
                 return result
             if words > item.outgoing or not valid_dex_registers(instruction.argument_words, item.registers):
                 result.error = "invalid Dalvik call argument register at " + str(instruction.address)
@@ -355,7 +368,7 @@ def analyze_dex_scalar(data: list[int], item: DexCodeItem, caller_type: int = -1
             call: IrInstruction = IrInstruction(instruction.address, instruction.size, "control.dex_call")
             call.architecture = "dex"
             call.immediate = method
-            call.target = target_symbol.address
+            call.target = target_address
             call.reads.extend(instruction.argument_words)
             if index + 1 < len(decoded) and decoded[index + 1].mnemonic.startswith("move-result"):
                 wide: bool = prototype.endswith(")J")

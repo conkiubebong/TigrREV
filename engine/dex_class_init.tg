@@ -62,13 +62,18 @@ class DexClassInitialization:
                 return False
             seen[target] = True
             definition: int = self.definitions[target]
-            if read_u32(data, definition + 4) & 0x200 != 0 \
-                    or read_u32(data, definition + 12) != 0 or read_u32(data, definition + 28) != 0:
+            target = uninitialized_dex_parent(data, tables, target, definition)
+            if target < 0:
                 return False
-            if not no_dex_initializer(data, tables, target, read_u32(data, definition + 24)):
-                return False
-            target = read_u32(data, definition + 8)
         return False
+
+
+def uninitialized_dex_parent(data: list[int], tables: DexTables, owner: int, definition: int) -> int:
+    if read_u32(data, definition + 4) & 0x200 != 0 \
+            or read_u32(data, definition + 12) != 0 or read_u32(data, definition + 28) != 0 \
+            or not no_dex_initializer(data, tables, owner, read_u32(data, definition + 24)):
+        return -1
+    return read_u32(data, definition + 8)
 
 
 def no_dex_initializer(data: list[int], tables: DexTables, owner: int, offset: int) -> bool:

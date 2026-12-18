@@ -11,9 +11,14 @@ from apps.cli.decompile import decompile_binary, decompile_named_bytes, decompil
 from apps.cli.dex_report import (DexMethodCallReport, add_dex_call_graph, inspect_dex_method_calls, report_dex_calls,
                                  report_dex_method)
 from engine.binary import BinaryInfo, inspect_bytes, read_u16
-from engine.dex_native import (DexNativeInventory, read_dex_native_declarations,
+from engine.dex_native import (DexNativeInventory, DexTables, read_dex_native_declarations,
                                render_dex_native_declaration)
 from engine.dex_package_calls import DexPackageCalls
+from engine.dex_ir import dex_static_integral_prototype
+from engine.dex_tigr import dex_tigr_function_name, render_dex_bundle
+from engine.dex_tigr_set import DexBundle, DexBundleMember
+from engine.tigr_source import TigrSourceResult
+from formats.dex_code import DexCodeItem, read_dex_code_item
 from engine.elf_dependencies import ElfDependencies, read_elf_dependencies
 from engine.memory import parse_decimal
 from engine.symbols import SymbolInfo, parse_symbols
@@ -440,8 +445,17 @@ class DexScanBudget:
                 break
 
 
+def stage_dex_member(bundle: DexBundle, data: list[int], apk: int, path: str, digest: str) -> None:
+    member: DexBundleMember = DexBundleMember("apk=" + str(apk) + " member=" + path + " sha256=" + digest, apk)
+    member.data = data[:len(data)]
+    bundle.index_member(member, len(bundle.members))
+    if bundle.complete:
+        member.index_methods()
+        bundle.members.append(member)
+
+
 def scan_apk_dex_members(archive: ZipFile, source_member: str, context: DexPackageCalls,
-                         budget: DexScanBudget, apk: int = -1) -> None:
+                         budget: DexScanBudget, apk: int, bundle: DexBundle, exporting: bool) -> None:
     counts: dict[str, int] = {}
     for entry in archive.entries:
         name: str = entry.name
@@ -457,14 +471,20 @@ def scan_apk_dex_members(archive: ZipFile, source_member: str, context: DexPacka
                 or selected.size > APK_MEMBER_LIMIT or selected.comp_size > APK_MEMBER_LIMIT \
                 or cost > budget.remaining:
             context.complete = False
+            bundle.complete = False
             continue
         budget.attempts = budget.attempts + 1
         budget.remaining = budget.remaining - cost
         try:
             data: list[int] = archive.read(index, APK_MEMBER_LIMIT)
-            context.add_member(data, path, sha256_hex(data), False, apk)
+            digest: str = sha256_hex(data)
+            if exporting:
+                stage_dex_member(bundle, data, apk, path, digest)
+            else:
+                context.add_member(data, path, digest, False, apk)
         except Exception as error:
             context.complete = False
+            bundle.complete = False
 
 
 def resolve_apk_dex_calls(archive: ZipFile, member: str, source: list[int],
@@ -474,22 +494,62 @@ def resolve_apk_dex_calls(archive: ZipFile, member: str, source: list[int],
         return
     context.add_member(source, member, "", True)
     budget: DexScanBudget = DexScanBudget(archive, member, len(source))
-    scan_apk_dex_members(archive, member, context, budget)
+    unused: DexBundle = DexBundle()
+    scan_apk_dex_members(archive, member, context, budget, -1, unused, False)
     context.annotate(report.calls)
 
 
-def analyze_apk_set_dex(args: list[str], first: int, dot: bool) -> int:
+def export_apk_dex_bundle(bundle: DexBundle, address: int, output: str) -> int:
+    if not bundle.complete:
+        print("error=APK set DEX inventory is incomplete")
+        return 1
+    root: DexBundleMember = bundle.members[0]
+    selected: int = -1
+    for index in range(len(root.symbols)):
+        symbol: SymbolInfo = root.symbols[index]
+        if symbol.address == address and symbol.defined:
+            if selected >= 0:
+                print("error=ambiguous DEX code_off=" + str(address))
+                return 1
+            selected = index
+    if selected < 0:
+        print("error=function not found at DEX code_off=" + str(address))
+        return 1
+    entry: SymbolInfo = root.symbols[selected]
+    item: DexCodeItem = read_dex_code_item(root.data, address, address + entry.size)
+    source: TigrSourceResult = render_dex_bundle(root.data, item, entry, root.symbols, root.methods, bundle, 0)
+    if not source.complete:
+        for warning in source.warnings:
+            print("error=" + warning)
+        return 1
+    fs.write_text(output, source.source)
+    tables: DexTables = DexTables(root.data)
+    prototype: str = dex_static_integral_prototype(root.data, tables, entry)
+    print("exported=" + output + " complete=True warnings=0")
+    print("dex_export function=" + dex_tigr_function_name(entry, 0) + " arity="
+          + str(len(prototype) - 3) + " code_off=" + str(address))
+    print("dex_prototype=" + prototype)
+    return 0
+
+
+def analyze_apk_set_dex(args: list[str], first: int, dot: bool, output: str = "") -> int:
     count: int = len(args) - first
     if count < 2 or count > SET_ARCHIVES:
         print("error=expected a source APK index, DEX member, code_off, base and one to 31 splits")
         return 2
-    index_text: str = args[first - 3]
+    exporting: bool = output != ""
+    selection: int = first - (4 if exporting else 3)
+    index_text: str = args[selection]
     source_apk: int = parse_decimal(index_text) if len(index_text) <= 2 else -1
-    member: str = args[first - 2]
-    offset_text: str = args[first - 1]
+    member: str = args[selection + 1]
+    offset_text: str = args[selection + 2]
     address: int = parse_decimal(offset_text) if len(offset_text) <= 10 else -1
     if source_apk < 0 or source_apk >= count or not is_dex_member(member) or address <= 0 or address > 0xFFFFFFFF:
         print("error=invalid source APK index, canonical DEX member, or decimal code_off")
+        return 2
+    if exporting and (output in args[first:len(args)] or not output.endswith(".tg") \
+            or not decompile_output_allowed(output)):
+        print("error=APK set export requires a separate .tg destination")
         return 2
     source_archive: ZipFile = ZipFile("")
     try:
@@ -506,28 +566,35 @@ def analyze_apk_set_dex(args: list[str], first: int, dot: bool) -> int:
             return report_dex_calls(report, address)
         identity: ApkSetIdentity = ApkSetIdentity()
         context: DexPackageCalls = DexPackageCalls(report.calls)
-        context.add_member(source, member, "", True, source_apk)
+        bundle: DexBundle = DexBundle()
+        digest: str = sha256_hex(source)
+        if exporting:
+            stage_dex_member(bundle, source, source_apk, member, digest)
+        else:
+            context.add_member(source, member, "", True, source_apk)
         budget: DexScanBudget = DexScanBudget(source_archive, member, len(source))
+        scan: bool = exporting or len(context.references) > 0
         for apk in range(count):
             path: str = args[first + apk]
             if apk == source_apk:
                 if not identity.add(source_archive, path):
                     source_archive.close()
                     return 1
-                if len(context.references) > 0:
-                    scan_apk_dex_members(source_archive, member, context, budget, apk)
+                if scan:
+                    scan_apk_dex_members(source_archive, member, context, budget, apk, bundle, exporting)
                 continue
             archive: ZipFile = ZipFile(path)
             valid: bool = identity.add(archive, path)
-            if valid and len(context.references) > 0:
-                scan_apk_dex_members(archive, "", context, budget, apk)
+            if valid and scan:
+                scan_apk_dex_members(archive, "", context, budget, apk, bundle, exporting)
             archive.close()
             if not valid:
                 source_archive.close()
                 return 1
         source_archive.close()
+        if exporting:
+            return export_apk_dex_bundle(bundle, address, output)
         context.annotate(report.calls)
-        digest: str = sha256_hex(source)
         graph: ApkGraphOutput = ApkGraphOutput(dot)
         if dot:
             graph.start("")
@@ -826,12 +893,14 @@ def decompile_apk_jni(path: str, trace_path: str, method: str, output: str, abi_
 def main() -> None:
     arguments: list[str] = sys.argv
     count: int = len(arguments)
-    set_commands: list[str] = ["native-set", "native-set-dot", "dex-set-calls", "dex-set-call-dot"]
+    set_commands: list[str] = ["native-set", "native-set-dot", "dex-set-calls", "dex-set-call-dot", "export-dex-set-tigr"]
     base: int = 0 if count > 0 and arguments[0] in set_commands else 1
     if count > base and (arguments[base] == "native-set" or arguments[base] == "native-set-dot"):
         sys.exit(analyze_native_set(arguments, base + 1, arguments[base] == "native-set-dot"))
     if count > base and (arguments[base] == "dex-set-calls" or arguments[base] == "dex-set-call-dot"):
         sys.exit(analyze_apk_set_dex(arguments, base + 4, arguments[base] == "dex-set-call-dot"))
+    if count >= base + 7 and arguments[base] == "export-dex-set-tigr" and arguments[base + 4] != "":
+        sys.exit(analyze_apk_set_dex(arguments, base + 5, False, arguments[base + 4]))
     if (count == 5 or count == 6) and arguments[count - 5] == "export-dex-tigr":
         sys.exit(analyze_apk_dex(arguments[count - 4], arguments[count - 3], "export-dex-tigr",
                                  arguments[count - 2], "", arguments[count - 1]))
@@ -882,6 +951,7 @@ def main() -> None:
     print("       tigrrev-apk graph-dot APK [TRACE]")
     print("       tigrrev-apk native-set|native-set-dot BASE_APK SPLIT_APK [SPLIT_APK ...]")
     print("       tigrrev-apk dex-set-calls|dex-set-call-dot APK_INDEX MEMBER CODE_OFF BASE_APK SPLIT_APK [SPLIT_APK ...]")
+    print("       tigrrev-apk export-dex-set-tigr APK_INDEX MEMBER CODE_OFF OUTPUT.tg BASE_APK SPLIT_APK [SPLIT_APK ...]")
     print("       tigrrev-apk dex-symbols APK MEMBER")
     print("       tigrrev-apk dex-cfg|dex-calls|dex-ir|decompile-dex APK MEMBER CODE_OFF")
     print("       tigrrev-apk dex-call-dot APK MEMBER CODE_OFF [TRACE]")

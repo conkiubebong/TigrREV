@@ -7,7 +7,9 @@ param(
     [string]$WslAapt,
     [string]$WslFramework,
     [string]$WslRv64Clang,
-    [string]$WslRv64Objdump
+    [string]$WslRv64Objdump,
+    [string]$D8Jar,
+    [string]$JdkBin
 )
 
 $ErrorActionPreference = "Stop"
@@ -52,6 +54,115 @@ function Write-ApkEntries {
     } finally {
         $archive.Dispose()
     }
+}
+
+function Test-DexSplitBundle {
+    param([string]$Cli, [string]$Work, [string]$ManifestWriter, [string]$Manifest)
+
+    $java = 'java'
+    $javac = 'javac'
+    if ($JdkBin) {
+        $java = Join-Path $JdkBin 'java.exe'
+        $javac = Join-Path $JdkBin 'javac.exe'
+    }
+    $classes = (New-Item -ItemType Directory (Join-Path $Work 'bundle-jvm')).FullName
+    $sources = @(Get-ChildItem tests/fixtures/dex-apk-set/*.java | ForEach-Object FullName)
+    & $javac -Xlint:-options --release 8 -d $classes @sources
+    if ($LASTEXITCODE -ne 0) { throw 'could not compile the Java split fixture' }
+
+    $archives = @()
+    $digests = @()
+    $fixtureTypes = [ordered]@{ base = 'BundleEntry'; bridge = 'BundleBridge'; leaf = 'BundleLeaf' }
+    foreach ($kind in $fixtureTypes.Keys) {
+        $directory = (New-Item -ItemType Directory (Join-Path $Work "bundle-$kind")).FullName
+        $type = $fixtureTypes[$kind]
+        $inputs = @(Get-ChildItem "$classes/fixture/set/$type*.class" | ForEach-Object FullName)
+        & $java -cp $D8Jar com.android.tools.r8.D8 --no-desugaring --min-api 23 --output $directory @inputs
+        if ($LASTEXITCODE -ne 0) { throw "could not convert $type to DEX" }
+        $memberManifest = $Manifest
+        if ($kind -ne 'base') {
+            $memberManifest = Join-Path $directory 'AndroidManifest.xml'
+            & $ManifestWriter --split $kind 42 $memberManifest
+            if ($LASTEXITCODE -ne 0) { throw "could not write the $kind manifest" }
+        }
+        $apk = Join-Path $Work "bundle-$kind.apk"
+        $dex = Join-Path $directory 'classes.dex'
+        Write-ApkEntries $apk @('AndroidManifest.xml', 'classes.dex') $dex $memberManifest
+        $archives += $apk
+        $digests += (Get-FileHash -LiteralPath $dex).Hash.ToLowerInvariant()
+    }
+
+    $methods = @(& $Cli dex-symbols $archives[0] classes.dex)
+    if ($LASTEXITCODE -ne 0) { throw 'could not list fixture methods' }
+    $offsets = @{}
+    foreach ($line in $methods) {
+        if ($line -match 'Lfixture/set/BundleEntry;->(entry|caught|guarded|cycle) code_off=(\d+)') {
+            $offsets[$Matches[1]] = $Matches[2]
+        }
+    }
+    if ($offsets.Count -ne 4) { throw "missing fixture methods: $methods" }
+
+    $cases = @{
+        entry = @('0','0','1','-1','-2147483648','9223372036854775807','2147483647','-9223372036854775808',
+            '2147483647','9223372036854775807','-2147483648','-9223372036854775808')
+        caught = @('0','0','1','0','-7','3','7','-3','-2147483648','-1','2147483647','2')
+    }
+    $random = [System.Random]::new(42)
+    for ($i = 0; $i -lt 37; $i++) {
+        $bytes = [byte[]]::new(8)
+        $random.NextBytes($bytes)
+        $cases.entry += @("$([BitConverter]::ToInt32($bytes, 0))", "$([BitConverter]::ToInt64($bytes, 0))")
+    }
+    foreach ($method in 'entry', 'caught') {
+        $output = Join-Path $Work "bundle-$method.tg"
+        $report = @(& $Cli export-dex-set-tigr 0 classes.dex $offsets[$method] $output @archives)
+        $root = $report -cmatch '^dex_export function=\w+ arity=2 code_off='
+        if ($LASTEXITCODE -ne 0 -or $root.Count -ne 1) { throw "could not export $method : $report" }
+        $name = ($root[0] -split '[ =]')[2]
+        $code = @(Get-Content -LiteralPath $output)
+        $members = @(0, 2)
+        if ($method -eq 'entry') { $members = @(0, 1, 2) }
+        foreach ($member in $members) {
+            if ($code -cnotcontains "# apk=$member member=classes.dex sha256=$($digests[$member])") {
+                throw "missing member provenance for $method in APK $member"
+            }
+        }
+        $arguments = $cases[$method]
+        $reference = @(& $java -cp $classes fixture.set.BundleEntry $method @arguments)
+        if ($LASTEXITCODE -ne 0) { throw "JVM oracle failed for $method" }
+        for ($i = 0; $i -lt $arguments.Count; $i += 2) {
+            $left = $arguments[$i]
+            $right = $arguments[$i + 1]
+            if ($right -eq '-9223372036854775808') { $right = '(-9223372036854775807 - 1)' }
+            $code += "print($name($left, $right))"
+        }
+        $replay = Join-Path $Work "bundle-$method-replay.tg"
+        $exe = Join-Path $Work "bundle-$method.exe"
+        Set-Content -LiteralPath $replay -Encoding Ascii -Value $code
+        & daomai build --strict --release --path . $replay -o $exe
+        if ($LASTEXITCODE -ne 0) { throw "Tigr bundle failed to build for $method" }
+        $actual = @(& $exe)
+        if ($LASTEXITCODE -ne 0 -or $actual.Count -ne ($arguments.Count / 2) -or
+            (($actual -join "`n") -cne ($reference -join "`n"))) {
+            throw "Tigr bundle diverged from the JVM for $method"
+        }
+        Write-Host "APK DEX split $method matched the JVM ($($actual.Count) cases)"
+    }
+
+    $refused = Join-Path $Work 'bundle-refused.tg'
+    $subset = @($archives[0], $archives[1])
+    foreach ($case in @(
+        @{ Method = 'guarded'; Apks = $archives; Error = 'unresolved static Dalvik call' },
+        @{ Method = 'cycle'; Apks = $archives; Error = 'recursive Dalvik call chain' },
+        @{ Method = 'entry'; Apks = $subset; Error = 'unresolved static Dalvik call' }
+    )) {
+        $apks = $case.Apks
+        $report = @(& $Cli export-dex-set-tigr 0 classes.dex $offsets[$case.Method] $refused @apks)
+        if ($LASTEXITCODE -ne 1 -or -not ($report -cmatch $case.Error) -or (Test-Path -LiteralPath $refused)) {
+            throw "bundle refusal failed for $($case.Method): $report"
+        }
+    }
+    Write-Host 'APK DEX split bundle refusals: ok'
 }
 
 function Test-NativeRanges {
@@ -411,6 +522,10 @@ try {
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     & $manifestWriter $manifestPath
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+    if ($D8Jar) {
+        Test-DexSplitBundle $cli $work $manifestWriter $manifestPath
+    }
 
     $apk = Join-Path $work "inventory.apk"
     Write-ApkEntries $apk @(
