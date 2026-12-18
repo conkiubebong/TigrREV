@@ -1,0 +1,107 @@
+"""Build desktop snapshots in one background process, keeping the latest request."""
+
+import fs
+from apps.desktop.analysis_report import read_analysis_report, write_analysis_report
+from apps.desktop.model import AnalysisSnapshot, snapshot_from_file
+from apps.desktop.worker_temp import reserve_result_file, worker_result_path
+from win32.file import remove_file
+from win32.path import file_name, module_path
+from win32.process import Child, CREATE_NO_WINDOW, spawn
+
+
+def analysis_worker(args: list[str]) -> int:
+    if len(args) != 10:
+        return 2
+    output: str = worker_result_path(args[9], "tra")
+    if output == "" or not fs.exists(output):
+        return 2
+    snapshot: AnalysisSnapshot = snapshot_from_file(args[2], int(args[3]), args[4],
+        int(args[5]), args[6], args[7], int(args[8]))
+    return 0 if write_analysis_report(output, snapshot) else 1
+
+
+def failed_snapshot(path: str, message: str) -> AnalysisSnapshot:
+    snapshot: AnalysisSnapshot = AnalysisSnapshot()
+    snapshot.file_name = path
+    snapshot.status = message
+    return snapshot
+
+
+class AnalysisJob:
+    child: Child
+    result_path: str
+    active_path: str
+    busy: bool
+    pending: list[str]
+
+    def __init__(self) -> None:
+        self.child = Child(0, 0)
+        self.result_path = ""
+        self.active_path = ""
+        self.busy = False
+        self.pending = []
+
+    def submit(self, path: str, address: int, section: str, limit: int,
+               trace: str, maps: str, slice_index: int) -> None:
+        superseded: bool = self.busy and len(self.pending) == 0
+        self.pending = ["--analysis-worker", path, str(address), section, str(limit),
+                        trace, maps, str(slice_index)]
+        if superseded:
+            self.child.kill()
+
+    def working(self) -> bool:
+        return self.busy or len(self.pending) > 0
+
+    def clean_result(self) -> None:
+        if self.result_path != "":
+            remove_file(self.result_path)
+            self.result_path = ""
+
+    def launch(self) -> str:
+        self.active_path = self.pending[1]
+        self.result_path = reserve_result_file("tra")
+        if self.result_path == "":
+            self.pending = []
+            return "Could not reserve a local analysis result file"
+        self.pending.append(file_name(self.result_path))
+        try:
+            self.child = spawn(module_path(), self.pending, "", CREATE_NO_WINDOW)
+        except OSError:
+            self.clean_result()
+            self.pending = []
+            return "Could not start the analysis worker"
+        self.pending = []
+        self.busy = True
+        return ""
+
+    def poll(self) -> AnalysisSnapshot | None:
+        if self.busy:
+            if not self.child.wait(0):
+                return None
+            code: int = self.child.exit_code()
+            self.child.close()
+            self.busy = False
+            if len(self.pending) == 0:
+                if code == 0:
+                    snapshot = read_analysis_report(self.result_path)
+                    self.clean_result()
+                    if snapshot is not None and snapshot.file_name == self.active_path:
+                        return snapshot
+                    return failed_snapshot(self.active_path, "Analysis worker returned an unreadable result")
+                self.clean_result()
+                return failed_snapshot(self.active_path, "Analysis worker exited with code " + str(code))
+            self.clean_result()
+        if len(self.pending) > 0:
+            error: str = self.launch()
+            if error != "":
+                return failed_snapshot(self.active_path, error)
+        return None
+
+    def close(self) -> None:
+        self.pending = []
+        if self.busy:
+            self.child.kill()
+            if self.child.wait(1000):
+                self.clean_result()
+            self.child.close()
+            self.busy = False

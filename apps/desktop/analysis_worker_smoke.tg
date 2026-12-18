@@ -1,0 +1,111 @@
+"""Drive DaoMaiUI input while a real snapshot worker is pending."""
+
+import fs
+import sys
+from apps.desktop.analysis_worker import AnalysisJob, analysis_worker
+from apps.desktop.model import AnalysisSnapshot
+from apps.desktop.shell import ShellState, shell_frame
+from daomaiui.core.context import Ui
+from daomaiui.core.types import DUI_BTN_PRIMARY, UiInput
+from tests.fixtures.arm64_stack_elf import arm64_stack_elf
+from win32.clock import Sleep
+from win32.file import remove_file
+from win32.path import join, temp_dir
+from win32.process import process_id
+
+
+def frame(ui: Ui, input_state: UiInput, state: ShellState) -> int:
+    ui.begin_frame(input_state)
+    selected: int = shell_frame(ui, state)
+    ui.end_frame()
+    input_state.frame_done()
+    return selected
+
+
+def click(ui: Ui, input_state: UiInput, state: ShellState, label: str) -> int:
+    control: int = ui.make_id(label)
+    for hit in range(0, len(ui.hits), 6):
+        if ui.hits[hit] == control:
+            input_state.pointer_move(ui.hits[hit + 1] + ui.hits[hit + 3] // 2,
+                                     ui.hits[hit + 2] + ui.hits[hit + 4] // 2)
+            input_state.pointer_button(DUI_BTN_PRIMARY, True)
+            frame(ui, input_state, state)
+            input_state.pointer_button(DUI_BTN_PRIMARY, False)
+            return frame(ui, input_state, state)
+    assert False, "visible control not found"
+    return 0
+
+
+def await_snapshot(job: AnalysisJob) -> AnalysisSnapshot:
+    for _ in range(1000):
+        snapshot = job.poll()
+        if snapshot is not None:
+            return snapshot
+        Sleep(u32(10))
+    assert False, "analysis worker did not finish"
+    return AnalysisSnapshot()
+
+
+def exercise_job() -> None:
+    path: str = join(temp_dir(), "tigrrev-ảnh " + str(process_id()) + ".elf")
+    fs.write_bytes(path, arm64_stack_elf())
+    job: AnalysisJob = AnalysisJob()
+    state: ShellState = ShellState()
+    ui: Ui = Ui()
+    input_state: UiInput = UiInput()
+    input_state.screen_w = 1280
+    input_state.screen_h = 800
+    state.tab_paths = ["delayed-fixture", path]
+    job.submit("delayed-fixture", 0, "", 0, "", "", -1)
+    assert job.poll() is None and job.working()
+    cancelled_path: str = job.result_path
+    state.analysis_busy = True
+    state.tigr_source = "old source"
+    frame(ui, input_state, state)
+    click(ui, input_state, state, "Export pseudocode")
+    assert state.action == ""
+    click(ui, input_state, state, "[2] " + path)
+    assert state.action == "tab:1" and job.working()
+    state.active_tab = 1
+    job.submit("failed-fixture", 0, "", 0, "", "", -1)
+    job.submit(path, 0, ".text", 24, "", "", -1)
+    loaded: AnalysisSnapshot = await_snapshot(job)
+    assert loaded.file_name == path and loaded.format == "ELF" and loaded.machine == "arm64"
+    assert loaded.status == "Loaded ELF / arm64" and loaded.tigr_source != ""
+    assert not job.working() and not fs.exists(cancelled_path)
+    state.apply_snapshot(loaded)
+    state.analysis_busy = job.working()
+    frame(ui, input_state, state)
+    click(ui, input_state, state, "Export pseudocode")
+    assert state.action == "export"
+
+    selected: int = click(ui, input_state, state, state.function_lines[1])
+    assert selected == 0x4018
+    job.submit(path, selected, "", 0, "", "", -1)
+    selected_snapshot: AnalysisSnapshot = await_snapshot(job)
+    assert selected_snapshot.pseudocode_lines[0] == "Function: overlapping_slots"
+    assert not selected_snapshot.tigr_complete and selected_snapshot.tigr_source != ""
+
+    job.submit("failed-fixture", 0, "", 0, "", "", -1)
+    failed: AnalysisSnapshot = await_snapshot(job)
+    assert failed.status == "Analysis worker exited with code 7"
+    assert not job.working() and job.result_path == ""
+
+    job.submit("delayed-fixture", 0, "", 0, "", "", -1)
+    assert job.poll() is None and job.working()
+    closing_path: str = job.result_path
+    job.close()
+    assert not job.working() and not fs.exists(closing_path)
+    remove_file(path)
+    print("TigrRev analysis worker and UI replay: ok")
+
+
+args: list[str] = sys.argv
+if len(args) == 10 and args[1] == "--analysis-worker":
+    if args[2] == "delayed-fixture":
+        Sleep(u32(20000))
+    if args[2] == "failed-fixture":
+        sys.exit(7)
+    sys.exit(analysis_worker(args))
+else:
+    exercise_job()

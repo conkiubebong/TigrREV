@@ -3,24 +3,14 @@
 import fs
 from apps.desktop.comparison import ComparisonInput, ComparisonView, comparison_view, read_comparison_input
 from apps.desktop.comparison_report import read_comparison_report, write_comparison_report
-from engine.memory import parse_hex
+from apps.desktop.worker_temp import reserve_result_file, worker_result_path as reserved_worker_result_path
 from win32.file import remove_file
-from win32.path import file_name, join, module_path, temp_dir
+from win32.path import file_name, module_path
 from win32.process import Child, CREATE_NO_WINDOW, spawn
-from win32.text import wide
-
-
-@extern("C", dll="kernel32.dll")
-def GetTempFileNameW(directory: list[u16], prefix: list[u16], unique: u32, buffer: list[u16]) -> u32:
-    pass
 
 
 def worker_result_path(name: str) -> str:
-    directory: str = temp_dir()
-    if directory == "" or len(name) < 8 or len(name) > 11 or not name.startswith("trv") \
-            or not name.endswith(".tmp") or parse_hex(name[3:len(name) - 4]) < 0:
-        return ""
-    return join(directory, name)
+    return reserved_worker_result_path(name, "trv")
 
 
 def comparison_worker(args: list[str]) -> int:
@@ -51,17 +41,9 @@ class ComparisonJob:
         if self.busy:
             return "A comparison is already running"
         self.clean_result()
-        directory: str = temp_dir()
-        buffer: list[u16] = []
-        buffer.resize(260)
-        directory_wide: list[u16] = wide(directory)
-        prefix: list[u16] = wide("trv")
-        if directory == "" or int(GetTempFileNameW(directory_wide, prefix, u32(0), buffer)) == 0:
+        self.result_path = reserve_result_file("trv")
+        if self.result_path == "":
             return "Could not reserve a local comparison result file"
-        length: int = 0
-        while length < len(buffer) and buffer[length] != u16(0):
-            length = length + 1
-        self.result_path = buffer.decode_utf16(length)
         args: list[str] = ["--comparison-worker", left, right, str(left_slice), str(right_slice),
                            file_name(self.result_path)]
         try:

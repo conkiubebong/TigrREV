@@ -1,0 +1,272 @@
+"""Versioned, bounded local snapshot files exchanged with the analysis worker."""
+
+from apps.desktop.comparison_report import append_number
+from apps.desktop.model import AnalysisSnapshot
+from engine.binary import read_u32
+from win32.file import File, create, open_read
+
+MAGIC: int = 0x31524154  # TAR1
+HEADER_SIZE: int = 12
+MAX_PAYLOAD_BYTES: int = 16777216
+MAX_LIST_ITEMS: int = 262144
+
+
+def _checksum(data: list[int]) -> int:
+    # FNV-1a detects accidental damage to a local report.
+    value: int = 2166136261
+    for byte in data:
+        value = ((value ^ byte) * 16777619) & 0xFFFFFFFF
+    return value
+
+
+class _SnapshotWriter:
+    data: list[int]
+    valid: bool
+
+    def __init__(self) -> None:
+        self.data = []
+        self.valid = True
+
+    def _reserve(self, size: int) -> bool:
+        self.valid = self.valid and size <= MAX_PAYLOAD_BYTES - len(self.data)
+        return self.valid
+
+    def _number(self, value: int, width: int) -> None:
+        if self._reserve(width):
+            append_number(self.data, value, width)
+
+    def text(self, value: str) -> None:
+        if not self._reserve(4 + len(value)):
+            return
+        encoded: list[u8] = value.encode_utf8z()
+        length: int = len(encoded) - 1
+        if not self._reserve(4 + length):
+            return
+        append_number(self.data, length, 4)
+        for index in range(length):
+            self.data.append(int(encoded[index]))
+
+    def _list(self, count: int, minimum_width: int) -> bool:
+        if count > MAX_LIST_ITEMS:
+            self.valid = False
+        if not self._reserve(4 + count * minimum_width):
+            return False
+        append_number(self.data, count, 4)
+        return True
+
+    def texts(self, values: list[str]) -> None:
+        if self._list(len(values), 4):
+            for value in values:
+                self.text(value)
+                if not self.valid:
+                    break
+
+    def integer(self, value: int) -> None:
+        self._number(value, 8)
+
+    def integers(self, values: list[int]) -> None:
+        if self._list(len(values), 8):
+            for value in values:
+                append_number(self.data, value, 8)
+
+    def flag(self, value: bool) -> None:
+        self._number(1 if value else 0, 1)
+
+
+class _SnapshotReader:
+    data: list[int]
+    offset: int
+    valid: bool
+
+    def __init__(self, data: list[int]) -> None:
+        self.data = data
+        self.offset = 0
+        self.valid = True
+
+    def _take(self, size: int) -> int:
+        if not self.valid or size < 0 or size > len(self.data) - self.offset:
+            self.valid = False
+            return -1
+        start: int = self.offset
+        self.offset += size
+        return start
+
+    def _count(self) -> int:
+        return read_u32(self.data, self._take(4))
+
+    def text(self) -> str:
+        length: int = self._count()
+        start: int = self._take(length)
+        if start < 0:
+            return ""
+        parts: list[str] = []
+        encoded: list[u8] = []
+        zeroes: int = 0
+        for index in range(start, start + length):
+            byte: int = self.data[index]
+            if byte == 0:
+                if len(encoded) > 0:
+                    parts.append(encoded.decode_utf8())
+                    encoded = []
+                zeroes += 1
+            else:
+                if zeroes > 0:
+                    parts.append(chr(0) * zeroes)
+                    zeroes = 0
+                encoded.append(u8(byte))
+        # decode_utf8 stops at NUL, so decode each non-NUL run separately.
+        if zeroes > 0:
+            parts.append(chr(0) * zeroes)
+        parts.append(encoded.decode_utf8())
+        text: str = "".join(parts)
+        # The codec may replace malformed UTF-8. A canonical re-encode must match.
+        canonical: list[u8] = text.encode_utf8z()
+        if len(canonical) != length + 1:
+            self.valid = False
+        else:
+            for index in range(length):
+                if int(canonical[index]) != self.data[start + index]:
+                    self.valid = False
+                    break
+        return text
+
+    def _list_count(self, minimum_width: int) -> int:
+        count: int = self._count()
+        if count < 0 or count > MAX_LIST_ITEMS or count * minimum_width > len(self.data) - self.offset:
+            self.valid = False
+            return 0
+        return count
+
+    def texts(self) -> list[str]:
+        values: list[str] = []
+        for _index in range(self._list_count(4)):
+            values.append(self.text())
+            if not self.valid:
+                break
+        return values
+
+    def integer(self) -> int:
+        start: int = self._take(8)
+        if start < 0:
+            return 0
+        low: int = read_u32(self.data, start)
+        high: int = read_u32(self.data, start + 4)
+        if high >= 2147483648:
+            high -= 4294967296
+        return high * 4294967296 + low
+
+    def integers(self) -> list[int]:
+        values: list[int] = []
+        for _index in range(self._list_count(8)):
+            values.append(self.integer())
+        return values
+
+    def flag(self) -> bool:
+        start: int = self._take(1)
+        if start < 0:
+            return False
+        value: int = self.data[start]
+        if value > 1:
+            self.valid = False
+        return value == 1
+
+
+# The payload follows the AnalysisSnapshot field order. Strings are UTF-8 with a
+# u32 byte length, lists start with a u32 count, integers are i64, and flags are u8.
+# Numeric fields use little-endian byte order.
+def write_analysis_report(path: str, snapshot: AnalysisSnapshot) -> bool:
+    writer: _SnapshotWriter = _SnapshotWriter()
+    writer.text(snapshot.file_name)
+    writer.text(snapshot.format)
+    writer.text(snapshot.machine)
+    writer.integer(snapshot.bits)
+    writer.texts(snapshot.slice_choices)
+    writer.integer(snapshot.selected_slice)
+    writer.texts(snapshot.section_lines)
+    writer.texts(snapshot.strings_lines)
+    writer.texts(snapshot.string_hex_previews)
+    writer.texts(snapshot.import_lines)
+    writer.texts(snapshot.export_lines)
+    writer.texts(snapshot.relocation_lines)
+    writer.texts(snapshot.jni_lines)
+    writer.texts(snapshot.xref_lines)
+    writer.texts(snapshot.function_lines)
+    writer.integers(snapshot.function_addresses)
+    writer.texts(snapshot.assembly_lines)
+    writer.texts(snapshot.pseudocode_lines)
+    writer.texts(snapshot.abi_lines)
+    writer.texts(snapshot.cfg_lines)
+    writer.texts(snapshot.call_lines)
+    writer.texts(snapshot.hex_lines)
+    writer.texts(snapshot.memory_lines)
+    writer.texts(snapshot.runtime_lines)
+    writer.texts(snapshot.knowledge_lines)
+    writer.text(snapshot.tigr_source)
+    writer.flag(snapshot.tigr_complete)
+    writer.text(snapshot.status)
+    if not writer.valid:
+        return False
+
+    header: list[int] = []
+    append_number(header, MAGIC, 4)
+    append_number(header, len(writer.data), 4)
+    append_number(header, _checksum(writer.data), 4)
+    file: File = create(path)
+    if not file.valid:
+        return False
+    written: bool = file.write(header) and file.write(writer.data)
+    file.close()
+    return written
+
+
+def read_analysis_report(path: str) -> AnalysisSnapshot | None:
+    file: File = open_read(path)
+    if not file.valid:
+        return None
+    size: int = file.size()
+    if size < HEADER_SIZE or size > HEADER_SIZE + MAX_PAYLOAD_BYTES:
+        file.close()
+        return None
+    header: list[int] = file.read(HEADER_SIZE)
+    length: int = read_u32(header, 4)
+    if read_u32(header, 0) != MAGIC or length != size - HEADER_SIZE:
+        file.close()
+        return None
+    data: list[int] = file.read(length)
+    file.close()
+    if len(data) != length or _checksum(data) != read_u32(header, 8):
+        return None
+
+    reader: _SnapshotReader = _SnapshotReader(data)
+    snapshot: AnalysisSnapshot = AnalysisSnapshot()
+    snapshot.file_name = reader.text()
+    snapshot.format = reader.text()
+    snapshot.machine = reader.text()
+    snapshot.bits = reader.integer()
+    snapshot.slice_choices = reader.texts()
+    snapshot.selected_slice = reader.integer()
+    snapshot.section_lines = reader.texts()
+    snapshot.strings_lines = reader.texts()
+    snapshot.string_hex_previews = reader.texts()
+    snapshot.import_lines = reader.texts()
+    snapshot.export_lines = reader.texts()
+    snapshot.relocation_lines = reader.texts()
+    snapshot.jni_lines = reader.texts()
+    snapshot.xref_lines = reader.texts()
+    snapshot.function_lines = reader.texts()
+    snapshot.function_addresses = reader.integers()
+    snapshot.assembly_lines = reader.texts()
+    snapshot.pseudocode_lines = reader.texts()
+    snapshot.abi_lines = reader.texts()
+    snapshot.cfg_lines = reader.texts()
+    snapshot.call_lines = reader.texts()
+    snapshot.hex_lines = reader.texts()
+    snapshot.memory_lines = reader.texts()
+    snapshot.runtime_lines = reader.texts()
+    snapshot.knowledge_lines = reader.texts()
+    snapshot.tigr_source = reader.text()
+    snapshot.tigr_complete = reader.flag()
+    snapshot.status = reader.text()
+    if not reader.valid or reader.offset != length:
+        return None
+    return snapshot

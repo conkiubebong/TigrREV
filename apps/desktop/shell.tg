@@ -36,6 +36,7 @@ class ShellState:
     runtime_lines: list[str]
     knowledge_lines: list[str]
     action: str
+    analysis_busy: bool
     tigr_source: str
     tigr_complete: bool
     comparing: bool
@@ -76,6 +77,7 @@ class ShellState:
         self.runtime_lines = []
         self.knowledge_lines = []
         self.action = ""
+        self.analysis_busy = False
         self.tigr_source = ""
         self.tigr_complete = False
         self.comparing = False
@@ -355,6 +357,7 @@ def shell_frame(ui: Ui, state: ShellState) -> int:
     if ui.button("Refresh memory"):
         state.action = "memory"
         state.status = "Live memory refresh requested"
+    ui.begin_disabled(state.analysis_busy)
     if ui.button("Export pseudocode"):
         state.action = "export"
         if state.tigr_source == "":
@@ -363,6 +366,7 @@ def shell_frame(ui: Ui, state: ShellState) -> int:
             state.status = "Tigr source ready for export"
         else:
             state.status = "Tigr source ready with semantic warnings"
+    ui.end_disabled()
     ui.end_row()
     if len(state.tab_paths) > 0:
         ui.begin_row()

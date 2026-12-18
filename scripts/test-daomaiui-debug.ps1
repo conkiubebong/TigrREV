@@ -17,6 +17,16 @@ try {
     if ($LASTEXITCODE -ne 0) { exit 1 }
     & (Join-Path $repoRoot $comparisonOut)
     if ($LASTEXITCODE -ne 0) { exit 1 }
+    $analysisReportOut = "out\tigrrev-analysis-report-smoke.exe"
+    & daomai build --strict --path . apps\desktop\analysis_report_smoke.tg -o $analysisReportOut
+    if ($LASTEXITCODE -ne 0) { exit 1 }
+    & (Join-Path $repoRoot $analysisReportOut)
+    if ($LASTEXITCODE -ne 0) { exit 1 }
+    $analysisOut = "out\tigrrev-analysis-worker-smoke.exe"
+    & daomai build --strict --path . apps\desktop\analysis_worker_smoke.tg -o $analysisOut
+    if ($LASTEXITCODE -ne 0) { exit 1 }
+    & (Join-Path $repoRoot $analysisOut)
+    if ($LASTEXITCODE -ne 0) { exit 1 }
     if (-not $IncludeMcpServer) {
         Write-Host "DaoMaiUI snapshot inspector: ok"
         exit 0

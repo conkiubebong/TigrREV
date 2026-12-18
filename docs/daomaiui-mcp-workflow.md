@@ -34,6 +34,20 @@ The same gate builds a native comparison worker smoke test and verifies
 completion, a second launch while busy, random access to a large report,
 process failure, cancellation, and temporary report cleanup.
 
+The Windows desktop starts binary analysis in a background process when
+opening a binary, switching tabs or slices, selecting a function, or
+refreshing analysis. The shell polls for completion while it keeps drawing
+and handling input. Starting another analysis replaces the queued request.
+The previous worker's result is discarded, and the export button remains
+disabled until the active request completes. The same debug gate replays
+tab selection during a delayed analysis and verifies that only the latest
+request updates the view.
+
+The worker exchanges a versioned local snapshot file with a 16 MiB payload
+limit. The desktop removes the file after consuming it, after superseding a
+request, and after the worker exits on shutdown. The native report test
+covers Unicode paths, multiline source and malformed reports.
+
 In the desktop analysis view, choose a string in **Hex source** to see
 up to 64 bytes of that string. The menu lists up to 64 strings in pages
 of eight. **Function bytes** restores the current function preview.

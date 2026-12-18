@@ -1,0 +1,149 @@
+"""Native smoke for lossless snapshot reports and bounded rejection."""
+
+from apps.desktop.analysis_report import HEADER_SIZE, _checksum, read_analysis_report, write_analysis_report
+from apps.desktop.model import AnalysisSnapshot
+from win32.file import read_all, remove_file, write_all
+from win32.path import join, temp_dir
+from win32.process import process_id
+
+
+def check_round_trip(path: str, expected: AnalysisSnapshot) -> None:
+    assert write_analysis_report(path, expected)
+    actual: AnalysisSnapshot | None = read_analysis_report(path)
+    if actual is None:
+        assert False
+        return
+    assert actual.file_name == expected.file_name
+    assert actual.format == expected.format
+    assert actual.machine == expected.machine
+    assert actual.bits == expected.bits
+    assert actual.slice_choices == expected.slice_choices
+    assert actual.selected_slice == expected.selected_slice
+    assert actual.section_lines == expected.section_lines
+    assert actual.strings_lines == expected.strings_lines
+    assert actual.string_hex_previews == expected.string_hex_previews
+    assert actual.import_lines == expected.import_lines
+    assert actual.export_lines == expected.export_lines
+    assert actual.relocation_lines == expected.relocation_lines
+    assert actual.jni_lines == expected.jni_lines
+    assert actual.xref_lines == expected.xref_lines
+    assert actual.function_lines == expected.function_lines
+    assert actual.function_addresses == expected.function_addresses
+    assert actual.assembly_lines == expected.assembly_lines
+    assert actual.pseudocode_lines == expected.pseudocode_lines
+    assert actual.abi_lines == expected.abi_lines
+    assert actual.cfg_lines == expected.cfg_lines
+    assert actual.call_lines == expected.call_lines
+    assert actual.hex_lines == expected.hex_lines
+    assert actual.memory_lines == expected.memory_lines
+    assert actual.runtime_lines == expected.runtime_lines
+    assert actual.knowledge_lines == expected.knowledge_lines
+    assert actual.tigr_source == expected.tigr_source
+    assert actual.tigr_complete == expected.tigr_complete
+    assert actual.status == expected.status
+
+
+def populated_snapshot() -> AnalysisSnapshot:
+    snapshot: AnalysisSnapshot = AnalysisSnapshot()
+    snapshot.file_name = "C:\\kiểm thử\\日本語 😀.bin"
+    snapshot.format = "Mach-O"
+    snapshot.machine = "ARM64"
+    snapshot.bits = 64
+    snapshot.slice_choices = ["arm64", "", "x86_64"]
+    snapshot.selected_slice = -1
+    snapshot.section_lines = ["section_lines 6 — dữ liệu", ""]
+    snapshot.strings_lines = ["strings_lines 7 — dữ liệu", ""]
+    snapshot.string_hex_previews = ["string_hex_previews 8 — dữ liệu", ""]
+    snapshot.import_lines = ["import_lines 9 — dữ liệu", ""]
+    snapshot.export_lines = ["export_lines 10 — dữ liệu", ""]
+    snapshot.relocation_lines = ["relocation_lines 11 — dữ liệu", ""]
+    snapshot.jni_lines = ["jni_lines 12 — dữ liệu", ""]
+    snapshot.xref_lines = ["xref_lines 13 — dữ liệu", ""]
+    snapshot.function_lines = ["function_lines 14 — dữ liệu", ""]
+    snapshot.function_addresses = [0, 4294967297, -1, 9223372036854775807, -9223372036854775807 - 1]
+    snapshot.assembly_lines = ["assembly_lines 16 — dữ liệu", ""]
+    snapshot.pseudocode_lines = ["pseudocode_lines 17 — dữ liệu", ""]
+    snapshot.abi_lines = ["abi_lines 18 — dữ liệu", ""]
+    snapshot.cfg_lines = ["cfg_lines 19 — dữ liệu", ""]
+    snapshot.call_lines = ["call_lines 20 — dữ liệu", ""]
+    snapshot.hex_lines = ["0000  ff 00\n0002  41", "", chr(0) + "nội dung" + chr(0) * 2 + "end" + chr(0)]
+    snapshot.memory_lines = ["memory_lines 22 — dữ liệu", ""]
+    snapshot.runtime_lines = ["runtime_lines 23 — dữ liệu", ""]
+    snapshot.knowledge_lines = ["knowledge_lines 24 — dữ liệu", ""]
+    snapshot.tigr_source = "def fixture() -> int:\r\n    # 日本語 😀\n    return 1\n"
+    snapshot.tigr_complete = True
+    snapshot.status = "Phân tích — hoàn tất"
+    return snapshot
+
+
+def put_u32(bytes: list[int], at: int, value: int) -> None:
+    for index in range(4):
+        bytes[at + index] = (value >> (index * 8)) & 255
+
+
+def reject_with_matching_checksum(path: str, malformed: list[int]) -> None:
+    payload: list[int] = malformed[HEADER_SIZE:]
+    put_u32(malformed, 8, _checksum(payload))
+    write_all(path, malformed)
+    assert read_analysis_report(path) is None
+
+
+def reject_payload_field(path: str, original: list[int], at: int, value: int) -> None:
+    malformed: list[int] = original[:]
+    put_u32(malformed, at, value)
+    reject_with_matching_checksum(path, malformed)
+
+
+def exercise_report() -> None:
+    path: str = join(temp_dir(), "TigrRev báo cáo " + str(process_id()) + ".bin")
+    assert read_analysis_report(path) is None
+    check_round_trip(path, populated_snapshot())
+    populated: list[int] = read_all(path)
+
+    empty: AnalysisSnapshot = AnalysisSnapshot()
+    empty.file_name = ""
+    empty.format = ""
+    empty.machine = ""
+    empty.memory_lines = []
+    empty.runtime_lines = []
+    empty.status = ""
+    check_round_trip(path, empty)
+    original: list[int] = read_all(path)
+
+    short_header: list[int] = original[:7]
+    write_all(path, short_header)
+    assert read_analysis_report(path) is None
+    short_payload: list[int] = original[:len(original) - 1]
+    write_all(path, short_payload)
+    assert read_analysis_report(path) is None
+
+    malformed: list[int] = original[:]
+    put_u32(malformed, 4, 0xFFFFFFFF)
+    write_all(path, malformed)
+    assert read_analysis_report(path) is None
+
+    malformed = original[:]
+    malformed[HEADER_SIZE] = 1
+    write_all(path, malformed)
+    assert read_analysis_report(path) is None
+
+    # These reports have matching checksums and fail structural validation.
+    malformed = original[:]
+    malformed.append(0)
+    put_u32(malformed, 4, len(malformed) - HEADER_SIZE)
+    reject_with_matching_checksum(path, malformed)
+    reject_payload_field(path, original, HEADER_SIZE, 0xFFFFFFFF)
+    reject_payload_field(path, original, HEADER_SIZE + 20, 0xFFFFFFFF)
+    malformed = original[:]
+    malformed[len(malformed) - 5] = 2
+    reject_with_matching_checksum(path, malformed)
+
+    malformed = populated[:]
+    malformed[HEADER_SIZE + 4] = 255
+    reject_with_matching_checksum(path, malformed)
+
+    assert remove_file(path) == 0
+    print("TigrRev analysis report: ok")
+
+
+exercise_report()

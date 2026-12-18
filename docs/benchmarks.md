@@ -65,9 +65,9 @@ through the same state update used by the desktop.
 | `ui-analyze-model` | File reload, analysis, and applying the new snapshot. |
 | `ui-analyze-frame` | Building and software-rasterizing the result frame. |
 
-The replay measures in-process wall-clock time after the first frame. It
-excludes OS input delivery, window presentation, dirty-region optimizations,
-and display latency.
+The replay measures direct model work in-process after the first frame. It
+excludes production analysis worker launch and snapshot transport, OS input
+delivery, window presentation, dirty-region optimizations, and display latency.
 
 ## In-process native engine timings
 

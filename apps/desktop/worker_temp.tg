@@ -1,0 +1,34 @@
+"""Windows temporary result files reserved by the desktop before spawning workers."""
+
+from engine.memory import parse_hex
+from win32.path import join, temp_dir
+from win32.text import wide
+
+
+@extern("C", dll="kernel32.dll")
+def GetTempFileNameW(directory: list[u16], prefix: list[u16], unique: u32, buffer: list[u16]) -> u32:
+    pass
+
+
+def worker_result_path(name: str, prefix: str) -> str:
+    directory: str = temp_dir()
+    if directory == "" or len(name) < 8 or len(name) > 11 or not name.startswith(prefix) \
+            or not name.endswith(".tmp") or parse_hex(name[3:len(name) - 4]) < 0:
+        return ""
+    return join(directory, name)
+
+
+def reserve_result_file(prefix: str) -> str:
+    directory: str = temp_dir()
+    if directory == "":
+        return ""
+    buffer: list[u16] = []
+    buffer.resize(260)
+    directory_wide: list[u16] = wide(directory)
+    prefix_wide: list[u16] = wide(prefix)
+    if int(GetTempFileNameW(directory_wide, prefix_wide, u32(0), buffer)) == 0:
+        return ""
+    length: int = 0
+    while length < len(buffer) and buffer[length] != u16(0):
+        length = length + 1
+    return buffer.decode_utf16(length)
