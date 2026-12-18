@@ -1,7 +1,7 @@
 """Headless test for DaoMaiUI v0.3.7's read-only snapshot contract."""
 
 from daomaiui.core.context import Ui
-from daomaiui.core.types import UiInput
+from daomaiui.core.types import UiInput, DUI_BTN_PRIMARY, DUI_KEY_DOWN, DUI_KEY_ESCAPE, DUI_KEY_UP
 from daomaiui.debug.snapshot import dui_debug_snapshot
 from apps.desktop.shell import ShellState, shell_frame
 
@@ -30,4 +30,59 @@ assert snapshot.find("RE Skills") >= 0
 assert snapshot.find("ABI Evidence") >= 0
 assert snapshot.find("argument=x0 type=ptr") >= 0
 assert len(ui.draw.cmds) > 0
+
+
+def replay_frame(ui: Ui, input_state: UiInput, shell: ShellState) -> None:
+    ui.begin_frame(input_state)
+    shell_frame(ui, shell)
+    ui.end_frame()
+    input_state.frame_done()
+
+
+def test_macho_slice_control() -> None:
+    view: Ui = Ui()
+    view.inspect = True
+    input_state: UiInput = UiInput()
+    input_state.screen_w = 1280
+    input_state.screen_h = 800
+    shell: ShellState = ShellState()
+    shell.file_name = "universal.macho"
+    shell.machine = "universal"
+    shell.slice_choices = ["Choose an architecture", "0 · x86-64", "1 · arm64"]
+    replay_frame(view, input_state, shell)
+    widget_index: int = view.kinds.index("combo")
+    assert widget_index >= 0, "slice selector missing"
+    widget_id: int = view.kind_ids[widget_index]
+    hit: int = 0
+    while hit < len(view.hits) and view.hits[hit] != widget_id:
+        hit = hit + 6
+    assert hit < len(view.hits), "slice selector has no visible hit bounds"
+    input_state.pointer_move(view.hits[hit + 1] + 5, view.hits[hit + 2] + 5)
+    input_state.pointer_button(DUI_BTN_PRIMARY, True)
+    replay_frame(view, input_state, shell)
+    input_state.pointer_button(DUI_BTN_PRIMARY, False)
+    replay_frame(view, input_state, shell)
+    assert view.focus_id == widget_id, "click did not focus slice selector"
+    assert view.popup_id != 0, "selector click did not open the list"
+    replay_frame(view, input_state, shell)
+    assert dui_debug_snapshot(view).find("1 · arm64") >= 0, "open list does not show arm64"
+    input_state.key(DUI_KEY_ESCAPE, True)
+    replay_frame(view, input_state, shell)
+    assert shell.action == "", "Escape should keep the current slice"
+    input_state.key(DUI_KEY_DOWN, True)
+    replay_frame(view, input_state, shell)
+    assert shell.action == "slice:0", "Down should select the first slice"
+    shell.selected_slice = 0
+    input_state.key(DUI_KEY_DOWN, True)
+    replay_frame(view, input_state, shell)
+    assert shell.action == "slice:1", "Down should select the second slice"
+    shell.selected_slice = 1
+    replay_frame(view, input_state, shell)
+    assert dui_debug_snapshot(view).find('"value_text":"1 · arm64"') >= 0, "arm64 selection missing from snapshot"
+    input_state.key(DUI_KEY_UP, True)
+    replay_frame(view, input_state, shell)
+    assert shell.action == "slice:0", "Up should select the first slice"
+
+
+test_macho_slice_control()
 print("TigrRev DaoMaiUI snapshot smoke: ok")

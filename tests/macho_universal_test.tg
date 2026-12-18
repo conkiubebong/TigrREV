@@ -1,6 +1,7 @@
 """Bounded Mach-O universal inventory and exact slice selection."""
 
 from engine.binary import BinaryInfo, inspect_bytes
+from apps.desktop.model import AnalysisSnapshot, snapshot_from_bytes
 from formats.macho_universal import MachoUniversal, copy_macho_slice, read_macho_universal
 from tests.fixtures.macho_fixture import macho64_fixture, put_word
 
@@ -100,8 +101,33 @@ def test_selected_boundary() -> None:
     assert inventory.error == "" and not inventory.slices[0].little_endian
 
 
+def test_desktop_slice_selection() -> None:
+    data: list[int] = make_universal(False)
+    arm_slice: int = 0x380
+    put_word(data, arm_slice + 168, 8, 4)
+    put_word(data, arm_slice + 0x200, 4, 0xD65F03C0)
+    summary: AnalysisSnapshot = snapshot_from_bytes("dual.macho", data)
+    assert summary.format == "Mach-O universal" and summary.selected_slice == -1
+    assert len(summary.slice_choices) == 3 and len(summary.assembly_lines) == 0
+    x86: AnalysisSnapshot = snapshot_from_bytes("dual.macho", data, 0, "", 0, "", "", 0)
+    assert x86.machine == "x86-64" and x86.selected_slice == 0
+    assert x86.assembly_lines[0].find("ret") >= 0
+    arm: AnalysisSnapshot = snapshot_from_bytes("dual.macho", data, 0, "", 0, "", "", 1)
+    assert arm.machine == "arm64" and arm.selected_slice == 1
+    assert arm.assembly_lines[0].find("ret") >= 0
+    assert arm.hex_lines[0].find("C0 03 5F D6") >= 0
+    assert x86.hex_lines[0].find("C3") >= 0
+    assert arm.status.find("file offset 896") >= 0
+    unavailable: AnalysisSnapshot = snapshot_from_bytes("dual.macho", data, 0, "", 0, "", "", 2)
+    assert unavailable.selected_slice == -1 and len(unavailable.assembly_lines) == 0
+    put_be(data, 16, 4, 16)
+    invalid: AnalysisSnapshot = snapshot_from_bytes("dual.macho", data)
+    assert len(invalid.slice_choices) == 0 and invalid.status.find("out-of-bounds") >= 0
+
+
 test_slices(False)
 test_slices(True)
 test_bad_tables()
 test_selected_boundary()
+test_desktop_slice_selection()
 print("Mach-O universal tests: ok")

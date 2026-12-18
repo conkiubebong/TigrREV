@@ -16,10 +16,11 @@ from platform.windows_memory import (ReadResult, RegisterResult, read_process,
 import sys
 
 
-win = UiWindow()
-if not win.open("TigrRev", 1280, 800):
-    print("TigrRev: unable to open native window")
-else:
+def main() -> None:
+    win = UiWindow()
+    if not win.open("TigrRev", 1280, 800):
+        print("TigrRev: unable to open native window")
+        return
     ui = Ui()
     inp = UiInput()
     fb = UiFramebuffer()
@@ -27,6 +28,8 @@ else:
     binary_path: str = ""
     project_section: str = ""
     project_analysis_limit: int = 0
+    slice_by_path: dict[str, int] = {}
+    args: list[str] = sys.argv
 
     def number_value(text: str) -> int:
         if text.startswith("0x") or text.startswith("0X"):
@@ -39,56 +42,57 @@ else:
                 return values[index + 1]
         return ""
 
+    runtime_trace_path: str = option_value(args, "--trace")
+    runtime_maps_path: str = option_value(args, "--maps")
+
     def append_live_memory(pid: int, tid: int, address: int, length: int) -> None:
         if pid > 0 and address >= 0 and length > 0:
             read_result: ReadResult = read_process(pid, address, length)
-            for line in render_memory_read("windows", pid, address, length,
-                                            read_result.ok,
-                                            read_result.transferred,
-                                            read_result.error,
-                                            read_result.data):
+            lines: list[str] = render_memory_read("windows", pid, address, length,
+                                                  read_result.ok, read_result.transferred,
+                                                  read_result.error, read_result.data)
+            for line in lines:
                 state.memory_lines.append(line)
         if tid > 0:
             register_result: RegisterResult = read_thread_registers(tid)
-            for line in render_register_read("windows", tid,
-                                             register_result.ok,
-                                             register_result.error,
-                                             register_result.snapshot):
+            register_lines: list[str] = render_register_read("windows", tid,
+                                                              register_result.ok,
+                                                              register_result.error,
+                                                              register_result.snapshot)
+            for line in register_lines:
                 state.memory_lines.append(line)
 
     def apply_snapshot(value: AnalysisSnapshot):
         state.file_name = value.file_name
         state.machine = value.machine
-        state.section_lines = value.section_lines
-        state.strings_lines = value.strings_lines
-        state.import_lines = value.import_lines
-        state.export_lines = value.export_lines
-        state.relocation_lines = value.relocation_lines
-        state.jni_lines = value.jni_lines
-        state.xref_lines = value.xref_lines
-        state.function_lines = value.function_lines
-        state.function_addresses = value.function_addresses
-        state.assembly_lines = value.assembly_lines
-        state.pseudocode_lines = value.pseudocode_lines
-        state.abi_lines = value.abi_lines
-        state.cfg_lines = value.cfg_lines
-        state.call_lines = value.call_lines
-        state.hex_lines = value.hex_lines
-        state.memory_lines = value.memory_lines
-        state.runtime_lines = value.runtime_lines
-        state.knowledge_lines = value.knowledge_lines
+        state.slice_choices = value.slice_choices[:len(value.slice_choices)]
+        state.selected_slice = value.selected_slice
+        state.section_lines = value.section_lines[:len(value.section_lines)]
+        state.strings_lines = value.strings_lines[:len(value.strings_lines)]
+        state.import_lines = value.import_lines[:len(value.import_lines)]
+        state.export_lines = value.export_lines[:len(value.export_lines)]
+        state.relocation_lines = value.relocation_lines[:len(value.relocation_lines)]
+        state.jni_lines = value.jni_lines[:len(value.jni_lines)]
+        state.xref_lines = value.xref_lines[:len(value.xref_lines)]
+        state.function_lines = value.function_lines[:len(value.function_lines)]
+        state.function_addresses = value.function_addresses[:len(value.function_addresses)]
+        state.assembly_lines = value.assembly_lines[:len(value.assembly_lines)]
+        state.pseudocode_lines = value.pseudocode_lines[:len(value.pseudocode_lines)]
+        state.abi_lines = value.abi_lines[:len(value.abi_lines)]
+        state.cfg_lines = value.cfg_lines[:len(value.cfg_lines)]
+        state.call_lines = value.call_lines[:len(value.call_lines)]
+        state.hex_lines = value.hex_lines[:len(value.hex_lines)]
+        state.memory_lines = value.memory_lines[:len(value.memory_lines)]
+        state.runtime_lines = value.runtime_lines[:len(value.runtime_lines)]
+        state.knowledge_lines = value.knowledge_lines[:len(value.knowledge_lines)]
         state.tigr_source = value.tigr_source
         state.tigr_complete = value.tigr_complete
         state.status = value.status
 
-    def load_snapshot(path: str) -> AnalysisSnapshot:
-        project_section = ""
-        project_analysis_limit = 0
-        requested_address: int = 0
-        snapshot: AnalysisSnapshot = snapshot_from_file(
-            path, requested_address, project_section,
-            project_analysis_limit, runtime_trace_path, runtime_maps_path)
-        return snapshot
+    def load_snapshot(path: str, requested_address: int = 0) -> AnalysisSnapshot:
+        slice_index: int = slice_by_path[path] if path in slice_by_path else -1
+        return snapshot_from_file(path, requested_address, "", 0,
+                                  runtime_trace_path, runtime_maps_path, slice_index)
 
     def tab_index_for(path: str) -> int:
         for index in range(len(state.tab_paths)):
@@ -102,21 +106,16 @@ else:
             state.tab_paths.append(path)
             index = len(state.tab_paths) - 1
         state.active_tab = index
-        binary_path = path
-        apply_snapshot(load_snapshot(path))
-    args: list[str] = sys.argv
+        snapshot: AnalysisSnapshot = load_snapshot(path)
+        apply_snapshot(snapshot)
     live_pid: int = 0
     live_tid: int = 0
     live_address: int = -1
     live_length: int = 0
-    runtime_trace_path: str = ""
-    runtime_maps_path: str = ""
     pid_text: str = option_value(args, "--pid")
     tid_text: str = option_value(args, "--tid")
     address_text: str = option_value(args, "--address")
     length_text: str = option_value(args, "--length")
-    runtime_trace_path = option_value(args, "--trace")
-    runtime_maps_path = option_value(args, "--maps")
     if pid_text != "":
         live_pid = number_value(pid_text)
     if tid_text != "":
@@ -150,11 +149,11 @@ else:
         win.apply(ui.out)
         win.render_and_present(fb, ui.draw)
         if state.action == "open":
+            native_filters: list[str] = ["Native binaries", "*.exe;*.dll;*.so;*.dylib;*.elf;*.macho",
+                                         "Android packages", "*.apk;*.dex", "All files", "*.*"]
             chosen_path: str = dialog.open_file(
                 title="Open binary or Android artifact",
-                filter=["Native binaries", "*.exe;*.dll;*.so;*.dylib;*.elf",
-                        "Android packages", "*.apk;*.dex",
-                        "All files", "*.*"])
+                filter=native_filters)
             if chosen_path != "":
                 binary_path = chosen_path
                 activate_path(chosen_path)
@@ -165,11 +164,15 @@ else:
             if selected_tab >= 0 and selected_tab < len(state.tab_paths):
                 state.active_tab = selected_tab
                 binary_path = state.tab_paths[selected_tab]
-                apply_snapshot(load_snapshot(binary_path))
-                state.status = "Analysis tab activated (read-only)"
+                tab_snapshot: AnalysisSnapshot = load_snapshot(binary_path)
+                apply_snapshot(tab_snapshot)
         if state.action == "analyze" and binary_path != "":
-            apply_snapshot(load_snapshot(binary_path))
-            state.status = "Analysis refreshed (read-only)"
+            refreshed: AnalysisSnapshot = load_snapshot(binary_path)
+            apply_snapshot(refreshed)
+        if state.action.startswith("slice:") and binary_path != "":
+            slice_by_path[binary_path] = int(state.action[6:])
+            slice_snapshot: AnalysisSnapshot = load_snapshot(binary_path)
+            apply_snapshot(slice_snapshot)
         if state.action == "memory":
             if live_pid > 0 or live_tid > 0:
                 append_live_memory(live_pid, live_tid, live_address,
@@ -178,10 +181,11 @@ else:
             else:
                 state.status = "No live PID/TID configured"
         if state.action == "export" and state.tigr_source != "":
+            source_filters: list[str] = ["Tigr source", "*.tg", "All files", "*.*"]
             output_path: str = dialog.save_file(
                 title="Export Tigr reconstruction",
                 default_ext="tg",
-                filter=["Tigr source", "*.tg", "All files", "*.*"])
+                filter=source_filters)
             if output_path != "":
                 fs.write_text(output_path, state.tigr_source)
                 warning_text: str = "complete" if state.tigr_complete \
@@ -189,11 +193,11 @@ else:
                 state.status = "Exported Tigr source " + warning_text
             else:
                 state.status = "Export cancelled"
-        if requested_address != 0 and binary_path != "":
-            selected: AnalysisSnapshot = snapshot_from_file(binary_path,
-                                                            requested_address, "",
-                                                            0, runtime_trace_path,
-                                                            runtime_maps_path)
+        if requested_address != 0 and binary_path != "" and state.action == "":
+            selected: AnalysisSnapshot = load_snapshot(binary_path, requested_address)
             apply_snapshot(selected)
             append_live_memory(live_pid, live_tid, live_address, live_length)
     win.close()
+
+
+main()

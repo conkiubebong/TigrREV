@@ -334,7 +334,7 @@ manifest under ignored local-work paths.
 
 The first DaoMaiUI desktop shell is in `apps/desktop/`. Run its headless smoke
 frame with `daomai run --strict --path . apps\desktop\ui_smoke.tg`, or build the
-native Win32 shell with `daomai build --release apps\desktop\main.tg --path .
+native Win32 shell with `daomai build --strict --release apps\desktop\main.tg --path .
 -o out\tigrrev-desktop.exe`. Its `Open binary` action uses the native
 `tigr_dialog` picker and loads the selected binary read-only; command-line
 arguments remain available for scripted workflows. `Export pseudocode` saves

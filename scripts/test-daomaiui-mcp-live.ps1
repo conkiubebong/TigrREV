@@ -104,6 +104,10 @@ try {
             if (($tool -eq "ui.inspect_tree" -or $tool -eq "ui_snapshot") -and $text -notmatch 'RE Skills') {
                 throw "snapshot tools/call did not expose the RE skill panel"
             }
+            if (($tool -eq "ui.inspect_tree" -or $tool -eq "ui_snapshot") -and
+                ($text -notmatch 'Architecture slice' -or $text -notmatch 'arm64')) {
+                throw "snapshot tools/call did not expose the selected Mach-O architecture"
+            }
             if ($tool -eq "ui.accessibility_tree" -and $text -notmatch 'tigr-ui-accessibility/1') {
                 throw "accessibility tools/call did not return the accessibility schema: $text"
             }

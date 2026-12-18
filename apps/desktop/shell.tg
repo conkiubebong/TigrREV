@@ -10,6 +10,8 @@ class ShellState:
     selected_function: str
     status: str
     machine: str
+    slice_choices: list[str]
+    selected_slice: int
     section_lines: list[str]
     strings_lines: list[str]
     import_lines: list[str]
@@ -39,6 +41,8 @@ class ShellState:
         self.selected_function = "JNI_OnLoad"
         self.status = "Ready — analysis is read-only"
         self.machine = "unknown"
+        self.slice_choices = []
+        self.selected_slice = -1
         self.section_lines = []
         self.strings_lines = []
         self.import_lines = []
@@ -225,6 +229,19 @@ def shell_frame(ui: Ui, state: ShellState) -> int:
                 state.status = "Switching analysis tab"
         ui.end_row()
     ui.label("File: " + state.file_name + "  [" + state.machine + "]")
+    if len(state.slice_choices) > 0:
+        ui.begin_row()
+        ui.set_next_width(370)
+        current_slice: int = state.selected_slice + 1
+        choice: int = ui.combo("Architecture slice", current_slice, state.slice_choices)
+        if len(state.slice_choices) > 12:
+            if ui.small_button("Previous slice") and current_slice > 0:
+                choice = current_slice - 1
+            if ui.small_button("Next slice") and current_slice + 1 < len(state.slice_choices):
+                choice = current_slice + 1
+        if choice != current_slice:
+            state.action = "slice:" + str(choice - 1)
+        ui.end_row()
     if len(state.knowledge_lines) > 0:
         ui.label("[RE Skills] " + state.knowledge_lines[0])
     else:

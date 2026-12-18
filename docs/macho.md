@@ -100,6 +100,14 @@ preserves the original slice bytes, including a big-endian thin slice when
 one is present. The thin loader checks load commands within the selected
 slice's byte range.
 
+On Windows, open the universal file in the DaoMaiUI desktop and choose an
+entry in **Architecture slice**. The desktop analyzes that slice in memory
+and shows its functions, assembly, hex, and pseudocode. The active choice
+follows the analysis tab when switching files or refreshing. Until you
+choose a slice, the desktop shows the architecture selector and leaves the
+analysis panes empty. Unsupported slices report their status in the
+desktop and are still available through the CLI extraction command.
+
 ## Compare with LLVM
 
 From the repository root in a shell with Clang, LLD, and LLVM tools available:

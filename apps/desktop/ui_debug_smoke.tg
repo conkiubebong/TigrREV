@@ -20,8 +20,12 @@ inp = UiInput()
 inp.screen_w = 1280
 inp.screen_h = 800
 state = ShellState()
-state.tab_paths = ["debug-fixture.so", "second.so"]
+state.tab_paths = ["debug-fixture.macho", "second.so"]
+state.file_name = "debug-fixture.macho"
 state.active_tab = 0
+state.slice_choices = ["Choose an architecture", "0 · x86-64", "1 · arm64"]
+state.selected_slice = 1
+state.machine = "arm64"
 state.cfg_lines = [
     "block_4096 -> 4120, 4140",
     "block_4120 -> 4140",
