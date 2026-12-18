@@ -1,5 +1,7 @@
 """Bounded binary format inspection for the TigrRev core."""
 
+from formats.wasm_leb import read_wasm_u32
+
 
 class SectionInfo:
     name: str
@@ -303,34 +305,28 @@ def inspect_wasm(data: list[int]) -> BinaryInfo:
         return unknown()
     sections: list[SectionInfo] = []
     cursor: int = 8
+    seen: dict[int, bool] = {}
     while cursor < len(data):
-        section_start: int = cursor
         section_id: int = data[cursor]
-        payload_size: int = read_uleb(data, cursor + 1, 10)
-        if payload_size < 0:
+        payload_size, payload_start = read_wasm_u32(data, cursor + 1, len(data))
+        if payload_start < 0 or payload_size > len(data) - payload_start:
             return unknown()
-        size_cursor: int = cursor + 1
-        while size_cursor < len(data) and data[size_cursor] & 0x80 != 0:
-            size_cursor = size_cursor + 1
-        size_cursor = size_cursor + 1
-        payload_start: int = size_cursor
-        if payload_start < 0 or payload_start + payload_size > len(data):
-            return unknown()
+        payload_end: int = payload_start + payload_size
         name: str = "section#" + str(section_id)
         if section_id == 0:
-            name_size: int = read_uleb(data, payload_start, 5)
-            name_cursor: int = payload_start
-            while name_cursor < len(data) and data[name_cursor] & 0x80 != 0:
-                name_cursor = name_cursor + 1
-            name_cursor = name_cursor + 1
-            if name_size >= 0 and name_size <= payload_size \
-                    and name_cursor + name_size <= len(data):
-                parsed_name: str = read_ascii(data, name_cursor, name_size)
-                if parsed_name != "":
-                    name = parsed_name
-        sections.append(SectionInfo(name, 0, payload_size,
-                                    section_start, payload_size, section_id))
-        cursor = payload_start + payload_size
+            name_size, name_cursor = read_wasm_u32(data, payload_start, payload_end)
+            if name_cursor < 0 or name_size > payload_end - name_cursor:
+                return unknown()
+            parsed_name: str = read_ascii(data, name_cursor, name_size)
+            if parsed_name != "":
+                name = parsed_name
+        else:
+            if section_id in seen:
+                return unknown()
+            seen[section_id] = True
+        sections.append(SectionInfo(name, payload_start, payload_size,
+                                    payload_start, payload_size, section_id))
+        cursor = payload_end
     return BinaryInfo("WASM", 32, "wasm32", 0, sections)
 
 

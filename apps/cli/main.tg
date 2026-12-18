@@ -57,6 +57,7 @@ from engine.symbols import (RelocationInfo, SymbolInfo,
 from engine.jni_evidence import analyze_jni_evidence, render_jni_evidence
 from engine.unwind import parse_eh_frame_hdr
 from engine.strings import extract_strings
+from engine.wasm_functions import WasmFunctionIndex, read_wasm_functions
 from architectures.x86_64 import Instruction, decode_block
 from architectures.arm64 import decode_block as decode_arm64_block
 from architectures.arm32 import decode_block as decode_arm32_block
@@ -71,6 +72,7 @@ def usage() -> None:
     print("       tigrrev macho-extract FILE SLICE_INDEX OUTPUT")
     print("       tigrrev symbols FILE")
     print("       tigrrev function-starts MACHO_FILE")
+    print("       tigrrev wasm-functions FILE")
     print("       tigrrev relocations FILE")
     print("       tigrrev jni FILE")
     print("       tigrrev dex-native FILE")
@@ -461,6 +463,20 @@ def function_starts_file(path: str) -> int:
     print("function_starts=" + str(len(info.function_starts)))
     for address in info.function_starts:
         print("address=" + str(address) + " source=macho-function-start")
+    return 0
+
+
+def wasm_functions_file(path: str) -> int:
+    data: list[int] = fs.read_bytes(path)
+    index: WasmFunctionIndex = read_wasm_functions(data)
+    if index.error != "":
+        print("error=" + index.error)
+        return 1
+    print("imported_functions=" + str(index.imported_functions))
+    print("defined_functions=" + str(len(index.functions)))
+    for function in index.functions:
+        print("index=" + str(function.index) + " type_index=" + str(function.type_index)
+              + " offset=" + str(function.address) + " size=" + str(function.size))
     return 0
 
 
@@ -1661,7 +1677,7 @@ def main() -> None:
     args = normalized_args
     base: int = 1
     if len(args) > 0 and (args[0] == "inspect" or args[0] == "macho-extract"
-            or args[0] == "symbols" or args[0] == "function-starts"
+            or args[0] == "symbols" or args[0] == "function-starts" or args[0] == "wasm-functions"
             or args[0] == "relocations"
             or args[0] == "jni" or args[0] == "dex-native"
             or args[0] == "unwind"
@@ -1704,6 +1720,8 @@ def main() -> None:
         sys.exit(symbols_file(args[base + 1]))
     if count == 2 and args[base] == "function-starts":
         sys.exit(function_starts_file(args[base + 1]))
+    if count == 2 and args[base] == "wasm-functions":
+        sys.exit(wasm_functions_file(args[base + 1]))
     if count == 2 and args[base] == "relocations":
         sys.exit(relocations_file(args[base + 1]))
     if count == 2 and args[base] == "jni":

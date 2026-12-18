@@ -21,17 +21,22 @@ def push_value(stack: list[str], top: int, value: str) -> int:
     return top + 1
 
 
-def render_wasm_method(data: list[int], offset: int, name: str) -> str:
-    if offset < 0 or offset >= len(data):
+def render_wasm_method(data: list[int], offset: int, name: str, size: int = -1) -> str:
+    if offset < 0 or offset >= len(data) or size == 0 or size > len(data) - offset:
         return ""
     available: int = len(data) - offset
+    if size > 0:
+        available = size
     count: int = 4096 if available > 4096 else available
-    instructions: list[Instruction] = decode_block(data, offset, offset, count)
+    instructions: list[Instruction] = decode_block(data, offset, offset, count, available)
     lines: list[str] = ["void " + safe_function_name(name) + "() {"]
     stack: list[str] = []
     top: int = 0
-    locals: list[str] = []
+    locals: dict[int, str] = {}
+    consumed: int = 0
+    unsupported: bool = False
     for instruction in instructions:
+        consumed = instruction.address - offset + instruction.size
         if instruction.mnemonic == "nop":
             lines.append("    nop;")
         elif instruction.mnemonic == "unreachable":
@@ -39,7 +44,7 @@ def render_wasm_method(data: list[int], offset: int, name: str) -> str:
         elif instruction.mnemonic == "local.get":
             local_index: int = operand_value(instruction.operands)
             local_value: str = "local_" + instruction.operands
-            if local_index >= 0 and local_index < len(locals):
+            if local_index in locals:
                 local_value = locals[local_index]
             top = push_value(stack, top, local_value)
         elif instruction.mnemonic == "local.set":
@@ -47,16 +52,12 @@ def render_wasm_method(data: list[int], offset: int, name: str) -> str:
             if top > 0:
                 top = top - 1
             set_index: int = operand_value(instruction.operands)
-            while len(locals) <= set_index:
-                locals.append("unknown")
             locals[set_index] = value
             lines.append("    local_" + instruction.operands + " = "
                          + value + ";")
         elif instruction.mnemonic == "local.tee":
             value_tee: str = top_value(stack, top)
             tee_index: int = operand_value(instruction.operands)
-            while len(locals) <= tee_index:
-                locals.append("unknown")
             locals[tee_index] = value_tee
             lines.append("    local_" + instruction.operands + " = "
                          + value_tee + ";")
@@ -105,8 +106,14 @@ def render_wasm_method(data: list[int], offset: int, name: str) -> str:
                 lines.append("    return;")
         elif instruction.mnemonic == "end":
             pass
+        elif instruction.mnemonic == "byte":
+            lines.append("    /* unsupported opcode " + instruction.operands + "; remainder omitted */")
+            unsupported = True
+            break
         else:
             lines.append("    /* " + instruction.mnemonic + " "
                          + instruction.operands + " */")
+    if consumed < available and not unsupported:
+        lines.append("    /* incomplete bytecode decoding within function bounds */")
     lines.append("}")
     return "\n".join(lines)

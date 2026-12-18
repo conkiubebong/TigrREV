@@ -175,8 +175,10 @@ analysis model covers x86-64, AArch64, ARM A32, Thumb, and RISC-V functions;
 an ARM symbol with bit zero set is treated as an explicit Thumb-mode hint.
 For DEX inputs it selects a bounded method by `code_off` and displays the
 Dalvik pseudocode renderer in the same workspace.
-For WASM inputs it indexes code-section bodies, exposes their instruction
-offsets in Function Explorer, and renders the selected bounded stack body.
+For WASM inputs, `wasm-functions` reports each code body by module function
+index, accounting for imported functions. It includes the instruction range
+and declared type index. Function Explorer displays the same offsets and
+can render pseudocode for the selected body.
 For stripped native images with no usable function symbols, the desktop uses
 the ELF entry point or the first executable section as a low-confidence,
 bounded analysis seed; it does not claim that seed is an exact function

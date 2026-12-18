@@ -11,4 +11,9 @@ call_data: list[int] = [0x10, 2, 0x0F]
 call_rendered: str = render_wasm_method(call_data, 0, "call_main")
 assert call_rendered.find("call_func_2();") >= 0
 assert call_rendered.find("return result_2;") >= 0
+bounded: list[int] = [0x41, 7, 0x0F, 0x0B, 0x41, 99, 0x0F, 0x0B]
+first_body: str = render_wasm_method(bounded, 0, "first", 4)
+assert first_body.find("return 7;") >= 0 and first_body.find("99") < 0
+large_local: list[int] = [0x41, 7, 0x21, 0xFF, 0xFF, 0xFF, 0xFF, 0x0F]
+assert render_wasm_method(large_local, 0, "sparse").find("local_4294967295 = 7;") >= 0
 print("WASM decompile tests: ok")

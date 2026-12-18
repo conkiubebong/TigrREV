@@ -1,109 +1,181 @@
-"""Bounded WebAssembly code-section function-body index."""
+"""Bounded WebAssembly module function index."""
+
+from engine.binary import BinaryInfo, SectionInfo, inspect_wasm
+from formats.wasm_leb import read_wasm_u32
 
 
 class WasmFunction:
     index: int
+    type_index: int
     address: int
     size: int
 
-    def __init__(self, index: int, address: int, size: int) -> None:
+    def __init__(self, index: int, address: int, size: int, type_index: int = -1) -> None:
         self.index = index
+        self.type_index = type_index
         self.address = address
         self.size = size
 
 
-def leb_width(data: list[int], offset: int, limit: int) -> int:
-    if offset < 0 or offset >= len(data):
-        return 0
-    cursor: int = offset
-    for _i in range(limit):
-        if cursor >= len(data):
-            return 0
-        value: int = data[cursor]
-        cursor = cursor + 1
-        if value & 0x80 == 0:
-            return cursor - offset
-    return 0
+class WasmFunctionIndex:
+    functions: list[WasmFunction]
+    imported_functions: int
+    error: str
+
+    def __init__(self) -> None:
+        self.functions = []
+        self.imported_functions = 0
+        self.error = ""
 
 
-def leb_value(data: list[int], offset: int, width: int) -> int:
-    if width <= 0 or offset < 0 or offset + width > len(data):
+def skip_name(data: list[int], start: int, end: int) -> int:
+    size, offset = read_wasm_u32(data, start, end)
+    if offset < 0 or size > end - offset:
         return -1
-    value: int = 0
-    shift: int = 0
-    for index in range(width):
-        value = value + ((data[offset + index] & 0x7F) << shift)
-        shift = shift + 7
-    return value
+    return offset + size
 
 
-def local_declaration_end(data: list[int], body_start: int,
-                          body_end: int) -> int:
-    count_width: int = leb_width(data, body_start, 5)
-    if count_width == 0:
+def supported_reference_type(value: int) -> bool:
+    return value == 0x70 or value == 0x6F
+
+
+def supported_value_type(value: int) -> bool:
+    return (value >= 0x7B and value <= 0x7F) or supported_reference_type(value)
+
+
+def skip_limits(data: list[int], start: int, end: int, memory: bool) -> int:
+    if start >= end:
         return -1
-    declaration_count: int = leb_value(data, body_start, count_width)
-    if declaration_count < 0 or declaration_count > 100000:
+    flags: int = data[start]
+    if flags != 0 and flags != 1 and (not memory or flags != 3):
         return -1
-    cursor: int = body_start + count_width
-    for _i in range(declaration_count):
-        run_width: int = leb_width(data, cursor, 5)
-        if run_width == 0:
+    minimum, cursor = read_wasm_u32(data, start + 1, end)
+    if cursor < 0:
+        return -1
+    if flags & 1 != 0:
+        maximum, next_cursor = read_wasm_u32(data, cursor, end)
+        if next_cursor < 0 or maximum < minimum:
             return -1
-        run_count: int = leb_value(data, cursor, run_width)
-        if run_count < 0:
-            return -1
-        cursor = cursor + run_width + 1
-        if cursor > body_end:
-            return -1
+        return next_cursor
     return cursor
 
 
-def parse_wasm_functions(data: list[int]) -> list[WasmFunction]:
-    if len(data) < 8 or data[0] != 0 or data[1] != 0x61 \
-            or data[2] != 0x73 or data[3] != 0x6D \
-            or data[4] != 1 or data[5] != 0 or data[6] != 0 \
-            or data[7] != 0:
-        return []
-    result: list[WasmFunction] = []
-    cursor: int = 8
-    while cursor < len(data):
-        section_id: int = data[cursor]
-        size_width: int = leb_width(data, cursor + 1, 5)
-        if size_width == 0:
-            return []
-        payload_size: int = leb_value(data, cursor + 1, size_width)
-        payload_start: int = cursor + 1 + size_width
-        payload_end: int = payload_start + payload_size
-        if payload_size < 0 or payload_end < payload_start \
-                or payload_end > len(data):
-            return []
-        if section_id == 10:
-            count_width: int = leb_width(data, payload_start, 5)
-            if count_width == 0:
-                return []
-            count: int = leb_value(data, payload_start, count_width)
-            if count < 0 or count > 100000:
-                return []
-            body_cursor: int = payload_start + count_width
-            for index in range(count):
-                body_size_width: int = leb_width(data, body_cursor, 5)
-                if body_size_width == 0:
-                    return []
-                body_size: int = leb_value(data, body_cursor, body_size_width)
-                body_start: int = body_cursor + body_size_width
+def count_function_imports(data: list[int], start: int, end: int) -> int:
+    count, cursor = read_wasm_u32(data, start, end)
+    if cursor < 0 or count > 100000:
+        return -1
+    functions: int = 0
+    for _index in range(count):
+        module_end: int = skip_name(data, cursor, end)
+        if module_end < 0:
+            return -1
+        name_end: int = skip_name(data, module_end, end)
+        if name_end < 0 or name_end >= end:
+            return -1
+        kind: int = data[name_end]
+        cursor = name_end + 1
+        if kind == 0:
+            _type, cursor = read_wasm_u32(data, cursor, end)
+            functions = functions + 1
+        elif kind == 1 and cursor < end and supported_reference_type(data[cursor]):
+            cursor = skip_limits(data, cursor + 1, end, False)
+        elif kind == 2:
+            cursor = skip_limits(data, cursor, end, True)
+        elif kind == 3 and end - cursor >= 2 \
+                and supported_value_type(data[cursor]) and data[cursor + 1] <= 1:
+            cursor = cursor + 2
+        elif kind == 4 and cursor < end and data[cursor] == 0:
+            _tag_type, cursor = read_wasm_u32(data, cursor + 1, end)
+        else:
+            return -1
+        if cursor < 0:
+            return -1
+    return functions if cursor == end else -1
+
+
+def local_declaration_end(data: list[int], body_start: int, body_end: int) -> int:
+    count, cursor = read_wasm_u32(data, body_start, body_end)
+    if cursor < 0 or count > 100000:
+        return -1
+    locals_count: int = 0
+    for _index in range(count):
+        run, cursor = read_wasm_u32(data, cursor, body_end)
+        if cursor < 0 or cursor >= body_end or not supported_value_type(data[cursor]):
+            return -1
+        locals_count = locals_count + run
+        if locals_count > 4294967295:
+            return -1
+        cursor = cursor + 1
+    return cursor
+
+
+def read_wasm_functions(data: list[int]) -> WasmFunctionIndex:
+    result: WasmFunctionIndex = WasmFunctionIndex()
+    info: BinaryInfo = inspect_wasm(data)
+    if info.format != "WASM":
+        result.error = "invalid WebAssembly header or section layout"
+        return result
+    types: list[int] = []
+    functions: list[WasmFunction] = []
+    phase: int = 1
+    for section in info.sections:
+        start: int = section.file_offset
+        end: int = start + section.file_size
+        if section.flags == 2:
+            if phase > 1:
+                result.error = "WebAssembly import section is out of order"
+                return result
+            result.imported_functions = count_function_imports(data, start, end)
+            if result.imported_functions < 0:
+                result.error = "malformed or unsupported WebAssembly imports"
+                return result
+            phase = 2
+        elif section.flags == 3:
+            if phase > 2:
+                result.error = "WebAssembly function section is out of order"
+                return result
+            count, declaration = read_wasm_u32(data, start, end)
+            if declaration < 0 or count > 100000:
+                result.error = "invalid WebAssembly function count"
+                return result
+            for _index in range(count):
+                type_index, declaration = read_wasm_u32(data, declaration, end)
+                if declaration < 0:
+                    break
+                types.append(type_index)
+            if declaration != end:
+                result.error = "invalid WebAssembly function declarations"
+                return result
+            phase = 3
+        elif section.flags == 10:
+            body_count, cursor = read_wasm_u32(data, start, end)
+            if cursor < 0 or body_count != len(types):
+                result.error = "WebAssembly function and body counts differ"
+                return result
+            for index in range(body_count):
+                body_size, body_start = read_wasm_u32(data, cursor, end)
+                if body_start < 0 or body_size > end - body_start:
+                    result.error = "invalid WebAssembly body size"
+                    return result
                 body_end: int = body_start + body_size
-                if body_size < 0 or body_end < body_start \
-                        or body_end > payload_end:
-                    return []
-                instruction_start: int = local_declaration_end(
-                    data, body_start, body_end)
-                if instruction_start < 0:
-                    return []
-                result.append(WasmFunction(index, instruction_start,
-                                           body_end - instruction_start))
-                body_cursor = body_end
-            if body_cursor != payload_end:
-                return []
-        cursor = payload_end
+                first_instruction: int = local_declaration_end(data, body_start, body_end)
+                if first_instruction < 0 or first_instruction >= body_end or data[body_end - 1] != 0x0B:
+                    result.error = "invalid WebAssembly locals or body terminator"
+                    return result
+                functions.append(WasmFunction(result.imported_functions + index, first_instruction,
+                                              body_end - first_instruction, types[index]))
+                cursor = body_end
+            if cursor != end:
+                result.error = "trailing bytes in WebAssembly code section"
+                return result
+            phase = 4
+    if len(functions) != len(types):
+        result.error = "missing WebAssembly code section"
+        return result
+    result.functions = functions
     return result
+
+
+def parse_wasm_functions(data: list[int]) -> list[WasmFunction]:
+    result: WasmFunctionIndex = read_wasm_functions(data)
+    return result.functions[:len(result.functions)]

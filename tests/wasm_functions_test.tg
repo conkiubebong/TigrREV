@@ -1,17 +1,42 @@
 """WASM code-section function index tests."""
 
-from engine.wasm_functions import parse_wasm_functions
+from engine.binary import BinaryInfo, inspect_bytes
+from engine.wasm_functions import WasmFunctionIndex, read_wasm_functions
 
 
 data: list[int] = [
     0, 0x61, 0x73, 0x6D, 1, 0, 0, 0,
-    10, 6, 1, 4, 0, 0x41, 3, 0x0F,
+    1, 5, 1, 0x60, 0, 1, 0x7F,
+    2, 29, 3,
+        3, 101, 110, 118, 3, 109, 101, 109, 2, 0, 1,
+        3, 101, 110, 118, 1, 102, 0, 0,
+        3, 101, 110, 118, 1, 103, 3, 0x7F, 0,
+    3, 3, 2, 0, 0,
+    10, 11, 2, 4, 0, 0x10, 0, 0x0B, 4, 0, 0x41, 7, 0x0B,
 ]
-functions = parse_wasm_functions(data)
-assert len(functions) == 1
-assert functions[0].index == 0
-assert functions[0].address == 13
-assert functions[0].size == 3
-truncated: list[int] = data[:12]
-assert len(parse_wasm_functions(truncated)) == 0
+index: WasmFunctionIndex = read_wasm_functions(data)
+assert index.error == "" and index.imported_functions == 1
+assert len(index.functions) == 2 and index.functions[0].type_index == 0
+assert index.functions[0].index == 1 and index.functions[1].index == 2
+assert index.functions[0].address == len(data) - 8 and index.functions[0].size == 3
+assert index.functions[1].address == len(data) - 3 and index.functions[1].size == 3
+info: BinaryInfo = inspect_bytes(data)
+assert info.sections[3].file_offset == len(data) - 11
+
+truncated: list[int] = data[:len(data) - 1]
+assert read_wasm_functions(truncated).error == "invalid WebAssembly header or section layout"
+data[len(data) - 11] = 1
+assert read_wasm_functions(data).error == "WebAssembly function and body counts differ"
+data[len(data) - 11] = 2
+data[len(data) - 1] = 0x0F
+invalid_body: WasmFunctionIndex = read_wasm_functions(data)
+assert invalid_body.error == "invalid WebAssembly locals or body terminator"
+assert len(invalid_body.functions) == 0
+
+crossing_name: list[int] = [0, 97, 115, 109, 1, 0, 0, 0, 0, 1, 2, 1, 1, 0]
+assert inspect_bytes(crossing_name).format == "unknown"
+overflow_section: list[int] = [0, 97, 115, 109, 1, 0, 0, 0, 0, 128, 128, 128, 128, 16]
+assert inspect_bytes(overflow_section).format == "unknown"
+duplicate: list[int] = [0, 97, 115, 109, 1, 0, 0, 0, 1, 1, 0, 1, 1, 0]
+assert inspect_bytes(duplicate).format == "unknown"
 print("WASM function index tests: ok")

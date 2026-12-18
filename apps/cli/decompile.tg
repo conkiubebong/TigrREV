@@ -19,6 +19,7 @@ from engine.symbols import SymbolInfo, append_sectionless_x86_imports, parse_dex
 from engine.tigr_source import render_register_leaf, render_tigr_source_named_symbols
 from engine.unwind import parse_eh_frame_hdr
 from engine.wasm_decompiler import render_wasm_method
+from engine.wasm_functions import WasmFunctionIndex, read_wasm_functions
 from architectures.arm32 import decode_block as decode_arm32_block
 from architectures.arm32_thumb import decode_block as decode_thumb_block
 from architectures.arm64 import decode_block as decode_arm64_block
@@ -275,15 +276,18 @@ def decompile_binary(data: list[int], info: BinaryInfo, symbols: list[SymbolInfo
         print("function not found at DEX code_off=" + str(address))
         return 1
     if info.format == "WASM":
-        rendered_wasm: str = render_wasm_method(data, address,
-                                                 "wasm_function_" + str(address))
-        if rendered_wasm == "":
-            print("function has no readable WASM range")
+        index: WasmFunctionIndex = read_wasm_functions(data)
+        if index.error != "":
+            print("error=" + index.error)
             return 1
-        print("function=wasm_function_" + str(address)
-              + " offset=" + str(address))
-        print(rendered_wasm)
-        return 0
+        for wasm_function in index.functions:
+            if wasm_function.address == address:
+                name: str = "wasm_function_" + str(wasm_function.index)
+                print("function=" + name + " offset=" + str(address))
+                print(render_wasm_method(data, address, name, wasm_function.size))
+                return 0
+        print("function not found at WASM body offset=" + str(address))
+        return 1
     functions: list[FunctionInfo] = []
     start_index: int = macho_start_index(info.function_starts, address)
     linker_start: bool = start_index < len(info.function_starts) \

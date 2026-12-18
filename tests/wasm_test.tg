@@ -19,4 +19,14 @@ assert instructions[3].mnemonic == "i32.add"
 assert instructions[4].mnemonic == "call"
 assert instructions[5].operands == "offset=8"
 assert instructions[6].mnemonic == "return"
+
+limits: list[int] = [0x42, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x7F,
+                    0x41, 0x80, 0x80, 0x80, 0x80, 0x78]
+decoded = decode_block(limits, 0, 0, 2)
+assert decoded[0].operands == "-9223372036854775808"
+assert decoded[1].operands == "-2147483648"
+crossing: list[int] = [0x41, 0x80, 0x01, 0x0B]
+assert len(decode_block(crossing, 0, 0, 4, 2)) == 0
+overflow: list[int] = [0x10, 0x80, 0x80, 0x80, 0x80, 0x10]
+assert len(decode_block(overflow, 0, 0, 6)) == 0
 print("wasm tests: ok")

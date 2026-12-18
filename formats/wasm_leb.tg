@@ -1,0 +1,44 @@
+"""Bounded WebAssembly integer decoding."""
+
+
+def read_wasm_integer(data: list[int], offset: int, limit: int, bits: int,
+                      signed: bool) -> tuple[int, int]:
+    """Return the value and next offset, or a negative offset on failure."""
+    if offset < 0 or limit > len(data):
+        return 0, -1
+    value: int = 0
+    cursor: int = offset
+    for shift in range(0, bits, 7):
+        if cursor >= limit:
+            return 0, -1
+        byte: int = data[cursor]
+        cursor = cursor + 1
+        payload: int = byte & 127
+        remaining: int = bits - shift
+        if remaining <= 7:
+            mask: int = (1 << remaining) - 1
+            negative: bool = signed and (payload & (1 << (remaining - 1))) != 0
+            expected: int = (127 ^ mask) if negative else 0
+            if byte >= 128 or (payload & (127 ^ mask)) != expected:
+                return 0, -1
+            if bits == 64:
+                if negative:
+                    value = (-9223372036854775807 - 1) + value
+            else:
+                value = value | ((payload & mask) << shift)
+                if negative:
+                    value = value - (1 << bits)
+            return value, cursor
+        value = value | (payload << shift)
+        if byte < 128:
+            if signed and (payload & 64) != 0:
+                if shift + 7 == 63:
+                    value = (-9223372036854775807 - 1) + value
+                else:
+                    value = value - (1 << (shift + 7))
+            return value, cursor
+    return 0, -1
+
+
+def read_wasm_u32(data: list[int], offset: int, limit: int) -> tuple[int, int]:
+    return read_wasm_integer(data, offset, limit, 32, False)

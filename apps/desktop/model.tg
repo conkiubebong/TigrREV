@@ -10,7 +10,7 @@ from engine.ir import (IrInstruction, lift_arm32_block, lift_arm64_block,
 from engine.pseudocode import render_function_typed_named_symbols
 from engine.tigr_source import render_tigr_source_named_symbols
 from engine.wasm_decompiler import render_wasm_method
-from engine.wasm_functions import WasmFunction, parse_wasm_functions
+from engine.wasm_functions import WasmFunctionIndex, read_wasm_functions
 from engine.ssa import SsaFunction, build_ssa
 from engine.session import build_analysis_session
 from engine.abi_signature import (apply_known_abi_contract,
@@ -378,15 +378,18 @@ def snapshot_from_image(path: str, data: list[int], requested_address: int,
                 selected_name = symbol.name
                 break
     if info.format == "WASM":
-        wasm_functions: list[WasmFunction] = parse_wasm_functions(data)
-        for wasm_function in wasm_functions:
+        wasm_index: WasmFunctionIndex = read_wasm_functions(data)
+        if wasm_index.error != "":
+            result.status = wasm_index.error
+            return result
+        for wasm_function in wasm_index.functions:
             wasm_name: str = "wasm_function_" + str(wasm_function.index)
             result.function_lines.append(wasm_name + "  @"
                                          + str(wasm_function.address))
             result.function_addresses.append(wasm_function.address)
             if len(result.function_lines) >= 64:
                 break
-        for wasm_function in wasm_functions:
+        for wasm_function in wasm_index.functions:
             requested_match = requested_address != 0 \
                 and wasm_function.address == requested_address
             first_function: bool = requested_address == 0 \
@@ -398,9 +401,10 @@ def snapshot_from_image(path: str, data: list[int], requested_address: int,
                     + str(wasm_function.index)
                 break
         if selected_address > 0:
+            preview_count: int = 40 if selected_size > 40 else selected_size
             wasm_decoded = decode_wasm_block(data, selected_address,
                                               selected_address,
-                                              selected_size)
+                                              preview_count, selected_size)
             for wasm_instruction in wasm_decoded:
                 wasm_text: str = str(wasm_instruction.address) + ": " \
                     + wasm_instruction.mnemonic
@@ -408,15 +412,13 @@ def snapshot_from_image(path: str, data: list[int], requested_address: int,
                     wasm_text = wasm_text + " " + wasm_instruction.operands
                 result.assembly_lines.append(wasm_text)
             wasm_rendered: str = render_wasm_method(data, selected_address,
-                                                     selected_name)
+                                                     selected_name, selected_size)
             if wasm_rendered != "":
                 result.pseudocode_lines.append("Function: " + selected_name)
                 wasm_lines: list[str] = wasm_rendered.split("\n")
                 for line in wasm_lines:
                     result.pseudocode_lines.append(line)
             result.status = "Loaded WASM / bounded function body"
-            if len(result.assembly_lines) > 40:
-                result.assembly_lines = result.assembly_lines[:40]
             if len(result.pseudocode_lines) > 40:
                 result.pseudocode_lines = result.pseudocode_lines[:40]
             return result

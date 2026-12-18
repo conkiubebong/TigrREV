@@ -1,5 +1,7 @@
 """Bounded baseline WebAssembly bytecode decoder."""
 
+from formats.wasm_leb import read_wasm_integer, read_wasm_u32
+
 
 class Instruction:
     address: int
@@ -19,43 +21,11 @@ def invalid(address: int) -> Instruction:
     return Instruction(address, 0, "invalid", "")
 
 
-def byte_at(data: list[int], offset: int) -> int:
-    if offset < 0 or offset >= len(data):
-        return -1
-    return data[offset]
-
-
-def leb_size(data: list[int], offset: int) -> int:
-    cursor: int = offset
-    for _i in range(10):
-        value: int = byte_at(data, cursor)
-        if value < 0:
-            return 0
-        cursor = cursor + 1
-        if value & 0x80 == 0:
-            return cursor - offset
-    return 0
-
-
-def leb_value(data: list[int], offset: int, signed: bool,
-              bits: int) -> int:
-    size: int = leb_size(data, offset)
-    if size == 0:
-        return -1
-    value: int = 0
-    shift: int = 0
-    for index in range(size):
-        value = value + ((data[offset + index] & 0x7F) << shift)
-        shift = shift + 7
-    if signed and (data[offset + size - 1] & 0x40) != 0:
-        value = value - (1 << shift)
-    return value
-
-
-def decode_one(data: list[int], offset: int, address: int) -> Instruction:
-    opcode: int = byte_at(data, offset)
-    if opcode < 0:
+def decode_one(data: list[int], offset: int, address: int, limit: int = -1) -> Instruction:
+    end: int = len(data) if limit < 0 or limit > len(data) else limit
+    if offset < 0 or offset >= end:
         return invalid(address)
+    opcode: int = data[offset]
     if opcode == 0x00:
         return Instruction(address, 1, "unreachable", "")
     if opcode == 0x01:
@@ -64,30 +34,23 @@ def decode_one(data: list[int], offset: int, address: int) -> Instruction:
         return Instruction(address, 1, "end", "")
     if opcode == 0x0F:
         return Instruction(address, 1, "return", "")
-    if opcode == 0x10:
-        size: int = leb_size(data, offset + 1)
-        if size == 0:
-            return invalid(address)
-        return Instruction(address, 1 + size, "call",
-                           str(leb_value(data, offset + 1, False, 32)))
-    if opcode == 0x20 or opcode == 0x21 or opcode == 0x22:
-        size = leb_size(data, offset + 1)
-        if size == 0:
+    if opcode == 0x10 or opcode == 0x20 or opcode == 0x21 or opcode == 0x22:
+        value, next_offset = read_wasm_u32(data, offset + 1, end)
+        if next_offset < 0:
             return invalid(address)
         name: str = "local.get" if opcode == 0x20 else "local.set"
         if opcode == 0x22:
             name = "local.tee"
-        return Instruction(address, 1 + size, name,
-                           str(leb_value(data, offset + 1, False, 32)))
+        elif opcode == 0x10:
+            name = "call"
+        return Instruction(address, next_offset - offset, name, str(value))
     if opcode == 0x41 or opcode == 0x42:
-        signed_size: int = leb_size(data, offset + 1)
-        if signed_size == 0:
-            return invalid(address)
         signed_bits_count: int = 32 if opcode == 0x41 else 64
+        immediate, next_offset = read_wasm_integer(data, offset + 1, end, signed_bits_count, True)
+        if next_offset < 0:
+            return invalid(address)
         name = "i32.const" if opcode == 0x41 else "i64.const"
-        return Instruction(address, 1 + signed_size, name,
-                           str(leb_value(data, offset + 1, True,
-                                         signed_bits_count)))
+        return Instruction(address, next_offset - offset, name, str(immediate))
     arithmetic: str = ""
     if opcode == 0x6A:
         arithmetic = "i32.add"
@@ -100,27 +63,27 @@ def decode_one(data: list[int], offset: int, address: int) -> Instruction:
     if arithmetic != "":
         return Instruction(address, 1, arithmetic, "")
     if opcode == 0x28 or opcode == 0x36:
-        align_size: int = leb_size(data, offset + 1)
-        if align_size == 0:
+        alignment, offset_at = read_wasm_u32(data, offset + 1, end)
+        if offset_at < 0 or alignment > 2:
             return invalid(address)
-        offset_at: int = offset + 1 + align_size
-        offset_size: int = leb_size(data, offset_at)
-        if offset_size == 0:
+        displacement, next_offset = read_wasm_u32(data, offset_at, end)
+        if next_offset < 0:
             return invalid(address)
         name = "i32.load" if opcode == 0x28 else "i32.store"
-        return Instruction(address, 1 + align_size + offset_size, name,
-                           "offset=" + str(leb_value(data, offset_at,
-                                                       False, 32)))
+        return Instruction(address, next_offset - offset, name, "offset=" + str(displacement))
     return Instruction(address, 1, "byte", str(opcode))
 
 
 def decode_block(data: list[int], offset: int, address: int,
-                 count: int) -> list[Instruction]:
+                 count: int, max_bytes: int = -1) -> list[Instruction]:
     result: list[Instruction] = []
     cursor: int = offset
     pc: int = address
+    limit: int = len(data)
+    if offset >= 0 and offset < len(data) and max_bytes >= 0 and max_bytes < len(data) - offset:
+        limit = offset + max_bytes
     for _i in range(count):
-        instruction: Instruction = decode_one(data, cursor, pc)
+        instruction: Instruction = decode_one(data, cursor, pc, limit)
         if instruction.size == 0:
             break
         step: int = instruction.size
