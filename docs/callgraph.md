@@ -73,6 +73,36 @@ The named import has a separate slot. TigrRev can read the lookup table
 without loading the external DLL or assigning a function signature.
 [Microsoft PE import lookup tables](https://learn.microsoft.com/en-us/windows/win32/debug/pe-format#import-lookup-table)
 
+### PE delay import fixture
+
+TigrRev reads the delay import name table and associates each entry with its
+file-backed IAT slot. PE32 and PE32+ support RVA-based descriptors. For the
+legacy PE32 descriptor, TigrRev subtracts the preferred image base from the
+descriptor pointers and named thunk addresses. A slot claimed more than once
+across the import tables is left unresolved. The `symbols` command reports
+`source=pe-delay-import`, and the call graph reports `indirect-import` with
+the slot RVA. Values stored in the IAT may change at load time.
+[Microsoft PE delay-load tables](https://learn.microsoft.com/en-us/windows/win32/debug/pe-format#delay-load-import-tables-image-only)
+
+```bash
+mkdir -p work/pe-delay-imports
+x86_64-w64-mingw32-as -o work/pe-delay-imports/fixture.o tests/fixtures/pe-delay-imports.S
+x86_64-w64-mingw32-ld -e fixture_entry -o work/pe-delay-imports/fixture-unpatched.exe \
+    work/pe-delay-imports/fixture.o
+python3 tests/fixtures/pe-delay-directory.py work/pe-delay-imports/fixture-unpatched.exe \
+    work/pe-delay-imports/fixture.exe
+x86_64-w64-mingw32-objdump -p -d work/pe-delay-imports/fixture.exe
+tigrrev symbols work/pe-delay-imports/fixture.exe
+tigrrev callgraph work/pe-delay-imports/fixture.exe
+```
+
+The fixture has `fixture_named` and `fixture_peer.dll!#5` at slot RVAs
+`0x2060` and `0x2068`. Both cells contain the same placeholder address. The
+two RIP-relative operands still resolve to different imports. Inspect this
+fixture statically. Its placeholder terminates execution with `ud2`.
+Run `llvm-readobj --coff-imports` on the fixture to inspect the two lookup
+entries independently.
+
 ## CLI export
 
 Use the bounded whole-file command to inspect relationships across executable

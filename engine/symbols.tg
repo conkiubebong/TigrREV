@@ -676,17 +676,54 @@ class PeImportBudget:
         self.remaining = 65536
 
 
-def read_pe_import_thunks(data: list[int], info: BinaryInfo, lookup: int, iat: int,
+class PeImportDescriptor:
+    lookup: int
+    iat: int
+    name: int
+    va_base: int
+    source: str
+
+    def __init__(self) -> None:
+        self.lookup = 0
+        self.iat = 0
+        self.name = 0
+        self.va_base = 0
+        self.source = ""
+
+
+def read_pe_import_descriptor(data: list[int], info: BinaryInfo, offset: int,
+                              delayed: bool, image_base: int) -> PeImportDescriptor:
+    entry: PeImportDescriptor = PeImportDescriptor()
+    if delayed:
+        attributes: int = read_u32(data, offset)
+        if attributes == 0 and info.bits == 32 and image_base > 0:
+            entry.va_base = image_base
+        elif attributes != 1:
+            return entry
+        entry.name = read_u32(data, offset + 4) - entry.va_base
+        entry.iat = read_u32(data, offset + 12) - entry.va_base
+        entry.lookup = read_u32(data, offset + 16) - entry.va_base
+        entry.source = "pe-delay-import"
+    else:
+        entry.lookup = read_u32(data, offset)
+        entry.name = read_u32(data, offset + 12)
+        entry.iat = read_u32(data, offset + 16)
+        if entry.lookup == 0 and read_u32(data, offset + 4) == 0:
+            entry.lookup = entry.iat
+    return entry
+
+
+def read_pe_import_thunks(data: list[int], info: BinaryInfo, entry: PeImportDescriptor,
                           library: str, budget: PeImportBudget) -> list[SymbolInfo]:
     thunks: list[SymbolInfo] = []
     pointer_size: int = 8 if info.bits == 64 else 4
     offset: int = 0
     while budget.remaining > 0:
         budget.remaining = budget.remaining - 1
-        if max(lookup, iat) + offset > 4294967296 - pointer_size:
+        if max(entry.lookup, entry.iat) + offset > 4294967296 - pointer_size:
             return []
-        pointer: int = pe_rva_offset(data, info, lookup + offset, pointer_size, True)
-        if pointer < 0 or pe_rva_offset(data, info, iat + offset, pointer_size, True) < 0:
+        pointer: int = pe_rva_offset(data, info, entry.lookup + offset, pointer_size, True)
+        if pointer < 0 or pe_rva_offset(data, info, entry.iat + offset, pointer_size, True) < 0:
             return []
         low: int = read_u32(data, pointer)
         high: int = read_u32(data, pointer + 4) if pointer_size == 8 else 0
@@ -700,69 +737,86 @@ def read_pe_import_thunks(data: list[int], info: BinaryInfo, lookup: int, iat: i
         name: str = ""
         if ordinal >= 0:
             name = library + "!#" + str(ordinal)
-        elif high != 0 or low > 0x7FFFFFFD \
-                or pe_rva_offset(data, info, low, 3, True) < 0:
-            return []
         else:
-            name = pe_ascii_rva(data, info, low + 2, 4096)
+            name_rva: int = low - entry.va_base
+            if high != 0 or low > 0x7FFFFFFF or name_rva <= 0 or name_rva > 0x7FFFFFFD \
+                    or pe_rva_offset(data, info, name_rva, 3, True) < 0:
+                return []
+            name = pe_ascii_rva(data, info, name_rva + 2, 4096)
             if name == "":
                 return []
-        candidate: SymbolInfo = SymbolInfo(name, iat + offset, pointer_size, "import", "global", False)
+        candidate: SymbolInfo = SymbolInfo(name, entry.iat + offset, pointer_size, "import", "global", False)
         candidate.pe_library = library
         candidate.pe_ordinal = ordinal
+        candidate.source = entry.source
         thunks.append(candidate)
         offset = offset + pointer_size
     return []
 
 
+def pe_import_terminator(data: list[int], offset: int, stride: int) -> bool:
+    for field in range(offset, offset + stride, 4):
+        if read_u32(data, field) != 0:
+            return False
+    return True
+
+
+def read_pe_import_directory(data: list[int], info: BinaryInfo, delayed: bool,
+                             budget: PeImportBudget) -> list[SymbolInfo]:
+    pe_offset: int = read_u32(data, 0x3C)
+    optional: int = pe_offset + 24
+    directory_base: int = optional + (112 if info.bits == 64 else 96)
+    index: int = 13 if delayed else 1
+    directory_offset: int = directory_base + index * 8
+    if directory_offset + 8 > optional + read_u16(data, pe_offset + 20) \
+            or read_u32(data, directory_base - 4) <= index:
+        return []
+    import_rva: int = read_u32(data, directory_offset)
+    import_size: int = read_u32(data, directory_offset + 4)
+    stride: int = 32 if delayed else 20
+    if import_rva <= 0 or import_size < stride or import_rva + import_size > 4294967296:
+        return []
+    descriptor_offset: int = pe_rva_offset(data, info, import_rva, import_size, True)
+    if descriptor_offset < 0:
+        return []
+    image_base: int = read_u32(data, optional + 28) if info.bits == 32 else 0
+    staged: list[SymbolInfo] = []
+    for descriptor_index in range(min(import_size // stride, 65536)):
+        descriptor: int = descriptor_offset + descriptor_index * stride
+        if pe_import_terminator(data, descriptor, stride):
+            if budget.remaining > 0:
+                return staged
+            return []
+        entry: PeImportDescriptor = read_pe_import_descriptor(data, info, descriptor, delayed, image_base)
+        if entry.iat <= 0 or entry.name <= 0 or entry.lookup <= 0:
+            continue
+        library: str = pe_ascii_rva(data, info, entry.name, 4096)
+        if library == "":
+            continue
+        thunks: list[SymbolInfo] = read_pe_import_thunks(data, info, entry, library, budget)
+        for candidate in thunks:
+            staged.append(candidate.copy())
+    return []
+
+
 def parse_pe_import_symbols(data: list[int], symbols: list[SymbolInfo]) -> None:
-    """Read bounded PE lookup entries, retaining library, name or ordinal, and IAT RVA."""
+    """Read ordinary and delayed import lookup tables and their IAT RVAs."""
     info: BinaryInfo = inspect_bytes(data)
     if info.format != "PE":
         return
-    pe_offset: int = read_u32(data, 0x3C)
-    optional: int = pe_offset + 24
-    directory_offset: int = optional + (112 if info.bits == 64 else 96) + 8
-    if directory_offset + 8 > optional + read_u16(data, pe_offset + 20) \
-            or read_u32(data, directory_offset - 12) < 2:
-        return
-    import_rva: int = read_u32(data, directory_offset)
-    import_size: int = read_u32(data, directory_offset + 4)
-    if import_rva <= 0 or import_size < 20 or import_rva + import_size > 4294967296:
-        return
-    descriptor_offset: int = pe_rva_offset(data, info, import_rva, import_size, True)
-    if descriptor_offset < 0:
-        return
-    max_descriptors: int = min(import_size // 20, 65536)
     budget: PeImportBudget = PeImportBudget()
-    staged: list[SymbolInfo] = []
+    staged: list[SymbolInfo] = read_pe_import_directory(data, info, False, budget)
+    delayed: list[SymbolInfo] = read_pe_import_directory(data, info, True, budget)
+    for symbol in delayed:
+        staged.append(symbol.copy())
     slots: dict[int, int] = {}
-    terminated: bool = False
-    for descriptor_index in range(max_descriptors):
-        descriptor: int = descriptor_offset + descriptor_index * 20
-        original_thunk: int = read_u32(data, descriptor)
-        timestamp: int = read_u32(data, descriptor + 4)
-        chain: int = read_u32(data, descriptor + 8)
-        name_rva: int = read_u32(data, descriptor + 12)
-        first_thunk: int = read_u32(data, descriptor + 16)
-        if original_thunk == 0 and timestamp == 0 and chain == 0 and name_rva == 0 and first_thunk == 0:
-            terminated = True
-            break
-        if first_thunk <= 0 or name_rva <= 0 or (original_thunk == 0 and timestamp != 0):
-            continue
-        library: str = pe_ascii_rva(data, info, name_rva, 4096)
-        if library == "":
-            continue
-        thunk_rva: int = original_thunk if original_thunk != 0 else first_thunk
-        thunks: list[SymbolInfo] = read_pe_import_thunks(data, info, thunk_rva, first_thunk, library, budget)
-        for candidate in thunks:
-            slots[candidate.address] = -1 if candidate.address in slots else len(staged)
-            staged.append(candidate.copy())
-    if terminated and budget.remaining > 0:
-        for index in range(len(staged)):
-            symbol: SymbolInfo = staged[index]
-            if slots[symbol.address] == index:
-                symbols.append(symbol.copy())
+    for index in range(len(staged)):
+        address: int = staged[index].address
+        slots[address] = -1 if address in slots else index
+    for index in range(len(staged)):
+        symbol = staged[index]
+        if slots[symbol.address] == index:
+            symbols.append(symbol.copy())
 
 
 def dex_string(data: list[int], offset: int, data_start: int, data_end: int,

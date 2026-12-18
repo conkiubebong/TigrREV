@@ -28,6 +28,12 @@ entries, including reserved ordinal bits. Bind each import to the DLL and
 the file-backed IAT slot. Use the IAT as a lookup table only when the
 original lookup table is absent and the descriptor is unbound.
 
+For PE delay imports, use the separate name table. Normalize legacy PE32
+absolute pointers using the preferred image base, including name thunk
+addresses. Keep the IAT slot RVA for call graph edges. A slot claimed by
+multiple entries has ambiguous provenance.
+[PE delay import fixture](../../docs/callgraph.md#pe-delay-import-fixture)
+
 For Android inputs, start with the [APK inventory](../../docs/architecture/apk-context.md). A packaged library path establishes membership and a declared ABI. Record ELF and JNI evidence separately.
 For a native export by address, select the unique library member, verify
 its ELF ABI and range, and carry its decompressed digest into the source.

@@ -160,6 +160,56 @@ def test_pe_import_evidence(image: list[int]) -> None:
     assert len(symbols) == 1 and symbols[0].name == "fixture.dll!#5" and symbols[0].size == 4
 
 
+def test_pe_delay_imports(image: list[int]) -> None:
+    optional: int = 0x98
+    put_u32(image, optional + 216, 0x1080)
+    put_u32(image, optional + 220, 64)
+    put_u32(image, 0x280, 1)
+    put_u32(image, 0x284, 0x1128)
+    put_u32(image, 0x28C, 0x10E0)
+    put_u32(image, 0x290, 0x10C0)
+    put_u32(image, 0x2C0, 0x1120)
+    put_u32(image, 0x2C8, 5)
+    put_u32(image, 0x2CC, 0x80000000)
+    image[0x322:0x327] = [76, 97, 116, 101, 0]
+    image[0x328:0x331] = [108, 97, 116, 101, 46, 100, 108, 108, 0]
+    symbols: list[SymbolInfo] = parse_symbols(image)
+    assert len(symbols) == 4
+    assert symbols[2].name == "Late" and symbols[2].address == 0x10E0
+    assert symbols[3].name == "late.dll!#5" and symbols[3].address == 0x10E8
+    assert symbols[3].source == "pe-delay-import" and symbols[3].pe_ordinal == 5
+    assert symbols[3].pe_library == "late.dll" and not symbols[3].defined
+
+    put_u32(image, 0x28C, 0x11C0)
+    symbols = parse_symbols(image)
+    assert len(symbols) == 2 and symbols[1].name == "late.dll!#5" and symbols[1].address == 0x11C8
+    put_u32(image, 0x28C, 0x10E0)
+    put_u32(image, 0x280, 3)
+    assert len(parse_symbols(image)) == 2
+    put_u32(image, 0x280, 1)
+    put_u32(image, optional + 220, 32)
+    assert len(parse_symbols(image)) == 2
+
+    # Legacy 32-bit descriptors and hint/name pointers use image VAs.
+    put_u16(image, 0x84, 0x14C)
+    put_u16(image, optional, 0x10B)
+    put_u32(image, optional + 28, 0x400000)
+    put_u32(image, optional + 92, 16)
+    put_u32(image, optional + 200, 0x1080)
+    put_u32(image, optional + 204, 64)
+    put_u32(image, 0x280, 0)
+    put_u32(image, 0x284, 0x401128)
+    put_u32(image, 0x28C, 0x4010E0)
+    put_u32(image, 0x290, 0x4010C0)
+    put_u32(image, 0x2C0, 0x401120)
+    put_u32(image, 0x2C4, 0x80000005)
+    put_u32(image, 0x2C8, 0)
+    put_u32(image, 0x2CC, 0)
+    symbols = parse_symbols(image)
+    assert len(symbols) == 2 and symbols[0].name == "Late"
+    assert symbols[1].name == "late.dll!#5" and symbols[1].address == 0x10E4 and symbols[1].size == 4
+
+
 def test_pe_exports() -> None:
     image: list[int] = []
     for _i in range(1024):
@@ -234,6 +284,8 @@ def test_pe_exports() -> None:
     assert symbols[1].pe_library == "fixture.dll" and symbols[1].pe_ordinal == -1
     imports: list[int] = image[:]
     test_pe_import_evidence(imports)
+    delayed: list[int] = image[:]
+    test_pe_delay_imports(delayed)
     sparse: list[int] = image[:]
     put_u32(sparse, optional + 16, 0)
     sparse_info: BinaryInfo = inspect_bytes(sparse)
