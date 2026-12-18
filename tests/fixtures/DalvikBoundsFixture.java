@@ -153,4 +153,15 @@ public final class DalvikBoundsFixture {
         long sum = left + right;
         return (int) (sum ^ (sum >>> 32));
     }
+
+    private static long wideRangeHelper(int count, long a, int bias, long b, long c) {
+        return (a << count) + b * bias - c;
+    }
+
+    public static long wideCallChain(long left, long right, int count) {
+        long a = wideMix(left, right, count);
+        int b = wideNarrow(a, count);
+        long c = wideLoop(right, a, b & 7);
+        return wideRangeHelper(count, c, b, a, wideSelect(left, right));
+    }
 }

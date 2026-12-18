@@ -1,7 +1,8 @@
 """Emit Tigr for the scalar Dalvik SSA subset with an exact method prototype."""
 
 from engine.binary import read_u16
-from engine.dex_ir import DexScalarAnalysis, analyze_dex_scalar, dex_static_integral_prototype
+from engine.dex_ir import (DexScalarAnalysis, analyze_dex_scalar, dex_body_indices,
+                            dex_integral_parameter_words, dex_static_integral_prototype)
 from engine.dex_native import DexTables, dex_method_identity
 from engine.pseudocode import safe_function_name
 from engine.ssa import SsaBlock, SsaInstruction
@@ -50,6 +51,12 @@ def emit_dex_transfer(lines: list[str], indent: str, source: int, target: SsaBlo
 def join_dex_words(reads: list[str], index: int, helpers: dict[str, bool]) -> str:
     helpers["join"] = True
     return "dex_join64(" + normalize_value(reads[index]) + ", " + normalize_value(reads[index + 1]) + ")"
+
+
+def emit_dex_pair_value(lines: list[str], indent: str, writes: list[str], expression: str) -> None:
+    lines.append(indent + "wide_value = " + expression)
+    lines.append(indent + normalize_value(writes[0]) + " = dex_i32(wide_value)")
+    lines.append(indent + normalize_value(writes[1]) + " = dex_i32(wide_value >> 32)")
 
 
 def dex_wide_expression(instruction: SsaInstruction, helpers: dict[str, bool]) -> str:
@@ -168,7 +175,8 @@ def render_dex_tigr_body(analysis: DexScalarAnalysis, identity: str,
                 result.complete = False
                 result.warnings.append("undefined Dalvik register or inconsistent return at " + str(instruction.address))
                 return result
-            if instruction.opcode.startswith("reg.wide_") and len(instruction.writes) == 2:
+            if len(instruction.writes) == 2 and (instruction.opcode.startswith("reg.wide_")
+                                                 or instruction.opcode == "control.dex_call"):
                 wide_temporary = True
             for value in instruction.writes:
                 locals.append(normalize_value(value))
@@ -209,12 +217,22 @@ def render_dex_tigr_body(analysis: DexScalarAnalysis, identity: str,
                         word = word + 1
             elif instruction.opcode == "control.dex_call":
                 values: list[str] = []
-                for operand in instruction.reads:
-                    values.append(normalize_value(operand))
+                invocation_prototype: str = analysis.invoke_prototypes[instruction.immediate]
+                argument_word: int = 0
+                for parameter in invocation_prototype[1:-2]:
+                    if parameter == "J":
+                        values.append(join_dex_words(instruction.reads, argument_word, helpers))
+                        argument_word = argument_word + 2
+                    else:
+                        values.append(normalize_value(instruction.reads[argument_word]))
+                        argument_word = argument_word + 1
                 expression: str = callees[instruction.immediate] + "(" + ", ".join(values) + ")"
-                if len(instruction.writes) > 0:
-                    expression = normalize_value(instruction.writes[0]) + " = " + expression
-                lines.append(indent + expression)
+                if len(instruction.writes) == 2:
+                    emit_dex_pair_value(lines, indent, instruction.writes, expression)
+                elif len(instruction.writes) == 1:
+                    lines.append(indent + normalize_value(instruction.writes[0]) + " = " + expression)
+                else:
+                    lines.append(indent + expression)
             elif instruction.opcode == "control.return":
                 value_returned: str = normalize_value(instruction.reads[0])
                 if return_words == 2:
@@ -246,9 +264,7 @@ def render_dex_tigr_body(analysis: DexScalarAnalysis, identity: str,
                 calculated: str = dex_wide_expression(instruction, helpers)
                 destination: str = normalize_value(instruction.writes[0])
                 if len(instruction.writes) == 2:
-                    lines.append(indent + "wide_value = " + calculated)
-                    lines.append(indent + destination + " = dex_i32(wide_value)")
-                    lines.append(indent + normalize_value(instruction.writes[1]) + " = dex_i32(wide_value >> 32)")
+                    emit_dex_pair_value(lines, indent, instruction.writes, calculated)
                 else:
                     lines.append(indent + destination + " = " + calculated)
             elif instruction.opcode != "nop":
@@ -272,10 +288,7 @@ def collect_dex_tigr(data: list[int], item: DexCodeItem, symbol: SymbolInfo,
         return "Dalvik export call graph budget exceeded"
     tables: DexTables = DexTables(data)
     prototype: str = dex_static_integral_prototype(data, tables, symbol)
-    words: int = 0
-    for parameter in prototype[1:-2]:
-        words = words + (2 if parameter == "J" else 1)
-    if item.units <= 0 or prototype == "" or words != item.incoming:
+    if item.units <= 0 or prototype == "" or dex_integral_parameter_words(prototype) != item.incoming:
         return "Dalvik export requires an exact static int/long prototype with a bounded code item"
     states[method] = 1
     caller_type: int = read_u16(data, tables.methods + method * 8)
@@ -307,11 +320,7 @@ def collect_dex_tigr(data: list[int], item: DexCodeItem, symbol: SymbolInfo,
 def render_dex_tigr(data: list[int], item: DexCodeItem, symbol: SymbolInfo,
                     symbols: list[SymbolInfo] = []) -> TigrSourceResult:
     result: TigrSourceResult = TigrSourceResult()
-    methods: dict[int, int] = {}
-    for index in range(len(symbols)):
-        candidate: SymbolInfo = symbols[index]
-        if candidate.defined and candidate.dex_method_index >= 0:
-            methods[candidate.dex_method_index] = index
+    methods: dict[int, int] = dex_body_indices(symbols)
     lines: list[str] = [
         "def dex_i32(value: int) -> int:",
         "    return (value & 2147483647) - (value & 2147483648)",

@@ -55,9 +55,10 @@ whose phis exchange values against the original Java fixture.
 
 For bundled Dalvik static calls, bind the encoded method ID and ordered
 register words to the exact same-class definition and scalar prototype.
-Keep the invocation result as a separate SSA word until its adjacent
-`move-result`. Reject branches into a result instruction and cycles
-before emitting source.
+Keep the invocation result in one or two synthetic SSA words until its
+adjacent `move-result` or `move-result-wide`. Verify adjacent encoded
+registers for every long argument. Reject branches into a result
+instruction, result-width mismatches, and cycles before emitting source.
 
 For Dalvik switches, reuse the decoder's signed case keys and validated
 instruction targets. Keep payload bytes outside SSA, and remove

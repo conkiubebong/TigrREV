@@ -5,7 +5,8 @@ from engine.apk_graph_dot import ApkGraphOutput
 from engine.apk_jni_trace import jni_fields_from_dex_reference
 from engine.dex_calls import DEX_CALL_SITE_LIMIT, DexCall, read_dex_calls
 from engine.dex_native import DexTables, dex_method_identity
-from engine.dex_ir import DexScalarAnalysis, analyze_dex_scalar
+from engine.binary import read_u16
+from engine.dex_ir import DexScalarAnalysis, analyze_dex_scalar, dex_body_indices
 from engine.dex_decompiler import decode_dex_method
 from engine.symbols import SymbolInfo, dex_exception_limit
 from formats.dex_code import DexCodeItem, read_dex_code_item
@@ -95,12 +96,17 @@ def add_dex_call_graph(graph: ApkGraphOutput, report: DexMethodCallReport, membe
         graph.unresolved(root, "DEX calls", "call_site_limit_reached")
 
 
-def report_scalar_dex(data: list[int], item: DexCodeItem, name: str, address: int) -> int:
-    analysis: DexScalarAnalysis = analyze_dex_scalar(data, item)
+def report_scalar_dex(data: list[int], item: DexCodeItem, symbol: SymbolInfo,
+                      symbols: list[SymbolInfo]) -> int:
+    tables: DexTables = DexTables(data)
+    caller_type: int = read_u16(data, tables.methods + symbol.dex_method_index * 8) \
+        if symbol.dex_method_index >= 0 else -1
+    methods: dict[int, int] = dex_body_indices(symbols)
+    analysis: DexScalarAnalysis = analyze_dex_scalar(data, item, caller_type, symbols, methods)
     if analysis.error != "":
         print("error=" + analysis.error)
         return 1
-    print("function=" + name + " code_off=" + str(address) + " architecture=dex")
+    print("function=" + symbol.name + " code_off=" + str(symbol.address) + " architecture=dex")
     for ir in analysis.instructions:
         values: str = " reads=[" + ", ".join(ir.reads) + "] writes=[" + ", ".join(ir.writes) + "]"
         if ir.opcode.endswith("_imm") or ir.opcode == "reg.wide_const" \
@@ -108,6 +114,9 @@ def report_scalar_dex(data: list[int], item: DexCodeItem, name: str, address: in
             values = values + " immediate=" + str(ir.immediate)
         if ir.opcode == "control.branch_condition" or ir.opcode == "control.jump":
             values = values + " target=" + str(ir.target)
+        if ir.opcode == "control.dex_call":
+            values = values + " target=" + str(ir.target) + " method_index=" + str(ir.immediate) \
+                + " prototype=" + analysis.invoke_prototypes[ir.immediate]
         if ir.opcode == "control.switch":
             cases: list[str] = []
             for index in range(len(analysis.switch_cases[ir.address])):
@@ -145,7 +154,7 @@ def report_dex_method(data: list[int], symbols: list[SymbolInfo], address: int,
         if item.units == 0:
             break
         if mode == "dex-ir":
-            return report_scalar_dex(data, item, symbol.name, address)
+            return report_scalar_dex(data, item, symbol, symbols)
         instructions = decode_dex_method(data, item, 65536)
         graph: DexGraph = build_dex_cfg(data, item, instructions, dex_exception_limit(data, address, symbols))
         print("function=" + symbol.name + " code_off=" + str(address) + " entry=" + str(item.insns_offset)

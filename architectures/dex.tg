@@ -161,6 +161,8 @@ def decode_one(data: list[int], offset: int, address: int, limit: int = -1) -> I
         return Instruction(address, 2, returns[opcode - 0x0F], register((unit >> 8) & 0xFF))
     if opcode == 0x0A:
         return Instruction(address, 2, "move-result", register((unit >> 8) & 0xFF))
+    if opcode == 0x0B:
+        return Instruction(address, 2, "move-result-wide", register(unit >> 8))
     if opcode == 0x0C:
         return Instruction(address, 2, "move-result-object",
                            register((unit >> 8) & 0xFF))

@@ -5,7 +5,8 @@ from engine.dex_tigr import render_dex_tigr
 from engine.symbols import SymbolInfo, parse_symbols
 from engine.tigr_source import TigrSourceResult
 from formats.dex_code import DexCodeItem, read_dex_code_item
-from tests.fixtures.dex_native_fixture import cross_member_dex_fixture, local_dex_calls_fixture, put_word
+from tests.fixtures.dex_native_fixture import (cross_member_dex_fixture, local_dex_calls_fixture,
+                                                put_word, wide_dex_calls_fixture)
 
 
 def analyze_words(words: list[int], registers: int, incoming: int = 0, tries: int = 0) -> DexScalarAnalysis:
@@ -119,6 +120,7 @@ assert "v1_v1 = LExample___call_400(v0_v1)" in local_source.source
 assert "def LExample___work_436(arg0: int)" in local_source.source
 
 put_word(local_dex, 412, 5)
+local_dex[404] = 1
 helper_words: list[int] = [0x1071, 2, 0, 0x000A, 0x000F]
 for index in range(len(helper_words)):
     local_dex[416 + index * 2] = helper_words[index] & 255
@@ -139,4 +141,24 @@ invalid_item: DexCodeItem = read_dex_code_item(local_dex, 436, len(local_dex))
 invalid_source: TigrSourceResult = render_dex_tigr(local_dex, invalid_item, invalid_symbols[1], invalid_symbols)
 assert not invalid_source.complete and invalid_source.source == ""
 assert "branch enters move-result" in invalid_source.warnings[0]
+
+wide_call_dex: list[int] = wide_dex_calls_fixture()
+wide_call_symbols: list[SymbolInfo] = parse_symbols(wide_call_dex)
+wide_call_item: DexCodeItem = read_dex_code_item(wide_call_dex, 436, len(wide_call_dex))
+wide_call_source: TigrSourceResult = render_dex_tigr(wide_call_dex, wide_call_item, wide_call_symbols[1], wide_call_symbols)
+assert wide_call_source.complete
+assert "wide_value = LExample___call_400(dex_join64(v1_v1, v2_v1))" in wide_call_source.source
+assert "return dex_join64(v0_v1, v1_v2)" in wide_call_source.source
+
+wide_call_dex[456] = 0x20
+invalid_pair_source: TigrSourceResult = render_dex_tigr(wide_call_dex, wide_call_item, wide_call_symbols[1],
+                                                       wide_call_symbols)
+assert not invalid_pair_source.complete and invalid_pair_source.source == ""
+assert "nonconsecutive Dalvik long argument pair" in invalid_pair_source.warnings[0]
+wide_call_dex[456] = 0x21
+wide_call_dex[458] = 0x0A
+invalid_width_source: TigrSourceResult = render_dex_tigr(wide_call_dex, wide_call_item, wide_call_symbols[1],
+                                                        wide_call_symbols)
+assert not invalid_width_source.complete and invalid_width_source.source == ""
+assert "mismatched Dalvik move-result width" in invalid_width_source.warnings[0]
 print("Dalvik TigrIL and SSA tests: ok")

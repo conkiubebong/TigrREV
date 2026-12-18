@@ -155,12 +155,14 @@ class DexScalarAnalysis:
     ssa: SsaFunction
     error: str
     switch_cases: dict[int, list[SwitchCase]]
+    invoke_prototypes: dict[int, str]
 
     def __init__(self) -> None:
         self.instructions = []
         self.ssa = SsaFunction(0)
         self.error = ""
         self.switch_cases = {}
+        self.invoke_prototypes = {}
 
 
 def reachable_dex_blocks(flow: DexGraph, entry: int) -> dict[int, bool]:
@@ -194,9 +196,32 @@ def dex_static_integral_prototype(data: list[int], tables: DexTables, symbol: Sy
     return identity[prototype:] if parameters.replace("I", "").replace("J", "") == "" else ""
 
 
-def dex_static_i32_arity(data: list[int], tables: DexTables, symbol: SymbolInfo) -> int:
-    prototype: str = dex_static_integral_prototype(data, tables, symbol)
-    return len(prototype) - 3 if prototype.endswith(")I") and "J" not in prototype else -1
+def dex_integral_parameter_words(prototype: str) -> int:
+    words: int = 0
+    for parameter in prototype[1:-2]:
+        words = words + (2 if parameter == "J" else 1)
+    return words
+
+
+def dex_body_indices(symbols: list[SymbolInfo]) -> dict[int, int]:
+    methods: dict[int, int] = {}
+    for index in range(len(symbols)):
+        symbol: SymbolInfo = symbols[index]
+        if symbol.defined and symbol.dex_method_index >= 0:
+            methods[symbol.dex_method_index] = index
+    return methods
+
+
+def valid_dex_argument_pairs(arguments: list[str], prototype: str) -> bool:
+    word: int = 0
+    for parameter in prototype[1:-2]:
+        if parameter == "J":
+            low: int = parse_ir_number(arguments[word][1:])
+            if arguments[word + 1] != "v" + str(low + 1):
+                return False
+            word = word + 1
+        word = word + 1
+    return True
 
 
 def analyze_dex_scalar(data: list[int], item: DexCodeItem, caller_type: int = -1,
@@ -239,8 +264,8 @@ def analyze_dex_scalar(data: list[int], item: DexCodeItem, caller_type: int = -1
     lifted.append(entry)
     tables: DexTables = DexTables(data)
     result_register: str = "v" + str(item.registers)
-    has_result_word: bool = False
-    result_sites: dict[int, bool] = {}
+    result_word_count: int = 0
+    result_sites: dict[int, int] = {}
     switch_targets: dict[int, list[int]] = {}
     block_index: int = 0
     for index in range(len(decoded)):
@@ -250,7 +275,7 @@ def analyze_dex_scalar(data: list[int], item: DexCodeItem, caller_type: int = -1
         if block_index >= len(flow.blocks) or instruction.address < flow.blocks[block_index].start \
                 or flow.blocks[block_index].start not in live:
             continue
-        if instruction.mnemonic == "move-result" and instruction.address in entered_blocks:
+        if instruction.mnemonic.startswith("move-result") and instruction.address in entered_blocks:
             result.error = "Dalvik branch enters move-result at " + str(instruction.address)
             return result
         if caller_type >= 0 and instruction.mnemonic.startswith("invoke-static"):
@@ -259,36 +284,57 @@ def analyze_dex_scalar(data: list[int], item: DexCodeItem, caller_type: int = -1
                 result.error = "unresolved static Dalvik call at " + str(instruction.address)
                 return result
             target_symbol: SymbolInfo = symbols[methods[method]]
-            arity: int = dex_static_i32_arity(data, tables, target_symbol)
-            if arity < 0 or arity != len(instruction.argument_words):
+            prototype: str = dex_static_integral_prototype(data, tables, target_symbol)
+            words: int = len(instruction.argument_words)
+            if prototype == "" or dex_integral_parameter_words(prototype) != words:
                 result.error = "unsupported static Dalvik call prototype at " + str(instruction.address)
                 return result
             if read_u16(data, tables.methods + method * 8) != caller_type:
                 result.error = "cross-class Dalvik call requires initialization semantics at " + str(instruction.address)
                 return result
-            if not valid_dex_registers(instruction.argument_words, item.registers):
+            if words > item.outgoing or not valid_dex_registers(instruction.argument_words, item.registers):
                 result.error = "invalid Dalvik call argument register at " + str(instruction.address)
                 return result
+            if not valid_dex_argument_pairs(instruction.argument_words, prototype):
+                result.error = "nonconsecutive Dalvik long argument pair at " + str(instruction.address)
+                return result
+            result.invoke_prototypes[method] = prototype
             call: IrInstruction = IrInstruction(instruction.address, instruction.size, "control.dex_call")
             call.architecture = "dex"
             call.immediate = method
             call.target = target_symbol.address
             call.reads.extend(instruction.argument_words)
-            if index + 1 < len(decoded) and decoded[index + 1].mnemonic == "move-result":
-                call.writes.append(result_register)
-                result_sites[decoded[index + 1].address] = True
-                has_result_word = True
+            if index + 1 < len(decoded) and decoded[index + 1].mnemonic.startswith("move-result"):
+                wide: bool = prototype.endswith(")J")
+                expected: str = "move-result-wide" if wide else "move-result"
+                if decoded[index + 1].mnemonic != expected:
+                    result.error = "mismatched Dalvik move-result width at " + str(decoded[index + 1].address)
+                    return result
+                if wide:
+                    dex_register_pair(call.writes, result_register)
+                else:
+                    call.writes.append(result_register)
+                result_sites[decoded[index + 1].address] = len(call.writes)
+                if len(call.writes) > result_word_count:
+                    result_word_count = len(call.writes)
             lifted.append(call)
             continue
         if instruction.address in result_sites:
-            if not valid_dex_registers([instruction.operands], item.registers):
+            wide_result: bool = result_sites[instruction.address] == 2
+            move_result: IrInstruction = IrInstruction(instruction.address, instruction.size,
+                                                        "reg.wide_move" if wide_result else "reg.move")
+            move_result.architecture = "dex"
+            if wide_result:
+                dex_register_pair(move_result.reads, result_register)
+                dex_register_pair(move_result.writes, instruction.operands)
+                move_result.effects.append("width=64")
+            else:
+                move_result.reads.append(result_register)
+                move_result.writes.append(instruction.operands)
+                move_result.effects.append("width=32")
+            if not valid_dex_registers(move_result.writes, item.registers):
                 result.error = "invalid Dalvik result register at " + str(instruction.address)
                 return result
-            move_result: IrInstruction = IrInstruction(instruction.address, instruction.size, "reg.move")
-            move_result.architecture = "dex"
-            move_result.reads.append(result_register)
-            move_result.writes.append(instruction.operands)
-            move_result.effects.append("width=32")
             lifted.append(move_result)
             continue
         ir: IrInstruction = lift_dex_instruction(instruction)
@@ -310,6 +356,6 @@ def analyze_dex_scalar(data: list[int], item: DexCodeItem, caller_type: int = -1
             switch_targets[ir.address] = destinations
         lifted.append(ir)
     graph: ControlFlowGraph = build_cfg(lifted, switch_targets)
-    result.ssa = build_ssa(graph, lifted, False, False, item.registers + (1 if has_result_word else 0))
+    result.ssa = build_ssa(graph, lifted, False, False, item.registers + result_word_count)
     result.instructions = lifted
     return result

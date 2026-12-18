@@ -96,8 +96,10 @@ first decoded instruction can merge with the actual entry path.
 The limit is 256 registers and 4,096 code units. The pass excludes
 unreachable blocks and payload records from SSA. Reachable opaque
 operations, unresolved edges, exception regions and malformed switch
-tables receive diagnostics. The first pass models register words and
-leaves managed types, calls, memory, and exception states open.
+tables receive diagnostics. For supported same-class static calls,
+`dex-ir` prints the target method ID, prototype, and its SSA argument and
+result words. Managed types, other dispatch, memory, and exception
+states remain open.
 
 ## Export a scalar method to Tigr
 
@@ -114,11 +116,11 @@ subset before writing the file. The exported function name combines
 the sanitized class and method with the decimal `code_off`.
 
 The exporter also bundles an acyclic chain of `invoke-static` and
-`invoke-static/range` targets with `int` arguments and returns. Wide
-invocation arguments and `move-result-wide` remain open.
+`invoke-static/range` targets with `int` or `long` arguments and returns.
 Each target must have a bounded body in the same class and DEX member.
-Arguments follow the encoded register-word order, and `move-result`
-copies the return word. The same-class boundary keeps class initialization
+Arguments follow the encoded register-word order and each `long` uses an
+adjacent pair. The result width must match `move-result` or
+`move-result-wide` when the bytecode consumes it. The same-class boundary keeps class initialization
 outside the exported call chain. The bundle limit is 64 methods and 16
 levels including the root. Unresolved, cross-class, recursive, and
 non-scalar calls produce diagnostics before a source file is written.
@@ -199,4 +201,6 @@ six-word `invoke-static/range` call as a single Tigr source file.
 
 Export `wideMix`, `wideLoop`, `wideNarrow`, and `wideSelect` to check
 64-bit overflow, signed and unsigned shifts, overlapping register pairs,
-wide phis, and conversion to and from 32-bit values.
+wide phis, and conversion to and from 32-bit values. Export `wideCallChain`
+to replay their bundled calls and the mixed-width range invocation of
+`wideRangeHelper`.

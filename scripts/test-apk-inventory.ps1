@@ -663,29 +663,43 @@ try {
     if ($IncludeElfFixture) {
         & daomai build --strict --release apps/cli/main.tg --path . -o out/tigrrev.exe
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-        $libraryOutput = "$workRelative/dex-package.so"
-        $dexPackage = @{
-            InputPath = $bundleApk
-            DexMember = "classes.dex"
-            CodeOffset = 436
-            ProjectDir = "$workRelative/dex-package"
-            OutputPath = $libraryOutput
-        }
-        & .\scripts\package-dex-scalar.ps1 @dexPackage
+        $wideDex = Join-Path $work "wide-calls.dex"
+        & $dexWriter --wide-calls $wideDex
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-        $manifest = Get-Content -LiteralPath "$libraryOutput.dex-origin.txt"
-        $originDigest = (Get-FileHash -LiteralPath $bundleDex).Hash.ToLowerInvariant()
-        if ($manifest -cnotcontains "dex_sha256=$originDigest" -or
-                $manifest -cnotcontains "dex_prototype=(I)I" -or
-                $manifest -cnotcontains "contract=tigrrev-i64/1:LExample___work_436:1") {
-            throw "packaged library lost its DEX member or signature identity"
+        $wideApk = Join-Path $work "wide-calls.apk"
+        Write-ApkEntries $wideApk @('AndroidManifest.xml', 'classes.dex') $wideDex $manifestPath
+        $libraries = @(
+            @{ Name = "dex-package"; Apk = $bundleApk; Dex = $bundleDex; Prototype = "(I)I"
+               Rows = @("37,7", "-2147483648,7", "2147483647,7") },
+            @{ Name = "dex-wide-package"; Apk = $wideApk; Dex = $wideDex; Prototype = "(J)J"
+               Rows = @("4294967296,4294967296", "-9223372036854775808,-9223372036854775808",
+                        "9223372036854775807,9223372036854775807") }
+        )
+        foreach ($library in $libraries) {
+            $name = $library.Name
+            $libraryOutput = "$workRelative/$name.so"
+            $dexPackage = @{
+                InputPath = $library.Apk
+                DexMember = "classes.dex"
+                CodeOffset = 436
+                ProjectDir = "$workRelative/$name"
+                OutputPath = $libraryOutput
+            }
+            & .\scripts\package-dex-scalar.ps1 @dexPackage
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            $manifest = Get-Content -LiteralPath "$libraryOutput.dex-origin.txt"
+            $originDigest = (Get-FileHash -LiteralPath $library.Dex).Hash.ToLowerInvariant()
+            if ($manifest -cnotcontains "dex_sha256=$originDigest" -or
+                    $manifest -cnotcontains "dex_prototype=$($library.Prototype)" -or
+                    $manifest -cnotcontains "contract=tigrrev-i64/1:LExample___work_436:1") {
+                throw "packaged library lost its DEX member or signature identity"
+            }
+            $library.Rows | Set-Content -LiteralPath (Join-Path $work "$name.csv") -Encoding ascii
+            $harnessArgs = @("$wslRepo/scripts/candidate_abi_harness.py", "--cases", "$wslWork/$name.so",
+                "LExample___work_436", "tigrrev-i64/1:LExample___work_436:1", "1", "$wslWork/$name.csv")
+            & wsl.exe -- python3 @harnessArgs
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
         }
-        @("37,7", "-2147483648,7", "2147483647,7") |
-            Set-Content -LiteralPath (Join-Path $work "dex-package.csv") -Encoding ascii
-        $harnessArgs = @("$wslRepo/scripts/candidate_abi_harness.py", "--cases", "$wslWork/dex-package.so",
-            "LExample___work_436", "tigrrev-i64/1:LExample___work_436:1", "1", "$wslWork/dex-package.csv")
-        & wsl.exe -- python3 @harnessArgs
-        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
         Write-Host "APK DEX shared library: ok (origin digest, direct export and checked callback)"
         foreach ($kind in @("main", "support")) {
             & wsl.exe -- aarch64-linux-gnu-as -o "$wslWork/$kind.o" `

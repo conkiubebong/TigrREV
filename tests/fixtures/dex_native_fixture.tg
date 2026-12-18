@@ -119,3 +119,26 @@ def local_dex_calls_fixture() -> list[int]:
         data[452 + index * 2] = words[index] & 255
         data[453 + index * 2] = words[index] >> 8
     return data
+
+
+def wide_dex_calls_fixture() -> list[int]:
+    data: list[int] = local_dex_calls_fixture()
+    # Both members have the (J)J prototype. The caller's destination
+    # overlaps an original argument word.
+    data[186] = 1
+    data[202] = 1
+    put_word(data, 176, 2)
+    data[400] = 2
+    data[402] = 2
+    put_word(data, 412, 1)
+    data[416] = 0x10
+    data[417] = 0
+    data[436] = 3
+    data[438] = 2
+    data[440] = 2
+    words: list[int] = [0x2071, 0, 0x0021, 0x000B, 0x0010]
+    put_word(data, 448, len(words))
+    for index in range(len(words)):
+        data[452 + index * 2] = words[index] & 255
+        data[453 + index * 2] = words[index] >> 8
+    return data
