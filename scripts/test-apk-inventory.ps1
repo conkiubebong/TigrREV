@@ -630,6 +630,52 @@ try {
     }
     Write-Host 'APK cross-DEX calls: ok (exact overload, duplicate owner and incomplete index)'
 
+    $dexBase = Join-Path $work 'dex-set-base.apk'
+    $dexTarget = Join-Path $work 'dex-set-target.apk'
+    $dexCaller = Join-Path $work 'dex-set-caller.apk'
+    $dexDuplicate = Join-Path $work 'dex-set-duplicate.apk'
+    $dexUnreadable = Join-Path $work 'dex-set-unreadable.apk'
+    $targetManifest = Join-Path $work 'dex-target-manifest.xml'
+    $extraManifest = Join-Path $work 'dex-extra-manifest.xml'
+    & $manifestWriter --split dex_target 42 $targetManifest
+    if ($LASTEXITCODE -ne 0) { throw 'could not write target split manifest' }
+    & $manifestWriter --split dex_extra 42 $extraManifest
+    if ($LASTEXITCODE -ne 0) { throw 'could not write extra split manifest' }
+    Write-ApkEntries $dexBase @('AndroidManifest.xml', 'classes.dex') $crossCaller $manifestPath
+    Write-ApkEntries $dexTarget @('AndroidManifest.xml', 'classes.dex') $crossTarget $targetManifest
+    Write-ApkEntries $dexCaller @('AndroidManifest.xml', 'classes.dex') $crossCaller $extraManifest
+    Write-ApkEntries $dexDuplicate @('AndroidManifest.xml', 'classes.dex') $crossTarget $extraManifest
+    Write-ApkEntries $dexUnreadable @('AndroidManifest.xml', 'classes.dex') $manifestPath $extraManifest
+    $setCalls = @(& $cli dex-set-calls 0 classes.dex 400 $dexBase $dexTarget)
+    if ($LASTEXITCODE -ne 0 -or $setCalls -cnotcontains
+            "${prefix}apk_static_candidate target_member=classes.dex target_member_sha256=$targetHash target_apk=1 target_code_off=400") {
+        throw "DEX split call did not preserve its APK and exact method: $setCalls"
+    }
+    $setDot = @(& $cli dex-set-call-dot 0 classes.dex 400 $dexBase $dexTarget)
+    if ($LASTEXITCODE -ne 0 -or $setDot[0] -cne 'digraph apk {' -or
+        !($setDot -cmatch 'APK 0 / classes.dex code_off 400') -or !($setDot -cmatch 'APK 1 / classes.dex code_off 400')) {
+        throw 'DEX split graph did not distinguish the two classes.dex members'
+    }
+    $reverseBase = Join-Path $work 'dex-set-reverse-base.apk'
+    Write-ApkEntries $reverseBase @('AndroidManifest.xml', 'classes.dex') $crossTarget $manifestPath
+    $reverse = @(& $cli dex-set-calls 1 classes.dex 400 $reverseBase $dexCaller)
+    if ($LASTEXITCODE -ne 0 -or $reverse -cnotcontains
+            "${prefix}apk_static_candidate target_member=classes.dex target_member_sha256=$targetHash target_apk=0 target_code_off=400") {
+        throw "DEX split-to-base call did not resolve to the base APK: $reverse"
+    }
+    foreach ($case in @(
+        @{ Apk=$dexDuplicate; Status='ambiguous_apk_definition' },
+        @{ Apk=$dexUnreadable; Status='apk_dex_index_incomplete' }
+    )) {
+        $setCalls = @(& $cli dex-set-calls 0 classes.dex 400 $dexBase $dexTarget $case.Apk)
+        if ($LASTEXITCODE -ne 0 -or $setCalls -cnotcontains "$prefix$($case.Status)" -or $setCalls -match 'target_apk=') {
+            throw "DEX split lookup accepted unsafe evidence: $setCalls"
+        }
+    }
+    $mismatch = @(& $cli dex-set-calls 0 classes.dex 400 $dexBase $dexTarget $dexTarget)
+    if ($LASTEXITCODE -eq 0 -or $mismatch -match '^call_site=') { throw 'duplicate split produced call evidence' }
+    Write-Host 'APK split DEX calls: ok (bidirectional origin, DOT, overload and unresolved states)'
+
     if ($IncludeElfFixture -or $RunArm64DirectCalls -or $RunNativeRanges -or $RunNativeSet -or
         $WslAapt -or $WslFramework -or $WslRv64Clang) {
         $wslWork = (& wsl.exe -- wslpath -a $work.Replace("\", "/")).Trim()

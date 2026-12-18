@@ -55,6 +55,8 @@ def report_dex_calls(report: DexMethodCallReport, address: int) -> int:
         member: str = ""
         if call.target_member != "":
             member = " target_member=" + call.target_member + " target_member_sha256=" + call.target_digest
+            if call.target_apk >= 0:
+                member = member + " target_apk=" + str(call.target_apk)
         print(site + " opcode=" + call.opcode + " reference=" + target
               + " status=" + call.status + member
               + (" target_code_off=" + str(call.code_offset) if call.code_offset >= 0 else "")
@@ -67,15 +69,19 @@ def report_dex_calls(report: DexMethodCallReport, address: int) -> int:
 
 
 def add_dex_call_graph(graph: ApkGraphOutput, report: DexMethodCallReport, member: str,
-                       digest: str, address: int) -> None:
-    source_file: int = graph.node("DEX", member + "\nSHA-256 " + digest)
+                       digest: str, address: int, source_apk: int = -1) -> None:
+    source_label: str = "APK " + str(source_apk) + " / " + member if source_apk >= 0 else member
+    source_file: int = graph.node("DEX", source_label + "\nSHA-256 " + digest)
     identity: str = report.identity if report.identity != "" else report.name
-    root: int = graph.node("DEX method", identity + "\n" + member + " code_off " + str(address))
+    root: int = graph.node("DEX method", identity + "\n" + source_label + " code_off " + str(address))
     graph.link(source_file, root, "defines")
     for call in report.calls:
         relation: str = call.opcode + "\nDEX byte " + str(call.site)
         if call.code_offset >= 0:
             target_member: str = call.target_member if call.target_member != "" else member
+            target_apk: int = call.target_apk if call.target_apk >= 0 else source_apk
+            if target_apk >= 0:
+                target_member = "APK " + str(target_apk) + " / " + target_member
             target_digest: str = call.target_digest if call.target_digest != "" else digest
             target_file: int = graph.node("DEX", target_member + "\nSHA-256 " + target_digest)
             definition: int = graph.node("DEX method", call.reference + "\n"

@@ -6,6 +6,7 @@ from zip_file import ZipFile
 from zip_sys import sys_open_read, sys_size, sys_read_at, sys_close
 from sha2 import Hasher, new_sha256, sha256_hex
 from apps.cli.apk_native_set import analyze_native_set
+from apps.cli.apk_set_identity import ApkSetIdentity, SET_ARCHIVES
 from apps.cli.decompile import decompile_binary, decompile_named_bytes, decompile_output_allowed, decompile_trace_entry
 from apps.cli.dex_report import (DexMethodCallReport, add_dex_call_graph, inspect_dex_method_calls, report_dex_calls,
                                  report_dex_method)
@@ -426,40 +427,121 @@ def read_unique_apk_member(archive: ZipFile, member: str, operation: str,
         return []
 
 
-def resolve_apk_dex_calls(archive: ZipFile, member: str, source: list[int],
-                          report: DexMethodCallReport) -> None:
-    context: DexPackageCalls = DexPackageCalls(report.calls)
-    if len(context.references) == 0:
-        return
-    context.add_member(source, member, "", True)
+class DexScanBudget:
+    remaining: int
+    attempts: int
+
+    def __init__(self, archive: ZipFile, member: str, size: int) -> None:
+        self.remaining = APK_ANALYSIS_BUDGET - size
+        self.attempts = 1
+        for entry in archive.entries:
+            if entry.name == member:
+                self.remaining = self.remaining - entry.comp_size
+                break
+
+
+def scan_apk_dex_members(archive: ZipFile, source_member: str, context: DexPackageCalls,
+                         budget: DexScanBudget, apk: int = -1) -> None:
     counts: dict[str, int] = {}
-    remaining: int = APK_ANALYSIS_BUDGET - len(source)
     for entry in archive.entries:
         name: str = entry.name
-        if name == member:
-            remaining = remaining - entry.comp_size
-        elif is_dex_member(name):
+        if name != source_member and is_dex_member(name):
             counts[name] = counts[name] + 1 if name in counts else 1
-    attempts: int = 1
     for index in range(len(archive.entries)):
         selected = archive.entries[index]
         path: str = selected.name
         if path not in counts:
             continue
         cost: int = selected.size + selected.comp_size
-        if counts[path] != 1 or not selected.is_regular() or attempts >= APK_ANALYSIS_MEMBER_COUNT \
+        if counts[path] != 1 or not selected.is_regular() or budget.attempts >= APK_ANALYSIS_MEMBER_COUNT \
                 or selected.size > APK_MEMBER_LIMIT or selected.comp_size > APK_MEMBER_LIMIT \
-                or cost > remaining:
+                or cost > budget.remaining:
             context.complete = False
             continue
-        attempts = attempts + 1
-        remaining = remaining - cost
+        budget.attempts = budget.attempts + 1
+        budget.remaining = budget.remaining - cost
         try:
             data: list[int] = archive.read(index, APK_MEMBER_LIMIT)
-            context.add_member(data, path, sha256_hex(data), False)
+            context.add_member(data, path, sha256_hex(data), False, apk)
         except Exception as error:
             context.complete = False
+
+
+def resolve_apk_dex_calls(archive: ZipFile, member: str, source: list[int],
+                          report: DexMethodCallReport) -> None:
+    context: DexPackageCalls = DexPackageCalls(report.calls)
+    if len(context.references) == 0:
+        return
+    context.add_member(source, member, "", True)
+    budget: DexScanBudget = DexScanBudget(archive, member, len(source))
+    scan_apk_dex_members(archive, member, context, budget)
     context.annotate(report.calls)
+
+
+def analyze_apk_set_dex(args: list[str], first: int, dot: bool) -> int:
+    count: int = len(args) - first
+    if count < 2 or count > SET_ARCHIVES:
+        print("error=expected a source APK index, DEX member, code_off, base and one to 31 splits")
+        return 2
+    index_text: str = args[first - 3]
+    source_apk: int = parse_decimal(index_text) if len(index_text) <= 2 else -1
+    member: str = args[first - 2]
+    offset_text: str = args[first - 1]
+    address: int = parse_decimal(offset_text) if len(offset_text) <= 10 else -1
+    if source_apk < 0 or source_apk >= count or not is_dex_member(member) or address <= 0 or address > 0xFFFFFFFF:
+        print("error=invalid source APK index, canonical DEX member, or decimal code_off")
+        return 2
+    source_archive: ZipFile = ZipFile("")
+    try:
+        source_archive = ZipFile(args[first + source_apk])
+        source: list[int] = read_unique_apk_member(source_archive, member, "DEX set analysis")
+        if inspect_bytes(source).format != "DEX":
+            source_archive.close()
+            print("expected a readable DEX member=" + member)
+            return 1
+        symbols: list[SymbolInfo] = parse_symbols(source)
+        report: DexMethodCallReport = inspect_dex_method_calls(source, symbols, address)
+        if report.name == "":
+            source_archive.close()
+            return report_dex_calls(report, address)
+        identity: ApkSetIdentity = ApkSetIdentity()
+        context: DexPackageCalls = DexPackageCalls(report.calls)
+        context.add_member(source, member, "", True, source_apk)
+        budget: DexScanBudget = DexScanBudget(source_archive, member, len(source))
+        for apk in range(count):
+            path: str = args[first + apk]
+            if apk == source_apk:
+                if not identity.add(source_archive, path):
+                    source_archive.close()
+                    return 1
+                if len(context.references) > 0:
+                    scan_apk_dex_members(source_archive, member, context, budget, apk)
+                continue
+            archive: ZipFile = ZipFile(path)
+            valid: bool = identity.add(archive, path)
+            if valid and len(context.references) > 0:
+                scan_apk_dex_members(archive, "", context, budget, apk)
+            archive.close()
+            if not valid:
+                source_archive.close()
+                return 1
+        source_archive.close()
+        context.annotate(report.calls)
+        digest: str = sha256_hex(source)
+        graph: ApkGraphOutput = ApkGraphOutput(dot)
+        if dot:
+            graph.start("")
+            add_dex_call_graph(graph, report, member, digest, address, source_apk)
+            graph.finish()
+            return 0
+        print("TIGRSTUDIO_APK_DEX_SET/1")
+        identity.report(graph)
+        print("source_apk=" + str(source_apk) + " apk_member=" + member + " member_sha256=" + digest)
+        return report_dex_calls(report, address)
+    except Exception as error:
+        source_archive.close()
+        print("error=malformed or unreadable APK set")
+        return 1
 
 
 def add_call_trace_bindings(archive: ZipFile, member: str, report: DexMethodCallReport,
@@ -744,9 +826,12 @@ def decompile_apk_jni(path: str, trace_path: str, method: str, output: str, abi_
 def main() -> None:
     arguments: list[str] = sys.argv
     count: int = len(arguments)
-    base: int = 0 if count > 0 and (arguments[0] == "native-set" or arguments[0] == "native-set-dot") else 1
+    set_commands: list[str] = ["native-set", "native-set-dot", "dex-set-calls", "dex-set-call-dot"]
+    base: int = 0 if count > 0 and arguments[0] in set_commands else 1
     if count > base and (arguments[base] == "native-set" or arguments[base] == "native-set-dot"):
         sys.exit(analyze_native_set(arguments, base + 1, arguments[base] == "native-set-dot"))
+    if count > base and (arguments[base] == "dex-set-calls" or arguments[base] == "dex-set-call-dot"):
+        sys.exit(analyze_apk_set_dex(arguments, base + 4, arguments[base] == "dex-set-call-dot"))
     if (count == 5 or count == 6) and arguments[count - 5] == "export-dex-tigr":
         sys.exit(analyze_apk_dex(arguments[count - 4], arguments[count - 3], "export-dex-tigr",
                                  arguments[count - 2], "", arguments[count - 1]))
@@ -796,6 +881,7 @@ def main() -> None:
     print("       tigrrev-apk analyze-runtime APK TRACE")
     print("       tigrrev-apk graph-dot APK [TRACE]")
     print("       tigrrev-apk native-set|native-set-dot BASE_APK SPLIT_APK [SPLIT_APK ...]")
+    print("       tigrrev-apk dex-set-calls|dex-set-call-dot APK_INDEX MEMBER CODE_OFF BASE_APK SPLIT_APK [SPLIT_APK ...]")
     print("       tigrrev-apk dex-symbols APK MEMBER")
     print("       tigrrev-apk dex-cfg|dex-calls|dex-ir|decompile-dex APK MEMBER CODE_OFF")
     print("       tigrrev-apk dex-call-dot APK MEMBER CODE_OFF [TRACE]")

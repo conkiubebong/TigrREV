@@ -2,17 +2,15 @@
 
 from zip_file import ZipFile
 from sha2 import sha256_hex
-from engine.android_manifest import ManifestMetadata, read_android_manifest
-from engine.apk_graph_dot import ApkGraphOutput, dot_label
+from apps.cli.apk_set_identity import ApkSetIdentity, SET_ARCHIVES
+from engine.apk_graph_dot import ApkGraphOutput
 from engine.apk_member_identity import abi_status, component_is_printable, native_abi
 from engine.binary import read_u16
 from engine.elf_dependencies import ElfDependencies, read_elf_dependencies
 
-MANIFEST_LIMIT: int = 1024 * 1024
 MEMBER_LIMIT: int = 32 * 1024 * 1024
 SET_BYTES: int = 128 * 1024 * 1024
 SET_BODIES: int = 256
-SET_ARCHIVES: int = 32
 SET_MEMBERS: int = 65536
 
 
@@ -39,47 +37,23 @@ class SplitLibrary:
 
 
 class NativeApkSet:
-    package_name: str
-    version: str
-    paths: list[str]
-    splits: list[str]
+    identity: ApkSetIdentity
     libraries: list[SplitLibrary]
     entries: dict[str, int]
     remaining: int
     attempts: int
 
     def __init__(self) -> None:
-        self.package_name = ""
-        self.version = ""
-        self.paths = []
-        self.splits = []
+        self.identity = ApkSetIdentity()
         self.libraries = []
         self.entries = {}
         self.remaining = SET_BYTES
         self.attempts = 0
 
     def add_archive(self, archive: ZipFile, path: str) -> bool:
-        apk: int = len(self.paths)
-        manifest: ManifestMetadata = native_set_manifest(archive)
-        if manifest.status != "ok" or manifest.version_code == "unresolved" \
-                or manifest.version_code_major == "unresolved":
-            print("error=unverified manifest apk=" + str(apk))
+        apk: int = len(self.identity.paths)
+        if not self.identity.add(archive, path):
             return False
-        split: str = manifest.split_name
-        if (apk == 0 and split != "") or (apk > 0 and split == "") or split in self.splits:
-            print("error=expected base first and unique split names apk=" + str(apk))
-            return False
-        version_code: str = "0" if manifest.version_code == "absent" else manifest.version_code
-        major: str = "0" if manifest.version_code_major == "absent" else manifest.version_code_major
-        version: str = major + "." + version_code
-        if apk == 0:
-            self.package_name = manifest.package_name
-            self.version = version
-        elif manifest.package_name != self.package_name or version != self.version:
-            print("error=package or version mismatch apk=" + str(apk))
-            return False
-        self.paths.append(path)
-        self.splits.append(split)
 
         for index in range(len(archive.entries)):
             entry = archive.entries[index]
@@ -92,7 +66,7 @@ class NativeApkSet:
                 return False
             duplicate: bool = member in self.entries
             self.entries[member] = -1 if duplicate else len(self.libraries)
-            library: SplitLibrary = SplitLibrary(apk, "base" if split == "" else split, member, abi)
+            library: SplitLibrary = SplitLibrary(apk, self.identity.name(apk), member, abi)
             if not entry.is_regular():
                 library.status = "not_regular"
             elif entry.size > MEMBER_LIMIT or entry.comp_size > MEMBER_LIMIT \
@@ -111,10 +85,7 @@ class NativeApkSet:
             graph.start("")
         else:
             print("TIGRSTUDIO_APK_NATIVE_SET/1")
-        graph.say("package=" + self.package_name + " version=" + self.version)
-        for apk in range(len(self.paths)):
-            identifier: str = "base" if self.splits[apk] == "" else self.splits[apk]
-            graph.say("apk=" + str(apk) + " split=" + identifier + " file=" + dot_label(self.paths[apk]))
+        self.identity.report(graph)
         for library in self.libraries:
             node: int = graph.node("ELF", library.label())
             graph.say("library apk=" + str(library.apk) + " member=" + library.member
@@ -146,21 +117,6 @@ class NativeApkSet:
         else:
             graph.say(prefix + " name=" + name + " status=" + status)
             graph.unresolved(node, "DT_NEEDED", status, candidate)
-
-
-def native_set_manifest(archive: ZipFile) -> ManifestMetadata:
-    selected: int = -1
-    for index in range(len(archive.entries)):
-        entry = archive.entries[index]
-        if entry.name != "AndroidManifest.xml":
-            continue
-        if selected >= 0 or not entry.is_regular() or entry.size > MANIFEST_LIMIT or entry.comp_size > MANIFEST_LIMIT:
-            return ManifestMetadata()
-        selected = index
-    if selected < 0:
-        return ManifestMetadata()
-    data: list[int] = archive.read(selected, MANIFEST_LIMIT)
-    return read_android_manifest(data)
 
 
 def read_library(archive: ZipFile, index: int, library: SplitLibrary) -> None:

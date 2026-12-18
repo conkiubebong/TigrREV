@@ -21,6 +21,7 @@ class DexPackageCalls:
     offsets: dict[str, int]
     members: dict[str, str]
     digests: dict[str, str]
+    apks: dict[str, int]
     complete: bool
 
     def __init__(self, calls: list[DexCall]) -> None:
@@ -30,13 +31,14 @@ class DexPackageCalls:
         self.offsets = {}
         self.members = {}
         self.digests = {}
+        self.apks = {}
         self.complete = True
         for call in calls:
             if needs_package_lookup(call):
                 self.references[call.reference] = True
                 self.owners[call_owner(call.reference)] = 0
 
-    def add_member(self, data: list[int], member: str, digest: str, source: bool) -> None:
+    def add_member(self, data: list[int], member: str, digest: str, source: bool, apk: int = -1) -> None:
         info = inspect_dex(data)
         if info.format != "DEX":
             self.complete = False
@@ -72,6 +74,7 @@ class DexPackageCalls:
             self.offsets[reference] = symbol.address if symbol.dex_flags & 8 != 0 else -1
             self.members[reference] = member
             self.digests[reference] = digest
+            self.apks[reference] = apk
 
     def annotate(self, calls: list[DexCall]) -> None:
         for call in calls:
@@ -88,3 +91,4 @@ class DexPackageCalls:
                 call.code_offset = self.offsets[reference]
                 call.target_member = self.members[reference]
                 call.target_digest = self.digests[reference]
+                call.target_apk = self.apks[reference]

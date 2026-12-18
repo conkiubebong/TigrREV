@@ -58,6 +58,8 @@ For static invocations across DEX members, verify an exact owner, name and
 prototype match. Carry the target member, digest and member-relative offset
 as package evidence. Withhold unique candidates when the scanned DEX class
 inventory is incomplete or the referenced owner is duplicated.
+Across split APKs, validate the APK set first and carry the archive index
+along with each DEX member. Root member names can repeat across archives.
 
 Use `dex-call-dot` for a member-scoped diagram. Keep the static invoke
 edge and the trace-backed JNI registration edge distinct, and verify the

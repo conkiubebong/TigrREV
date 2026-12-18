@@ -130,6 +130,27 @@ Compare both calls in `invokeOverloads` with `dexdump -d` and the target
 member's `dex-symbols` report. The two overloads should select separate
 target offsets.
 
+### Find a DEX callee in a split APK
+
+Use the same base-first APK list as `native-set`. The source APK index is
+zero-based, so `0` selects the base and `1` selects the first split.
+
+```powershell
+.\out\tigrrev-apk.exe dex-set-calls 0 classes.dex 400 work\base.apk work\feature.apk
+.\out\tigrrev-apk.exe dex-set-call-dot 0 classes.dex 400 work\base.apk work\feature.apk |
+    Set-Content -Encoding utf8 work\split-calls.dot
+```
+
+The resolver uses the exact class, method and prototype for unresolved
+`invoke-static` calls. A candidate carries its APK index, DEX member,
+decompressed SHA-256 and member-relative `code_off`. DOT labels include
+the APK index even when both members are named `classes.dex`.
+Duplicate class definitions and incomplete scans keep the target unresolved.
+The scan uses one shared budget of 64 DEX members, 8 MiB per member, and
+32 MiB combined compressed plus uncompressed bytes. Run
+`scripts\test-apk-inventory.ps1` for both directions between the base and
+a feature split.
+
 ### Draw a method's outgoing calls
 
 ```powershell
