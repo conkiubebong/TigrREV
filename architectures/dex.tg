@@ -34,6 +34,10 @@ def branch_target(address: int, displacement: int) -> int:
     return address + displacement * 2
 
 
+def signed32(data: list[int], offset: int) -> int:
+    return signed(u16(data, offset) + u16(data, offset + 2) * 65536, 32)
+
+
 def instruction_bytes(opcode: int) -> int:
     if opcode == 0x18:
         return 10
@@ -136,11 +140,14 @@ def decode_one(data: list[int], offset: int, address: int, limit: int = -1) -> I
         return Instruction(address, 2, "goto",
                            str(branch_target(address, displacement)))
     if opcode == 0x29 or opcode == 0x2A:
-        displacement = u16(data, offset + 2)
-        if opcode == 0x2A:
-            displacement = displacement + u16(data, offset + 4) * 65536
+        displacement = signed(u16(data, offset + 2), 16) if width == 4 else signed32(data, offset + 2)
         return Instruction(address, width, "goto/16" if width == 4 else "goto/32",
-                           str(branch_target(address, signed(displacement, 16 if width == 4 else 32))))
+                           str(branch_target(address, displacement)))
+    if opcode == 0x2B or opcode == 0x2C:
+        switch_name: str = "packed-switch" if opcode == 0x2B else "sparse-switch"
+        payload_address: int = branch_target(address, signed32(data, offset + 2))
+        return Instruction(address, width, switch_name,
+                           register(unit >> 8) + ", " + str(payload_address))
     if opcode >= 0x32 and opcode <= 0x3D:
         next_unit_if: int = u16(data, offset + 2)
         names: list[str] = ["if-eq", "if-ne", "if-lt", "if-ge", "if-gt", "if-le",

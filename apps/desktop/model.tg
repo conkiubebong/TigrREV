@@ -507,7 +507,7 @@ def snapshot_from_image(path: str, data: list[int], requested_address: int,
                 text = text + " " + instruction.operands
             result.assembly_lines.append(text)
         method_names: list[str] = parse_dex_method_names(data)
-        dex_text: str = render_dex_body(dex_item, dex_instructions, selected_name, method_names)
+        dex_text: str = render_dex_body(data, dex_item, dex_instructions, selected_name, method_names)
         result.pseudocode_lines.append("Function: " + selected_name)
         dex_lines: list[str] = dex_text.split("\n")
         for line in dex_lines:

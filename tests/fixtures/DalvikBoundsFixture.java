@@ -16,4 +16,23 @@ public final class DalvikBoundsFixture {
     public int readInstance() {
         return instance;
     }
+
+    public static int denseSwitch(int value) {
+        switch (value) {
+            case -2: return 40;
+            case -1: return 42;
+            case 0: return 44;
+            case 1: return 46;
+            default: return -1;
+        }
+    }
+
+    public static int sparseSwitch(int value) {
+        switch (value) {
+            case -1000: return 60;
+            case 5: return 62;
+            case 1000: return 64;
+            default: return -1;
+        }
+    }
 }

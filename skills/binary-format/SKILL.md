@@ -8,3 +8,9 @@ Use the format loader and verify file-backed byte bounds separately from virtual
 For Android inputs, start with the [APK inventory](../../docs/architecture/apk-context.md). A packaged library path establishes membership and a declared ABI. Record ELF and JNI evidence separately.
 
 Use the DEX native inventory for class, method and prototype evidence. A declaration leaves the implementing library and runtime registration unresolved.
+
+For Dalvik switches, resolve the payload and every case displacement from
+the switch opcode in 16-bit units. Check the payload kind and require a
+decoded executable boundary before emitting an edge. The [DEX fixture
+workflow](../../docs/dex.md#compare-with-android-build-tools) uses D8,
+`dexdump`, and the Java source to check the recovered edges.

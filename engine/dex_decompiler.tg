@@ -1,6 +1,6 @@
 """Bounded baseline pseudocode rendering for Dalvik code items."""
 
-from architectures.dex import Instruction, decode_block
+from architectures.dex import Instruction, branch_target, decode_block, signed32, u16
 from engine.pseudocode import safe_function_name
 from formats.dex_code import DexCodeItem, read_dex_code_item
 
@@ -69,14 +69,63 @@ def decode_dex_method(data: list[int], item: DexCodeItem, max_instructions: int)
     return decode_block(data, item.insns_offset, item.insns_offset, count, item.units * 2)
 
 
-def render_dex_body(item: DexCodeItem, instructions: list[Instruction], name: str,
+def switch_keys(data: list[int], payload: int, count: int, packed: bool) -> list[int]:
+    keys: list[int] = []
+    if packed:
+        first_key: int = signed32(data, payload + 4)
+        if first_key + count - 1 > 2147483647:
+            return []
+        for index in range(count):
+            keys.append(first_key + index)
+    else:
+        previous: int = -2147483649
+        for index in range(count):
+            key: int = signed32(data, payload + 4 + index * 4)
+            if key <= previous:
+                return []
+            keys.append(key)
+            previous = key
+    return keys
+
+
+def render_switch_edge(label: str, target: int, valid_targets: dict[int, bool],
+                       used_targets: dict[int, bool]) -> str:
+    if target in valid_targets:
+        used_targets[target] = True
+        return "        " + label + ": goto dex_" + str(target) + ";"
+    return "        " + label + ": /* unresolved branch target " + str(target) + " */"
+
+
+def render_switch(data: list[int], instruction: Instruction, selector: str, payload: int,
+                  count: int, valid_targets: dict[int, bool], used_targets: dict[int, bool]) -> str:
+    packed: bool = instruction.mnemonic == "packed-switch"
+    keys: list[int] = switch_keys(data, payload, count, packed)
+    if len(keys) != count:
+        return "    /* invalid " + instruction.mnemonic + " keys at " + str(payload) + " */"
+    targets_offset: int = payload + (8 if packed else 4 + count * 4)
+    lines: list[str] = ["    switch (" + selector + ") {"]
+    for index in range(count):
+        target: int = branch_target(instruction.address, signed32(data, targets_offset + index * 4))
+        lines.append(render_switch_edge("case " + str(keys[index]), target, valid_targets, used_targets))
+    lines.append(render_switch_edge("default", instruction.address + instruction.size,
+                                    valid_targets, used_targets))
+    lines.append("    }")
+    return "\n".join(lines)
+
+
+def render_dex_body(data: list[int], item: DexCodeItem, instructions: list[Instruction], name: str,
                     method_names: list[str]) -> str:
     valid_targets: dict[int, bool] = {}
     used_targets: dict[int, bool] = {}
+    payloads: dict[int, str] = {}
+    switches: dict[int, str] = {}
+    remaining_cases: int = 4096
     consumed: int = 0
     for instruction in instructions:
         consumed = consumed + instruction.size
-        if not instruction.mnemonic.endswith("-payload"):
+        if instruction.mnemonic.endswith("-payload"):
+            payloads[instruction.address] = instruction.mnemonic
+        else:
             valid_targets[instruction.address] = True
     for instruction in instructions:
         if instruction.mnemonic.startswith("goto") or instruction.mnemonic.startswith("if-"):
@@ -84,12 +133,29 @@ def render_dex_body(item: DexCodeItem, instructions: list[Instruction], name: st
             target: int = int(parts[len(parts) - 1])
             if target in valid_targets:
                 used_targets[target] = True
+        elif instruction.mnemonic == "packed-switch" or instruction.mnemonic == "sparse-switch":
+            operands: list[str] = operand_values(instruction.operands)
+            payload: int = int(operands[1])
+            if payload not in payloads or payloads[payload] != instruction.mnemonic + "-payload":
+                switches[instruction.address] = "    /* unresolved " + instruction.mnemonic \
+                    + " payload at " + str(payload) + " */"
+                continue
+            count: int = u16(data, payload + 2)
+            if count > remaining_cases:
+                switches[instruction.address] = "    /* switch case display limit reached */"
+                continue
+            remaining_cases = remaining_cases - count
+            switches[instruction.address] = render_switch(data, instruction, operands[0], payload,
+                                                           count, valid_targets, used_targets)
     lines: list[str] = ["void " + safe_function_name(name) + "() {"]
     lines.append("    /* dex registers=" + str(item.registers) + " incoming=" + str(item.incoming)
                  + " outgoing=" + str(item.outgoing) + " code_units=" + str(item.units) + " */")
     for instruction in instructions:
         if instruction.address in used_targets:
             lines.append("dex_" + str(instruction.address) + ":")
+        if instruction.address in switches:
+            lines.append(switches[instruction.address])
+            continue
         if instruction.mnemonic.startswith("goto") or instruction.mnemonic.startswith("if-"):
             parts: list[str] = operand_values(instruction.operands)
             branch_target: str = parts[len(parts) - 1]
@@ -112,4 +178,4 @@ def render_dex_method(data: list[int], code_offset: int, name: str,
     if item.units == 0:
         return ""
     instructions: list[Instruction] = decode_dex_method(data, item, 65536)
-    return render_dex_body(item, instructions, name, method_names)
+    return render_dex_body(data, item, instructions, name, method_names)

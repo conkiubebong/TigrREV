@@ -45,4 +45,44 @@ incomplete: str = render_dex_method(data, 0, "boundary", method_names)
 assert incomplete.find("incomplete DEX decode within code_item bounds") >= 0
 assert incomplete.find("4660") < 0
 assert render_dex_method(data, 0, "boundary", method_names, 18) == ""
+
+
+def switch_method(words: list[int]) -> list[int]:
+    bytes: list[int] = []
+    for _index in range(16 + len(words) * 2):
+        bytes.append(0)
+    put_u16(bytes, 0, 1)
+    put_u16(bytes, 12, len(words))
+    for index in range(len(words)):
+        put_u16(bytes, 16 + index * 2, words[index])
+    return bytes
+
+
+packed: list[int] = switch_method([0x002B, 6, 0, 0x000E, 0x000E, 0,
+                                   0x0100, 2, 0xFFFE, 0xFFFF, 4, 0, 3, 0])
+packed_text: str = render_dex_method(packed, 0, "packed", method_names)
+assert "switch (v0)" in packed_text
+assert "case -2: goto dex_24;" in packed_text
+assert "case -1: goto dex_22;" in packed_text
+assert "default: goto dex_22;" in packed_text
+assert "\ndex_24:\n" in packed_text and "\ndex_22:\n" in packed_text
+
+sparse: list[int] = switch_method([0x000E, 0x002C, 5, 0, 0x000E, 0x000E,
+                                   0x0200, 2, 0, 0x8000, 300, 0, 0xFFFF, 0xFFFF, 4, 0])
+sparse_text: str = render_dex_method(sparse, 0, "sparse", method_names)
+assert "case -2147483648: goto dex_16;" in sparse_text and "\ndex_16:\n" in sparse_text
+assert "case 300: goto dex_26;" in sparse_text and "\ndex_26:\n" in sparse_text
+assert "default: goto dex_24;" in sparse_text
+put_u16(sparse, 44, 5)
+bad_target: str = render_dex_method(sparse, 0, "bad_target", method_names)
+assert "case 300: /* unresolved branch target 28 */" in bad_target
+assert "\ndex_28:\n" not in bad_target
+put_u16(sparse, 36, 0)
+put_u16(sparse, 38, 0x8000)
+assert "invalid sparse-switch keys at 28" in render_dex_method(sparse, 0, "duplicate", method_names)
+put_u16(sparse, 18, 0x002B)
+assert "unresolved packed-switch payload at 28" in render_dex_method(sparse, 0, "wrong_kind", method_names)
+put_u16(sparse, 18, 0x002C)
+put_u16(sparse, 12, 15)
+assert "unresolved sparse-switch payload at 28" in render_dex_method(sparse, 0, "short_payload", method_names)
 print("DEX decompile tests: ok")

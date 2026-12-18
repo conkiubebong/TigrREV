@@ -12,9 +12,14 @@ inside the selected method's `insns` range. The desktop also shows the
 decoded assembly. Branch labels are emitted for decoded instruction
 boundaries. An unresolved target or incomplete decode appears in the
 pseudocode. Known opcodes without a renderer retain their encoded width and
-appear as `op_N` records. Switch and array payloads have separate records and
-consume their full encoded extent. Their contents and exception handlers are
-outside the current pseudocode renderer.
+appear as `op_N` records. Packed and sparse switches recover signed case
+keys, byte-offset case destinations, and default fallthrough. A payload must
+match the switch opcode and start at a decoded payload boundary in the same
+method. A destination outside the decoded executable instructions stays
+unresolved. The desktop previews up to 40 records, and pseudocode expands at
+most 4,096 case entries per method. Array-data payloads consume their full
+encoded extent. Array contents and exception-handler edges are outside the
+current pseudocode renderer.
 
 `tigrrev disasm FILE OFFSET COUNT` starts at a byte offset. Use the
 `code_off` plus 16 for the first instruction in a standard `code_item`.
@@ -40,3 +45,11 @@ Compare the symbol addresses against the `code_off` headings in
 and a public instance method. In `bounded`, compare the conditional branch
 target and the five argument registers of `invoke-static` with the
 pseudocode. The fifth register is encoded separately from the first four.
+
+Pass the symbol offsets for `denseSwitch` and `sparseSwitch` to
+`tigrrev decompile`. Compare the signed case keys and check that each
+destination points to the assignment for its return value in the Java
+fixture. In `dexdump`, payload and case displacements are measured in
+16-bit code units from the corresponding switch instruction. TigrRev
+prints absolute file byte offsets. For either switch, the default starts
+six bytes after the switch opcode.
