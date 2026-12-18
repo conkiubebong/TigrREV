@@ -8,7 +8,7 @@ a bounded number of frames.
 from daomaiui.core.context import Ui
 from daomaiui.core.types import UiInput
 from apps.desktop.debug_server import TigrRevUiDebugServer
-from apps.desktop.shell import ShellState, shell_frame
+from apps.desktop.shell import ShellState, draw_shell_frame
 from ws_sock import ws_now_ms
 
 
@@ -50,9 +50,7 @@ print("TigrRev DaoMaiUI debug port=" + str(debug.port))
 
 deadline = ws_now_ms() + _RUN_MS
 while ws_now_ms() < deadline:
-    ui.begin_frame(inp)
-    shell_frame(ui, state)
-    ui.end_frame()
+    draw_shell_frame(ui, inp, state)
     debug.poll(ui)
     inp.frame_done()
 

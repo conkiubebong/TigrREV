@@ -6,7 +6,7 @@ from daomaiui.platform.win32 import UiWindow
 from daomaiui.render.raster import UiFramebuffer
 import dialog_win as dialog
 import fs
-from apps.desktop.shell import ShellState, shell_frame
+from apps.desktop.shell import ShellState, draw_shell_frame
 from apps.desktop.model import AnalysisSnapshot
 from apps.desktop.navigation import DesktopNavigation, FunctionLocation
 from apps.desktop.analysis_worker import AnalysisJob, analysis_worker
@@ -153,9 +153,7 @@ def main() -> None:
                 state.comparison = finished
                 state.compare_page = 0
         state.compare_busy = comparison_job.busy
-        ui.begin_frame(inp)
-        requested_address: int = shell_frame(ui, state)
-        ui.end_frame()
+        requested_address: int = draw_shell_frame(ui, inp, state)
         inp.frame_done()
         win.apply(ui.out)
         win.render_and_present(fb, ui.draw)

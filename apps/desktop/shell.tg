@@ -1,8 +1,11 @@
 """Immediate-mode DaoMaiUI shell for the TigrRev analysis workspace."""
 
 from daomaiui.core.context import Ui, DUI_SENSE_CLICK, DUI_SENSE_FOCUS, DUI_SENSE_HOVER
+from daomaiui.core.types import UiInput
 from daomaiui.containers.tabs import dct_tab_bar
 from daomaiui.text.labels import dui_hash_int, dui_hash_str
+from daomaiui.theme.style import UiStyle
+from daomaiui.theme.viewphone import dui_viewphone_light
 from apps.desktop.comparison import ComparisonView
 from apps.desktop.model import AnalysisSnapshot, FUNCTION_PAGE_SIZE
 
@@ -20,6 +23,7 @@ class ShellState:
     tab_paths: list[str]
     active_tab: int
     workspace_view: int
+    light_theme: bool
     selected_function: str
     status: str
     machine: str
@@ -70,6 +74,7 @@ class ShellState:
         self.tab_paths = []
         self.active_tab = 0
         self.workspace_view = WORKSPACE_CODE
+        self.light_theme = False
         self.selected_function = "JNI_OnLoad"
         self.status = "Ready — analysis is read-only"
         self.machine = "unknown"
@@ -160,6 +165,49 @@ def shell_panel(ui: Ui, title: str, lines: list[str], empty: str) -> None:
         ui.label(empty)
     for line in lines:
         ui.label(line)
+
+
+def apply_workspace_palette(ui: Ui, light: bool) -> None:
+    palette = UiStyle()
+    if light:
+        palette = dui_viewphone_light()
+    ui.style.col_window = palette.col_window
+    ui.style.col_panel = palette.col_panel
+    ui.style.col_title = palette.col_title
+    ui.style.col_text = palette.col_text
+    ui.style.col_text2 = palette.col_text2
+    ui.style.col_text_dim = 0xFF695C5B if light else palette.col_text_dim
+    ui.style.col_widget = palette.col_widget
+    ui.style.col_widget_hover = palette.col_widget_hover
+    ui.style.col_widget_active = palette.col_widget_active
+    ui.style.col_accent = palette.col_accent
+    ui.style.col_focus = palette.col_focus
+    ui.style.col_border = palette.col_border
+    ui.style.col_line = palette.col_line
+    ui.style.col_field = palette.col_field
+    ui.style.col_select = palette.col_select
+    ui.style.col_tooltip = palette.col_tooltip
+    ui.style.col_surface = palette.col_surface
+    ui.style.col_on_accent = palette.col_on_accent
+    ui.style.col_icon = palette.col_icon
+    ui.style.col_hint = palette.col_hint
+    ui.style.col_warn = palette.col_warn
+
+
+def workspace_theme_button(ui: Ui, state: ShellState) -> None:
+    if ui.small_button("Dark theme" if state.light_theme else "Light theme"):
+        state.light_theme = not state.light_theme
+        ui.request_repaint(0)
+
+
+def draw_shell_frame(ui: Ui, input_state: UiInput, state: ShellState) -> int:
+    previous_theme: bool = state.light_theme
+    ui.begin_frame(input_state)
+    selected: int = shell_frame(ui, state)
+    ui.end_frame()
+    if state.light_theme != previous_theme:
+        apply_workspace_palette(ui, state.light_theme)
+    return selected
 
 
 def cfg_number(text: str) -> int:
@@ -327,7 +375,10 @@ def call_graph(ui: Ui, lines: list[str], destinations: list[int], busy: bool) ->
 
 
 def comparison_frame(ui: Ui, state: ShellState) -> None:
+    ui.begin_row_wrapped()
     ui.label("Binary comparison")
+    workspace_theme_button(ui, state)
+    ui.end_row()
     ui.begin_row()
     if ui.button("Back to analysis"):
         state.comparing = False
@@ -474,7 +525,10 @@ def shell_frame(ui: Ui, state: ShellState) -> int:
     if state.comparing:
         comparison_frame(ui, state)
         return 0
+    ui.begin_row_wrapped()
     ui.label("TigrRev  |  Native Reverse Engineering Workspace")
+    workspace_theme_button(ui, state)
+    ui.end_row()
     ui.begin_row_wrapped()
     if ui.button("Open binary"):
         state.action = "open"

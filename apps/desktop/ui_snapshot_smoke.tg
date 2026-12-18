@@ -3,8 +3,9 @@
 from daomaiui.core.context import Ui
 from daomaiui.core.types import UiInput, DUI_BTN_PRIMARY, DUI_KEY_DOWN, DUI_KEY_ESCAPE, DUI_KEY_RIGHT, DUI_KEY_UP
 from daomaiui.debug.snapshot import dui_debug_snapshot
+from daomaiui.render.raster import UiFramebuffer, dui_render
 from daomaiui.text.labels import dui_hash_int, dui_hash_str
-from apps.desktop.shell import (ShellState, shell_frame, WORKSPACE_BYTES, WORKSPACE_CODE,
+from apps.desktop.shell import (ShellState, draw_shell_frame, WORKSPACE_BYTES, WORKSPACE_CODE,
                                 WORKSPACE_REFERENCES)
 from apps.desktop.model import AnalysisSnapshot
 
@@ -22,9 +23,7 @@ state.abi_lines = ["architecture=arm64",
                    "argument=x0 type=ptr confidence=high"]
 state.memory_lines = ["Live process: not attached"]
 state.knowledge_lines = ["static-triage -> inspect bounded format and section evidence"]
-ui.begin_frame(inp)
-shell_frame(ui, state)
-ui.end_frame()
+draw_shell_frame(ui, inp, state)
 snapshot = dui_debug_snapshot(ui)
 assert snapshot.find('"widgets"') >= 0
 assert snapshot.find('"texts"') >= 0
@@ -37,9 +36,7 @@ assert len(ui.draw.cmds) > 0
 
 
 def replay_frame(ui: Ui, input_state: UiInput, shell: ShellState) -> None:
-    ui.begin_frame(input_state)
-    shell_frame(ui, shell)
-    ui.end_frame()
+    draw_shell_frame(ui, input_state, shell)
     input_state.frame_done()
 
 
@@ -221,6 +218,41 @@ def test_string_hex_control() -> None:
     assert not ("file+64: 41 42 43 44" in dui_debug_snapshot(view))
 
 
+def test_workspace_theme_switching() -> None:
+    view: Ui = Ui()
+    view.inspect = True
+    input_state: UiInput = UiInput()
+    input_state.screen_w = 900
+    input_state.screen_h = 720
+    shell: ShellState = ShellState()
+    shell.tab_paths = ["baseline.elf", "modified.elf"]
+    shell.function_query = "entry"
+    shell.function_filter_input = "entry"
+    original_background: int = view.style.col_window
+    original_text: int = view.style.col_text
+    original_spacing: int = view.style.spacing_pt
+    replay_frame(view, input_state, shell)
+    click_button(view, input_state, shell, "Light theme")
+    assert shell.light_theme and view.style.col_window != original_background
+    assert view.style.col_text != original_text and view.style.spacing_pt == original_spacing
+    replay_frame(view, input_state, shell)
+    fb = UiFramebuffer()
+    fb.resize(900, 720)
+    dui_render(fb, view.draw)
+    assert fb.pix[0] == view.style.col_window
+    assert "Dark theme" in dui_debug_snapshot(view)
+    click_button(view, input_state, shell, "Compare tabs")
+    replay_frame(view, input_state, shell)
+    assert shell.comparing and shell.light_theme
+    click_button(view, input_state, shell, "Dark theme")
+    replay_frame(view, input_state, shell)
+    assert shell.comparing and not shell.light_theme
+    assert view.style.col_window == original_background and view.style.col_text == original_text
+    click_button(view, input_state, shell, "Back to analysis")
+    assert shell.function_query == "entry" and len(shell.tab_paths) == 2
+
+
 test_comparison_control()
 test_string_hex_control()
+test_workspace_theme_switching()
 print("TigrRev DaoMaiUI snapshot smoke: ok")

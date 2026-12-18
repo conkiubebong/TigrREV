@@ -90,6 +90,11 @@ respectively. Selecting a function or callee opens **Code**. Switching views
 keeps the current analysis snapshot and function filter. The snapshot replay
 checks tab selection and confirms that the visible panel changes.
 
+Use **Light theme** or **Dark theme** from either analysis or comparison.
+The desktop starts in dark mode. The selected palette stays active throughout
+the session as you switch tabs or open a different image. Snapshot replay
+checks both the painted background and the retained function filter.
+
 Use **Back to function** and **Forward to function** to revisit analysis
 locations in the current tab and slice. Each location keeps the requested
 address, section and analysis limit, plus the Function Explorer page and
