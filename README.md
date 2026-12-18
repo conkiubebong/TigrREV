@@ -185,7 +185,8 @@ boundary.
 regions, and whole-file bytes. Each matched symbol or section reports its
 metadata status and whether its file-backed bytes are equal, different, or
 unavailable. This also provides byte evidence for stripped images. See
-[TigrDiff](docs/diff.md) for result fields and bounds.
+[TigrDiff](docs/diff.md) for result fields and bounds, including
+`--match-functions` to find uniquely matching function bodies across names.
 
 The versioned read-only plugin contract is in `sdk/plugin.tg`. Built-in Tigr
 plugins can be listed with `tigrrev plugins` (including SDK version and

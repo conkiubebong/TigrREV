@@ -1,6 +1,7 @@
 """Deterministic symbol-level binary diff for authorized analysis."""
 
 from engine.binary import BinaryInfo, SectionInfo, inspect_bytes
+from engine.functions import is_executable
 from engine.symbols import SymbolInfo, parse_symbols
 
 
@@ -32,12 +33,28 @@ class DiffEntry:
         self.content = content
 
 
+class FunctionMatch:
+    left_name: str
+    right_name: str
+    left_address: int
+    right_address: int
+    size: int
+
+    def __init__(self, left: SymbolInfo, right: SymbolInfo) -> None:
+        self.left_name = left.name
+        self.right_name = right.name
+        self.left_address = left.address
+        self.right_address = right.address
+        self.size = left.size
+
+
 class BinaryDiff:
     left: BinaryInfo
     right: BinaryInfo
     file_content: str
     entries: list[DiffEntry]
     section_entries: list[DiffEntry]
+    function_matches: list[FunctionMatch]
 
     def __init__(self, left: BinaryInfo, right: BinaryInfo) -> None:
         self.left = left
@@ -45,16 +62,22 @@ class BinaryDiff:
         self.file_content = "unavailable"
         self.entries = []
         self.section_entries = []
+        self.function_matches = []
 
 
-def symbol_file_offset(info: BinaryInfo, symbol: SymbolInfo) -> int:
+def symbol_file_offset(info: BinaryInfo, symbol: SymbolInfo,
+                       require_executable: bool = False) -> int:
     if symbol.address < 0 or symbol.size <= 0:
         return -1
+    address: int = symbol.address
+    if info.machine == "arm" and symbol.kind == "func":
+        address = address & -2
     offset: int = -1
+    executable: bool = False
     for section in info.sections:
-        if symbol.address < section.address or section.file_offset < 0:
+        if address < section.address or section.file_offset < 0:
             continue
-        delta: int = symbol.address - section.address
+        delta: int = address - section.address
         if delta < 0 or delta >= section.size or delta >= section.file_size \
                 or symbol.size > section.size - delta \
                 or symbol.size > section.file_size - delta:
@@ -65,6 +88,9 @@ def symbol_file_offset(info: BinaryInfo, symbol: SymbolInfo) -> int:
         if offset >= 0 and offset != candidate:
             return -1
         offset = candidate
+        executable = executable or is_executable(section)
+    if require_executable and not executable:
+        return -1
     return offset
 
 
@@ -178,7 +204,50 @@ def append_section_diffs(result: BinaryDiff, left_data: list[int],
         result.section_entries.append(entry)
 
 
-def diff_bytes(left_data: list[int], right_data: list[int]) -> BinaryDiff:
+def function_body_index(data: list[int], info: BinaryInfo,
+                        symbols: list[SymbolInfo]) -> dict[str, int]:
+    """Index complete named code ranges. A repeated fingerprint is ambiguous."""
+    bodies: dict[str, int] = {}
+    for index in range(len(symbols)):
+        symbol: SymbolInfo = symbols[index]
+        if not symbol.defined or symbol.kind != "func" or symbol.name == "":
+            continue
+        offset: int = symbol_file_offset(info, symbol, True)
+        if not valid_file_range(data, offset, symbol.size):
+            continue
+        mode: int = (symbol.address & 1) if info.machine == "arm" else 0
+        key: str = str(symbol.size) + "/" + str(mode) + "/" \
+            + str(section_hash(data, offset, symbol.size))
+        bodies[key] = -1 if key in bodies else index
+    return bodies
+
+
+def append_function_matches(result: BinaryDiff, left_data: list[int], right_data: list[int],
+                            left_symbols: list[SymbolInfo], right_symbols: list[SymbolInfo],
+                            left_names: dict[str, int], right_names: dict[str, int]) -> None:
+    if result.left.format != result.right.format or result.left.machine != result.right.machine \
+            or result.left.bits != result.right.bits or result.left.machine == "unknown":
+        return
+    left_bodies: dict[str, int] = function_body_index(left_data, result.left, left_symbols)
+    right_bodies: dict[str, int] = function_body_index(right_data, result.right, right_symbols)
+    for key in left_bodies.keys():
+        left_index: int = left_bodies[key]
+        right_index: int = right_bodies[key] if key in right_bodies else -1
+        if left_index < 0 or right_index < 0:
+            continue
+        left: SymbolInfo = left_symbols[left_index]
+        right: SymbolInfo = right_symbols[right_index]
+        if left_names[left.name] != left_index or right_names[right.name] != right_index \
+                or left.name in right_names or right.name in left_names:
+            continue
+        left_offset: int = symbol_file_offset(result.left, left, True)
+        right_offset: int = symbol_file_offset(result.right, right, True)
+        if equal_bytes(left_data, left_offset, right_data, right_offset, left.size):
+            result.function_matches.append(FunctionMatch(left, right))
+
+
+def diff_bytes(left_data: list[int], right_data: list[int],
+               match_functions: bool = False) -> BinaryDiff:
     left_info: BinaryInfo = inspect_bytes(left_data)
     right_info: BinaryInfo = inspect_bytes(right_data)
     result: BinaryDiff = BinaryDiff(left_info, right_info)
@@ -214,4 +283,7 @@ def diff_bytes(left_data: list[int], right_data: list[int]) -> BinaryDiff:
             entry.status = "changed"
         result.entries.append(entry)
     append_section_diffs(result, left_data, right_data)
+    if match_functions:
+        append_function_matches(result, left_data, right_data, left_symbols, right_symbols,
+                                left_indices, right_indices)
     return result

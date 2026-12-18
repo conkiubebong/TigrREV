@@ -1,6 +1,7 @@
 """Synthetic PE export-table parser tests."""
 
 from apps.desktop.model import snapshot_from_bytes
+from engine.diff import BinaryDiff, diff_bytes
 from engine.symbols import SymbolInfo, parse_symbols
 
 
@@ -113,6 +114,15 @@ def test_pe_exports() -> None:
             argument_count = argument_count + 1
     assert argument_count == 1
     assert len(snapshot.assembly_lines) == 6
+
+    renamed: list[int] = image[:]
+    renamed[0x260] = ord("m")
+    comparison: BinaryDiff = diff_bytes(image, renamed, True)
+    assert len(comparison.function_matches) == 1
+    assert comparison.function_matches[0].left_name == "demo"
+    assert comparison.function_matches[0].right_name == "memo"
+    assert comparison.function_matches[0].size == 8
+    assert len(diff_bytes(image, renamed).function_matches) == 0
 
     image[0x320] = 0x21  # A chained fragment cannot size the whole export.
     symbols = parse_symbols(image)

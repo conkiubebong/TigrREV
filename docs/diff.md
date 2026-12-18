@@ -24,17 +24,36 @@ diagnostic. Matching fingerprints are followed by an exact byte comparison.
 Symbol ranges must fit inside one virtual and file-backed mapping. Conflicting
 file offsets for a matching range leave its content unavailable.
 
-Comparison uses the stored bytes, so relocations can change content. Function
-matching across renamed symbols and behavioral equivalence require additional
-evidence.
+Comparison uses the stored bytes, so relocations can change content.
 
 The CLI surface is:
 
 ```text
-tigrrev diff LEFT RIGHT
+tigrrev diff LEFT RIGHT [--match-functions]
 ```
+
+With `--match-functions`, the CLI also looks for a removed function and an
+added function with identical stored bytes. Both inputs must have the same
+format, machine, and bitness. Each candidate needs a unique name and a complete,
+nonempty file-backed executable range. An identically named function or a
+repeated body fingerprint on either side leaves the candidate unmatched.
+ARM and Thumb functions are matched within their respective modes.
+
+The extra `function_match=identical-bytes` rows record names, addresses, and
+size. The original added and removed rows are preserved. An exact byte
+match is evidence for investigating a rename. Calling convention, relocations,
+and external state still matter for behavioral equivalence.
 
 Run the source-backed regression cases with
 `daomai run --strict --path . tests/diff_test.tg`. They cover equal fingerprints
-with different bytes, moved sections, duplicate names, missing ranges, and
-whole-file comparison.
+with different bytes, moved sections, duplicate names and bodies, ARM code
+modes, missing ranges, and whole-file comparison. The x86-64 ELF fixture
+exercises the command with a moved function, a modified body, and duplicate
+bodies.
+
+```sh
+mkdir -p work/function-diff
+cc -shared -nostdlib tests/fixtures/function-diff.S -o work/function-diff/left.so
+cc -shared -nostdlib -DRIGHT_VERSION tests/fixtures/function-diff.S -o work/function-diff/right.so
+tigrrev diff work/function-diff/left.so work/function-diff/right.so --match-functions
+```

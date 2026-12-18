@@ -1,7 +1,7 @@
 """Deterministic binary diff model tests."""
 
 from engine.diff import (DiffEntry, BinaryDiff, symbol_hash, section_hash,
-                         append_section_diffs, diff_bytes)
+                         append_function_matches, append_section_diffs, diff_bytes)
 from engine.binary import BinaryInfo, SectionInfo
 from engine.symbols import SymbolInfo
 
@@ -65,6 +65,37 @@ assert collision.section_entries[0].left_hash == 710395982
 assert collision.section_entries[0].left_hash == collision.section_entries[0].right_hash
 assert collision.section_entries[0].content == "different"
 assert collision.section_entries[0].status == "changed"
+
+left_func: SymbolInfo = SymbolInfo("old", 100, 6, "func", "global", True)
+right_func: SymbolInfo = SymbolInfo("new", 100, 6, "func", "global", True)
+left_functions: list[SymbolInfo] = [left_func]
+right_functions: list[SymbolInfo] = [right_func]
+left_names: dict[str, int] = {"old": 0}
+right_names: dict[str, int] = {"new": 0}
+append_function_matches(collision, collision_left, collision_right, left_functions,
+                        right_functions, left_names, right_names)
+assert len(collision.function_matches) == 0
+append_function_matches(collision, collision_left, collision_left, left_functions,
+                        right_functions, left_names, right_names)
+assert len(collision.function_matches) == 1
+
+thumb_info: BinaryInfo = BinaryInfo("ELF", 32, "arm", 0, [
+    SectionInfo(".text", 100, 6, 0, 6, 6)])
+arm_info: BinaryInfo = BinaryInfo("ELF", 32, "arm", 0, [
+    SectionInfo(".text", 100, 6, 0, 6, 6)])
+thumb_func: SymbolInfo = SymbolInfo("new", 101, 6, "func", "global", True)
+assert symbol_hash(collision_left, thumb_info, thumb_func) == collision.section_entries[0].left_hash
+thumb_functions: list[SymbolInfo] = [thumb_func]
+different_mode: BinaryDiff = BinaryDiff(arm_info, thumb_info)
+append_function_matches(different_mode, collision_left, collision_left, left_functions,
+                        thumb_functions, left_names, right_names)
+assert len(different_mode.function_matches) == 0
+
+left_functions.append(SymbolInfo("alias", 100, 6, "func", "global", True))
+left_names["alias"] = 1
+append_function_matches(collision, collision_left, collision_left, left_functions,
+                        right_functions, left_names, right_names)
+assert len(collision.function_matches) == 1
 
 left_info = BinaryInfo("ELF", 64, "x86-64", 0, [
     SectionInfo(".text", 100, 6, 0, 6, 6), SectionInfo(".bss", 700, 4, 0, 0, 3),

@@ -105,7 +105,7 @@ def usage() -> None:
     print("       tigrrev decompile-name FILE SYMBOL [OUTPUT]")
     print("       tigrrev export-tigr FILE ADDRESS OUTPUT")
     print("       tigrrev export-tigr-index FILE OUTPUT_INDEX [MAX_FUNCTIONS] [MAX_BYTES]")
-    print("       tigrrev diff LEFT RIGHT")
+    print("       tigrrev diff LEFT RIGHT [--match-functions]")
     print("       tigrrev plugins")
     print("       tigrrev plugin FILE NAME")
     print("       tigrrev project-save FILE PROJECT ADDRESS NAME [SECTION] [MAX_BYTES] [SHA256]")
@@ -319,10 +319,10 @@ def run_plugin_file(path: str, name: str) -> int:
     return 0
 
 
-def diff_file(left_path: str, right_path: str) -> int:
+def diff_file(left_path: str, right_path: str, match_functions: bool = False) -> int:
     left_data: list[int] = fs.read_bytes(left_path)
     right_data: list[int] = fs.read_bytes(right_path)
-    diff: BinaryDiff = diff_bytes(left_data, right_data)
+    diff: BinaryDiff = diff_bytes(left_data, right_data, match_functions)
     if diff.left.format == "unknown" or diff.right.format == "unknown":
         print("format=unknown")
         return 1
@@ -348,6 +348,14 @@ def diff_file(left_path: str, right_path: str) -> int:
               + str(section.left_hash) + " right_hash="
               + str(section.right_hash) + " content=" + section.content)
     print("file_content=" + diff.file_content)
+    if match_functions:
+        print("function_matches=" + str(len(diff.function_matches)))
+        for match in diff.function_matches:
+            print("function_match=identical-bytes left_name=" + match.left_name
+                  + " right_name=" + match.right_name
+                  + " left_address=" + str(match.left_address)
+                  + " right_address=" + str(match.right_address)
+                  + " size=" + str(match.size))
     return 0
 
 
@@ -1880,6 +1888,8 @@ def main() -> None:
                                         args[base + 3], args[base + 4]))
     if count == 3 and args[base] == "diff":
         sys.exit(diff_file(args[base + 1], args[base + 2]))
+    if count == 4 and args[base] == "diff" and args[base + 3] == "--match-functions":
+        sys.exit(diff_file(args[base + 1], args[base + 2], True))
     if count == 1 and args[base] == "plugins":
         sys.exit(list_plugins())
     if count == 3 and args[base] == "plugin":
