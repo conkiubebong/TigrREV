@@ -4,6 +4,8 @@ import fs
 from engine.binary import BinaryInfo, inspect_bytes, read_u32
 from engine.cfg import build_cfg
 from engine.dex_decompiler import render_dex_method
+from engine.dex_tigr import render_dex_tigr
+from formats.dex_code import DexCodeItem, read_dex_code_item
 from engine.export_policy import is_export_path_allowed
 from engine.functions import (FunctionInfo, add_function, add_macho_functions, add_symbol_functions,
                               discover_functions, executable_address, is_executable,
@@ -17,7 +19,7 @@ from engine.ssa import SsaFunction, build_ssa
 from engine.structured import render_structured_function_named_symbols
 from engine.symbols import (SymbolInfo, append_sectionless_x86_imports, dex_exception_limit,
                             parse_dex_method_names, parse_symbols)
-from engine.tigr_source import render_register_leaf, render_tigr_source_named_symbols
+from engine.tigr_source import TigrSourceResult, render_register_leaf, render_tigr_source_named_symbols
 from engine.unwind import parse_eh_frame_hdr
 from engine.wasm_decompiler import render_wasm_body
 from engine.wasm_functions import WasmFunctionIndex, read_wasm_functions
@@ -255,8 +257,8 @@ def decompile_binary(data: list[int], info: BinaryInfo, symbols: list[SymbolInfo
     if info.format == "unknown":
         print("format=unknown")
         return 1
-    if output_path != "" and (info.format == "DEX" or info.format == "WASM"):
-        print("export-tigr currently supports native machine functions only")
+    if output_path != "" and info.format == "WASM":
+        print("export-tigr does not support WASM")
         return 1
     unwind_starts: list[int] = parse_eh_frame_hdr(data, info)
     if info.machine == "arm" and thumb_mode:
@@ -265,6 +267,19 @@ def decompile_binary(data: list[int], info: BinaryInfo, symbols: list[SymbolInfo
         method_names: list[str] = parse_dex_method_names(data)
         for symbol in symbols:
             if symbol.address == address and symbol.defined:
+                if output_path != "":
+                    if not output_path.endswith(".tg"):
+                        print("DEX export requires a .tg destination")
+                        return 2
+                    item: DexCodeItem = read_dex_code_item(data, address, address + symbol.size)
+                    source_dex: TigrSourceResult = render_dex_tigr(data, item, symbol)
+                    if not source_dex.complete:
+                        for warning_dex in source_dex.warnings:
+                            print("error=" + warning_dex)
+                        return 1
+                    fs.write_text(output_path, source_dex.source)
+                    print("exported=" + output_path + " complete=True warnings=0")
+                    return 0
                 rendered_dex: str = render_dex_method(data, address,
                                                        symbol.name,
                                                        method_names, address + symbol.size,

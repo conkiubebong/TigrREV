@@ -74,4 +74,21 @@ public final class DalvikBoundsFixture {
         }
         return result;
     }
+
+    public static int scalarBits(int value, int count) {
+        int left = value << count;
+        int signed = value >> count;
+        int unsigned = value >>> count;
+        return ((left | signed) & ~unsigned) + (31 - value) - count;
+    }
+
+    public static int scalarSwap(int limit, int left, int right) {
+        while (limit > 0) {
+            int previous = left;
+            left = right;
+            right = previous;
+            limit--;
+        }
+        return left * 31 + right;
+    }
 }

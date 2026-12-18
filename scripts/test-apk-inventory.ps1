@@ -423,9 +423,21 @@ try {
     $ir = @(& $cli dex-ir $crossApk classes2.dex 400)
     if ($LASTEXITCODE -ne 0 -or $ir -cnotcontains "apk_member=classes2.dex member_sha256=$targetHash" -or
             $ir -cnotcontains 'ir=416 size=2 reg.move reads=[] writes=[v0] immediate=1 effects=[width=32]' -or
-            $ir -cnotcontains 'ssa=418 control.return reads=[v0#2] writes=[]') {
+            $ir -cnotcontains 'ssa=418 control.return reads=[v0#1] writes=[]') {
         throw "APK DEX IR did not preserve the selected member's value flow: $ir"
     }
+    $scalarTigr = Join-Path $work 'dex-scalar.tg'
+    $export = @(& $cli export-dex-tigr $crossApk classes2.dex 400 $scalarTigr)
+    if ($LASTEXITCODE -ne 0 -or $export -cnotcontains "apk_member=classes2.dex member_sha256=$targetHash" -or
+            $export -cnotcontains "exported=$scalarTigr complete=True warnings=0") {
+        throw "APK DEX Tigr export failed: $export"
+    }
+    Add-Content -LiteralPath $scalarTigr -Value 'assert LTarget___call_400(-2147483648) == 1'
+    $scalarExe = Join-Path $work 'dex-scalar.exe'
+    & daomai build --strict $scalarTigr --path . -o $scalarExe
+    if ($LASTEXITCODE -ne 0) { throw 'APK DEX scalar Tigr candidate did not compile' }
+    & $scalarExe
+    if ($LASTEXITCODE -ne 0) { throw 'APK DEX scalar Tigr candidate returned the wrong value' }
     $calls = @(& $cli dex-calls $crossApk classes.dex 400)
     $prefix = 'call_site=424 method_index=0 opcode=invoke-static reference=LTarget;->call(I)I status='
     if ($LASTEXITCODE -ne 0 -or $calls -cnotcontains

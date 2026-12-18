@@ -1,0 +1,137 @@
+"""Emit Tigr for the scalar Dalvik SSA subset with an exact method prototype."""
+
+from engine.dex_ir import DexScalarAnalysis, analyze_dex_scalar
+from engine.dex_native import DexTables, dex_method_identity
+from engine.pseudocode import safe_function_name
+from engine.ssa import SsaBlock, SsaInstruction
+from engine.symbols import SymbolInfo
+from engine.tigr_source import TigrSourceResult, normalize_value
+from formats.dex_code import DexCodeItem
+
+
+def dex_tigr_expression(instruction: SsaInstruction) -> str:
+    opcode: str = instruction.opcode
+    if opcode == "reg.move":
+        return normalize_value(instruction.reads[0]) if len(instruction.reads) != 0 else str(instruction.immediate)
+    left: str = normalize_value(instruction.reads[0])
+    if opcode == "reg.neg":
+        return "dex_i32(-" + left + ")"
+    if opcode == "reg.mvn":
+        return "dex_i32(~" + left + ")"
+    right: str = str(instruction.immediate) if opcode.endswith("_imm") else normalize_value(instruction.reads[1])
+    operation: str = opcode[4:opcode.find("_")]
+    names: list[str] = ["add", "sub", "mul", "rsub", "and", "orr", "eor", "lsl", "asr", "lsr"]
+    operators: list[str] = ["+", "-", "*", "-", "&", "|", "^", "<<", ">>", ">>"]
+    if operation == "rsub":
+        return "dex_i32(" + right + " - " + left + ")"
+    if operation == "lsr":
+        left = "(" + left + " & 4294967295)"
+    if "shift_count_mask=31" in instruction.effects:
+        right = "(" + right + " & 31)"
+    return "dex_i32(" + left + " " + operators[names.index(operation)] + " " + right + ")"
+
+
+def emit_dex_transfer(lines: list[str], indent: str, source: int, target: SsaBlock) -> None:
+    if len(target.phis) > 0:
+        predecessor: int = target.predecessors.index(source)
+        for index in range(len(target.phis)):
+            value: str = normalize_value(target.phis[index].incoming[predecessor])
+            lines.append(indent + "phi_tmp_" + str(index) + " = " + value)
+        for index in range(len(target.phis)):
+            lines.append(indent + normalize_value(target.phis[index].result) + " = phi_tmp_" + str(index))
+    lines.append(indent + "block = " + str(target.start))
+
+
+def render_dex_tigr(data: list[int], item: DexCodeItem, symbol: SymbolInfo) -> TigrSourceResult:
+    result: TigrSourceResult = TigrSourceResult()
+    tables: DexTables = DexTables(data)
+    identity: str = dex_method_identity(data, tables, symbol.dex_method_index)
+    prototype: int = identity.find("(")
+    parameters: str = identity[prototype + 1:-2] if identity.endswith(")I") else ""
+    if symbol.dex_flags & 8 == 0 or prototype < 0 or not identity.endswith(")I") \
+            or len(parameters) != item.incoming or parameters.replace("I", "") != "":
+        result.complete = False
+        result.warnings.append("Dalvik export requires an exact static (int...) -> int prototype")
+        return result
+    analysis: DexScalarAnalysis = analyze_dex_scalar(data, item)
+    if analysis.error != "":
+        result.complete = False
+        result.warnings.append(analysis.error)
+        return result
+
+    locals: list[str] = []
+    indices: dict[int, int] = {}
+    phi_count: int = 0
+    for index in range(len(analysis.ssa.blocks)):
+        block: SsaBlock = analysis.ssa.blocks[index]
+        indices[block.start] = index
+        if len(block.phis) > phi_count:
+            phi_count = len(block.phis)
+        for phi in block.phis:
+            if "undef" in phi.incoming:
+                result.complete = False
+                result.warnings.append("undefined Dalvik phi input at " + str(block.start))
+                return result
+            locals.append(normalize_value(phi.result))
+        for instruction in block.instructions:
+            if "undef" in instruction.reads or (instruction.opcode == "control.return" and len(instruction.reads) != 1):
+                result.complete = False
+                result.warnings.append("undefined Dalvik register or inconsistent return at " + str(instruction.address))
+                return result
+            for value in instruction.writes:
+                locals.append(normalize_value(value))
+
+    lines: list[str] = [
+        "# Dalvik method " + identity + " at code_off " + str(symbol.address),
+        "def dex_i32(value: int) -> int:",
+        "    return (value & 2147483647) - (value & 2147483648)",
+        "",
+    ]
+    arguments: list[str] = []
+    for index in range(item.incoming):
+        arguments.append("arg" + str(index) + ": int")
+    name: str = safe_function_name(symbol.name) + "_" + str(symbol.address)
+    lines.append("def " + name + "(" + ", ".join(arguments) + ") -> int:")
+    for value in locals:
+        lines.append("    " + value + ": int = 0")
+    for index in range(phi_count):
+        lines.append("    phi_tmp_" + str(index) + ": int = 0")
+    multiple: bool = len(analysis.ssa.blocks) > 1
+    if multiple:
+        lines.append("    block: int = " + str(analysis.ssa.entry))
+        lines.append("    while True:")
+    indent: str = "            " if multiple else "    "
+    operators: dict[str, str] = {"eq": "==", "ne": "!=", "lt": "<", "ge": ">=", "gt": ">", "le": "<="}
+    for index in range(len(analysis.ssa.blocks)):
+        block = analysis.ssa.blocks[index]
+        if multiple:
+            lines.append(("        if " if index == 0 else "        elif ") + "block == " + str(block.start) + ":")
+        terminal: bool = False
+        for instruction in block.instructions:
+            if instruction.opcode == "reg.input":
+                for argument in range(len(instruction.writes)):
+                    lines.append(indent + normalize_value(instruction.writes[argument])
+                                 + " = dex_i32(arg" + str(argument) + ")")
+            elif instruction.opcode == "control.return":
+                lines.append(indent + "return " + normalize_value(instruction.reads[0]))
+                terminal = True
+            elif instruction.opcode == "control.jump":
+                emit_dex_transfer(lines, indent, block.start, analysis.ssa.blocks[indices[instruction.target]])
+                terminal = True
+            elif instruction.opcode == "control.branch_condition":
+                condition: str = normalize_value(instruction.reads[0]) + " " + operators[instruction.condition] \
+                    + " " + normalize_value(instruction.reads[1])
+                lines.append(indent + "if " + condition + ":")
+                emit_dex_transfer(lines, indent + "    ", block.start, analysis.ssa.blocks[indices[instruction.target]])
+                lines.append(indent + "else:")
+                emit_dex_transfer(lines, indent + "    ", block.start, analysis.ssa.blocks[index + 1])
+                terminal = True
+            elif instruction.opcode != "nop":
+                lines.append(indent + normalize_value(instruction.writes[0]) + " = " + dex_tigr_expression(instruction))
+        if not terminal:
+            emit_dex_transfer(lines, indent, block.start, analysis.ssa.blocks[index + 1])
+    if multiple:
+        lines.append("        else:")
+        lines.append("            raise ValueError(\"invalid Dalvik block\")")
+    result.source = "\n".join(lines) + "\n"
+    return result

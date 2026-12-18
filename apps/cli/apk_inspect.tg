@@ -561,9 +561,13 @@ def report_apk_dex_call_dot(archive: ZipFile, member: str, digest: str, address:
 
 
 def analyze_apk_dex(path: str, member: str, operation: str, offset_text: str = "",
-                    trace_path: str = "") -> int:
+                    trace_path: str = "", output_path: str = "") -> int:
     if not is_dex_member(member):
         print("expected a canonical root DEX member such as classes.dex or classes2.dex")
+        return 2
+    if operation == "export-dex-tigr" and (output_path == path or not output_path.endswith(".tg")
+                                           or not decompile_output_allowed(output_path)):
+        print("APK DEX export requires a separate .tg destination")
         return 2
     address: int = 0
     if operation != "dex-symbols":
@@ -602,7 +606,7 @@ def analyze_apk_dex(path: str, member: str, operation: str, offset_text: str = "
             return 0
         if operation == "dex-cfg" or operation == "dex-ir":
             return report_dex_method(data, symbols, address, operation)
-        return decompile_binary(data, info, symbols, address, "", False)
+        return decompile_binary(data, info, symbols, address, output_path, False)
     except Exception as error:
         print("APK DEX analysis error: malformed or unreadable archive")
         return 1
@@ -724,6 +728,9 @@ def decompile_apk_jni(path: str, trace_path: str, method: str, output: str, abi_
 def main() -> None:
     arguments: list[str] = sys.argv
     count: int = len(arguments)
+    if (count == 5 or count == 6) and arguments[count - 5] == "export-dex-tigr":
+        sys.exit(analyze_apk_dex(arguments[count - 4], arguments[count - 3], "export-dex-tigr",
+                                 arguments[count - 2], "", arguments[count - 1]))
     if (count == 5 or count == 6) and arguments[count - 5] == "dex-call-dot" and arguments[count - 1] != "":
         sys.exit(analyze_apk_dex(arguments[count - 4], arguments[count - 3], "dex-call-dot",
                                  arguments[count - 2], arguments[count - 1]))
@@ -767,6 +774,7 @@ def main() -> None:
     print("       tigrrev-apk dex-symbols APK MEMBER")
     print("       tigrrev-apk dex-cfg|dex-calls|dex-ir|decompile-dex APK MEMBER CODE_OFF")
     print("       tigrrev-apk dex-call-dot APK MEMBER CODE_OFF [TRACE]")
+    print("       tigrrev-apk export-dex-tigr APK MEMBER CODE_OFF OUTPUT.tg")
     print("       tigrrev-apk decompile-native APK MEMBER SYMBOL OUTPUT.tg [--call-abi CONTRACT]")
     print("       tigrrev-apk decompile-jni APK TRACE OWNER METHOD DESCRIPTOR OUTPUT.tg [--abi CONTRACT]")
     sys.exit(2)

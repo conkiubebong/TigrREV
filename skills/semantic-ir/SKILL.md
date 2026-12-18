@@ -47,3 +47,8 @@ registers on a synthetic entry. Verify 32-bit result width, shift-count
 mask, and signed ordered comparisons against `dexdump`. At each phi,
 retain the predecessor that supplies the value, including a backward
 edge to the first instruction.
+
+For Dalvik Tigr export, check the exact static integer prototype and all SSA
+operands before writing a candidate. Copy phi operands into temporaries on
+each predecessor edge. Replay signed overflow, masked shifts, and loops
+whose phis exchange values against the original Java fixture.

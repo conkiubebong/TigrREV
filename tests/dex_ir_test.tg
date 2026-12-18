@@ -1,7 +1,11 @@
 """Bounded Dalvik lifting, register SSA and control-flow joins."""
 
 from engine.dex_ir import DexScalarAnalysis, analyze_dex_scalar
+from engine.dex_tigr import render_dex_tigr
+from engine.symbols import SymbolInfo, parse_symbols
+from engine.tigr_source import TigrSourceResult
 from formats.dex_code import DexCodeItem, read_dex_code_item
+from tests.fixtures.dex_native_fixture import cross_member_dex_fixture
 
 
 def analyze_words(words: list[int], registers: int, incoming: int = 0, tries: int = 0) -> DexScalarAnalysis:
@@ -54,4 +58,18 @@ division: DexScalarAnalysis = analyze_words([0x0093, 0, 0x000F], 1)
 assert division.error == "unsupported Dalvik instruction div-int at 16"
 exception: DexScalarAnalysis = analyze_words([0x000E], 1, 0, 1)
 assert exception.error == "exception handlers require exceptional SSA"
+
+static_dex: list[int] = cross_member_dex_fixture(False)
+static_symbols: list[SymbolInfo] = parse_symbols(static_dex)
+static_item: DexCodeItem = read_dex_code_item(static_dex, 400, len(static_dex))
+static_source: TigrSourceResult = render_dex_tigr(static_dex, static_item, static_symbols[0])
+assert static_source.complete and "def LTarget___call_400(arg0: int) -> int:" in static_source.source
+assert "return v0_v1" in static_source.source
+
+caller_dex: list[int] = cross_member_dex_fixture(True)
+caller_symbols: list[SymbolInfo] = parse_symbols(caller_dex)
+caller_item: DexCodeItem = read_dex_code_item(caller_dex, 400, len(caller_dex))
+instance_source: TigrSourceResult = render_dex_tigr(caller_dex, caller_item, caller_symbols[0])
+assert not instance_source.complete and instance_source.source == ""
+assert "exact static" in instance_source.warnings[0]
 print("Dalvik TigrIL and SSA tests: ok")

@@ -67,6 +67,7 @@ truncated input, invalid indices and unresolved version resources.
 .\out\tigrrev-apk.exe dex-calls work\app.apk classes2.dex 400
 .\out\tigrrev-apk.exe dex-ir work\app.apk classes2.dex 400
 .\out\tigrrev-apk.exe decompile-dex work\app.apk classes2.dex 400
+.\out\tigrrev-apk.exe export-dex-tigr work\app.apk classes2.dex 400 work\scalar.tg
 ```
 
 Choose the decimal `code_off` from `dex-symbols` for the same member.
@@ -76,6 +77,9 @@ one regular manifest and one unique regular entry at the requested
 canonical `classes*.dex` path. The member is read into memory under the
 8 MiB compressed and uncompressed size limits. CFG and pseudocode use the
 same bounded method analyzers as standalone DEX. [DEX method analysis](../dex.md)
+
+`export-dex-tigr` uses the same [static integer subset](../dex.md#export-a-scalar-method-to-tigr)
+as standalone DEX export.
 
 The call report keeps the full DEX method prototype. For a native
 reference, use that identity with `analyze` or `analyze-runtime` to inspect

@@ -86,6 +86,7 @@ def cross_member_dex_fixture(caller: bool) -> list[int]:
         # Two static overloads in the target member, each with a code item.
         put_word(data, 216, 3)
         definitions = [0, 0, 2, 0, 0, 9, 0x90, 3, 1, 9, 0xB4, 3]
+        data[402] = 1
         put_word(data, 412, 2)
         data[416] = 0x12
         data[417] = 0x10

@@ -92,7 +92,27 @@ first decoded instruction can merge with the actual entry path.
 The limit is 256 registers and 4,096 code units. Methods with opaque
 operations, exception regions, unresolved edges, or unreachable blocks
 receive diagnostics. The first pass models register words and leaves
-managed types, calls, memory, exception states, and Tigr emission open.
+managed types, calls, memory, and exception states open.
+
+## Export a scalar method to Tigr
+
+```powershell
+.\out\tigrrev.exe export-tigr work\classes.dex CODE_OFF work\scalar.tg
+.\out\tigrrev-apk.exe export-dex-tigr work\app.apk classes2.dex CODE_OFF work\scalar-apk.tg
+daomai build --strict work\scalar.tg -o work\scalar.exe
+```
+
+Export requires a defined static method whose exact DEX prototype takes
+zero or more `int` arguments and returns `int`. It validates the bounded
+SSA body and rejects undefined values or operations outside the scalar
+subset before writing the file. The exported function name combines
+the sanitized class and method with the decimal `code_off`.
+
+Generated Tigr uses signed 32-bit results inside the Tigr `int` type and
+masks shift counts to five bits. Multi-block methods use a dispatcher.
+Each edge copies its phi inputs through temporaries before updating
+destination variables, including on loop back edges. Compile the result
+with a caller to exercise the reconstructed function.
 
 ## Compare with Android build tools
 
@@ -140,3 +160,8 @@ For `scalarJoin`, compare the signed branch, XOR, multiply, and loop
 updates from `dexdump -d` with `dex-ir`. D8 places the merge at the loop
 header. Its phis retain the values from both arms and the updated values
 from the back edge.
+
+Export `scalarJoin`, `scalarBits`, and `scalarSwap` to check branching
+and arithmetic, signed and unsigned shifts, and simultaneous loop
+assignments. Use the Java fixture as the reference for the exported
+functions.
