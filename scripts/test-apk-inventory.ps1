@@ -201,8 +201,9 @@ try {
         if ($source -cnotmatch "= tigr_local_${target}\(x10_v[0-9]+\) # ELF direct call ABI contract: i64 mix\(i64\)") {
             throw 'RV64 direct call did not retain the a0 value or declaration'
         }
-        if ($source -cnotmatch "(?m)^def tigr_local_${target}\(arg_x10: int\) -> int:[ \t]*\r?\n    x10_v1 = arg_x10 \^ 5[ \t]*\r?\n    return x10_v1[ \t]*\r?$") {
-            throw 'RV64 direct call did not link the register-only mix body'
+        if ($source -cnotmatch "(?m)^def tigr_local_${target}\(arg_x10: int\) -> int:\r?$" -or
+                $source -cnotmatch '(?m)^    x10_v2 = wrap_add_i64\(x10_v1, 1\)\r?$') {
+            throw 'RV64 direct call did not link the arithmetic mix body'
         }
         if ($source -cmatch '(?m)^# - external call stub requires a target runtime adapter[ \t]*\r?$') {
             throw 'RV64 bound sum retained the external call stub warning'
@@ -244,11 +245,11 @@ try {
         Write-Host 'RV64 APK direct call ABI: ok (SHA-256, exact target, a0, native build and rejected clobbers)'
         if ($WslRv64Objdump) {
             & wsl.exe -- $WslRv64Clang --target=riscv64-linux-gnu -march=rv64gc -O2 -ffreestanding `
-                -fPIC -nostdlib -static -fuse-ld=lld -DTEST_SUM_CALLS `
+                -fPIC -nostdlib -static -fuse-ld=lld -DTEST_SUM_CALLS -DTEST_RV64_CALL_EVIDENCE `
                 "$wslRepo/tests/fixtures/acceptance-compiler.c" `
                 "$wslRepo/tests/fixtures/acceptance-compiler-runner.c" -o "$wslWork/rv64-sum-original"
             if ($LASTEXITCODE -ne 0) { throw 'could not build the native RV64 sum reference' }
-            foreach ($function in @(@('sum_calls', 25), @('mix', 2))) {
+            foreach ($function in @(@('sum_calls', 25), @('mix', 4))) {
                 $memberCode = @(Get-Rv64FixtureInstructions $function[0] "$wslWork/libcall-contract.so")
                 $referenceCode = @(Get-Rv64FixtureInstructions $function[0] "$wslWork/rv64-sum-original")
                 if ($memberCode.Count -ne $function[1] -or

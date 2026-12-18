@@ -1597,6 +1597,11 @@ def lift_riscv_instruction(instruction: RiscvInstruction) -> IrInstruction:
     if mnemonic == "addiw" or mnemonic == "addw" or mnemonic == "subw" \
             or mnemonic == "c.addiw" or mnemonic == "c.addw" or mnemonic == "c.subw":
         ir.effects.append("sign_extend_i32_result")
+    elif instruction.register_width == 64:
+        if ir.opcode == "reg.add_imm" or ir.opcode == "reg.add_reg":
+            ir.effects.append("wrap_add_i64")
+        elif ir.opcode == "reg.sub_reg":
+            ir.effects.append("wrap_sub_i64")
     return ir
 
 

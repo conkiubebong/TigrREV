@@ -274,7 +274,12 @@ overflow. The bound adapter also rejected a read past its buffer.
 
 `scripts\test-riscv-reconstruction.ps1` includes a compressed conditional
 branch and checks both outcomes against the original under QEMU and the
-generated Tigr library on Linux x86-64. The word-arithmetic and shift
+generated Tigr library on Linux x86-64. The full-width arithmetic cases
+exercise `ADD`, `ADDI` and `SUB` across both signed 64-bit limits.
+The generated helpers preserve the low 64 bits without requiring the host
+to evaluate an overflowing signed expression. See
+[the RISC-V integer computational instructions](https://github.com/riscv/riscv-isa-manual/blob/main/src/unpriv/rv32.adoc).
+The word-arithmetic and shift
 fixtures check both compressed and four-byte forms with full-width boundary
 inputs. The shift fixture exercises left, logical-right, and
 arithmetic-right shifts at 63 bits and their RV64 word counterparts at

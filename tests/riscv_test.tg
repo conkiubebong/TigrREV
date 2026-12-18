@@ -27,7 +27,10 @@ def test_common_instructions() -> None:
     lifted = lift_riscv_block(instructions)
     graph = build_cfg(lifted)
     text = render_function(build_ssa(graph, lifted))
-    assert text.find(" + ") >= 0
+    assert text.find("wrap_add_i64(") >= 0
+    rv32 = lift_riscv_block(decode_block(code, 0, 0x1000, 2, -1, 32))
+    assert "wrap_add_i64" not in rv32[0].effects
+    assert "wrap_add_i64" not in rv32[1].effects
     assert text.find("memory[") >= 0
 
 
@@ -243,8 +246,10 @@ def test_mixed_width_data_flow() -> None:
     assert lifted[5].opcode == "control.return"
     text: str = render_function(build_ssa(build_cfg(lifted), lifted))
     assert text.find("return ") >= 0
-    assert text.find(" + -3") >= 0
-    assert text.find(" + 32") >= 0
+    assert "wrap_add_i64" in lifted[1].effects
+    assert "wrap_add_i64" in lifted[3].effects
+    assert text.find(", -3)") >= 0
+    assert text.find(", 32)") >= 0
 
 
 def test_sparse_argument_slots() -> None:
@@ -255,7 +260,7 @@ def test_sparse_argument_slots() -> None:
     result = render_tigr_source(function)
     assert result.complete
     assert result.source.find("(arg_x10: int, arg_x11: int, arg_x12: int)") >= 0
-    assert result.source.find("arg_x12 - arg_x10") >= 0
+    assert result.source.find("wrap_sub_i64(arg_x12, arg_x10)") >= 0
 
 
 def test_direct_branch_returns() -> None:

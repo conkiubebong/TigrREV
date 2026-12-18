@@ -7,7 +7,13 @@ unsigned indexed_load(const volatile unsigned *words, unsigned index) {
 }
 
 __attribute__((noinline)) unsigned mix(unsigned value) {
+#if defined(TEST_RV64_CALL_EVIDENCE)
+    long adjusted = (int)value ^ 5L;
+    __asm__("addi %0, %0, 1" : "+r"(adjusted));
+    return (unsigned)adjusted;
+#else
     return value ^ 5u;
+#endif
 }
 
 unsigned sum_calls(const volatile unsigned *words, unsigned count) {

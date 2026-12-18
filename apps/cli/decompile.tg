@@ -37,7 +37,7 @@ def section_file_offset(info: BinaryInfo, address: int) -> int:
 
 
 def link_rv64_register_leaves(data: list[int], info: BinaryInfo,
-                              symbols: list[SymbolInfo]) -> dict[str, str]:
+                              symbols: list[SymbolInfo], linked_effects: list[str]) -> dict[str, str]:
     bodies: dict[str, str] = {}
     sizes: dict[str, int] = {}
     for symbol in symbols:
@@ -72,6 +72,10 @@ def link_rv64_register_leaves(data: list[int], info: BinaryInfo,
                 body: str = render_rv64_register_leaf(lifted, name, symbol.abi_arity)
                 if body != "":
                     bodies[name] = body
+                    for instruction in lifted:
+                        for effect in instruction.effects:
+                            if effect not in linked_effects:
+                                linked_effects.append(effect)
             break
     return bodies
 
@@ -312,10 +316,11 @@ def decompile_binary(data: list[int], info: BinaryInfo, symbols: list[SymbolInfo
             print(("ELF direct call" if direct else "APK import") + " ABI contract error: " + abi_error)
             return 1
         bodies: dict[str, str] = {}
+        linked_effects: list[str] = []
         if direct and len(call_abis) > 0:
-            bodies = link_rv64_register_leaves(data, info, symbols)
+            bodies = link_rv64_register_leaves(data, info, symbols, linked_effects)
         source = render_tigr_source_named_symbols(function_ssa,
-                                                  display_name, symbols, bodies)
+                                                  display_name, symbols, bodies, linked_effects)
         if trace_entry and not exact_symbol:
             boundary: str = selected.end_source
             if selected.end == next_trace_address and selected.end_source == "next-seed":

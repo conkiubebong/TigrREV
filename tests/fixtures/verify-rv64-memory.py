@@ -91,7 +91,12 @@ def bind_sum(source_path: Path, bound_path: Path) -> None:
         ast.unparse(leaf.args) != "arg_x10: int"
         or leaf.returns is None
         or ast.unparse(leaf.returns) != "int"
-        or lines_of(leaf.body) != ["x10_v1 = arg_x10 ^ 5", "return x10_v1"]
+        or lines_of(leaf.body) != [
+            "x10_v1 = arg_x10 ^ 5",
+            "x10_v2 = wrap_add_i64(x10_v1, 1)",
+            "x10_v3 = sign_extend_i32(sign_extend_i32(x10_v2) + 0)",
+            "return x10_v3",
+        ]
     ):
         raise SystemExit("expected the linked register-only mix body")
 
@@ -99,7 +104,7 @@ def bind_sum(source_path: Path, bound_path: Path) -> None:
     # The guest word buffer is separate from this private ABI frame.
     body = entry.body
     if lines_of(body[:5]) != [
-        "x2_v1 = stack_entry + -32",
+        "x2_v1 = wrap_add_i64(stack_entry, -32)",
         "memory_write_slot('memory[x2, 24]', return_link)",
         "memory_write_slot('memory[x2, 16]', undef)",
         "memory_write_slot('memory[x2, 8]', undef)",
@@ -109,11 +114,11 @@ def bind_sum(source_path: Path, bound_path: Path) -> None:
         "x8_v6 = memory_read(0)",
         "x9_v5 = memory_read(0)",
         "x18_v4 = memory_read(0)",
-        "x2_v4 = x2_v1 + 32",
+        "x2_v4 = wrap_add_i64(x2_v1, 32)",
     ]:
         raise SystemExit("sum_calls no longer has the verified private frame")
     scalar_body = body[5:-6] + body[-1:]
-    allowed_calls = {leaf.name, "memory_read_u32_at", "sign_extend_i32"}
+    allowed_calls = {leaf.name, "memory_read_u32_at", "sign_extend_i32", "wrap_add_i64"}
     if any(
         (isinstance(node, ast.Name) and node.id in
          {"undef", "stack_entry", "return_link", "x2_v1", "x2_v4", "x1_v3", "x8_v6", "x9_v5", "x18_v4"})
@@ -153,7 +158,7 @@ def verify(results_path: Path, library_path: Path, function: str) -> None:
     candidate.restype = ctypes.c_int64
     for base, index, reference in records:
         if function == "sum_calls":
-            expected = sum(fixture_word(entry) ^ 5 for entry in range(base, base + index)) & MASK
+            expected = sum((fixture_word(entry) ^ 5) + 1 for entry in range(base, base + index)) & MASK
         else:
             expected = (fixture_word(base + index) + 1) & MASK
         if expected >= 0x80000000:

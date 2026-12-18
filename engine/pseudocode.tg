@@ -597,6 +597,8 @@ def render_instruction_with_symbols(instruction: SsaInstruction,
     if instruction.opcode == "reg.add_reg" or instruction.opcode == "reg.sub_reg":
         operation: str = "+" if instruction.opcode == "reg.add_reg" else "-"
         right: str = second(instruction.reads, "unknown")
+        if "wrap_add_i64" in instruction.effects:
+            return destination + " = wrap_add_i64(" + source + ", " + right + ");"
         if "wrap_sub_i64" in instruction.effects:
             return destination + " = wrap_sub_i64(" + source + ", " + right + ");"
         for effect in instruction.effects:
@@ -637,6 +639,8 @@ def render_instruction_with_symbols(instruction: SsaInstruction,
                 return destination + " = &" + effect_address[11:] + ";"
         return destination + " = address(" + str(instruction.immediate) + ");"
     if instruction.opcode == "reg.add_imm":
+        if "wrap_add_i64" in instruction.effects:
+            return destination + " = wrap_add_i64(" + source + ", " + str(instruction.immediate) + ");"
         return destination + " = " + result_expression(
             instruction, arithmetic_operand(instruction, source)
             + " + " + str(instruction.immediate)) + ";"

@@ -52,6 +52,40 @@ $fixtures = @(
         )
     }
     @{
+        Id = "overflow-add"; Symbol = "rv_overflow_add"; Count = 2; Arity = 2
+        Source = "acceptance-riscv-overflow.s"
+        Cases = @(
+            @{ Arguments = "9223372036854775807,1"; Result = "-9223372036854775808" }
+            @{ Arguments = "-9223372036854775808,-1"; Result = "9223372036854775807" }
+            @{ Arguments = "4294967296,7"; Result = "4294967303" }
+        )
+    }
+    @{
+        Id = "overflow-addi-positive"; Symbol = "rv_overflow_addi_positive"; Count = 2; Arity = 1
+        Source = "acceptance-riscv-overflow.s"; Address = 8; FileOffset = 72
+        Cases = @(
+            @{ Arguments = "9223372036854775807"; Result = "-9223372036854775808" }
+            @{ Arguments = "9223372036854775806"; Result = "9223372036854775807" }
+        )
+    }
+    @{
+        Id = "overflow-addi-negative"; Symbol = "rv_overflow_addi_negative"; Count = 2; Arity = 1
+        Source = "acceptance-riscv-overflow.s"; Address = 16; FileOffset = 80
+        Cases = @(
+            @{ Arguments = "-9223372036854775808"; Result = "9223372036854775807" }
+            @{ Arguments = "-9223372036854775807"; Result = "-9223372036854775808" }
+        )
+    }
+    @{
+        Id = "overflow-sub"; Symbol = "rv_overflow_sub"; Count = 2; Arity = 2
+        Source = "acceptance-riscv-overflow.s"; Address = 24; FileOffset = 88
+        Cases = @(
+            @{ Arguments = "9223372036854775807,-1"; Result = "-9223372036854775808" }
+            @{ Arguments = "-9223372036854775808,1"; Result = "9223372036854775807" }
+            @{ Arguments = "4294967296,7"; Result = "4294967289" }
+        )
+    }
+    @{
         Id = "word"; Symbol = "rv_word"; Count = 8; Arity = 2
         March = "rv64gc"
         Cases = @(

@@ -313,6 +313,34 @@ def test_rv64_linkable_leaf() -> None:
     assert render_rv64_register_leaf(load, "tigr_local_4096", 1) == ""
 
 
+def test_linked_rv64_leaf_supplies_arithmetic_helper() -> None:
+    code: list[int] = [0x33, 0x05, 0xB5, 0, 0x82, 0x80]
+    callee = lift_riscv_block(decode_riscv(code, 0, 0x1000, 2))
+    leaf: str = render_rv64_register_leaf(callee, "tigr_local_4096", 2)
+    assert "x10_v1 = wrap_add_i64(arg_x10, arg_x11)" in leaf
+    caller: SsaFunction = SsaFunction(0x2000)
+    caller.architecture = "riscv"
+    block: SsaBlock = SsaBlock(0x2000)
+    call: SsaInstruction = SsaInstruction(0x2000, "control.call")
+    call.target = 0x1000
+    call.call_arguments = ["40", "2"]
+    call.writes = ["x10#1"]
+    call.call_result_used = True
+    returned: SsaInstruction = SsaInstruction(0x2004, "control.return")
+    returned.reads = ["x10#1"]
+    block.instructions = [call, returned]
+    caller.blocks.append(block)
+    symbol: SymbolInfo = SymbolInfo("helper", 0x1000, 6, "func", "local", True)
+    symbol.abi_arity = 2
+    symbols: list[SymbolInfo] = [symbol]
+    bodies: dict[str, str] = {"tigr_local_4096": leaf}
+    linked_effects: list[str] = callee[0].effects
+    result = render_tigr_source_named_symbols(caller, "caller", symbols, bodies, linked_effects)
+    assert result.complete
+    assert "def wrap_add_i64(" in result.source
+    assert "x10_v1 = tigr_local_4096(40, 2)" in result.source
+
+
 test_straight_line_source()
 test_condition_literals_are_valid_tigr()
 test_condition_runtime_gap_is_explicit()
@@ -329,4 +357,5 @@ test_arm64_cbz_and_sparse_abi()
 test_arm64_move_wide_lanes()
 test_adjacent_arm64_signed_compare()
 test_rv64_linkable_leaf()
+test_linked_rv64_leaf_supplies_arithmetic_helper()
 print("Tigr source tests: ok")

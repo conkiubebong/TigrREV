@@ -98,13 +98,13 @@ def decode_compressed(half: int, address: int, bits: int = 64) -> Instruction:
             | ((half << 1) & 0x40) | ((half << 4) & 0x180) | ((half << 3) & 0x20)
         if stack_delta != 0:
             return Instruction(address, 2, "c.addi16sp",
-                               "x2, #" + str(signed_bits(stack_delta, 10)))
+                               "x2, #" + str(signed_bits(stack_delta, 10)), bits)
     if encoding == 0x0001 or encoding == 0x4001 or (encoding == 0x2001 and bits == 64):
         immediate: int = signed_bits(imm6, 6)
         if rd != 0 and (encoding != 0x0001 or immediate != 0):
             name: str = "c.li" if encoding == 0x4001 else "c.addiw" if encoding == 0x2001 else "c.addi"
             return Instruction(address, 2, name,
-                               reg_name(rd) + ", #" + str(immediate))
+                               reg_name(rd) + ", #" + str(immediate), bits)
     if encoding == 0xA001 or (encoding == 0x2001 and bits == 32):
         displacement: int = ((half >> 1) & 0x800) | ((half >> 7) & 0x10) \
             | ((half >> 1) & 0x300) | ((half << 2) & 0x400) \
@@ -125,7 +125,7 @@ def decode_compressed(half: int, address: int, bits: int = 64) -> Instruction:
             names: list[str] = ["c.sub", "c.xor", "c.or", "c.and"]
             name = ("c.subw" if operation == 0 else "c.addw") if word_op else names[operation]
             return Instruction(address, 2, name, reg_name(8 + ((half >> 7) & 7))
-                               + ", " + reg_name(8 + ((half >> 2) & 7)))
+                               + ", " + reg_name(8 + ((half >> 2) & 7)), bits)
     if imm6 > 0 and imm6 < bits:
         if encoding == 0x0002 and rd != 0:
             return Instruction(address, 2, "c.slli", reg_name(rd) + ", #" + str(imm6), bits)
@@ -141,7 +141,7 @@ def decode_compressed(half: int, address: int, bits: int = 64) -> Instruction:
         if rd != 0 and rs2 != 0:
             mnemonic: str = "c.add" if (half & 0x1000) != 0 else "c.mv"
             return Instruction(address, 2, mnemonic,
-                               reg_name(rd) + ", " + reg_name(rs2))
+                               reg_name(rd) + ", " + reg_name(rs2), bits)
     if (half & 1) == 0:
         memory = decode_compressed_memory(half, address, bits)
         if memory is not None:
@@ -177,7 +177,7 @@ def decode_one(data: list[int], offset: int, address: int, bits: int = 64) -> In
     if (opcode == 0x13 or (opcode == 0x1B and bits == 64)) and funct3 == 0:
         immediate: int = signed_bits((word >> 20) & 0xFFF, 12)
         return Instruction(address, 4, "addi" if opcode == 0x13 else "addiw", reg_name(rd) + ", "
-                           + reg_name(rs1) + ", #" + str(immediate))
+                           + reg_name(rs1) + ", #" + str(immediate), bits)
     if opcode == 0x13 and funct3 == 4:
         return Instruction(address, 4, "xori", reg_name(rd) + ", "
                            + reg_name(rs1) + ", #" + str(signed_bits(word >> 20, 12)))
@@ -203,7 +203,7 @@ def decode_one(data: list[int], offset: int, address: int, bits: int = 64) -> In
     if opcode == 0x33 and funct3 == 0 and (funct7 == 0 or funct7 == 0x20):
         arithmetic: str = "sub" if funct7 == 0x20 else "add"
         return Instruction(address, 4, arithmetic, reg_name(rd) + ", "
-                           + reg_name(rs1) + ", " + reg_name(rs2))
+                           + reg_name(rs1) + ", " + reg_name(rs2), bits)
     if opcode == 0x33 and funct3 == 7 and funct7 == 0:
         return Instruction(address, 4, "and", reg_name(rd) + ", "
                            + reg_name(rs1) + ", " + reg_name(rs2))

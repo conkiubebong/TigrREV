@@ -283,8 +283,10 @@ TigrRev checks the member digest, executable target, matching defined
 symbol, decoded direct call and required SSA register values. When the
 callee has an exact, file-backed symbol range of at most 128 bytes,
 TigrRev can emit its body directly under the bound adapter name.
-This path covers straight-line RV64 leaves that use register moves or
-bitwise operations and finish with a scalar return. The inputs must come
+This path covers straight-line RV64 leaves that use register moves,
+bitwise operations, addition or subtraction and finish with a scalar return.
+Full-width arithmetic keeps the low 64 bits, and word arithmetic
+sign-extends the low 32 bits. The inputs must come
 from the declared arguments, the zero register or definitions in that
 body. Unsupported callees retain an adapter stub and an explicit warning.
 Other unresolved effects in the caller still keep the export incomplete.
