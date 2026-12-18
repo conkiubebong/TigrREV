@@ -97,6 +97,9 @@ def lift_dex_instruction(instruction: Instruction) -> IrInstruction:
     parts: list[str] = instruction.operands.split(", ")
     if mnemonic == "nop":
         ir.opcode = "nop"
+    elif mnemonic == "throw":
+        ir.opcode = "control.dex_throw"
+        ir.reads.append(parts[0])
     elif mnemonic == "return" or mnemonic == "return-wide" or mnemonic == "return-void":
         ir.opcode = "control.return"
         if mnemonic == "return":
@@ -389,6 +392,7 @@ def analyze_dex_scalar(data: list[int], item: DexCodeItem, caller_type: int = -1
                 return result
             ir.opcode = "reg.dex_exception"
             ir.writes.append(instruction.operands)
+            ir.effects.append("exception_type=Ljava/lang/ArithmeticException;")
         if ir.opcode == "unsupported":
             result.error = "unsupported Dalvik instruction " + instruction.mnemonic + " at " + str(instruction.address)
             return result

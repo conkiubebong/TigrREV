@@ -55,7 +55,7 @@ def is_branch(opcode: str) -> bool:
 
 def is_terminal(opcode: str) -> bool:
     return opcode == "control.jump" or opcode == "control.indirect_jump" \
-        or opcode == "control.return" or opcode == "control.switch"
+        or opcode == "control.return" or opcode == "control.switch" or opcode == "control.dex_throw"
 
 
 def block_index(graph: ControlFlowGraph, start: int) -> int:
@@ -90,7 +90,8 @@ def build_cfg(instructions: list[IrInstruction],
             add_leader(leaders, instruction.target)
             if i + 1 < len(instructions):
                 add_leader(leaders, instructions[i + 1].address)
-        elif instruction.opcode == "control.return" or instruction.opcode == "control.switch":
+        elif instruction.opcode == "control.return" or instruction.opcode == "control.switch" \
+                or instruction.opcode == "control.dex_throw":
             if instruction.opcode == "control.switch" and instruction.address in switch_targets:
                 for case_index in range(len(switch_targets[instruction.address])):
                     add_leader(leaders, switch_targets[instruction.address][case_index])

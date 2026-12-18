@@ -678,6 +678,11 @@ try {
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
         $caughtDivisionApk = Join-Path $work "caught-division.apk"
         Write-ApkEntries $caughtDivisionApk @('AndroidManifest.xml', 'classes.dex') $caughtDivisionDex $manifestPath
+        $rethrownDivisionDex = Join-Path $work "rethrown-division.dex"
+        & $dexWriter --rethrown-division $rethrownDivisionDex
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        $rethrownDivisionApk = Join-Path $work "rethrown-division.apk"
+        Write-ApkEntries $rethrownDivisionApk @('AndroidManifest.xml', 'classes.dex') $rethrownDivisionDex $manifestPath
         $caughtCallDex = Join-Path $work "caught-call.dex"
         & $dexWriter --caught-call $caughtCallDex
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -693,6 +698,8 @@ try {
                Rows = @("7,585", "-7,-585", "0,ArithmeticException", "1,4096") },
             @{ Name = "dex-caught-division-package"; Apk = $caughtDivisionApk; Dex = $caughtDivisionDex; Prototype = "(I)I"
                Rows = @("7,14", "-7,-14", "0,100", "-1,-100") },
+            @{ Name = "dex-rethrown-division-package"; Apk = $rethrownDivisionApk; Dex = $rethrownDivisionDex; Prototype = "(I)I"
+               Rows = @("7,14", "0,ArithmeticException", "-1,-100") },
             @{ Name = "dex-caught-call-package"; Apk = $caughtCallApk; Dex = $caughtCallDex; Prototype = "(I)I"
                Rows = @("7,14", "-7,-14", "0,0", "-1,-100") }
         )

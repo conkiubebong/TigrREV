@@ -179,6 +179,13 @@ assert "return v0_v1" in caught_source.source and "return v0_v2" in caught_sourc
 caught_dex[463] = 1  # Reject a handler that reads the managed value captured by move-exception.
 caught_source = render_dex_tigr(caught_dex, caught_item, caught_symbols[1], caught_symbols)
 assert not caught_source.complete and "uses a managed exception object" in caught_source.warnings[0]
+caught_dex[462] = 0x27
+caught_source = render_dex_tigr(caught_dex, caught_item, caught_symbols[1], caught_symbols)
+assert caught_source.complete
+assert "\n            raise ZeroDivisionError" in caught_source.source
+caught_dex[463] = 0
+caught_source = render_dex_tigr(caught_dex, caught_item, caught_symbols[1], caught_symbols)
+assert not caught_source.complete and "unresolved Dalvik throw value" in caught_source.warnings[0]
 
 caught_call_dex: list[int] = caught_call_fixture()
 caught_call_symbols: list[SymbolInfo] = parse_symbols(caught_call_dex)

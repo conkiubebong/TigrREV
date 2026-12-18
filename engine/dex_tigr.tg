@@ -11,6 +11,9 @@ from engine.tigr_source import TigrSourceResult, normalize_value
 from formats.dex_code import DexCodeItem, read_dex_code_item
 
 
+DEX_ARITHMETIC_ERROR: str = "raise ZeroDivisionError(\"Dalvik ArithmeticException: division by zero\")"
+
+
 def dex_tigr_function_name(symbol: SymbolInfo) -> str:
     return safe_function_name(symbol.name) + "_" + str(symbol.address)
 
@@ -152,7 +155,7 @@ def emit_dex_helpers(lines: list[str], helpers: dict[str, bool]) -> None:
     if "div" in helpers or "rem" in helpers:
         lines.append("def dex_check_divisor(right: int) -> None:")
         lines.append("    if right == 0:")
-        lines.append("        raise ZeroDivisionError(\"Dalvik ArithmeticException: division by zero\")")
+        lines.append("        " + DEX_ARITHMETIC_ERROR)
         lines.append("")
     if "div" in helpers:
         lines.append("def dex_div64(left: int, right: int) -> int:")
@@ -209,6 +212,12 @@ def render_dex_tigr_body(analysis: DexScalarAnalysis, identity: str,
                 return result
             locals.append(normalize_value(phi.result))
         for instruction in block.instructions:
+            if instruction.opcode == "control.dex_throw":
+                if instruction.reads[0] not in exception_values:
+                    result.complete = False
+                    result.warnings.append("unresolved Dalvik throw value at " + str(instruction.address))
+                    return result
+                continue
             for value in instruction.reads:
                 if value in exception_values:
                     result.complete = False
@@ -296,6 +305,9 @@ def render_dex_tigr_body(analysis: DexScalarAnalysis, identity: str,
                     emit_dex_pair_value(lines, indent, instruction.writes, "call_value")
                 else:
                     lines.append(indent + normalize_value(instruction.writes[0]) + " = call_value")
+            elif instruction.opcode == "control.dex_throw":
+                lines.append(indent + DEX_ARITHMETIC_ERROR)
+                terminal = True
             elif instruction.opcode == "control.return":
                 value_returned: str = normalize_value(instruction.reads[0])
                 if return_words == 2:

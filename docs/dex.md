@@ -160,9 +160,13 @@ sign. For the minimum signed integer divided by `-1`, the quotient wraps
 to the minimum and the remainder is zero. A zero divisor branches to a
 resolved local arithmetic handler when available. An uncaught zero divisor
 raises a Tigr `ZeroDivisionError`. A handler may discard its `move-exception`
-value and continue with scalar instructions. The exporter rejects a live
-managed exception object, ambiguous dispatch, and protected operations with
-unmodeled exceptions. [Dalvik integer instructions](https://source.android.com/docs/core/runtime/dalvik-bytecode#mathematical-operation-details)
+value and continue with scalar instructions, or throw the captured value out
+of the method. For a proven arithmetic rethrow, the exporter signals the
+same modeled arithmetic failure through `ZeroDivisionError`. This preserves
+the outcome observed by another bundled handler or the checked ABI. The
+scalar model leaves managed object identity, stack traces, other uses of the
+caught object, and rethrow dispatch within the same method open.
+[Dalvik integer instructions](https://source.android.com/docs/core/runtime/dalvik-bytecode#mathematical-operation-details)
 
 A protected same-class static call can transfer a callee's arithmetic
 exception to the caller's handler. The scalar export validates the bundled
@@ -256,3 +260,9 @@ second divisor must preserve the successful first quotient before recovery.
 Export `caughtWideCall` to exercise the same rules across a call boundary.
 Replay the successful wide result and the recovered dividend from the zero
 divisor path against Java.
+
+Export `conditionalRethrow` and `catchRethrown` to replay three paths.
+A nonzero divisor returns the quotient. A zero divisor with a nonnegative
+dividend recovers in the inner handler. A negative dividend with a zero
+divisor produces an uncaught arithmetic exception from `conditionalRethrow`
+and an outer recovery value from `catchRethrown`.

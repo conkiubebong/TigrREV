@@ -26,6 +26,10 @@ def main() -> None:
         data = division_dex_calls_fixture()
     elif mode == "--caught-division":
         data = caught_division_fixture()
+    elif mode == "--rethrown-division":
+        data = caught_division_fixture()
+        data[462] = 0x27  # throw v1 from the catch-all instead of returning v0
+        data[463] = 1
     elif mode == "--caught-call":
         data = caught_call_fixture()
     else:
