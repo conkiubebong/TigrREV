@@ -65,6 +65,15 @@ public final class DalvikBoundsFixture {
         return dividend;
     }
 
+    public static long caughtWideCall(long dividend, long divisor) {
+        try {
+            dividend = divLong(dividend, divisor);
+        } catch (ArithmeticException ignored) {
+            dividend ^= 31;
+        }
+        return dividend;
+    }
+
     private static native int nativeStep(int value);
 
     private static int adjust(int value) {

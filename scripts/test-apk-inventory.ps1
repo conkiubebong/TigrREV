@@ -678,6 +678,11 @@ try {
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
         $caughtDivisionApk = Join-Path $work "caught-division.apk"
         Write-ApkEntries $caughtDivisionApk @('AndroidManifest.xml', 'classes.dex') $caughtDivisionDex $manifestPath
+        $caughtCallDex = Join-Path $work "caught-call.dex"
+        & $dexWriter --caught-call $caughtCallDex
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        $caughtCallApk = Join-Path $work "caught-call.apk"
+        Write-ApkEntries $caughtCallApk @('AndroidManifest.xml', 'classes.dex') $caughtCallDex $manifestPath
         $libraries = @(
             @{ Name = "dex-package"; Apk = $bundleApk; Dex = $bundleDex; Prototype = "(I)I"
                Rows = @("37,7", "-2147483648,7", "2147483647,7") },
@@ -687,7 +692,9 @@ try {
             @{ Name = "dex-division-package"; Apk = $divisionApk; Dex = $divisionDex; Prototype = "(J)J"
                Rows = @("7,585", "-7,-585", "0,ArithmeticException", "1,4096") },
             @{ Name = "dex-caught-division-package"; Apk = $caughtDivisionApk; Dex = $caughtDivisionDex; Prototype = "(I)I"
-               Rows = @("7,14", "-7,-14", "0,100", "-1,-100") }
+               Rows = @("7,14", "-7,-14", "0,100", "-1,-100") },
+            @{ Name = "dex-caught-call-package"; Apk = $caughtCallApk; Dex = $caughtCallDex; Prototype = "(I)I"
+               Rows = @("7,14", "-7,-14", "0,0", "-1,-100") }
         )
         foreach ($library in $libraries) {
             $name = $library.Name

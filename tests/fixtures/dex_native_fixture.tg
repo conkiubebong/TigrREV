@@ -172,3 +172,27 @@ def caught_division_fixture() -> list[int]:
     for index in range(len(table)):
         data[464 + index] = table[index]
     return data
+
+
+def caught_call_fixture() -> list[int]:
+    data: list[int] = local_dex_calls_fixture()
+    # The helper evaluates 100 / v1. The caller retains its input if invoke throws.
+    data[400] = 2
+    put_word(data, 412, 4)
+    helper: list[int] = [0x0013, 100, 0x10B3, 0x000F]
+    for index in range(len(helper)):
+        data[416 + index * 2] = helper[index] & 255
+        data[417 + index * 2] = helper[index] >> 8
+    data[436] = 2
+    data[442] = 1
+    caller: list[int] = [0x1071, 0, 1, 0x010A, 0x010F, 0x000D, 0x010F]
+    put_word(data, 448, len(caller))
+    for index in range(len(caller)):
+        data[452 + index * 2] = caller[index] & 255
+        data[453 + index * 2] = caller[index] >> 8
+    data[466] = 0
+    data[467] = 0
+    table: list[int] = [0, 0, 0, 0, 3, 0, 1, 0, 1, 0, 5]
+    for index in range(len(table)):
+        data[468 + index] = table[index]
+    return data

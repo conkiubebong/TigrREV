@@ -82,3 +82,9 @@ Verify that a shared handler's phis receive the register state preceding
 each possible failure. Preserve the original offset for relocated
 operations. Export a handler only when its managed exception value is
 unused and its reachable instructions fit the scalar model.
+
+For an arithmetic handler around a bundled call, validate the callee body
+before exporting the caller. Catch the modeled arithmetic exception at the
+invoke. Define the synthetic result words on the normal edge, then consume
+them with the original `move-result`. Replay both paths with an overlapping
+wide destination so the exception path cannot accidentally read the result.

@@ -1,7 +1,8 @@
 import fs
 import sys
 from engine.export_policy import is_export_path_allowed
-from tests.fixtures.dex_native_fixture import (caught_division_fixture, cross_member_dex_fixture, division_dex_calls_fixture,
+from tests.fixtures.dex_native_fixture import (caught_call_fixture, caught_division_fixture,
+                                                cross_member_dex_fixture, division_dex_calls_fixture,
                                                 local_dex_calls_fixture, native_dex_fixture,
                                                 wide_dex_calls_fixture)
 
@@ -25,6 +26,8 @@ def main() -> None:
         data = division_dex_calls_fixture()
     elif mode == "--caught-division":
         data = caught_division_fixture()
+    elif mode == "--caught-call":
+        data = caught_call_fixture()
     else:
         data = native_dex_fixture()
     fs.write_bytes(target, data)

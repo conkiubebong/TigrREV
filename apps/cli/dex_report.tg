@@ -117,9 +117,12 @@ def report_scalar_dex(data: list[int], item: DexCodeItem, symbol: SymbolInfo,
             values = values + " target=" + str(ir.target)
         if ir.opcode == "control.dex_divisor_zero" and len(ir.reads) == 0:
             values = values + " divisor=" + str(ir.immediate)
-        if ir.opcode == "control.dex_call":
-            values = values + " target=" + str(ir.target) + " method_index=" + str(ir.immediate) \
+        if ir.opcode == "control.dex_call" or ir.opcode == "control.dex_try_call":
+            values = values + " target=" + str(symbols[methods[ir.immediate]].address) \
+                + " method_index=" + str(ir.immediate) \
                 + " prototype=" + analysis.invoke_prototypes[ir.immediate]
+            if ir.opcode == "control.dex_try_call":
+                values = values + " arithmetic_handler=" + str(ir.target)
         if ir.opcode == "control.switch":
             cases: list[str] = []
             for index in range(len(analysis.switch_cases[ir.address])):

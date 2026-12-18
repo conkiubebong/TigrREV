@@ -241,10 +241,21 @@ def analyze_dex_scalar(data: list[int], item: DexCodeItem, caller_type: int = -1
         return result
     decoded: list[Instruction] = decode_block(data, item.insns_offset, item.insns_offset,
                                               item.units, item.units * 2)
+    tables: DexTables = DexTables(data)
+    arithmetic_calls: dict[int, bool] = {}
+    if caller_type >= 0 and item.tries > 0:
+        for instruction in decoded:
+            method: int = instruction.method_index
+            if not instruction.mnemonic.startswith("invoke-static") or method not in methods:
+                continue
+            # Export checks these callees recursively against the same scalar model.
+            if read_u16(data, tables.methods + method * 8) == caller_type \
+                    and dex_static_integral_prototype(data, tables, symbols[methods[method]]) != "":
+                arithmetic_calls[instruction.address] = True
     tail_limit: int = len(data)
     if item.tries > 0 and len(symbols) > 0:
         tail_limit = dex_exception_limit(data, item.insns_offset - 16, symbols)
-    flow: DexGraph = build_dex_cfg(data, item, decoded, tail_limit)
+    flow: DexGraph = build_dex_cfg(data, item, decoded, tail_limit, arithmetic_calls)
     if len(flow.notes) != 0:
         result.error = flow.notes[0]
         return result
@@ -256,13 +267,17 @@ def analyze_dex_scalar(data: list[int], item: DexCodeItem, caller_type: int = -1
     normal_entries: dict[int, bool] = {item.insns_offset: True}
     handlers: dict[int, bool] = {}
     caught_at: dict[int, int] = {}
+    last_at: dict[int, int] = {}
+    for block in flow.blocks:
+        last_at[block.start] = block.last
     for edge in flow.edges:
         if edge.source not in live:
             continue
         if not edge.resolved:
             result.error = "unresolved Dalvik edge " + str(edge.source) + " -> " + str(edge.target)
             return result
-        entered_blocks[edge.target] = True
+        if edge.kind != "fallthrough" or last_at[edge.source] not in arithmetic_calls:
+            entered_blocks[edge.target] = True
         if edge.throw_site < 0:
             normal_entries[edge.target] = True
         elif not edge.handler_definite or edge.throw_site in caught_at:
@@ -279,7 +294,6 @@ def analyze_dex_scalar(data: list[int], item: DexCodeItem, caller_type: int = -1
     for index in range(item.registers - item.incoming, item.registers):
         entry.writes.append("v" + str(index))
     lifted.append(entry)
-    tables: DexTables = DexTables(data)
     result_register: str = "v" + str(item.registers)
     result_word_count: int = 0
     result_sites: dict[int, int] = {}
@@ -334,7 +348,21 @@ def analyze_dex_scalar(data: list[int], item: DexCodeItem, caller_type: int = -1
                 result_sites[decoded[index + 1].address] = len(call.writes)
                 if len(call.writes) > result_word_count:
                     result_word_count = len(call.writes)
-            lifted.append(call)
+            if instruction.address in caught_at:
+                call.opcode = "control.dex_try_call"
+                call.target = caught_at[instruction.address]
+                if len(call.writes) > 0:
+                    call.effects.append("has_scalar_result")
+                # The invoke changes no Dalvik registers on its exception edge.
+                commit: IrInstruction = IrInstruction(len(data) + instruction.address, 0, "reg.dex_call_result")
+                commit.architecture = "dex"
+                commit.writes.extend(call.writes)
+                call.writes = []
+                lifted.append(call)
+                if len(commit.writes) > 0:
+                    lifted.append(commit)
+            else:
+                lifted.append(call)
             continue
         if instruction.address in result_sites:
             wide_result: bool = result_sites[instruction.address] == 2

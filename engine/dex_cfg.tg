@@ -51,7 +51,7 @@ class DexGraph:
 
 
 def build_dex_cfg(data: list[int], item: DexCodeItem, instructions: list[Instruction],
-                  exception_limit: int) -> DexGraph:
+                  exception_limit: int, arithmetic_calls: dict[int, bool] = {}) -> DexGraph:
     graph: DexGraph = DexGraph()
     valid: dict[int, bool] = {}
     payloads: dict[int, str] = {}
@@ -187,7 +187,7 @@ def build_dex_cfg(data: list[int], item: DexCodeItem, instructions: list[Instruc
             remaining_exceptions = -1
             continue
         remaining_exceptions = remaining_exceptions - handler_count
-        arithmetic: bool = dex_integer_division(data[block.last])
+        arithmetic: bool = block.last in arithmetic_calls or dex_integer_division(data[block.last])
         exception_type: str = arithmetic_types[0] if arithmetic else ""
         for handler in table.regions[region_index].handlers:
             type_index: int = handler.type_index

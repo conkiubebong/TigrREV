@@ -164,6 +164,15 @@ value and continue with scalar instructions. The exporter rejects a live
 managed exception object, ambiguous dispatch, and protected operations with
 unmodeled exceptions. [Dalvik integer instructions](https://source.android.com/docs/core/runtime/dalvik-bytecode#mathematical-operation-details)
 
+A protected same-class static call can transfer a callee's arithmetic
+exception to the caller's handler. The scalar export validates the bundled
+callee before writing source. It records `control.dex_try_call` at the
+invoke and publishes a successful result through `reg.dex_call_result`
+before the adjacent `move-result`. The exception edge skips both writes
+and preserves the caller's pre-invoke register state. The general `dex-cfg`
+view continues to show conservative exception edges for invokes, while
+`dex-ir` reports the handler chosen under the scalar call model.
+
 Use [Dalvik shared-library packaging](repackaging.md#package-a-reconstructed-dalvik-method)
 to build the exported subset as a Linux x86-64 `.so` and call it through
 the repository's checked integer ABI.
@@ -243,3 +252,7 @@ Use a zero divisor at each possible throw site, two nonzero divisors, and
 the minimum signed value. Compare the resulting integers with the original
 Java methods. `caughtWide` uses one handler for both operations, so a zero
 second divisor must preserve the successful first quotient before recovery.
+
+Export `caughtWideCall` to exercise the same rules across a call boundary.
+Replay the successful wide result and the recovered dividend from the zero
+divisor path against Java.

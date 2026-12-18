@@ -186,6 +186,7 @@ def render_dex_tigr_body(analysis: DexScalarAnalysis, identity: str,
     parameters: str = prototype[1:-2]
     return_words: int = 2 if prototype.endswith(")J") else 1
     wide_temporary: bool = False
+    call_temporary: bool = False
     exception_values: dict[str, bool] = {}
     for block in analysis.ssa.blocks:
         for instruction in block.instructions:
@@ -221,8 +222,11 @@ def render_dex_tigr_body(analysis: DexScalarAnalysis, identity: str,
                 result.warnings.append("undefined Dalvik register or inconsistent return at " + str(instruction.address))
                 return result
             if len(instruction.writes) == 2 and (instruction.opcode.startswith("reg.wide_")
-                                                 or instruction.opcode == "control.dex_call"):
+                                                 or instruction.opcode == "control.dex_call"
+                                                 or instruction.opcode == "reg.dex_call_result"):
                 wide_temporary = True
+            if instruction.opcode == "reg.dex_call_result":
+                call_temporary = True
             for value in instruction.writes:
                 locals.append(normalize_value(value))
 
@@ -238,6 +242,8 @@ def render_dex_tigr_body(analysis: DexScalarAnalysis, identity: str,
         lines.append("    phi_tmp_" + str(index) + ": int = 0")
     if wide_temporary:
         lines.append("    wide_value: int = 0")
+    if call_temporary:
+        lines.append("    call_value: int = 0")
     multiple: bool = len(analysis.ssa.blocks) > 1
     if multiple:
         lines.append("    block: int = " + str(analysis.ssa.entry))
@@ -260,7 +266,7 @@ def render_dex_tigr_body(analysis: DexScalarAnalysis, identity: str,
                         lines.append(indent + normalize_value(instruction.writes[word])
                                      + " = dex_i32(arg" + str(argument) + " >> 32)")
                         word = word + 1
-            elif instruction.opcode == "control.dex_call":
+            elif instruction.opcode == "control.dex_call" or instruction.opcode == "control.dex_try_call":
                 values: list[str] = []
                 invocation_prototype: str = analysis.invoke_prototypes[instruction.immediate]
                 argument_word: int = 0
@@ -272,12 +278,24 @@ def render_dex_tigr_body(analysis: DexScalarAnalysis, identity: str,
                         values.append(normalize_value(instruction.reads[argument_word]))
                         argument_word = argument_word + 1
                 expression: str = callees[instruction.immediate] + "(" + ", ".join(values) + ")"
-                if len(instruction.writes) == 2:
+                if instruction.opcode == "control.dex_try_call":
+                    lines.append(indent + "try:")
+                    prefix: str = "call_value = " if "has_scalar_result" in instruction.effects else ""
+                    lines.append(indent + "    " + prefix + expression)
+                    lines.append(indent + "except ZeroDivisionError as error:")
+                    emit_dex_transfer(lines, indent + "    ", block.start, analysis.ssa.blocks[indices[instruction.target]])
+                    lines.append(indent + "    continue")
+                elif len(instruction.writes) == 2:
                     emit_dex_pair_value(lines, indent, instruction.writes, expression)
                 elif len(instruction.writes) == 1:
                     lines.append(indent + normalize_value(instruction.writes[0]) + " = " + expression)
                 else:
                     lines.append(indent + expression)
+            elif instruction.opcode == "reg.dex_call_result":
+                if len(instruction.writes) == 2:
+                    emit_dex_pair_value(lines, indent, instruction.writes, "call_value")
+                else:
+                    lines.append(indent + normalize_value(instruction.writes[0]) + " = call_value")
             elif instruction.opcode == "control.return":
                 value_returned: str = normalize_value(instruction.reads[0])
                 if return_words == 2:
@@ -352,7 +370,8 @@ def collect_dex_tigr(data: list[int], item: DexCodeItem, symbol: SymbolInfo,
     callees: dict[int, str] = {}
     callee_ids: list[int] = []
     for instruction in analysis.instructions:
-        if instruction.opcode != "control.dex_call" or instruction.immediate in callees:
+        if (instruction.opcode != "control.dex_call" and instruction.opcode != "control.dex_try_call") \
+                or instruction.immediate in callees:
             continue
         callee_ids.append(instruction.immediate)
         callees[instruction.immediate] = dex_tigr_function_name(symbols[methods[instruction.immediate]])

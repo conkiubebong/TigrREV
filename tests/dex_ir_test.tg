@@ -5,7 +5,8 @@ from engine.dex_tigr import render_dex_tigr
 from engine.symbols import SymbolInfo, parse_symbols
 from engine.tigr_source import TigrSourceResult
 from formats.dex_code import DexCodeItem, read_dex_code_item
-from tests.fixtures.dex_native_fixture import (caught_division_fixture, cross_member_dex_fixture, local_dex_calls_fixture,
+from tests.fixtures.dex_native_fixture import (caught_call_fixture, caught_division_fixture, cross_member_dex_fixture,
+                                                local_dex_calls_fixture,
                                                 put_word, wide_dex_calls_fixture)
 
 
@@ -178,4 +179,21 @@ assert "return v0_v1" in caught_source.source and "return v0_v2" in caught_sourc
 caught_dex[463] = 1  # Reject a handler that reads the managed value captured by move-exception.
 caught_source = render_dex_tigr(caught_dex, caught_item, caught_symbols[1], caught_symbols)
 assert not caught_source.complete and "uses a managed exception object" in caught_source.warnings[0]
+
+caught_call_dex: list[int] = caught_call_fixture()
+caught_call_symbols: list[SymbolInfo] = parse_symbols(caught_call_dex)
+caught_call_item: DexCodeItem = read_dex_code_item(caught_call_dex, 436, len(caught_call_dex))
+caught_call_source: TigrSourceResult = render_dex_tigr(caught_call_dex, caught_call_item,
+                                                       caught_call_symbols[1], caught_call_symbols)
+assert caught_call_source.complete
+assert "call_value = LExample___call_400(v1_v1)" in caught_call_source.source
+assert "except ZeroDivisionError as error:" in caught_call_source.source
+assert "return v1_v1" in caught_call_source.source and "return v1_v2" in caught_call_source.source
+
+caught_call_dex[458] = 0
+caught_call_dex[459] = 0
+caught_call_source = render_dex_tigr(caught_call_dex, caught_call_item, caught_call_symbols[1], caught_call_symbols)
+assert caught_call_source.complete
+assert "try:\n                LExample___call_400(v1_v1)" in caught_call_source.source
+assert "call_value" not in caught_call_source.source
 print("Dalvik TigrIL and SSA tests: ok")
