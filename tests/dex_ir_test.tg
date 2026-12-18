@@ -92,7 +92,14 @@ assert bad_reg.error == "invalid Dalvik register at 16"
 bad_edge: DexScalarAnalysis = analyze_words([0x0328, 0x000E], 1)
 assert bad_edge.error == "unresolved Dalvik edge 16 -> 22"
 division: DexScalarAnalysis = analyze_words([0x0093, 0, 0x000F], 1)
-assert division.error == "unsupported Dalvik instruction div-int at 16"
+assert division.error == "" and division.instructions[1].opcode == "reg.div_reg"
+assert "round_toward_zero" in division.instructions[1].effects
+assert "zero_divisor=arithmetic_exception" in division.instructions[1].effects
+wide_remainder: DexScalarAnalysis = analyze_words([0x00BF, 0x0010], 2, 2)
+assert wide_remainder.error == "" and wide_remainder.instructions[1].opcode == "reg.wide_rem"
+assert wide_remainder.ssa.blocks[0].instructions[1].reads[3] == "v1#1"
+opaque: DexScalarAnalysis = analyze_words([0x001D, 0x000E], 1, 1)
+assert opaque.error == "unsupported Dalvik instruction op_29 at 16"
 exception: DexScalarAnalysis = analyze_words([0x000E], 1, 0, 1)
 assert exception.error == "exception handlers require exceptional SSA"
 

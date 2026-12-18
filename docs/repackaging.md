@@ -24,7 +24,10 @@ DEX member digests, method offset, source hash and library hash. The
 Use the function name and contract from the origin manifest to replay a
 CSV in WSL. Each row contains the integer arguments followed by the
 expected result. Both the direct export and checked callback are called
-for every row.
+for every numeric row. With Dalvik integer division, use
+`ArithmeticException` as the expected value for a zero-divisor row. The
+harness then calls the checked callback, which must return status `1`
+and leave the result buffer unchanged.
 
 ```text
 python3 scripts/candidate_abi_harness.py --cases SO FUNCTION CONTRACT ARITY CSV

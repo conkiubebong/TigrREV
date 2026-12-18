@@ -668,12 +668,19 @@ try {
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
         $wideApk = Join-Path $work "wide-calls.apk"
         Write-ApkEntries $wideApk @('AndroidManifest.xml', 'classes.dex') $wideDex $manifestPath
+        $divisionDex = Join-Path $work "division-calls.dex"
+        & $dexWriter --division-calls $divisionDex
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        $divisionApk = Join-Path $work "division-calls.apk"
+        Write-ApkEntries $divisionApk @('AndroidManifest.xml', 'classes.dex') $divisionDex $manifestPath
         $libraries = @(
             @{ Name = "dex-package"; Apk = $bundleApk; Dex = $bundleDex; Prototype = "(I)I"
                Rows = @("37,7", "-2147483648,7", "2147483647,7") },
             @{ Name = "dex-wide-package"; Apk = $wideApk; Dex = $wideDex; Prototype = "(J)J"
                Rows = @("4294967296,4294967296", "-9223372036854775808,-9223372036854775808",
-                        "9223372036854775807,9223372036854775807") }
+                        "9223372036854775807,9223372036854775807") },
+            @{ Name = "dex-division-package"; Apk = $divisionApk; Dex = $divisionDex; Prototype = "(J)J"
+               Rows = @("7,585", "-7,-585", "0,ArithmeticException", "1,4096") }
         )
         foreach ($library in $libraries) {
             $name = $library.Name

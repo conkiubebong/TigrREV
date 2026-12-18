@@ -15,7 +15,7 @@ def dex_tigr_function_name(symbol: SymbolInfo) -> str:
     return safe_function_name(symbol.name) + "_" + str(symbol.address)
 
 
-def dex_tigr_expression(instruction: SsaInstruction) -> str:
+def dex_tigr_expression(instruction: SsaInstruction, helpers: dict[str, bool]) -> str:
     opcode: str = instruction.opcode
     if opcode == "reg.move":
         return normalize_value(instruction.reads[0]) if len(instruction.reads) != 0 else str(instruction.immediate)
@@ -26,6 +26,9 @@ def dex_tigr_expression(instruction: SsaInstruction) -> str:
         return "dex_i32(~" + left + ")"
     right: str = str(instruction.immediate) if opcode.endswith("_imm") else normalize_value(instruction.reads[1])
     operation: str = opcode[4:opcode.find("_")]
+    if operation == "div" or operation == "rem":
+        helpers[operation] = True
+        return "dex_i32(dex_" + operation + "64(" + left + ", " + right + "))"
     names: list[str] = ["add", "sub", "mul", "rsub", "and", "orr", "eor", "lsl", "asr", "lsr"]
     operators: list[str] = ["+", "-", "*", "-", "&", "|", "^", "<<", ">>", ">>"]
     if operation == "rsub":
@@ -87,7 +90,7 @@ def dex_wide_expression(instruction: SsaInstruction, helpers: dict[str, bool]) -
     return "dex_" + operation + "64(" + left + ", " + right + ")"
 
 
-def emit_dex_wide_helpers(lines: list[str], helpers: dict[str, bool]) -> None:
+def emit_dex_helpers(lines: list[str], helpers: dict[str, bool]) -> None:
     if "join" in helpers:
         lines.append("def dex_join64(low: int, high: int) -> int:")
         lines.append("    sign: int = (-9223372036854775807 - 1) if (high & 2147483648) != 0 else 0")
@@ -145,6 +148,31 @@ def emit_dex_wide_helpers(lines: list[str], helpers: dict[str, bool]) -> None:
         lines.append("    if left < right:")
         lines.append("        return -1")
         lines.append("    return 1 if left > right else 0")
+        lines.append("")
+    if "div" in helpers or "rem" in helpers:
+        lines.append("def dex_check_divisor(right: int) -> None:")
+        lines.append("    if right == 0:")
+        lines.append("        raise ZeroDivisionError(\"Dalvik ArithmeticException: division by zero\")")
+        lines.append("")
+    if "div" in helpers:
+        lines.append("def dex_div64(left: int, right: int) -> int:")
+        lines.append("    dex_check_divisor(right)")
+        lines.append("    if left == (-9223372036854775807 - 1) and right == -1:")
+        lines.append("        return left")
+        lines.append("    quotient: int = left // right")
+        lines.append("    if (left < 0) != (right < 0) and left % right != 0:")
+        lines.append("        return quotient + 1")
+        lines.append("    return quotient")
+        lines.append("")
+    if "rem" in helpers:
+        lines.append("def dex_rem64(left: int, right: int) -> int:")
+        lines.append("    dex_check_divisor(right)")
+        lines.append("    if left == (-9223372036854775807 - 1) and right == -1:")
+        lines.append("        return 0")
+        lines.append("    remainder: int = left % right")
+        lines.append("    if (left < 0) != (right < 0) and remainder != 0:")
+        lines.append("        return remainder - right")
+        lines.append("    return remainder")
         lines.append("")
 
 
@@ -268,7 +296,8 @@ def render_dex_tigr_body(analysis: DexScalarAnalysis, identity: str,
                 else:
                     lines.append(indent + destination + " = " + calculated)
             elif instruction.opcode != "nop":
-                lines.append(indent + normalize_value(instruction.writes[0]) + " = " + dex_tigr_expression(instruction))
+                lines.append(indent + normalize_value(instruction.writes[0]) + " = "
+                             + dex_tigr_expression(instruction, helpers))
         if not terminal:
             emit_dex_transfer(lines, indent, block.start, analysis.ssa.blocks[index + 1])
     if multiple:
@@ -334,7 +363,7 @@ def render_dex_tigr(data: list[int], item: DexCodeItem, symbol: SymbolInfo,
         result.complete = False
         result.warnings.append(error)
         return result
-    emit_dex_wide_helpers(lines, helpers)
+    emit_dex_helpers(lines, helpers)
     lines.extend(bodies)
     result.source = "\n".join(lines)
     return result

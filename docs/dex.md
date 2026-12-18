@@ -89,6 +89,8 @@ semantics, bitwise operations, masked shifts, comparisons, branches,
 packed and sparse switches, and returns. The pass also handles `long`
 moves, constants, add, subtract, multiply, bitwise operations, masked
 shifts, signed comparison, and conversions between `int` and `long`.
+Signed division and remainder carry truncation and zero-divisor effects
+for both widths.
 The synthetic `reg.input` record has size zero at `code_off`.
 It defines the incoming words in register order so a back edge to the
 first decoded instruction can merge with the actual entry path.
@@ -137,6 +139,12 @@ with a caller to exercise the reconstructed function.
 Switch dispatch compares the signed selector with the decoded case keys
 and preserves the bytecode default destination. Keys that share a
 destination share a predecessor at that block's phis.
+
+Division rounds toward zero, and a nonzero remainder takes the dividend's
+sign. For the minimum signed integer divided by `-1`, the quotient wraps
+to the minimum and the remainder is zero. A zero divisor raises a Tigr
+`ZeroDivisionError` at the operation. Dalvik methods with handler tables
+still require exceptional SSA. [Dalvik integer instructions](https://source.android.com/docs/core/runtime/dalvik-bytecode#mathematical-operation-details)
 
 Use [Dalvik shared-library packaging](repackaging.md#package-a-reconstructed-dalvik-method)
 to build the exported subset as a Linux x86-64 `.so` and call it through
@@ -204,3 +212,8 @@ Export `wideMix`, `wideLoop`, `wideNarrow`, and `wideSelect` to check
 wide phis, and conversion to and from 32-bit values. Export `wideCallChain`
 to replay their bundled calls and the mixed-width range invocation of
 `wideRangeHelper`.
+
+Export `divisionChain` and `divByNegativeSeven` to check register and
+literal divisors, mixed operand signs, and the 32-bit and 64-bit
+minimum-value cases. Compare a zero divisor with Java's
+`ArithmeticException` through the checked library callback.

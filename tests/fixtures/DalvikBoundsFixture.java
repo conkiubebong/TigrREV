@@ -164,4 +164,29 @@ public final class DalvikBoundsFixture {
         long c = wideLoop(right, a, b & 7);
         return wideRangeHelper(count, c, b, a, wideSelect(left, right));
     }
+
+    public static int divInt(int left, int right) {
+        return left / right;
+    }
+
+    public static int remInt(int left, int right) {
+        return left % right;
+    }
+
+    public static long divLong(long left, long right) {
+        return left / right;
+    }
+
+    public static long remLong(long left, long right) {
+        return left % right;
+    }
+
+    public static int divByNegativeSeven(int value) {
+        return (value / -7) ^ (value % -7);
+    }
+
+    public static long divisionChain(int left, int right, long full, long divisor) {
+        return ((long) divInt(left, right) + remInt(left, right))
+            ^ divLong(full, divisor) ^ remLong(full, divisor);
+    }
 }

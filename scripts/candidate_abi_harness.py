@@ -28,7 +28,8 @@ def bind_abi(path, name, contract, arity):
 
 
 def check_call(function, callback, arguments, expected):
-    if function(*arguments) != expected:
+    exceptional = expected == "ArithmeticException"
+    if not exceptional and function(*arguments) != expected:
         raise SystemExit("exported function returned an unexpected value for " + str(arguments))
     result_buffer = ctypes.create_string_buffer(8)
     sentinel = b"\xA5" * 8
@@ -37,6 +38,10 @@ def check_call(function, callback, arguments, expected):
     if status != 255 or result_buffer.raw != sentinel:
         raise SystemExit("callback did not reject an undersized result buffer")
     status = callback(*arguments, ctypes.addressof(result_buffer), 8)
+    if exceptional:
+        if status != 1 or result_buffer.raw != sentinel:
+            raise SystemExit("exceptional call must return status 1 without writing its result")
+        return
     result = ctypes.c_int64.from_buffer_copy(result_buffer.raw).value
     if status != 0 or result != expected:
         raise SystemExit("callback mismatch status=" + str(status)
@@ -57,7 +62,8 @@ def main() -> None:
                 if len(row) != arity + 1:
                     raise SystemExit("CSV row must contain the arguments followed by the expected result")
                 arguments = [int(value) for value in row[:-1]]
-                check_call(function, callback, arguments, int(row[-1]))
+                expected = row[-1] if row[-1] == "ArithmeticException" else int(row[-1])
+                check_call(function, callback, arguments, expected)
                 count += 1
         if count == 0:
             raise SystemExit("empty ABI comparison corpus")

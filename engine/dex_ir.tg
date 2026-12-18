@@ -12,8 +12,8 @@ from formats.dex_code import DexCodeItem
 
 
 def dex_int_ir(mnemonic: str, parts: list[str], ir: IrInstruction) -> None:
-    operations: list[str] = ["add", "sub", "mul", "rsub", "and", "or", "xor", "shl", "shr", "ushr"]
-    opcodes: list[str] = ["add", "sub", "mul", "rsub", "and", "orr", "eor", "lsl", "asr", "lsr"]
+    operations: list[str] = ["add", "sub", "mul", "rsub", "and", "or", "xor", "shl", "shr", "ushr", "div", "rem"]
+    opcodes: list[str] = ["add", "sub", "mul", "rsub", "and", "orr", "eor", "lsl", "asr", "lsr", "div", "rem"]
     operation: str = mnemonic[:mnemonic.find("-")]
     if operation not in operations:
         return
@@ -28,7 +28,10 @@ def dex_int_ir(mnemonic: str, parts: list[str], ir: IrInstruction) -> None:
         ir.opcode = "reg." + opcodes[family] + "_reg"
         ir.reads.append(last)
     ir.effects.append("width=32")
-    if family <= 3:
+    if operation == "div" or operation == "rem":
+        ir.effects.append("round_toward_zero")
+        ir.effects.append("zero_divisor=arithmetic_exception")
+    elif family <= 3:
         ir.effects.append("wrap_i32")
     elif family >= 7:
         ir.effects.append("shift_count_mask=31")
@@ -64,7 +67,7 @@ def dex_wide_ir(instruction: Instruction, parts: list[str], ir: IrInstruction) -
             ir.effects.append("wrap_i64")
     else:
         operation: str = mnemonic[:mnemonic.find("-")]
-        supported: list[str] = ["add", "sub", "mul", "and", "or", "xor", "shl", "shr", "ushr"]
+        supported: list[str] = ["add", "sub", "mul", "and", "or", "xor", "shl", "shr", "ushr", "div", "rem"]
         if operation not in supported:
             return
         ir.opcode = "reg.wide_" + operation
@@ -77,6 +80,9 @@ def dex_wide_ir(instruction: Instruction, parts: list[str], ir: IrInstruction) -
             dex_register_pair(ir.reads, right)
             if operation == "add" or operation == "sub" or operation == "mul":
                 ir.effects.append("wrap_i64")
+            elif operation == "div" or operation == "rem":
+                ir.effects.append("round_toward_zero")
+                ir.effects.append("zero_divisor=arithmetic_exception")
     if mnemonic == "cmp-long" or mnemonic == "long-to-int":
         ir.writes.append(parts[0])
     else:

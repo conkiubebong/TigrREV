@@ -142,3 +142,16 @@ def wide_dex_calls_fixture() -> list[int]:
         data[452 + index * 2] = words[index] & 255
         data[453 + index * 2] = words[index] >> 8
     return data
+
+
+def division_dex_calls_fixture() -> list[int]:
+    data: list[int] = wide_dex_calls_fixture()
+    # The callee computes 4096 / v2 and returns the pair in v0:v1.
+    # Leave space between the callee and caller at offsets 400 and 436.
+    data[400] = 4
+    words: list[int] = [0x0016, 4096, 0x009E, 0x0200, 0x0010]
+    put_word(data, 412, len(words))
+    for index in range(len(words)):
+        data[416 + index * 2] = words[index] & 255
+        data[417 + index * 2] = words[index] >> 8
+    return data

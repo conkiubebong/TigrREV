@@ -69,3 +69,9 @@ For wide Dalvik operations, record both physical register words in
 low-to-high order and read both before writing either destination word.
 Cover overlapping pairs, signed 64-bit overflow, conversions, and masked
 shift counts with Java replay.
+
+For Dalvik division and remainder, verify truncation toward zero before
+lowering to host arithmetic. Preserve the minimum divided by minus one
+and keep the zero-divisor exception before any destination write. A
+checked ABI call that observes the exception must leave its result
+buffer unchanged.
