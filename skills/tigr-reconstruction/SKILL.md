@@ -5,6 +5,12 @@ description: Export and build Tigr candidates while preserving argument position
 
 Generate source from explicit IR evidence. Preserve checked-versus-wrapping arithmetic behavior and the supported ABI. Build the candidate and record warnings. A successful build advances the candidate to runtime verification.
 
+For an AArch64 private stack frame, verify the complete executable symbol,
+balanced stack adjustment, and each encoded access before rewriting memory
+as SSA values. Keep the incoming argument positions observed in eliminated
+stores. Replay both boundary and random inputs against the original before
+claiming equivalent behavior on the tested cases.
+
 For x86-64 SysV scalar `LEA` into a dword register, render the base and
 index from SSA and reduce the result modulo 2^32. Use the ABI order even
 when only a later argument is live. Keep stack and RIP-relative addresses,

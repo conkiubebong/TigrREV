@@ -26,8 +26,9 @@ writeback refers to a different stack version.
 Regression cases cover a disjoint halfword store, an overlapping halfword
 store, and stack changes by arithmetic and by `ldp` writeback. The
 source-backed fixture is runnable independently under QEMU AArch64. It checks
-four return values against the machine code before the SSA test checks which
-loads have sufficient evidence for forwarding.
+five machine-code return values before the SSA and export tests check which
+loads have sufficient evidence for forwarding. See [CLI export](decompile-cli.md)
+for the private-frame elimination rule.
 
 ```sh
 mkdir -p work/arm64-stack-memory
@@ -35,6 +36,7 @@ aarch64-linux-gnu-as tests/fixtures/arm64-stack-memory.s -o work/arm64-stack-mem
 aarch64-linux-gnu-ld work/arm64-stack-memory/fixture.o -o work/arm64-stack-memory/fixture.elf
 qemu-aarch64 work/arm64-stack-memory/fixture.elf
 daomai run --strict --path . tests/memory_ssa_test.tg
+daomai run --strict --path . tests/arm64_stack_export_test.tg
 ```
 
 Register phi inputs from completed

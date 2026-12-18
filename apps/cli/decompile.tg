@@ -17,7 +17,7 @@ from engine.import_contract import CallAbiEntry, bind_call_abis
 from engine.import_prototypes import contracted_call_name
 from engine.ranges import FunctionRange, infer_ranges, infer_ranges_from_instructions
 from engine.session import build_analysis_session
-from engine.ssa import SsaFunction, build_ssa
+from engine.ssa import SsaFunction, SsaInstruction, apply_stack_local_promotion, build_ssa
 from engine.structured import render_structured_function_named_symbols
 from engine.symbols import (SymbolInfo, append_sectionless_x86_imports, dex_exception_limit,
                             parse_dex_method_names, parse_symbols)
@@ -105,6 +105,85 @@ def arm64_scalar_leaf_word(word: int) -> bool:
     return False
 
 
+def exact_named_function(symbols: list[SymbolInfo], name: str, address: int,
+                         size: int) -> bool:
+    found: bool = False
+    for symbol in symbols:
+        if symbol.defined and symbol.kind == "func" and symbol.name == name \
+                and symbol.address == address:
+            if symbol.size != size:
+                return False
+            found = True
+    return found
+
+
+def arm64_private_stack_access(word: int, frame_size: int, item: SsaInstruction) -> bool:
+    """Validate effective byte range and transfer against the encoded instruction."""
+    width: int = 1 << ((word >> 30) & 3)
+    offset: int = 0
+    if (word & 0x3F0003E0) == 0x390003E0:
+        offset = ((word >> 10) & 4095) * width
+    elif (word & 0x3F200FE0) == 0x380003E0:
+        offset = (word >> 12) & 511
+        if offset >= 256:
+            return False
+    else:
+        return False
+    if (word & 31) > 17 or offset % width != 0 or offset > frame_size - width \
+            or "width=" + str(width * 8) not in item.effects:
+        return False
+    slot: str = "stack" if offset == 0 else "stack+" + str(offset)
+    operation: int = (word >> 22) & 3
+    if operation == 0 and item.opcode == "memory.store":
+        return len(item.memory_writes) == 1 and item.memory_writes[0] == slot
+    if operation != 1 or width != 8 or item.opcode != "memory.load" \
+            or len(item.memory_reads) != 1 or item.memory_reads[0] != slot \
+            or len(item.memory_values) != 1:
+        return False
+    value: str = item.memory_values[0]
+    return value != "undef" and not value.startswith("memory_")
+
+
+def promote_arm64_private_stack(data: list[int], offset: int, size: int,
+                                function: SsaFunction, name: str, symbols: list[SymbolInfo]) -> int:
+    """Promote a proven frame and return its observed incoming store-argument count."""
+    if size < 20 or size % 4 != 0 or function.entry % 4 != 0 \
+            or len(function.blocks) != 1 or not exact_named_function(symbols, name, function.entry, size):
+        return -1
+    count: int = size // 4
+    block = function.blocks[0]
+    if len(block.instructions) != count or len(block.phis) != 0:
+        return -1
+    allocate: int = read_u32(data, offset)
+    frame_size: int = (allocate >> 10) & 4095
+    if (allocate & 0xFFC003FF) != 0xD10003FF or frame_size == 0 or frame_size % 16 != 0 \
+            or read_u32(data, offset + size - 8) != (0x910003FF | (frame_size << 10)) \
+            or read_u32(data, offset + size - 4) != 0xD65F03C0:
+        return -1
+    has_load: bool = False
+    written_registers: int = 0
+    preserved_arguments: int = 0
+    for index in range(1, count - 2):
+        word: int = read_u32(data, offset + index * 4)
+        item: SsaInstruction = block.instructions[index]
+        if item.opcode == "memory.store" or item.opcode == "memory.load":
+            if not arm64_private_stack_access(word, frame_size, item):
+                return -1
+            has_load = has_load or item.opcode == "memory.load"
+        elif not arm64_scalar_register_word(word):
+            return -1
+        register: int = word & 31
+        if item.opcode == "memory.store":
+            if register < 8 and written_registers & (1 << register) == 0:
+                preserved_arguments = max(preserved_arguments, register + 1)
+        elif word != 0xD503201F:
+            written_registers = written_registers | (1 << register)
+    if not has_load:
+        return -1
+    apply_stack_local_promotion(block)
+    return preserved_arguments
+
+
 def lift_direct_register_leaf(data: list[int], offset: int, address: int,
                               size: int, machine: str) -> list[IrInstruction]:
     if machine == "riscv":
@@ -165,14 +244,7 @@ def elide_arm64_private_frame(data: list[int], offset: int, size: int,
             or size < 16 or size > 128 or size % 4 != 0 or function.entry % 4 != 0 \
             or offset < 0 or offset > len(data) - size:
         return False
-    exact_symbol: bool = False
-    for symbol in symbols:
-        if symbol.defined and symbol.kind == "func" and symbol.name == name \
-                and symbol.address == function.entry:
-            if symbol.size != size:
-                return False
-            exact_symbol = True
-    if not exact_symbol:
+    if not exact_named_function(symbols, name, function.entry, size):
         return False
     count: int = size // 4
     block = function.blocks[0]
@@ -485,14 +557,22 @@ def decompile_binary(data: list[int], info: BinaryInfo, symbols: list[SymbolInfo
         if direct and len(call_abis) > 0:
             bodies = link_register_leaves(data, info, symbols, linked_effects)
         elided_frame: bool = False
+        stack_arguments: int = -1
+        if info.format == "ELF" and info.machine == "arm64" and not trace_entry \
+                and offset == executable_file_offset(info, function_ssa.entry, byte_size, len(data)):
+            stack_arguments = promote_arm64_private_stack(data, offset, byte_size, function_ssa,
+                                                           display_name, symbols)
         if info.machine == "arm64" and not trace_entry and len(bodies) > 0 \
                 and offset == executable_file_offset(info, function_ssa.entry, byte_size, len(data)):
             elided_frame = elide_arm64_private_frame(data, offset, byte_size, function_ssa,
                                                    output_symbol, symbols, bodies)
         source = render_tigr_source_named_symbols(function_ssa,
-                                                  display_name, symbols, bodies, linked_effects)
+                                                  display_name, symbols, bodies, linked_effects,
+                                                  max(0, stack_arguments))
         if elided_frame:
             source.source = "# Private AArch64 ABI frame verified from the ELF instruction range.\n" + source.source
+        if stack_arguments >= 0:
+            source.source = "# AArch64 private stack accesses resolved from the ELF instruction range.\n" + source.source
         if trace_entry and not exact_symbol:
             boundary: str = selected.end_source
             if selected.end == next_trace_address and selected.end_source == "next-seed":

@@ -415,7 +415,8 @@ def render_register_leaf(instructions: list[IrInstruction], name: str, arity: in
 def render_tigr_source_named_symbols(function: SsaFunction, name: str,
                                      symbols: list[SymbolInfo],
                                      linked_calls: dict[str, str] = {},
-                                     linked_effects: list[str] = []) \
+                                     linked_effects: list[str] = [],
+                                     minimum_argument_slots: int = 0) \
         -> TigrSourceResult:
     result: TigrSourceResult = TigrSourceResult()
     return_type: str = "None"
@@ -425,12 +426,6 @@ def render_tigr_source_named_symbols(function: SsaFunction, name: str,
     has_x86_dword_memory: bool = False
     has_x86_dword_value: bool = False
     has_word_load_at: bool = False
-    arm64_direct_contract: bool = False
-    if function.architecture == "arm64":
-        for symbol in symbols:
-            if symbol.abi_arity >= 0 and symbol.link_slot < 0:
-                arm64_direct_contract = True
-                break
     for block_return in function.blocks:
         for instruction_return in block_return.instructions:
             if instruction_return.opcode == "control.return" \
@@ -452,6 +447,10 @@ def render_tigr_source_named_symbols(function: SsaFunction, name: str,
             if "word_load_at" in instruction_return.effects:
                 has_word_load_at = True
     arguments: list[str] = known_abi_arguments(name, function.convention)
+    if minimum_argument_slots > len(arguments):
+        registers: list[str] = call_argument_registers(function.architecture, function.convention)
+        for index in range(len(arguments), min(minimum_argument_slots, len(registers))):
+            arguments.append(argument_value(registers[index]))
     discovered: list[str] = discovered_arguments(function, symbols)
     for argument in discovered:
         if argument not in arguments:
@@ -708,7 +707,7 @@ def render_tigr_source_named_symbols(function: SsaFunction, name: str,
                     or instruction.opcode == "memory.store" or instruction.opcode == "stack.push" \
                     or instruction.opcode == "stack.pop" or instruction.opcode == "stack.leave":
                 add_warning(result, "memory operations require a target runtime adapter")
-            if arm64_direct_contract and (instruction.opcode == "stack.save"
+            if function.architecture == "arm64" and (instruction.opcode == "stack.save"
                     or instruction.opcode == "stack.restore"):
                 add_warning(result, "ARM64 stack frame requires a target runtime adapter")
             if (instruction.opcode == "reg.cset" \

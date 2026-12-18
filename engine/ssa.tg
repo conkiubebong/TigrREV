@@ -638,8 +638,14 @@ def promote_rv64_stack_locals(function: SsaFunction,
             return
     if not loaded:
         return
+    apply_stack_local_promotion(function.blocks[0])
+
+
+def apply_stack_local_promotion(block: SsaBlock) -> None:
+    """Rewrite a proven private frame after every memory access is checked."""
+    count: int = len(block.instructions)
     for ssa_index in range(count - 1):
-        item: SsaInstruction = function.blocks[0].instructions[ssa_index]
+        item: SsaInstruction = block.instructions[ssa_index]
         if item.opcode == "memory.load":
             value: str = item.memory_values[0]
             item.opcode = "reg.move"

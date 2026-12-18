@@ -1,0 +1,51 @@
+"""AArch64 export checks for initialized, isolated stack frames."""
+
+from apps.cli.decompile import promote_arm64_private_stack
+from architectures.arm64 import decode_block
+from engine.cfg import build_cfg
+from engine.ir import lift_arm64_block
+from engine.ssa import build_ssa
+from engine.symbols import SymbolInfo
+from engine.tigr_source import render_tigr_source_named_symbols
+
+
+def check_private_frame(halfword_store: int, use_frame_address: bool,
+                        declared: bool, expected: int, unscaled: bool = False) -> None:
+    spill: int = 0xF80083E0 if unscaled else 0xF90007E0
+    reload: int = 0xF84083E0 if unscaled else 0xF94007E0
+    words: list[int] = [0xD10083FF, spill, halfword_store, reload,
+                        0x910083FF, 0xD65F03C0]
+    if use_frame_address:
+        words.insert(3, 0x910003E2)  # mov x2, sp
+    data: list[int] = []
+    for word in words:
+        for shift in range(4):
+            data.append((word >> (shift * 8)) & 255)
+    decoded = decode_block(data, 0, 0x4000, len(words))
+    instructions = lift_arm64_block(decoded)
+    function = build_ssa(build_cfg(instructions), instructions)
+    symbols: list[SymbolInfo] = [
+        SymbolInfo("candidate", 0x4000, len(data) if declared else 0, "func", "global", True)
+    ]
+    argument_slots: int = promote_arm64_private_stack(data, 0, len(data), function,
+                                                     "candidate", symbols)
+    assert argument_slots == expected
+    source = render_tigr_source_named_symbols(function, "candidate", symbols,
+                                               minimum_argument_slots=max(0, argument_slots))
+    assert source.complete == (expected >= 0)
+    if expected >= 0:
+        assert "def candidate(arg_x0: int, arg_x1: int) -> int:" in source.source
+        assert "return x0_v1" in source.source
+    else:
+        assert "memory operations require a target runtime adapter" in source.warnings
+
+
+# Valid disjoint store, overlapping store, out-of-frame store, frame address
+# escaping into a register, and a missing exact symbol range.
+check_private_frame(0x790023E1, False, True, 2)
+check_private_frame(0x790023E1, False, True, 2, True)
+check_private_frame(0x790017E1, False, True, -1)
+check_private_frame(0x790043E1, False, True, -1)
+check_private_frame(0x790023E1, True, True, -1)
+check_private_frame(0x790023E1, False, False, -1)
+print("ARM64 private stack export tests: ok")

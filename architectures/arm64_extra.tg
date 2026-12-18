@@ -69,9 +69,10 @@ def unscaled_scalar_operands(word: int) -> str:
     target: int = word & 0x1F
     target_is64: bool = size == 3 or opcode == 2
     target_prefix: str = "x" if target_is64 else "w"
-    base: str = "x" + str((word >> 5) & 0x1F)
+    base_number: int = (word >> 5) & 0x1F
+    base: str = "sp" if base_number == 31 else "x" + str(base_number)
     suffix: str = ", #" + str(immediate) if immediate != 0 else ""
-    return target_prefix + str(target) + ", [" + base + suffix + "]"
+    return target_prefix + ("zr" if target == 31 else str(target)) + ", [" + base + suffix + "]"
 
 
 def mrs_system_name(word: int) -> str:

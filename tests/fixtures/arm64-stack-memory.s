@@ -47,6 +47,19 @@ post_index_stack:
     ret
 .size post_index_stack, .-post_index_stack
 
+.global private_slot_sum
+.type private_slot_sum, %function
+private_slot_sum:
+    sub sp, sp, #32
+    stur x0, [sp]
+    str x1, [sp, #8]
+    ldur x2, [sp]
+    ldr x3, [sp, #8]
+    add x0, x2, x3
+    add sp, sp, #32
+    ret
+.size private_slot_sum, .-private_slot_sum
+
 .global _start
 .type _start, %function
 _start:
@@ -75,6 +88,12 @@ _start:
     mov x2, #77
     bl post_index_stack
     cmp x0, #66
+    b.ne .Lfail
+
+    mov x0, #42
+    mov x1, #51
+    bl private_slot_sum
+    cmp x0, #93
     b.ne .Lfail
     mov x0, #0
     b .Lexit
