@@ -29,9 +29,16 @@ and terminator are defined in
 
 CLI analysis, decompilation, export indexing, and the desktop Function
 Explorer use the linker starts alongside symbols. An anonymous linker start
-is shown as `sub_<address>`. The table supplies starts only. The next start,
-a decoded return, or the end of the code section bounds the analysis window
-with separate evidence for its end.
+is shown as `sub_<address>`. The table supplies starts only. A linker
+start's candidate range ends at the next linker start in the same section
+or at the section boundary. The analyzer can refine that limit by following
+decoded branches and fallthroughs from the entry. When the reachable region
+is closed and includes a return, `end_source=reachable-return` marks the end
+of the last reachable instruction. A direct call into the candidate range
+also retains its target's reachable bytes. Reachable unknown instructions,
+unresolved indirect control flow, or jumps outside the range preserve the
+candidate limit. The Tigr export index records the boundary used by the
+decompiler.
 
 To verify recovery after stripping the source symbols:
 
@@ -52,6 +59,14 @@ done
 
 Both linked fixtures expose one entry and two uncalled helpers. LLVM prints
 the addresses in hexadecimal and TigrRev prints them in decimal.
+
+For range verification, assemble and link
+`tests/fixtures/macho_range_paths.S` for the same targets in place of the C
+fixture. After stripping, use `llvm-objdump --macho --function-starts -d` to
+compare against `tigrrev decompile FILE ADDRESS`. The first start has two
+return paths followed by alignment padding. The second has a return path
+and an unresolved indirect jump. `export-tigr-index FILE OUTPUT_INDEX 3`
+records the ends selected for both functions.
 
 ## Universal containers
 

@@ -1,8 +1,9 @@
 """Function range inference with explicit evidence and confidence."""
 
 from engine.binary import SectionInfo
+from engine.cfg import is_branch
 from engine.functions import (FunctionInfo, contains_address, executable_address,
-                               is_executable, same_executable_section)
+                               is_executable, macho_start_index, same_executable_section)
 from engine.ir import IrInstruction
 
 
@@ -53,7 +54,8 @@ def covered_by_sized_function(functions: list[FunctionInfo],
 
 
 def infer_ranges(functions: list[FunctionInfo],
-                 sections: list[SectionInfo]) -> list[FunctionRange]:
+                 sections: list[SectionInfo],
+                 linker_starts: list[int] = []) -> list[FunctionRange]:
     result: list[FunctionRange] = []
     for function in functions:
         if not executable_address(sections, function.address):
@@ -70,8 +72,14 @@ def infer_ranges(functions: list[FunctionInfo],
                                          function.name, function.source,
                                          "high", "declared-size"))
             continue
-        following: int = next_function_start(functions, function.address,
-                                              sections)
+        following: int = 0
+        index: int = macho_start_index(linker_starts, function.address)
+        if index < len(linker_starts) and linker_starts[index] == function.address:
+            if index + 1 < len(linker_starts) \
+                    and same_executable_section(sections, function.address, linker_starts[index + 1]):
+                following = linker_starts[index + 1]
+        else:
+            following = next_function_start(functions, function.address, sections)
         if following > function.address:
             result.append(FunctionRange(function.address, following,
                                          function.name, function.source,
@@ -98,13 +106,67 @@ def last_return_end(instructions: list[IrInstruction], start: int,
     return result
 
 
+def reachable_return_end(instructions: list[IrInstruction], indices: dict[int, int],
+                         start: int, limit: int) -> int:
+    """Find the end of a closed decoded region reached from a linker start."""
+    pending: list[int] = [start]
+    reached: dict[int, bool] = {}
+    cursor: int = 0
+    end: int = start
+    saw_return: bool = False
+    while cursor < len(pending):
+        address: int = pending[cursor]
+        cursor = cursor + 1
+        if address in reached:
+            continue
+        if address < start or address >= limit or address not in indices or indices[address] < 0:
+            return 0
+        reached[address] = True
+        instruction: IrInstruction = instructions[indices[address]]
+        opcode: str = instruction.opcode
+        if instruction.size <= 0 or instruction.size > limit - address \
+                or opcode == "unknown" or opcode.startswith("data.") \
+                or opcode == "control.indirect_jump" or opcode == "control.indirect_call" \
+                or opcode == "system.call":
+            return 0
+        fallthrough: int = address + instruction.size
+        if fallthrough > end:
+            end = fallthrough
+        if opcode == "control.return":
+            saw_return = True
+        else:
+            if opcode == "control.jump" or is_branch(opcode):
+                pending.append(instruction.target)
+            elif opcode == "control.call" and instruction.target >= start and instruction.target < limit:
+                pending.append(instruction.target)
+            if opcode != "control.jump":
+                pending.append(fallthrough)
+    return end if saw_return else 0
+
+
 def infer_ranges_from_instructions(functions: list[FunctionInfo],
                                    sections: list[SectionInfo],
-                                   instructions: list[IrInstruction]) \
+                                   instructions: list[IrInstruction],
+                                   linker_starts: list[int] = []) \
         -> list[FunctionRange]:
     """Refine unsized ranges only when decoded return evidence is bounded."""
-    result: list[FunctionRange] = infer_ranges(functions, sections)
+    result: list[FunctionRange] = infer_ranges(functions, sections, linker_starts)
+    instruction_indices: dict[int, int] = {}
+    if len(linker_starts) > 0:
+        for index in range(len(instructions)):
+            address: int = instructions[index].address
+            instruction_indices[address] = -1 if address in instruction_indices else index
     for function_range in result:
+        linker_index: int = macho_start_index(linker_starts, function_range.start)
+        if linker_index < len(linker_starts) and linker_starts[linker_index] == function_range.start:
+            if function_range.end_source != "declared-size":
+                reachable_end: int = reachable_return_end(instructions, instruction_indices,
+                                                          function_range.start, function_range.end)
+                if reachable_end > function_range.start:
+                    function_range.end = reachable_end
+                    function_range.confidence = "medium"
+                    function_range.end_source = "reachable-return"
+            continue
         if function_range.confidence != "low":
             continue
         return_end: int = last_return_end(instructions,

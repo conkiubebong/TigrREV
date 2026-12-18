@@ -71,8 +71,54 @@ def test_inferred_boundary_stays_inside_section() -> None:
     assert ranges[0].confidence == "low"
 
 
+def test_linker_start_reachable_end() -> None:
+    start: int = 0x6000
+    next_start: int = 0x6040
+    first: FunctionInfo = FunctionInfo(start, "named", "symbol", "high")
+    inner: FunctionInfo = FunctionInfo(0x600C, "nested", "prologue", "medium")
+    functions: list[FunctionInfo] = [first, inner]
+    starts: list[int] = [start, next_start]
+    sections: list[SectionInfo] = [SectionInfo("__TEXT,__text", start, 0x100, 0, 0x100, 5)]
+    branch: IrInstruction = IrInstruction(start, 4, "control.branch_zero")
+    branch.target = 0x600C
+    instructions: list[IrInstruction] = [
+        branch, IrInstruction(0x6004, 4, "control.return"),
+        IrInstruction(0x6008, 4, "data.word"),
+        IrInstruction(0x600C, 4, "nop"),
+        IrInstruction(0x6010, 4, "control.return"),
+        IrInstruction(0x6014, 4, "control.return"),
+    ]
+    result: list[FunctionRange] = infer_ranges_from_instructions(functions, sections,
+                                                               instructions, starts)
+    assert result[0].end == 0x6014 and result[0].end_source == "reachable-return"
+
+    # A reachable path outside the window, or with an unresolved successor,
+    # must not let the other path's return shorten the linker interval.
+    instructions[0].target = next_start
+    result = infer_ranges_from_instructions(functions, sections, instructions, starts)
+    assert result[0].end == next_start and result[0].end_source == "next-seed"
+    instructions[0].target = 0x600C
+    instructions[3].opcode = "control.indirect_jump"
+    result = infer_ranges_from_instructions(functions, sections, instructions, starts)
+    assert result[0].end == next_start and result[0].end_source == "next-seed"
+    instructions[3].opcode = "unknown"
+    result = infer_ranges_from_instructions(functions, sections, instructions, starts)
+    assert result[0].end == next_start and result[0].end_source == "next-seed"
+    instructions[0].target = 0x600A
+    result = infer_ranges_from_instructions(functions, sections, instructions, starts)
+    assert result[0].end == next_start and result[0].end_source == "next-seed"
+    instructions[0].opcode = "control.call"
+    instructions[0].target = 0x6010
+    result = infer_ranges_from_instructions(functions, sections, instructions, starts)
+    assert result[0].end == 0x6014 and result[0].end_source == "reachable-return"
+    instructions[0].opcode = "control.indirect_call"
+    result = infer_ranges_from_instructions(functions, sections, instructions, starts)
+    assert result[0].end == next_start and result[0].end_source == "next-seed"
+
+
 test_symbol_and_inferred_ranges()
 test_nested_inferred_seed_is_suppressed()
 test_return_evidence_closes_unsized_range()
 test_inferred_boundary_stays_inside_section()
+test_linker_start_reachable_end()
 print("function range tests: ok")

@@ -1572,9 +1572,9 @@ def export_tigr_index_file(path: str, output_index: str,
             unwind_starts)
         merge_function_seeds(boundary_functions, boundary_candidates)
         boundary_ranges: list[FunctionRange] = infer_ranges_from_instructions(
-            boundary_functions, info.sections, analysis_instructions)
+            boundary_functions, info.sections, analysis_instructions, info.function_starts)
     else:
-        boundary_ranges = infer_ranges(boundary_functions, info.sections)
+        boundary_ranges = infer_ranges(boundary_functions, info.sections, info.function_starts)
     manifest: str = "TigrRev export index v1\n"
     manifest = manifest + "input=" + path + "\n"
     manifest = manifest + "format=" + info.format + "\n"
@@ -1592,13 +1592,17 @@ def export_tigr_index_file(path: str, output_index: str,
             and (symbol.address & 1) != 0
         candidate_limit: int = max_bytes \
             if candidate_sources[index] == "callgraph-seed" else 0
+        range_report: list[FunctionRange] = []
         result: int = decompile_file(path, str(symbol.address), output_path,
-                                     thumb_mode, candidate_limit)
+                                     thumb_mode, candidate_limit, range_report)
         status: str = "ok" if result == 0 else "failed"
         if result != 0:
             failures = failures + 1
-        export_range: FunctionRange = find_range(boundary_ranges,
-                                                  symbol.address)
+        export_range: FunctionRange = find_range(boundary_ranges, symbol.address)
+        if len(range_report) > 0:
+            export_range.end = range_report[0].end
+            export_range.end_source = range_report[0].end_source
+            export_range.start = range_report[0].start
         actual_end: int = export_range.end
         end_source: str = export_range.end_source
         if export_range.start == 0:
