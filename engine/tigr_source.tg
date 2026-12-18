@@ -518,6 +518,37 @@ def emit_riscv_division(lines: list[str]) -> None:
     lines.extend(helpers)
 
 
+def bind_arm64_tpidr_replay(function: SsaFunction) -> bool:
+    """Bind a single executed TPIDR_EL0 read to an observed replay input."""
+    if function.architecture != "arm64" or len(function.blocks) != 1:
+        return False
+    block: SsaBlock = function.blocks[0]
+    count: int = len(block.instructions)
+    if len(block.predecessors) != 0 or count < 2 or block.instructions[count - 1].opcode != "control.return":
+        return False
+    read_index: int = -1
+    for index in range(count - 1):
+        instruction = block.instructions[index]
+        if instruction.opcode.startswith("control.") or "call" in instruction.effects \
+                or instruction.opcode == "unknown" or instruction.opcode.startswith("data.") \
+                or instruction.opcode == "system.write_flags":
+            return False
+        if instruction.opcode == "system.read":
+            if read_index >= 0 or "system_register=tpidr_el0" not in instruction.effects \
+                    or len(instruction.writes) != 1:
+                return False
+            read_index = index
+    if read_index < 0:
+        return False
+    read = block.instructions[read_index]
+    read.opcode = "reg.move"
+    replay_value: list[str] = ["observed_tpidr_el0"]
+    replay_effects: list[str] = ["replayed_tpidr_el0"]
+    read.reads = replay_value
+    read.effects = replay_effects
+    return True
+
+
 def render_tigr_source_named_symbols(function: SsaFunction, name: str,
                                      symbols: list[SymbolInfo],
                                      linked_calls: dict[str, str] = {},
@@ -535,6 +566,7 @@ def render_tigr_source_named_symbols(function: SsaFunction, name: str,
     has_pointer_auth: bool = False
     has_system_read: bool = False
     has_system_write_flags: bool = False
+    has_tpidr_replay: bool = False
     has_riscv_register_shift: bool = False
     has_riscv_division: bool = False
     has_riscv_multiply: bool = False
@@ -564,6 +596,8 @@ def render_tigr_source_named_symbols(function: SsaFunction, name: str,
                 has_system_read = True
             if instruction_return.opcode == "system.write_flags":
                 has_system_write_flags = True
+            if "replayed_tpidr_el0" in instruction_return.effects:
+                has_tpidr_replay = True
             if "riscv_register_shift" in instruction_return.effects:
                 has_riscv_register_shift = True
             if instruction_return.opcode == "reg.riscv_division":
@@ -579,6 +613,8 @@ def render_tigr_source_named_symbols(function: SsaFunction, name: str,
     for argument in discovered:
         if argument not in arguments:
             arguments.append(argument)
+    if has_tpidr_replay:
+        arguments.append("observed_tpidr_el0")
     argument_text: str = ""
     for argument in arguments:
         if argument_text != "":
@@ -593,6 +629,8 @@ def render_tigr_source_named_symbols(function: SsaFunction, name: str,
         lines.append("# ABI contract: JNI_OnLoad(JavaVM*, void*) -> jint")
     if name == "JNI_OnUnload":
         lines.append("# ABI contract: JNI_OnUnload(JavaVM*, void*) -> void")
+    if has_tpidr_replay:
+        lines.append("# Replay signature: the final argument supplies TPIDR_EL0 from the reference invocation.")
     if has_riscv_register_shift:
         emit_riscv_register_shift(lines)
     if has_riscv_division or has_riscv_multiply:

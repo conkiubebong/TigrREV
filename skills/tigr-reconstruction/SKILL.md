@@ -35,6 +35,11 @@ For a separate SP allocation and offset frame-record save, verify that X29
 points to the saved pair, local accesses avoid both linkage slots, and all
 returning paths restore the same pair before releasing SP.
 
+For TPIDR_EL0 replay, bind the value observed in the reference invocation
+as an explicit final parameter. Use the option on a verified straight-line
+leaf with one register read. Keep the replay signature separate from the
+original ABI and retain unresolved TLS memory effects.
+
 For x86-64 SysV scalar `LEA` into a dword register, render the base and
 index from SSA and reduce the result modulo 2^32. Use the ABI order even
 when only a later argument is live. Keep stack and RIP-relative addresses,

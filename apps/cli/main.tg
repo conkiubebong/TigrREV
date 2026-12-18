@@ -114,6 +114,7 @@ def usage() -> None:
     print("       tigrrev decompile FILE ADDRESS")
     print("       tigrrev decompile-thumb FILE ADDRESS [OUTPUT]")
     print("       tigrrev decompile-name FILE SYMBOL [OUTPUT]")
+    print("       tigrrev decompile-name FILE SYMBOL OUTPUT --replay-tpidr-el0")
     print("       tigrrev export-tigr FILE ADDRESS OUTPUT")
     print("       tigrrev export-tigr-index FILE OUTPUT_INDEX [MAX_FUNCTIONS] [MAX_BYTES]")
     print("       tigrrev diff LEFT RIGHT [--left-slice INDEX] [--right-slice INDEX] [--match-functions] [--unwind-ranges]")
@@ -2187,6 +2188,9 @@ def main() -> None:
     if count == 4 and args[base] == "decompile-name":
         sys.exit(decompile_name_file(args[base + 1], args[base + 2],
                                      args[base + 3], slice_text))
+    if count == 5 and args[base] == "decompile-name" and args[base + 4] == "--replay-tpidr-el0":
+        sys.exit(decompile_name_file(args[base + 1], args[base + 2],
+                                     args[base + 3], slice_text, True))
     if count == 3 and args[base] == "export-tigr-index":
         sys.exit(export_tigr_index_file(args[base + 1], args[base + 2], "", "", slice_text))
     if count == 4 and args[base] == "export-tigr-index":

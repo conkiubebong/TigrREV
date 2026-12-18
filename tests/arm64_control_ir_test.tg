@@ -5,7 +5,8 @@ from engine.cfg import build_cfg
 from engine.ir import IrInstruction, lift_arm64_block
 from engine.pseudocode import render_function
 from engine.ssa import build_ssa
-from engine.tigr_source import TigrSourceResult, render_register_leaf, render_tigr_source
+from engine.tigr_source import (TigrSourceResult, bind_arm64_tpidr_replay,
+                                render_register_leaf, render_tigr_source)
 
 
 def test_control_lift() -> None:
@@ -108,4 +109,35 @@ test_control_lift()
 test_bit_branch_lift()
 test_authenticated_return()
 test_system_register_provenance()
+
+
+def test_tpidr_replay_is_explicit() -> None:
+    code: list[int] = [
+        0x41, 0xD0, 0x3B, 0xD5,  # mrs x1, tpidr_el0
+        0x00, 0x00, 0x01, 0xCA,  # eor x0, x0, x1
+        0xC0, 0x03, 0x5F, 0xD6,  # ret
+    ]
+    lifted = lift_arm64_block(decode_block(code, 0, 0x7000, 3))
+    function = build_ssa(build_cfg(lifted), lifted)
+    assert bind_arm64_tpidr_replay(function)
+    source: TigrSourceResult = render_tigr_source(function)
+    assert source.complete
+    assert "def reconstructed(arg_x0: int, observed_tpidr_el0: int) -> int:" in source.source
+    assert "x1_v1 = observed_tpidr_el0" in source.source
+    assert not ("def system_register" in source.source)
+
+    code[5] = 0xD0
+    code[6] = 0x3B
+    code[7] = 0xD5  # A second MRS cannot use the single-input replay contract.
+    two_reads = lift_arm64_block(decode_block(code, 0, 0x7000, 3))
+    assert not bind_arm64_tpidr_replay(build_ssa(build_cfg(two_reads), two_reads))
+    code[4] = 1
+    code[5] = 0
+    code[6] = 0
+    code[7] = 0xD4  # An opaque SVC disqualifies the leaf.
+    with_svc = lift_arm64_block(decode_block(code, 0, 0x7000, 3))
+    assert not bind_arm64_tpidr_replay(build_ssa(build_cfg(with_svc), with_svc))
+
+
+test_tpidr_replay_is_explicit()
 print("arm64 control IR tests: ok")

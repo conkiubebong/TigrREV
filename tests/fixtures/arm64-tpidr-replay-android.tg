@@ -1,0 +1,33 @@
+"""Compare the TLS replay candidate with reference-thread observations."""
+
+import fs
+import sys
+from tls_candidate import tls_replay
+
+
+def read_i64(data: list[int], offset: int) -> int:
+    low: int = 0
+    for index in range(7):
+        low = low | (data[offset + index] << (index * 8))
+    high: int = data[offset + 7]
+    if high >= 128:
+        high = high - 256
+    return low | (high * 72057594037927936)
+
+
+def main() -> int:
+    records: list[int] = fs.read_bytes("records.bin")
+    if len(records) != 144:
+        return 2
+    for offset in range(0, len(records), 24):
+        original_input: int = read_i64(records, offset)
+        observed_tpidr: int = read_i64(records, offset + 8)
+        expected: int = read_i64(records, offset + 16)
+        if observed_tpidr == 0 or tls_replay(original_input, observed_tpidr) != expected:
+            print("TPIDR_EL0 replay mismatch at record " + str(offset // 24))
+            return 1
+    print("Android TPIDR_EL0 replay: 6 matching results")
+    return 0
+
+
+sys.exit(main())

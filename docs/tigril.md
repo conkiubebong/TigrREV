@@ -43,3 +43,24 @@ decoder/reference tests.
 CFG construction will use `control.*` operations and instruction addresses;
 SSA will then version registers, stack slots, and memory regions while keeping
 the original address as provenance for semantic reconstruction.
+
+## Replay a captured TPIDR_EL0 input
+
+```powershell
+tigrrev decompile-name INPUT.so SYMBOL work/candidate.tg --replay-tpidr-el0
+.\scripts\test-android-tpidr-replay.ps1 -DeviceSerial SERIAL
+```
+
+The opt-in export requires an exact file-backed, named AArch64 ELF leaf
+with straight-line control flow and a single `MRS TPIDR_EL0` writing an
+ordinary register. The last Tigr argument is the value observed in the
+reference invocation. The replay signature is separate from the
+original callable ABI. Normal exports retain the runtime-adapter warning.
+
+The device test runs a source-backed ARM64 shared-library function and
+passes its observed thread pointer and input word to the reconstructed
+Tigr executable. Both produced the same bits on six cases, including
+high-bit inputs. The observation file stays in the temporary directory
+on the test device until cleanup. This verifies the replayed computation.
+Live access to the original process's TLS and TLS memory effects require
+separate evidence.
