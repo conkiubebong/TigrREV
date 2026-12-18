@@ -17,6 +17,9 @@ references a preceding CIE, matches the table's initial PC, and covers
 file-backed executable bytes. Keep this extent as unwind coverage. Use
 an exact symbol size where available, and preserve uncertainty about
 function extent when exporting from an FDE-bounded preview.
+For byte comparisons, report verified FDE spans as unwind coverage. Use
+exact byte equality and unique candidates to match coverage at changed
+addresses. Preserve unavailable coverage separately from changed bytes.
 
 For Mach-O body comparisons, anchor an unsized symbol to an exact linker
 start and require a closed, bounded decoded region with a reachable

@@ -1,7 +1,9 @@
 """Bounded function-start ingestion from ELF unwind sections and segments."""
 
 from apps.desktop.model import AnalysisSnapshot, snapshot_from_bytes
+from apps.desktop.comparison import ComparisonInput, ComparisonView, comparison_input, comparison_view
 from engine.binary import BinaryInfo, SectionInfo, inspect_bytes
+from engine.diff import BinaryDiff, diff_bytes
 from engine.unwind import UnwindEvidence, decode_pointer, parse_eh_frame_hdr, read_unwind_evidence
 
 
@@ -134,6 +136,34 @@ def test_verified_fde_ranges() -> None:
     assert len(evidence.starts) == 2 and len(evidence.pc_ends) == 2
     assert evidence.pc_ends[0x1180] == 0x1188
     assert evidence.pc_ends[0x1190] == 0x1198
+    moved: list[int] = data[:len(data)]
+    moved[0x180:0x188] = data[0x190:0x198]
+    moved[0x190:0x198] = data[0x180:0x188]
+    comparison: BinaryDiff = diff_bytes(data, moved, True, True)
+    assert len(comparison.unwind_entries) == 2
+    assert comparison.unwind_entries[0].address == 0x1180
+    assert comparison.unwind_entries[0].content == "different"
+    assert comparison.unwind_entries[0].left_size_source == "fde-pc-range"
+    assert len(comparison.unwind_matches) == 2
+    assert comparison.unwind_matches[0].left_address == 0x1180
+    assert comparison.unwind_matches[0].right_address == 0x1190
+    assert comparison.unwind_matches[0].size == 8
+    plain: BinaryDiff = diff_bytes(data, moved, True)
+    assert len(plain.unwind_entries) == 0 and len(plain.unwind_matches) == 0
+    left_view: ComparisonInput = comparison_input("original.so", data, -1)
+    right_view: ComparisonInput = comparison_input("moved.so", moved, -1)
+    desktop: ComparisonView = comparison_view(left_view, right_view)
+    assert "Unwind coverage · 4480 · bytes different" in desktop.rows
+    assert "Exact unwind bytes · 4480 → 4496 · 8 bytes" in desktop.rows
+    duplicate: list[int] = moved[:len(moved)]
+    duplicate[0x180:0x188] = moved[0x190:0x198]
+    comparison = diff_bytes(data, duplicate, True, True)
+    assert len(comparison.unwind_matches) == 0
+    overlapping: list[int] = data[:len(data)]
+    put_field(overlapping, 0x160, 4, 20)
+    comparison = diff_bytes(data, overlapping, True, True)
+    assert comparison.unwind_entries[0].content == "unavailable"
+    assert comparison.unwind_entries[1].content == "equal"
     preview: AnalysisSnapshot = snapshot_from_bytes("sectionless-fde.elf", data, 0x1180)
     assert len(preview.assembly_lines) == 2 and not preview.tigr_complete
     assert "FDE bounds unwind coverage" in preview.tigr_source
@@ -142,6 +172,9 @@ def test_verified_fde_ranges() -> None:
     evidence = read_unwind_evidence(data, info, 0, True)
     assert len(evidence.starts) == 2 and 0x1180 not in evidence.pc_ends
     assert evidence.pc_ends[0x1190] == 0x1198
+    comparison = diff_bytes(moved, data, True, True)
+    assert comparison.unwind_entries[0].content == "unavailable"
+    assert comparison.unwind_entries[0].right_size == 0
     put_field(data, 0x15C, 4, 0x24)
     put_field(data, 0x160, 4, 1024)  # Coverage leaves the file-backed PT_LOAD.
     evidence = read_unwind_evidence(data, info, 0, True)

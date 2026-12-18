@@ -51,7 +51,7 @@ as the CLI.
 The CLI surface is:
 
 ```text
-tigrrev diff LEFT RIGHT [--left-slice INDEX] [--right-slice INDEX] [--match-functions]
+tigrrev diff LEFT RIGHT [--left-slice INDEX] [--right-slice INDEX] [--match-functions] [--unwind-ranges]
 ```
 
 Choose slices independently when either input is Mach-O universal. Use
@@ -106,6 +106,36 @@ The extra `function_match=identical-bytes` rows record names, addresses, and
 size. The original added and removed rows are preserved. An exact byte
 match is evidence for investigating a rename. Calling convention, relocations,
 and external state still matter for behavioral equivalence.
+
+### ELF unwind coverage
+
+Use `--unwind-ranges` to compare validated FDE PC spans with the same ELF
+virtual start address. This also works on sectionless ELF through
+`PT_GNU_EH_FRAME`. Comparison requires ordered starts and disjoint spans.
+When a start has no comparable span on either side, the row reports
+`unavailable`. [Linux Standard Base exception frames](https://refspecs.linuxfoundation.org/LSB_4.1.0/LSB-Core-generic/LSB-Core-generic/ehframechpt.html)
+
+With `--match-functions`, the CLI also pairs unique
+identical FDE byte ranges at different virtual addresses. The
+`unwind_match` rows carry `size_source=fde-pc-range` because an FDE can
+cover a fragment of a function. [Unwind validation](functions.md)
+
+The desktop shows changed or unavailable unwind coverage and matches from
+that same comparison. For a source-backed CLI replay on a Linux host:
+
+```sh
+mkdir -p work/elf-unwind-diff
+for version in left right; do
+    flags=
+    if [ "$version" = right ]; then flags=-DRIGHT_VERSION; fi
+    file="work/elf-unwind-diff/$version"
+    cc -shared -nostdlib -Wl,--eh-frame-hdr $flags tests/fixtures/unwind-diff.S -o "$file.so"
+    readelf --debug-dump=frames "$file.so"
+    strip --strip-section-headers -o "$file-stripped.so" "$file.so"
+done
+tigrrev diff work/elf-unwind-diff/left-stripped.so work/elf-unwind-diff/right-stripped.so \
+    --unwind-ranges --match-functions
+```
 
 Run the source-backed regression cases with
 `daomai run --strict --path . tests/diff_test.tg`. They cover equal fingerprints

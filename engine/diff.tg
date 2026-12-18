@@ -4,6 +4,7 @@ from engine.binary import BinaryInfo, SectionInfo, inspect_bytes
 from engine.functions import executable_file_offset, is_executable, macho_start_index
 from engine.macho_ranges import cached_macho_body_size, recover_macho_body_sizes, supports_macho_body_recovery
 from engine.symbols import SymbolInfo, parse_symbols
+from engine.unwind import UnwindEvidence, read_unwind_evidence
 
 
 class DiffEntry:
@@ -66,7 +67,7 @@ class LinkerEntry:
         self.comparison = comparison
 
 
-class LinkerMatch:
+class ByteRangeMatch:
     left_address: int
     right_address: int
     size: int
@@ -84,7 +85,9 @@ class BinaryDiff:
     entries: list[DiffEntry]
     section_entries: list[DiffEntry]
     linker_entries: list[LinkerEntry]
-    linker_matches: list[LinkerMatch]
+    linker_matches: list[ByteRangeMatch]
+    unwind_entries: list[DiffEntry]
+    unwind_matches: list[ByteRangeMatch]
     function_matches: list[FunctionMatch]
 
     def __init__(self, left: BinaryInfo, right: BinaryInfo) -> None:
@@ -95,6 +98,8 @@ class BinaryDiff:
         self.section_entries = []
         self.linker_entries = []
         self.linker_matches = []
+        self.unwind_entries = []
+        self.unwind_matches = []
         self.function_matches = []
 
 
@@ -343,12 +348,24 @@ def linker_body_index(data: list[int], info: BinaryInfo, recovered: dict[int, in
     bodies: dict[str, int] = {}
     for address in info.function_starts:
         size: int = cached_macho_body_size(data, info, address, recovered)
-        offset: int = executable_file_offset(info, address, size, len(data))
-        if not valid_file_range(data, offset, size):
-            continue
+        index_body_range(bodies, data, info, address, size)
+    return bodies
+
+
+def index_body_range(bodies: dict[str, int], data: list[int],
+                     info: BinaryInfo, address: int, size: int) -> None:
+    offset: int = executable_file_offset(info, address, size, len(data))
+    if valid_file_range(data, offset, size):
         key: str = str(size) + "/" + str(section_hash(data, offset, size))
         bodies[key] = -1 if key in bodies else address
-    return bodies
+
+
+def equal_executable_range(left_data: list[int], left_info: BinaryInfo, left: int,
+                           right_data: list[int], right_info: BinaryInfo, right: int, size: int) -> bool:
+    left_offset: int = executable_file_offset(left_info, left, size, len(left_data))
+    right_offset: int = executable_file_offset(right_info, right, size, len(right_data))
+    return left_offset >= 0 and right_offset >= 0 \
+        and equal_bytes(left_data, left_offset, right_data, right_offset, size)
 
 
 def append_linker_matches(result: BinaryDiff, left_data: list[int], right_data: list[int],
@@ -367,14 +384,73 @@ def append_linker_matches(result: BinaryDiff, left_data: list[int], right_data: 
                 or (left in left_named and right in right_named):
             continue
         size: int = left_recovered[left]
-        left_offset: int = executable_file_offset(result.left, left, size, len(left_data))
-        right_offset: int = executable_file_offset(result.right, right, size, len(right_data))
-        if equal_bytes(left_data, left_offset, right_data, right_offset, size):
-            result.linker_matches.append(LinkerMatch(left, right, size))
+        if equal_executable_range(left_data, result.left, left, right_data, result.right, right, size):
+            result.linker_matches.append(ByteRangeMatch(left, right, size))
+
+
+def unwind_diff_sizes(evidence: UnwindEvidence) -> dict[int, int]:
+    sizes: dict[int, int] = {}
+    for index in range(len(evidence.starts)):
+        start: int = evidence.starts[index]
+        if index + 1 < len(evidence.starts) and evidence.starts[index + 1] <= start:
+            return {}
+        if start not in evidence.pc_ends:
+            continue
+        end: int = evidence.pc_ends[start]
+        # Withhold overlapping spans so each side hashes disjoint code ranges.
+        if index + 1 == len(evidence.starts) or end <= evidence.starts[index + 1]:
+            sizes[start] = end - start
+    return sizes
+
+
+def unwind_body_index(data: list[int], info: BinaryInfo, sizes: dict[int, int]) -> dict[str, int]:
+    bodies: dict[str, int] = {}
+    for address in sizes.keys():
+        index_body_range(bodies, data, info, address, sizes[address])
+    return bodies
+
+
+def append_unwind_diffs(result: BinaryDiff, left_data: list[int], right_data: list[int],
+                        match_ranges: bool) -> None:
+    if result.left.format != "ELF" or result.right.format != "ELF" \
+            or result.left.machine == "unknown" or result.left.machine != result.right.machine \
+            or result.left.bits != result.right.bits:
+        return
+    left: UnwindEvidence = read_unwind_evidence(left_data, result.left, include_ranges=True)
+    right: UnwindEvidence = read_unwind_evidence(right_data, result.right, include_ranges=True)
+    left_sizes: dict[int, int] = unwind_diff_sizes(left)
+    right_sizes: dict[int, int] = unwind_diff_sizes(right)
+    right_starts: dict[int, bool] = {}
+    for address in right.starts:
+        right_starts[address] = True
+    for address in left.starts:
+        if address not in right_starts:
+            continue
+        left_size: int = left_sizes[address] if address in left_sizes else 0
+        right_size: int = right_sizes[address] if address in right_sizes else 0
+        entry: DiffEntry = DiffEntry("", address, left_size, right_size, "")
+        compare_content(entry,
+                        left_data, executable_file_offset(result.left, address, left_size, len(left_data)), left_size,
+                        right_data, executable_file_offset(result.right, address, right_size, len(right_data)), right_size)
+        entry.left_size_source = "fde-pc-range" if left_size > 0 else ""
+        entry.right_size_source = "fde-pc-range" if right_size > 0 else ""
+        result.unwind_entries.append(entry)
+    if match_ranges:
+        left_bodies: dict[str, int] = unwind_body_index(left_data, result.left, left_sizes)
+        right_bodies: dict[str, int] = unwind_body_index(right_data, result.right, right_sizes)
+        for key in left_bodies.keys():
+            left_address: int = left_bodies[key]
+            right_address: int = right_bodies[key] if key in right_bodies else -1
+            if left_address < 0 or right_address < 0 or left_address == right_address:
+                continue
+            size: int = left_sizes[left_address]
+            if equal_executable_range(left_data, result.left, left_address,
+                                      right_data, result.right, right_address, size):
+                result.unwind_matches.append(ByteRangeMatch(left_address, right_address, size))
 
 
 def diff_bytes(left_data: list[int], right_data: list[int],
-               match_functions: bool = False) -> BinaryDiff:
+               match_functions: bool = False, compare_unwind: bool = False) -> BinaryDiff:
     left_info: BinaryInfo = inspect_bytes(left_data)
     right_info: BinaryInfo = inspect_bytes(right_data)
     result: BinaryDiff = BinaryDiff(left_info, right_info)
@@ -420,6 +496,8 @@ def diff_bytes(left_data: list[int], right_data: list[int],
             entry.status = "changed"
         result.entries.append(entry)
     append_section_diffs(result, left_data, right_data)
+    if compare_unwind:
+        append_unwind_diffs(result, left_data, right_data, match_functions)
     if compatible_linker_tables(result.left, result.right):
         append_linker_entries(result, left_data, right_data, left_named, right_named,
                               left_recovered, right_recovered)

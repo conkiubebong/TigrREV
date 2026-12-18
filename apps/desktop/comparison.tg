@@ -72,7 +72,7 @@ def comparison_view(left: ComparisonInput, right: ComparisonInput) -> Comparison
     if left.error != "" or right.error != "":
         view.status = "Left · " + left.error if left.error != "" else "Right · " + right.error
         return view
-    result: BinaryDiff = diff_bytes(left.bytes, right.bytes, True)
+    result: BinaryDiff = diff_bytes(left.bytes, right.bytes, True, True)
     if result.left.format == "unknown" or result.right.format == "unknown":
         view.status = "Unrecognized binary format on " + ("left" if result.left.format == "unknown" else "right")
         return view
@@ -95,6 +95,12 @@ def comparison_view(left: ComparisonInput, right: ComparisonInput) -> Comparison
     for linker_match in result.linker_matches:
         view.rows.append("Exact bytes · " + str(linker_match.left_address) + " → "
                          + str(linker_match.right_address) + " · " + str(linker_match.size) + " bytes")
+    for unwind in result.unwind_entries:
+        if unwind.content != "equal":
+            view.rows.append("Unwind coverage · " + str(unwind.address) + " · bytes " + unwind.content)
+    for unwind_match in result.unwind_matches:
+        view.rows.append("Exact unwind bytes · " + str(unwind_match.left_address) + " → "
+                         + str(unwind_match.right_address) + " · " + str(unwind_match.size) + " bytes")
     if len(view.rows) == 0:
         view.rows.append("No changed sections, changed symbols, or function matches")
     return view
