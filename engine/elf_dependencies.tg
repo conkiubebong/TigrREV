@@ -1,4 +1,4 @@
-"""Bounded ELF DT_NEEDED evidence from file-backed program headers."""
+"""Bounded ELF DT_SONAME and DT_NEEDED evidence from file-backed program headers."""
 
 from engine.binary import read_u16, read_u32
 
@@ -7,12 +7,14 @@ class ElfDependencies:
     bits: int
     machine: int
     status: str
+    soname: str
     names: list[str]
 
     def __init__(self) -> None:
         self.bits = 0
         self.machine = 0
         self.status = "invalid_elf"
+        self.soname = ""
         self.names = []
 
 
@@ -146,6 +148,7 @@ def read_elf_dependencies(data: list[int]) -> ElfDependencies:
     entry_size: int = 16 if wide else 8
     string_address: int = -1
     string_size: int = -1
+    soname_offset: int = -1
     needed_offsets: list[int] = []
     terminated: bool = False
     for slot in range(min(dynamic.size // entry_size, 4096)):
@@ -154,19 +157,27 @@ def read_elf_dependencies(data: list[int]) -> ElfDependencies:
         if tag == 0:
             terminated = True
             break
-        if tag == 1 or tag == 5 or tag == 10:
+        if tag == 1 or tag == 5 or tag == 10 or tag == 14:
             value: int = elf_value(data, cursor + entry_size // 2, wide)
             if value < 0:
                 return result
             if tag == 1:
                 needed_offsets.append(value)
             elif tag == 5:
+                if string_address >= 0:
+                    return result
                 string_address = value
-            else:
+            elif tag == 10:
+                if string_size >= 0:
+                    return result
                 string_size = value
+            else:
+                if soname_offset >= 0:
+                    return result
+                soname_offset = value
     if not terminated:
         return result
-    if len(needed_offsets) > 0:
+    if len(needed_offsets) > 0 or soname_offset >= 0:
         result.status = "invalid_dynamic_strings"
         if string_address < 0 or string_size <= 0:
             return result
@@ -174,6 +185,13 @@ def read_elf_dependencies(data: list[int]) -> ElfDependencies:
             dynamic.count, wide, string_address, string_size)
         if strings.offset < 0:
             return result
+        soname: str = ""
+        if soname_offset >= 0:
+            if soname_offset >= string_size:
+                return result
+            soname = dependency_name(data, strings.offset + soname_offset, string_size - soname_offset)
+            if soname == "":
+                return result
         names: list[str] = []
         for offset in needed_offsets:
             if offset >= string_size:
@@ -183,5 +201,6 @@ def read_elf_dependencies(data: list[int]) -> ElfDependencies:
                 return result
             names.append(name)
         result.names = names
+        result.soname = soname
     result.status = "ok"
     return result

@@ -43,6 +43,7 @@ def test_needed_names_are_bounded_without_sections() -> None:
     elf64 = read_elf_dependencies(data64)
     assert elf64.status == "ok" and elf64.machine == 183
     assert len(elf64.names) == 1 and elf64.names[0] == "libdep.so"
+    assert elf64.soname == ""
     data32 = fixture(False)
     elf32 = read_elf_dependencies(data32)
     assert elf32.status == "ok" and elf32.machine == 40
@@ -58,5 +59,45 @@ def test_needed_names_are_bounded_without_sections() -> None:
     assert len(invalid.names) == 0
 
 
+def test_soname_and_needed_share_bounded_strings() -> None:
+    widths: list[bool] = [True, False]
+    for wide in widths:
+        data: list[int] = fixture(wide)
+        slot: int = 16 if wide else 8
+        dynamic_size: int = 64 + (56 if wide else 32) + (32 if wide else 16)
+        set_u32(data, dynamic_size, 6 * slot)
+        set_u32(data, 192 + 2 * slot + slot // 2, 24)
+        set_u32(data, 192 + 3 * slot, 14)
+        set_u32(data, 192 + 3 * slot + slot // 2, 11)
+        set_u32(data, 192 + 4 * slot, 1)
+        set_u32(data, 192 + 4 * slot + slot // 2, 11)
+        name: str = "libnamed.so"
+        for index in range(len(name)):
+            data[331 + index] = ord(name[index])
+        valid = read_elf_dependencies(data)
+        assert valid.status == "ok" and valid.soname == name
+        assert len(valid.names) == 2
+        assert valid.names[0] == "libdep.so" and valid.names[1] == name
+
+        set_u32(data, 192 + 4 * slot, 14)
+        duplicate = read_elf_dependencies(data)
+        assert duplicate.status == "invalid_dynamic_segment"
+        assert len(duplicate.names) == 0 and duplicate.soname == ""
+
+        set_u32(data, 192 + 4 * slot, 0)
+        data[342] = 65
+        data[343] = 65
+        unterminated = read_elf_dependencies(data)
+        assert unterminated.status == "invalid_dynamic_strings"
+        assert len(unterminated.names) == 0 and unterminated.soname == ""
+
+        data[342] = 0
+        set_u32(data, 192, 21)  # Replace DT_NEEDED with an unrelated tag.
+        identity_only = read_elf_dependencies(data)
+        assert identity_only.status == "ok" and identity_only.soname == name
+        assert len(identity_only.names) == 0
+
+
 test_needed_names_are_bounded_without_sections()
+test_soname_and_needed_share_bounded_strings()
 print("ELF dependency tests: ok")

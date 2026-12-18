@@ -260,6 +260,8 @@ def analyze_member(archive: ZipFile, index: int, path: str, abi: str,
         graph.say("content=elf path=" + path + " bits=" + str(elf.bits)
               + " machine_id=" + str(elf.machine) + " abi=" + abi_check
               + " dynamic=" + elf.status)
+        if elf.soname != "":
+            graph.say("elf_soname path=" + path + " name=" + elf.soname)
         if abi_check == "match":
             for observation in trace.registrations:
                 if observation.member == path:

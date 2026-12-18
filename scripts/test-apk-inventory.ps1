@@ -1055,7 +1055,7 @@ try {
                 -o "$wslWork/$library" "$wslWork/support.o"
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
         }
-        & wsl.exe -- aarch64-linux-gnu-ld -shared --hash-style=gnu -o "$wslWork/libmain.so" `
+        & wsl.exe -- aarch64-linux-gnu-ld -shared --hash-style=gnu -soname libdeclared.so -o "$wslWork/libmain.so" `
             "$wslWork/main.o" --no-as-needed "$wslWork/libsupport.so" "$wslWork/liboutside.so"
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
         $nativeApk = Join-Path $work "native-deps.apk"
@@ -1081,6 +1081,7 @@ try {
                 "content=dex path=classes.dex status=header_ok",
                 "content=elf path=lib/arm64-v8a/libmain.so bits=64 machine_id=183 abi=match dynamic=ok",
                 "content=elf path=lib/x86_64/libsupport.so bits=64 machine_id=183 abi=mismatch dynamic=ok",
+                "elf_soname path=lib/arm64-v8a/libmain.so name=libdeclared.so",
                 "edge=DT_NEEDED from=lib/arm64-v8a/libmain.so name=libsupport.so status=package_candidate to=lib/arm64-v8a/libsupport.so",
                 "edge=DT_NEEDED from=lib/arm64-v8a/libmain.so name=liboutside.so status=not_packaged",
                 "export=jni_symbol path=lib/arm64-v8a/libsupport.so name=JNI_OnLoad",

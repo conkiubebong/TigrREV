@@ -28,11 +28,13 @@ class descriptor, name, prototype, and static or instance dispatch. The
 analysis recognizes `ACC_NATIVE` with no DEX code body and keeps malformed
 and partial scans explicit. [AOSP DEX format](https://source.android.com/docs/core/runtime/dex-format?authuser=84)
 ELF output reports the header class and machine, the ABI directory
-match and `DT_NEEDED` dependency edges. A unique, same-ABI member path
+match and `DT_NEEDED` dependency edges. The `elf_soname` record reports
+each library's declared `DT_SONAME` separately from its member path.
+A unique, same-ABI member path
 matching a dependency basename is labeled `package_candidate`. Missing
 or duplicated paths remain explicit. These edges describe package evidence,
 while runtime resolution depends on the loader and its environment.
-[ELF dynamic linking specification](https://gabi.xinuos.com/elf/08-dynamic.html)
+[ELF dynamic linking specification](https://gabi.xinuos.com/elf/09-dynamic.html)
 
 ### Native dependencies across split APKs
 

@@ -115,6 +115,11 @@ and defined state. PE imports are retained as non-code IAT symbols, while ELF
 64-bit AArch64 and x86-64 `.rela.plt` entries are mapped to `.plt` slots so
 imported calls can retain API names.
 
+`tigrrev elf-dependencies FILE` reports the ELF class, machine, declared
+`DT_SONAME` and ordered `DT_NEEDED` entries. It reads the file-backed
+dynamic tables even when section headers are absent. A malformed table
+returns an error status without publishing partial names.
+
 `tigrrev relocations FILE` prints ELF RELA evidence including slot address,
 relocation type, symbol name, addend, and relative/symbol classification. It
 also reads `PT_DYNAMIC` tables when section headers have been stripped,

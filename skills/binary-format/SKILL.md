@@ -41,6 +41,10 @@ multiple entries has ambiguous provenance.
 [PE delay import fixture](../../docs/callgraph.md#pe-delay-import-fixture)
 
 For Android inputs, start with the [APK inventory](../../docs/architecture/apk-context.md). A packaged library path establishes membership and a declared ABI. Record ELF and JNI evidence separately.
+For ELF dynamic names, follow `PT_DYNAMIC` to `DT_STRTAB` and bound all
+`DT_SONAME` and `DT_NEEDED` strings with `DT_STRSZ` and the file-backed
+load mapping. Keep the declared SONAME separate from the filename and
+retain dependency order.
 For a native export by address, select the unique library member, verify
 its ELF ABI and range, and carry its decompressed digest into the source.
 Treat FDE evidence as coverage even when it bounds the export.

@@ -3,6 +3,7 @@
 import sys
 import fs
 from engine.binary import BinaryInfo, SectionInfo, inspect_bytes, read_u32
+from engine.elf_dependencies import ElfDependencies, read_elf_dependencies
 from formats.macho_universal import (MachoSlice, MachoUniversal, copy_macho_slice,
                                      read_macho_universal)
 from apps.cli.decompile import (decompile_address_bytes, decompile_file, decompile_name_file, find_range,
@@ -75,6 +76,7 @@ def usage() -> None:
     print("       tigrrev macho-extract FILE SLICE_INDEX OUTPUT")
     print("       tigrrev --slice INDEX COMMAND UNIVERSAL_FILE [ARGS]")
     print("       tigrrev symbols FILE")
+    print("       tigrrev elf-dependencies FILE")
     print("       tigrrev function-starts FILE [--page OFFSET COUNT]")
     print("       tigrrev wasm-functions FILE")
     print("       tigrrev relocations FILE")
@@ -574,6 +576,22 @@ def inspect_file(path: str, slice_text: str = "") -> int:
     for index in range(len(inventory.slices)):
         print(macho_slice_line(index, inventory.slices[index]))
     print("size=" + str(len(data)))
+    return 0
+
+
+def elf_dependencies_file(path: str) -> int:
+    data: list[int] = fs.read_bytes(path)
+    dependencies: ElfDependencies = read_elf_dependencies(data)
+    print("status=" + dependencies.status + " bits=" + str(dependencies.bits)
+          + " machine_id=" + str(dependencies.machine))
+    if dependencies.status == "no_dynamic_segment":
+        return 0
+    if dependencies.status != "ok":
+        return 1
+    if dependencies.soname != "":
+        print("soname=" + dependencies.soname)
+    for name in dependencies.names:
+        print("needed=" + name)
     return 0
 
 
@@ -1940,7 +1958,8 @@ def main() -> None:
     args = normalized_args
     base: int = 1
     if len(args) > 0 and (args[0] == "--slice" or args[0] == "inspect" or args[0] == "macho-extract"
-            or args[0] == "symbols" or args[0] == "function-starts" or args[0] == "wasm-functions"
+            or args[0] == "symbols" or args[0] == "elf-dependencies"
+            or args[0] == "function-starts" or args[0] == "wasm-functions"
             or args[0] == "relocations"
             or args[0] == "jni" or args[0] == "dex-native" or args[0] == "dex-cfg" or args[0] == "dex-calls"
             or args[0] == "dex-ir"
@@ -2001,6 +2020,8 @@ def main() -> None:
         sys.exit(macho_extract_file(args[base + 1], args[base + 2], args[base + 3]))
     if count == 2 and args[base] == "symbols":
         sys.exit(symbols_file(args[base + 1], slice_text))
+    if count == 2 and args[base] == "elf-dependencies":
+        sys.exit(elf_dependencies_file(args[base + 1]))
     if count >= 2 and args[base] == "function-starts":
         sys.exit(function_starts_file(args, base, slice_text))
     if count == 2 and args[base] == "wasm-functions":
