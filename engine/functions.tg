@@ -32,6 +32,24 @@ def is_executable(section: SectionInfo) -> bool:
     return (section.flags & 0x4) != 0 or (section.flags & 0x20000000) != 0
 
 
+def executable_file_offset(info: BinaryInfo, address: int, size: int, image_size: int) -> int:
+    """Map the entire range into a single, unambiguous file-backed code section."""
+    if size <= 0 or size > image_size:
+        return -1
+    offset: int = -1
+    for section in info.sections:
+        delta: int = address - section.address
+        if not is_executable(section) or delta < 0 or delta > section.size - size \
+                or delta > section.file_size - size or section.file_offset < 0 \
+                or delta > image_size - size - section.file_offset:
+            continue
+        mapped: int = section.file_offset + delta
+        if offset >= 0 and offset != mapped:
+            return -1
+        offset = mapped
+    return offset
+
+
 def executable_address(sections: list[SectionInfo], address: int) -> bool:
     for section in sections:
         if is_executable(section) and contains_address(section, address):

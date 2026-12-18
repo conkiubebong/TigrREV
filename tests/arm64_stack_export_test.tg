@@ -1,6 +1,6 @@
 """AArch64 export checks for initialized, isolated stack frames."""
 
-from apps.cli.decompile import promote_arm64_private_stack
+from engine.arm64_frame import promote_arm64_private_stack
 from architectures.arm64 import decode_block
 from engine.cfg import build_cfg
 from engine.ir import lift_arm64_block

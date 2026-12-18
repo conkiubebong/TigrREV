@@ -1,6 +1,7 @@
 """Shared CLI decompilation for binaries from files and archive members."""
 
 import fs
+from engine.arm64_frame import arm64_scalar_register_word, exact_named_function
 from engine.binary import BinaryInfo, inspect_bytes, read_u32
 from engine.cfg import build_cfg
 from engine.dex_decompiler import render_dex_method
@@ -10,18 +11,18 @@ from engine.dex_tigr import dex_tigr_function_name, render_dex_tigr
 from formats.dex_code import DexCodeItem, read_dex_code_item
 from engine.export_policy import is_export_path_allowed
 from engine.functions import (FunctionInfo, add_function, add_macho_functions, add_symbol_functions,
-                              discover_functions, executable_address, is_executable,
+                              discover_functions, executable_address, executable_file_offset,
                               macho_start_index, same_executable_section)
 from engine.ir import IrInstruction, lift_arm32_block, lift_arm64_block, lift_block, lift_riscv_block
 from engine.import_contract import CallAbiEntry, bind_call_abis
 from engine.import_prototypes import contracted_call_name
 from engine.ranges import FunctionRange, infer_ranges, infer_ranges_from_instructions
 from engine.session import build_analysis_session
-from engine.ssa import SsaFunction, SsaInstruction, apply_stack_local_promotion, build_ssa
+from engine.ssa import SsaFunction, build_ssa
 from engine.structured import render_structured_function_named_symbols
 from engine.symbols import (SymbolInfo, append_sectionless_x86_imports, dex_exception_limit,
                             parse_dex_method_names, parse_symbols)
-from engine.tigr_source import TigrSourceResult, render_register_leaf, render_tigr_source_named_symbols
+from engine.tigr_source import TigrSourceResult, render_file_tigr_source, render_register_leaf
 from engine.unwind import parse_eh_frame_hdr
 from engine.wasm_decompiler import render_wasm_body
 from engine.wasm_functions import WasmFunctionIndex, read_wasm_functions
@@ -42,51 +43,6 @@ def section_file_offset(info: BinaryInfo, address: int) -> int:
     return -1
 
 
-def executable_file_offset(info: BinaryInfo, address: int, size: int, image_size: int) -> int:
-    """Map the entire range into a single, unambiguous file-backed code section."""
-    if size <= 0 or size > image_size:
-        return -1
-    offset: int = -1
-    for section in info.sections:
-        delta: int = address - section.address
-        if not is_executable(section) or delta < 0 or delta > section.size - size \
-                or delta > section.file_size - size or section.file_offset < 0 \
-                or delta > image_size - size - section.file_offset:
-            continue
-        mapped: int = section.file_offset + delta
-        if offset >= 0 and offset != mapped:
-            return -1
-        offset = mapped
-    return offset
-
-
-def arm64_scalar_register_word(word: int) -> bool:
-    if word == 0xD503201F:
-        return True
-    if (word & 0x3F800000) == 0x11000000:
-        # Register 31 in the immediate form denotes SP, not the zero register.
-        return (word & 31) <= 17 and ((word >> 5) & 31) <= 17
-    if (word & 0x3FE00000) == 0x0B200000:
-        # Rn and Rd may encode SP in this form, while Rm may encode ZR.
-        extended_source: int = (word >> 16) & 31
-        return (word & 31) <= 17 and ((word >> 5) & 31) <= 17 \
-            and (extended_source <= 17 or extended_source == 31) and ((word >> 10) & 7) <= 4
-    shifted_arithmetic: bool = (word & 0x3F200000) == 0x0B000000
-    logical: int = word & 0x7F000000
-    if not shifted_arithmetic and logical != 0x0A000000 and logical != 0x2A000000 and logical != 0x4A000000:
-        return False
-    if shifted_arithmetic and ((word >> 22) & 3) == 3:
-        return False
-    if (word & 0x80000000) == 0 and (word & 0x8000) != 0:
-        return False
-    # Sources may also be the zero register. Preserve the scalar ABI by
-    # allowing writes only to argument and scratch registers.
-    first: int = (word >> 5) & 31
-    second: int = (word >> 16) & 31
-    return (word & 31) <= 17 and (first <= 17 or first == 31) \
-        and (second <= 17 or second == 31)
-
-
 def arm64_scalar_leaf_word(word: int) -> bool:
     if word == 0xD65F03C0 or arm64_scalar_register_word(word):
         return True
@@ -103,85 +59,6 @@ def arm64_scalar_leaf_word(word: int) -> bool:
     if (word & 0x3FE00800) == 0x1A800000:
         return (word & 31) <= 17 and (first <= 17 or first == 31) and (second <= 17 or second == 31)
     return False
-
-
-def exact_named_function(symbols: list[SymbolInfo], name: str, address: int,
-                         size: int) -> bool:
-    found: bool = False
-    for symbol in symbols:
-        if symbol.defined and symbol.kind == "func" and symbol.name == name \
-                and symbol.address == address:
-            if symbol.size != size:
-                return False
-            found = True
-    return found
-
-
-def arm64_private_stack_access(word: int, frame_size: int, item: SsaInstruction) -> bool:
-    """Validate effective byte range and transfer against the encoded instruction."""
-    width: int = 1 << ((word >> 30) & 3)
-    offset: int = 0
-    if (word & 0x3F0003E0) == 0x390003E0:
-        offset = ((word >> 10) & 4095) * width
-    elif (word & 0x3F200FE0) == 0x380003E0:
-        offset = (word >> 12) & 511
-        if offset >= 256:
-            return False
-    else:
-        return False
-    if (word & 31) > 17 or offset % width != 0 or offset > frame_size - width \
-            or "width=" + str(width * 8) not in item.effects:
-        return False
-    slot: str = "stack" if offset == 0 else "stack+" + str(offset)
-    operation: int = (word >> 22) & 3
-    if operation == 0 and item.opcode == "memory.store":
-        return len(item.memory_writes) == 1 and item.memory_writes[0] == slot
-    if operation != 1 or width != 8 or item.opcode != "memory.load" \
-            or len(item.memory_reads) != 1 or item.memory_reads[0] != slot \
-            or len(item.memory_values) != 1:
-        return False
-    value: str = item.memory_values[0]
-    return value != "undef" and not value.startswith("memory_")
-
-
-def promote_arm64_private_stack(data: list[int], offset: int, size: int,
-                                function: SsaFunction, name: str, symbols: list[SymbolInfo]) -> int:
-    """Promote a proven frame and return its observed incoming store-argument count."""
-    if size < 20 or size % 4 != 0 or function.entry % 4 != 0 \
-            or len(function.blocks) != 1 or not exact_named_function(symbols, name, function.entry, size):
-        return -1
-    count: int = size // 4
-    block = function.blocks[0]
-    if len(block.instructions) != count or len(block.phis) != 0:
-        return -1
-    allocate: int = read_u32(data, offset)
-    frame_size: int = (allocate >> 10) & 4095
-    if (allocate & 0xFFC003FF) != 0xD10003FF or frame_size == 0 or frame_size % 16 != 0 \
-            or read_u32(data, offset + size - 8) != (0x910003FF | (frame_size << 10)) \
-            or read_u32(data, offset + size - 4) != 0xD65F03C0:
-        return -1
-    has_load: bool = False
-    written_registers: int = 0
-    preserved_arguments: int = 0
-    for index in range(1, count - 2):
-        word: int = read_u32(data, offset + index * 4)
-        item: SsaInstruction = block.instructions[index]
-        if item.opcode == "memory.store" or item.opcode == "memory.load":
-            if not arm64_private_stack_access(word, frame_size, item):
-                return -1
-            has_load = has_load or item.opcode == "memory.load"
-        elif not arm64_scalar_register_word(word):
-            return -1
-        register: int = word & 31
-        if item.opcode == "memory.store":
-            if register < 8 and written_registers & (1 << register) == 0:
-                preserved_arguments = max(preserved_arguments, register + 1)
-        elif word != 0xD503201F:
-            written_registers = written_registers | (1 << register)
-    if not has_load:
-        return -1
-    apply_stack_local_promotion(block)
-    return preserved_arguments
 
 
 def lift_direct_register_leaf(data: list[int], offset: int, address: int,
@@ -557,22 +434,14 @@ def decompile_binary(data: list[int], info: BinaryInfo, symbols: list[SymbolInfo
         if direct and len(call_abis) > 0:
             bodies = link_register_leaves(data, info, symbols, linked_effects)
         elided_frame: bool = False
-        stack_arguments: int = -1
-        if info.format == "ELF" and info.machine == "arm64" and not trace_entry \
-                and offset == executable_file_offset(info, function_ssa.entry, byte_size, len(data)):
-            stack_arguments = promote_arm64_private_stack(data, offset, byte_size, function_ssa,
-                                                           display_name, symbols)
         if info.machine == "arm64" and not trace_entry and len(bodies) > 0 \
                 and offset == executable_file_offset(info, function_ssa.entry, byte_size, len(data)):
             elided_frame = elide_arm64_private_frame(data, offset, byte_size, function_ssa,
                                                    output_symbol, symbols, bodies)
-        source = render_tigr_source_named_symbols(function_ssa,
-                                                  display_name, symbols, bodies, linked_effects,
-                                                  max(0, stack_arguments))
+        source = render_file_tigr_source(function_ssa, display_name, symbols, data, info,
+                                          offset, 0 if trace_entry else byte_size, bodies, linked_effects)
         if elided_frame:
             source.source = "# Private AArch64 ABI frame verified from the ELF instruction range.\n" + source.source
-        if stack_arguments >= 0:
-            source.source = "# AArch64 private stack accesses resolved from the ELF instruction range.\n" + source.source
         if trace_entry and not exact_symbol:
             boundary: str = selected.end_source
             if selected.end == next_trace_address and selected.end_source == "next-seed":

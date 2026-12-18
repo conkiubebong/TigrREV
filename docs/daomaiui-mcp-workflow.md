@@ -33,6 +33,15 @@ and accessibility tree. Validate the MCP tool advertisement separately with:
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts/test-daomaiui-mcp-contract.ps1
 ```
 
+The portable desktop model smoke uses an ELF image assembled in memory. It
+checks ordinary analysis and exports with disjoint or overlapping stack slots,
+an analysis limit, and a short section. Run the same test with the authorized
+ARM64 JNI reference file to include the external acceptance assertions:
+
+```powershell
+daomai run --strict --path . apps/desktop/model_smoke.tg E:/path/to/libnzxkjmfw.so
+```
+
 For the full app-attached gate, including real `tools/call` requests, run:
 
 ```powershell

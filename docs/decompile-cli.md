@@ -34,7 +34,7 @@ present.
 The output is semantic pseudocode, not a claim that original names, comments,
 macros, templates, or source structure were recovered.
 
-For a named AArch64 ELF leaf, the CLI can emit private stack spills as plain
+For a named AArch64 ELF leaf, the CLI and desktop can emit private stack spills as plain
 Tigr values. It requires the full executable symbol range, one straight-line
 body, a balanced 16-byte-aligned frame, and a canonical `ret`. It checks each
 immediate stack access against the frame and permits a 64-bit integer load
@@ -45,7 +45,9 @@ removed stores remain in the generated signature.
 
 Functions with a call, an out-of-frame access, a changed stack base in the
 body, or a load with unresolved memory retain the corresponding warnings.
-The desktop analysis continues to display the original memory operations.
+Assembly and pseudocode still show the original accesses. The desktop
+requires the complete file-backed symbol before applying the optimization,
+including when the preview is limited by a project setting.
 
 The [AArch64 stack fixture](ssa.md) contains two complete exports, `stable_slots`
 and `private_slot_sum`. A differential replay compared each compiled Linux

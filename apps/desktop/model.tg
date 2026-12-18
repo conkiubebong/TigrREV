@@ -8,7 +8,7 @@ from engine.cfg import build_cfg
 from engine.ir import (IrInstruction, lift_arm32_block, lift_arm64_block,
                        lift_block, lift_riscv_block)
 from engine.pseudocode import render_function_typed_named_symbols
-from engine.tigr_source import render_tigr_source_named_symbols
+from engine.tigr_source import render_file_tigr_source
 from engine.wasm_decompiler import render_wasm_body
 from engine.wasm_functions import WasmFunctionIndex, read_wasm_functions
 from engine.ssa import SsaFunction, build_ssa
@@ -536,12 +536,15 @@ def snapshot_from_image(path: str, data: list[int], requested_address: int,
         decode_address = selected_address - 1
         thumb_mode = True
     file_offset: int = -1
+    readable_size: int = 0
     for section in info.sections:
-        if decode_address >= section.address \
-                and decode_address < section.address + section.size:
+        if decode_address >= section.address and section.file_offset >= 0:
             delta: int = decode_address - section.address
-            if delta < section.file_size:
+            available: int = min(section.size, section.file_size)
+            if delta < available and delta < len(data) - section.file_offset:
                 file_offset = section.file_offset + delta
+                readable_size = min(available - delta, len(data) - file_offset)
+    selected_size = min(selected_size, readable_size)
     if file_offset >= 0 and selected_size > 0 \
             and (info.machine == "arm64" or info.machine == "x86-64"
                  or info.machine == "arm" or info.machine == "riscv"):
@@ -694,9 +697,8 @@ def snapshot_from_image(path: str, data: list[int], requested_address: int,
         rendered: str = render_function_typed_named_symbols(function_ssa,
                                                              selected_name,
                                                              symbols)
-        tigr_result = render_tigr_source_named_symbols(function_ssa,
-                                                        selected_name,
-                                                        symbols)
+        tigr_result = render_file_tigr_source(function_ssa, selected_name, symbols,
+                                              data, info, file_offset, selected_size)
         result.tigr_source = tigr_result.source
         result.tigr_complete = tigr_result.complete
         result.pseudocode_lines.append("Function: " + selected_name)

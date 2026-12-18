@@ -1,6 +1,9 @@
-"""Engine-to-UI model smoke test using the authorized Android fixture."""
+"""Portable engine-to-UI smoke and optional external acceptance test."""
 
-from apps.desktop.model import AnalysisSnapshot, snapshot_from_file
+import sys
+
+from apps.desktop.model import AnalysisSnapshot, snapshot_from_bytes, snapshot_from_file
+from tests.fixtures.arm64_stack_elf import arm64_stack_elf, put_field
 
 
 def has_line(lines: list[str], needle: str) -> bool:
@@ -14,50 +17,91 @@ def lacks_line(lines: list[str], needle: str) -> bool:
     return not has_line(lines, needle)
 
 
-snapshot: AnalysisSnapshot = snapshot_from_file(
-    "E:\\REA_APP\\workspace\\comv\\libnzxkjmfw.so")
-assert snapshot.format == "ELF"
-assert snapshot.machine == "arm64"
-assert len(snapshot.section_lines) > 0
-assert len(snapshot.strings_lines) > 0
-assert len(snapshot.import_lines) > 0
-assert len(snapshot.export_lines) > 0
-assert len(snapshot.relocation_lines) > 0
-assert len(snapshot.jni_lines) > 0
-assert has_line(snapshot.jni_lines, "jni_onload=")
-assert len(snapshot.xref_lines) > 0
-assert len(snapshot.function_lines) > 0
-assert len(snapshot.function_addresses) == len(snapshot.function_lines)
-assert len(snapshot.assembly_lines) > 0
-assert len(snapshot.pseudocode_lines) > 0
-assert len(snapshot.cfg_lines) > 0
-assert len(snapshot.call_lines) > 0
-assert len(snapshot.knowledge_lines) > 0
-assert has_line(snapshot.knowledge_lines, "indirect-call-resolution")
-assert has_line(snapshot.knowledge_lines, "loader-and-init-array")
-assert has_line(snapshot.call_lines, "confidence=")
-assert len(snapshot.hex_lines) > 0
-assert len(snapshot.memory_lines) > 0
-assert has_line(snapshot.memory_lines, "Live process: not attached")
-assert has_line(snapshot.memory_lines, "image .text")
-assert has_line(snapshot.function_lines, "JNI_OnLoad")
-assert has_line(snapshot.strings_lines, "JNI_OnUnload")
-assert has_line(snapshot.import_lines, "__cxa_finalize")
-assert has_line(snapshot.export_lines, "JNI_OnLoad")
-assert has_line(snapshot.pseudocode_lines, "Function: JNI_OnLoad")
-assert has_line(snapshot.pseudocode_lines, "ABI evidence: architecture=arm64")
-assert has_line(snapshot.pseudocode_lines, "JNI entry-point ABI contract")
-assert len(snapshot.abi_lines) > 0
-assert has_line(snapshot.abi_lines, "provenance=JNI entry-point ABI contract")
-assert has_line(snapshot.pseudocode_lines,
-                "int JNI_OnLoad(void* vm, void* reserved)")
-assert has_line(snapshot.pseudocode_lines, "type x29")
-assert has_line(snapshot.pseudocode_lines, " ^ ")
-assert has_line(snapshot.pseudocode_lines, " & ")
-assert has_line(snapshot.pseudocode_lines, "<< 1")
-assert lacks_line(snapshot.pseudocode_lines, "data_word")
-selected: AnalysisSnapshot = snapshot_from_file(
-    "E:\\REA_APP\\workspace\\comv\\libnzxkjmfw.so", 1394216)
-assert len(selected.assembly_lines) > 0
-assert has_line(selected.pseudocode_lines, "Function: JNI_OnLoad")
+def test_external_fixture(path: str) -> None:
+    snapshot: AnalysisSnapshot = snapshot_from_file(path)
+    assert snapshot.format == "ELF"
+    assert snapshot.machine == "arm64"
+    assert len(snapshot.section_lines) > 0
+    assert len(snapshot.strings_lines) > 0
+    assert len(snapshot.import_lines) > 0
+    assert len(snapshot.export_lines) > 0
+    assert len(snapshot.relocation_lines) > 0
+    assert len(snapshot.jni_lines) > 0
+    assert has_line(snapshot.jni_lines, "jni_onload=")
+    assert len(snapshot.xref_lines) > 0
+    assert len(snapshot.function_lines) > 0
+    assert len(snapshot.function_addresses) == len(snapshot.function_lines)
+    assert len(snapshot.assembly_lines) > 0
+    assert len(snapshot.pseudocode_lines) > 0
+    assert len(snapshot.cfg_lines) > 0
+    assert len(snapshot.call_lines) > 0
+    assert len(snapshot.knowledge_lines) > 0
+    assert has_line(snapshot.knowledge_lines, "indirect-call-resolution")
+    assert has_line(snapshot.knowledge_lines, "loader-and-init-array")
+    assert has_line(snapshot.call_lines, "confidence=")
+    assert len(snapshot.hex_lines) > 0
+    assert len(snapshot.memory_lines) > 0
+    assert has_line(snapshot.memory_lines, "Live process: not attached")
+    assert has_line(snapshot.memory_lines, "image .text")
+    assert has_line(snapshot.function_lines, "JNI_OnLoad")
+    assert has_line(snapshot.strings_lines, "JNI_OnUnload")
+    assert has_line(snapshot.import_lines, "__cxa_finalize")
+    assert has_line(snapshot.export_lines, "JNI_OnLoad")
+    assert has_line(snapshot.pseudocode_lines, "Function: JNI_OnLoad")
+    assert has_line(snapshot.pseudocode_lines, "ABI evidence: architecture=arm64")
+    assert has_line(snapshot.pseudocode_lines, "JNI entry-point ABI contract")
+    assert len(snapshot.abi_lines) > 0
+    assert has_line(snapshot.abi_lines, "provenance=JNI entry-point ABI contract")
+    assert has_line(snapshot.pseudocode_lines,
+                    "int JNI_OnLoad(void* vm, void* reserved)")
+    assert has_line(snapshot.pseudocode_lines, "type x29")
+    assert has_line(snapshot.pseudocode_lines, " ^ ")
+    assert has_line(snapshot.pseudocode_lines, " & ")
+    assert has_line(snapshot.pseudocode_lines, "<< 1")
+    assert lacks_line(snapshot.pseudocode_lines, "data_word")
+    for index in range(len(snapshot.function_lines)):
+        if snapshot.function_lines[index].startswith("JNI_OnLoad "):
+            selected: AnalysisSnapshot = snapshot_from_file(path, snapshot.function_addresses[index])
+            assert len(selected.assembly_lines) > 0
+            assert has_line(selected.pseudocode_lines, "Function: JNI_OnLoad")
+            print("ARM64 JNI reference model smoke: ok")
+            return
+    assert False, "JNI_OnLoad not found in the function explorer"
+
+
+def test_portable_model() -> None:
+    data: list[int] = arm64_stack_elf()
+    stable: AnalysisSnapshot = snapshot_from_bytes("stack-fixture.elf", data, 0x4000)
+    assert stable.format == "ELF" and stable.machine == "arm64"
+    assert len(stable.section_lines) >= 3
+    assert len(stable.function_lines) == 2 and len(stable.function_addresses) == 2
+    assert len(stable.assembly_lines) == 6
+    assert has_line(stable.assembly_lines, "strh w1, [sp, #16]")
+    assert has_line(stable.pseudocode_lines, "stack+8")
+    assert has_line(stable.cfg_lines, "return")
+    assert has_line(stable.abi_lines, "architecture=arm64")
+    assert has_line(stable.hex_lines, "E0 07 00 F9")
+    assert has_line(stable.memory_lines, "image .text")
+    assert stable.tigr_complete
+    assert "private stack accesses resolved" in stable.tigr_source
+    assert "def stable_slots(arg_x0: int, arg_x1: int)" in stable.tigr_source
+
+    overlap: AnalysisSnapshot = snapshot_from_bytes("stack-fixture.elf", data, 0x4018)
+    assert has_line(overlap.assembly_lines, "strh w1, [sp, #10]")
+    assert not overlap.tigr_complete
+    assert "memory operations require a target runtime adapter" in overlap.tigr_source
+
+    preview: AnalysisSnapshot = snapshot_from_bytes("stack-fixture.elf", data, 0x4000, "", 20)
+    assert len(preview.assembly_lines) == 5
+    assert not preview.tigr_complete
+
+    put_field(data, 0x1E0, 16, 8)  # Truncate .text without changing the declared symbol size.
+    truncated: AnalysisSnapshot = snapshot_from_bytes("stack-fixture.elf", data, 0x4000)
+    assert len(truncated.assembly_lines) == 4
+    assert not truncated.tigr_complete
+
+
+test_portable_model()
+if len(sys.argv) > 1:
+    test_external_fixture(sys.argv[1])
 print("TigrRev UI model smoke: ok")

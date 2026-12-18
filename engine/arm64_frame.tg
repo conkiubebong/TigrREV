@@ -1,0 +1,111 @@
+"""Verify the encoded AArch64 instructions used in scalar reconstruction."""
+
+from engine.binary import read_u32
+from engine.ssa import SsaFunction, SsaInstruction, apply_stack_local_promotion
+from engine.symbols import SymbolInfo
+
+
+def arm64_scalar_register_word(word: int) -> bool:
+    if word == 0xD503201F:
+        return True
+    if (word & 0x3F800000) == 0x11000000:
+        # Register 31 in the immediate form denotes SP, not the zero register.
+        return (word & 31) <= 17 and ((word >> 5) & 31) <= 17
+    if (word & 0x3FE00000) == 0x0B200000:
+        # Rn and Rd may encode SP in this form, while Rm may encode ZR.
+        extended_source: int = (word >> 16) & 31
+        return (word & 31) <= 17 and ((word >> 5) & 31) <= 17 \
+            and (extended_source <= 17 or extended_source == 31) and ((word >> 10) & 7) <= 4
+    shifted_arithmetic: bool = (word & 0x3F200000) == 0x0B000000
+    logical: int = word & 0x7F000000
+    if not shifted_arithmetic and logical != 0x0A000000 and logical != 0x2A000000 and logical != 0x4A000000:
+        return False
+    if shifted_arithmetic and ((word >> 22) & 3) == 3:
+        return False
+    if (word & 0x80000000) == 0 and (word & 0x8000) != 0:
+        return False
+    # Sources may also be the zero register. Preserve the scalar ABI by
+    # allowing writes only to argument and scratch registers.
+    first: int = (word >> 5) & 31
+    second: int = (word >> 16) & 31
+    return (word & 31) <= 17 and (first <= 17 or first == 31) \
+        and (second <= 17 or second == 31)
+
+
+def exact_named_function(symbols: list[SymbolInfo], name: str, address: int,
+                         size: int) -> bool:
+    found: bool = False
+    for symbol in symbols:
+        if symbol.defined and symbol.kind == "func" and symbol.name == name \
+                and symbol.address == address:
+            if symbol.size != size:
+                return False
+            found = True
+    return found
+
+
+def arm64_private_stack_access(word: int, frame_size: int, item: SsaInstruction) -> bool:
+    """Validate effective byte range and transfer against the encoded instruction."""
+    width: int = 1 << ((word >> 30) & 3)
+    offset: int = 0
+    if (word & 0x3F0003E0) == 0x390003E0:
+        offset = ((word >> 10) & 4095) * width
+    elif (word & 0x3F200FE0) == 0x380003E0:
+        offset = (word >> 12) & 511
+        if offset >= 256:
+            return False
+    else:
+        return False
+    if (word & 31) > 17 or offset % width != 0 or offset > frame_size - width \
+            or "width=" + str(width * 8) not in item.effects:
+        return False
+    slot: str = "stack" if offset == 0 else "stack+" + str(offset)
+    operation: int = (word >> 22) & 3
+    if operation == 0 and item.opcode == "memory.store":
+        return len(item.memory_writes) == 1 and item.memory_writes[0] == slot
+    if operation != 1 or width != 8 or item.opcode != "memory.load" \
+            or len(item.memory_reads) != 1 or item.memory_reads[0] != slot \
+            or len(item.memory_values) != 1:
+        return False
+    value: str = item.memory_values[0]
+    return value != "undef" and not value.startswith("memory_")
+
+
+def promote_arm64_private_stack(data: list[int], offset: int, size: int,
+                                function: SsaFunction, name: str, symbols: list[SymbolInfo]) -> int:
+    """Promote a proven frame and return its observed incoming store-argument count."""
+    if size < 20 or size % 4 != 0 or function.entry % 4 != 0 \
+            or len(function.blocks) != 1 or not exact_named_function(symbols, name, function.entry, size):
+        return -1
+    count: int = size // 4
+    block = function.blocks[0]
+    if len(block.instructions) != count or len(block.phis) != 0:
+        return -1
+    allocate: int = read_u32(data, offset)
+    frame_size: int = (allocate >> 10) & 4095
+    if (allocate & 0xFFC003FF) != 0xD10003FF or frame_size == 0 or frame_size % 16 != 0 \
+            or read_u32(data, offset + size - 8) != (0x910003FF | (frame_size << 10)) \
+            or read_u32(data, offset + size - 4) != 0xD65F03C0:
+        return -1
+    has_load: bool = False
+    written_registers: int = 0
+    preserved_arguments: int = 0
+    for index in range(1, count - 2):
+        word: int = read_u32(data, offset + index * 4)
+        item: SsaInstruction = block.instructions[index]
+        if item.opcode == "memory.store" or item.opcode == "memory.load":
+            if not arm64_private_stack_access(word, frame_size, item):
+                return -1
+            has_load = has_load or item.opcode == "memory.load"
+        elif not arm64_scalar_register_word(word):
+            return -1
+        register: int = word & 31
+        if item.opcode == "memory.store":
+            if register < 8 and written_registers & (1 << register) == 0:
+                preserved_arguments = max(preserved_arguments, register + 1)
+        elif word != 0xD503201F:
+            written_registers = written_registers | (1 << register)
+    if not has_load:
+        return -1
+    apply_stack_local_promotion(block)
+    return preserved_arguments

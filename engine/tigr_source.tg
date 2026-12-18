@@ -1,5 +1,8 @@
 """Tigr source candidate emitter from the architecture-neutral SSA model."""
 
+from engine.arm64_frame import promote_arm64_private_stack
+from engine.binary import BinaryInfo
+from engine.functions import executable_file_offset
 from engine.pseudocode import render_instruction_with_symbols, safe_function_name
 from engine.ssa import SsaBlock, SsaFunction, build_ssa
 from engine.structured import (arm64_select_condition, render_resolved_arm64_select,
@@ -744,6 +747,20 @@ def render_tigr_source_named_symbols(function: SsaFunction, name: str,
         lines.append("# - " + warning)
     result.source = "\n".join(lines)
     return result
+
+
+def render_file_tigr_source(function: SsaFunction, name: str, symbols: list[SymbolInfo],
+                            data: list[int], info: BinaryInfo, offset: int, byte_size: int,
+                            linked_calls: dict[str, str] = {}, linked_effects: list[str] = []) -> TigrSourceResult:
+    stack_arguments: int = -1
+    if info.format == "ELF" and info.machine == "arm64" and offset >= 0 \
+            and offset == executable_file_offset(info, function.entry, byte_size, len(data)):
+        stack_arguments = promote_arm64_private_stack(data, offset, byte_size, function, name, symbols)
+    source: TigrSourceResult = render_tigr_source_named_symbols(
+        function, name, symbols, linked_calls, linked_effects, max(0, stack_arguments))
+    if stack_arguments >= 0:
+        source.source = "# AArch64 private stack accesses resolved from the ELF instruction range.\n" + source.source
+    return source
 
 
 def render_tigr_source(function: SsaFunction) -> TigrSourceResult:

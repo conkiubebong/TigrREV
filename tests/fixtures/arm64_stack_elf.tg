@@ -1,0 +1,61 @@
+"""Build a little-endian ELF image with two ARM64 stack fixtures."""
+
+
+def put_field(data: list[int], at: int, value: int, width: int) -> None:
+    for i in range(width):
+        data[at + i] = (value >> (i * 8)) & 255
+
+
+def put_symbol(data: list[int], at: int, name: int, address: int) -> None:
+    put_field(data, at, name, 4)
+    data[at + 4] = 0x12  # STB_GLOBAL | STT_FUNC
+    put_field(data, at + 6, 1, 2)
+    put_field(data, at + 8, address, 8)
+    put_field(data, at + 16, 24, 8)
+
+
+def arm64_stack_elf() -> list[int]:
+    data: list[int] = []
+    for _ in range(0x280):
+        data.append(0)
+    data[:7] = [0x7F, 0x45, 0x4C, 0x46, 2, 1, 1]
+    put_field(data, 16, 2, 2)
+    put_field(data, 18, 183, 2)
+    put_field(data, 20, 1, 4)
+    put_field(data, 24, 0x4000, 8)
+    put_field(data, 40, 0x180, 8)
+    put_field(data, 52, 64, 2)
+    put_field(data, 58, 64, 2)
+    put_field(data, 60, 4, 2)
+    put_field(data, 62, 2, 2)
+
+    # The two .text cases mirror stable_slots and overlapping_slots in
+    # arm64-stack-memory.s, differing only in the halfword store offset.
+    words: list[int] = [0xD10083FF, 0xF90007E0, 0x790023E1, 0xF94007E0, 0x910083FF, 0xD65F03C0,
+                        0xD10083FF, 0xF90007E0, 0x790017E1, 0xF94007E0, 0x910083FF, 0xD65F03C0]
+    for index in range(len(words)):
+        put_field(data, 0x40 + 4 * index, words[index], 4)
+    names: str = "\0.text\0.strtab\0.symtab\0stable_slots\0overlapping_slots\0"
+    for index in range(len(names)):
+        data[0x80 + index] = ord(names[index])
+    put_symbol(data, 0x118, names.find("stable_slots"), 0x4000)
+    put_symbol(data, 0x130, names.find("overlapping_slots"), 0x4018)
+
+    # Three non-null section headers follow the null header at 0x180.
+    put_field(data, 0x1C0, names.find(".text"), 4)
+    put_field(data, 0x1C4, 1, 4)
+    put_field(data, 0x1C8, 6, 8)
+    put_field(data, 0x1D0, 0x4000, 8)
+    put_field(data, 0x1D8, 0x40, 8)
+    put_field(data, 0x1E0, 48, 8)
+    put_field(data, 0x200, names.find(".strtab"), 4)
+    put_field(data, 0x204, 3, 4)
+    put_field(data, 0x218, 0x80, 8)
+    put_field(data, 0x220, len(names), 8)
+    put_field(data, 0x240, names.find(".symtab"), 4)
+    put_field(data, 0x244, 2, 4)
+    put_field(data, 0x258, 0x100, 8)
+    put_field(data, 0x260, 72, 8)
+    put_field(data, 0x268, 2, 4)
+    put_field(data, 0x278, 24, 8)
+    return data

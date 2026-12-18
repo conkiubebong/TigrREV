@@ -5,8 +5,7 @@ import fs
 from engine.binary import BinaryInfo, SectionInfo, inspect_bytes, read_u32
 from formats.macho_universal import (MachoSlice, MachoUniversal, copy_macho_slice,
                                      read_macho_universal)
-from apps.cli.decompile import (decompile_file, decompile_name_file,
-                                executable_file_offset, find_range,
+from apps.cli.decompile import (decompile_file, decompile_name_file, find_range,
                                 merge_function_seeds, normalize_thumb_addresses)
 from engine.callgraph import callee_label, indirect_slot_target
 from engine.diff import BinaryDiff, diff_bytes
@@ -20,7 +19,7 @@ from engine.cfg import build_cfg
 from apps.cli.dex_report import report_dex_method
 from engine.functions import (FunctionInfo,
                               add_macho_functions, add_symbol_functions, add_unwind_functions,
-                              discover_functions, executable_address,
+                              discover_functions, executable_address, executable_file_offset,
                               is_executable)
 from engine.ir import (IrInstruction, lift_arm32_block, lift_arm64_block,
                        lift_block, lift_riscv_block)
