@@ -54,17 +54,21 @@ def contains_edge(edges: list[str], edge: str) -> bool:
     return False
 
 
+def trace_address_in_image(trace: RuntimeTrace, address: int) -> bool:
+    return trace.image_start > 0 and address >= trace.image_start and address < trace.image_end
+
+
 def normalized_trace_address(trace: RuntimeTrace, address: int) -> int:
-    """Normalize only addresses proven to be inside the captured image."""
-    if trace.image_start <= 0:
-        return address
-    if trace.image_end > trace.image_start:
-        if address >= trace.image_start and address < trace.image_end:
-            return address - trace.image_start
-        return address
-    if address >= trace.image_start:
+    """Normalize only addresses inside a declared, bounded image range."""
+    if trace_address_in_image(trace, address):
         return address - trace.image_start
     return address
+
+
+def trace_address_key(trace: RuntimeTrace, address: int) -> str:
+    if trace_address_in_image(trace, address):
+        return "image+" + str(address - trace.image_start)
+    return str(address)
 
 
 def runtime_edge_keys(trace: RuntimeTrace) -> list[str]:
@@ -75,9 +79,9 @@ def runtime_edge_keys(trace: RuntimeTrace) -> list[str]:
             continue
         if observation.address <= 0 or observation.target <= 0:
             continue
-        key: str = str(normalized_trace_address(trace, observation.address)) \
+        key: str = trace_address_key(trace, observation.address) \
             + "->" \
-            + str(normalized_trace_address(trace, observation.target)) \
+            + trace_address_key(trace, observation.target) \
             + ":" + observation.kind
         if not contains_edge(result, key):
             result.append(key)
@@ -92,9 +96,9 @@ def runtime_call_sequence(trace: RuntimeTrace) -> list[str]:
             continue
         if observation.address <= 0 or observation.target <= 0:
             continue
-        result.append(str(normalized_trace_address(trace, observation.address))
+        result.append(trace_address_key(trace, observation.address)
                      + "->"
-                     + str(normalized_trace_address(trace, observation.target))
+                     + trace_address_key(trace, observation.target)
                      + ":" + observation.kind)
     return result
 
@@ -111,12 +115,13 @@ def runtime_effect_sequence(trace: RuntimeTrace) -> list[str]:
     for observation in trace.observations:
         if not is_behavior_effect(observation.kind):
             continue
+        target: str = str(observation.target)
+        if observation.kind == "memory_read" or observation.kind == "memory_write" \
+                or observation.kind == "decrypt_write":
+            target = trace_address_key(trace, observation.target)
         result.append(observation.kind + "@"
-                     + str(normalized_trace_address(trace,
-                                                     observation.address))
-                     + "="
-                     + str(normalized_trace_address(trace,
-                                                     observation.target))
+                     + trace_address_key(trace, observation.address)
+                     + "=" + target
                      + ":" + str(observation.size))
     return result
 
@@ -127,9 +132,7 @@ def runtime_register_sequence(trace: RuntimeTrace) -> list[str]:
     for observation in trace.observations:
         if observation.kind != "register" or observation.note == "":
             continue
-        result.append(observation.note + "="
-                     + str(normalized_trace_address(trace,
-                                                     observation.target)))
+        result.append(observation.note + "=" + str(observation.target))
     return result
 
 
@@ -139,7 +142,7 @@ def runtime_code_digest_sequence(trace: RuntimeTrace) -> list[str]:
     for observation in trace.observations:
         if observation.kind != "code_digest":
             continue
-        result.append(str(normalized_trace_address(trace, observation.address))
+        result.append(trace_address_key(trace, observation.address)
                      + "=" + str(observation.target) + ":"
                      + str(observation.size))
     return result

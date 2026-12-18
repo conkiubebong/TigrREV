@@ -44,6 +44,12 @@ SDK 1.4 exposes the CLI's exact-name section selection through
 `PluginRegistry.run_section` and reports file offsets and byte counts on
 successful scoped results. [Plugin SDK](plugins.md#register-a-tigr-plugin-in-an-embedding-application)
 
+Runtime trace event rows retain their decimal fields. Derived edge and
+comparison diagnostic rows label normalized addresses `image+OFFSET` so
+consumers can distinguish them from absolute addresses. Scalar return,
+error, and register payloads retain their recorded decimal values.
+[Runtime trace comparison](llm-runtime-analysis.md)
+
 Project manifests and cache indexes contain metadata and an optional input
 SHA-256 only. They must not contain executable bytes, APKs, shared libraries,
 RAM captures, or generated candidate source; keep those work products under

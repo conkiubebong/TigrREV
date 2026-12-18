@@ -39,15 +39,16 @@ memory effects, errors and representative inputs.
 When comparing two load instances, a metadata trace may include
 `trace_image_start` and `trace_image_end`. TigrRev then normalizes only
 addresses inside that explicitly declared image range to relative offsets.
-Targets outside the range remain absolute and must match independently; the
-normalization never turns an unknown external call into an internal one.
+The comparison prints these addresses as `image+OFFSET`. An incomplete
+range leaves addresses absolute, as does an address outside both bounds.
 
 For a stronger harness signal, adapters may emit `return`, `memory_read`,
 `memory_write`, and `error` events. TigrRev compares their order and metadata
 keys (address, target/result, and size) and reports missing or unexpected
-effects. These are still observations, not a proof of equivalence: the test
-corpus must cover representative inputs and the adapter must define how it
-encodes return values and error codes.
+effects. Return and error payloads are compared as recorded, even when the
+integers fall in the image range. Untyped register payloads are also compared
+as recorded. The test corpus must cover representative inputs and the
+adapter must define how it encodes return values and error codes.
 
 The CLI exposes this contract without reading raw binary data:
 

@@ -291,10 +291,12 @@ traces with `tigrrev trace-compare ORIGINAL_TRACE REBUILT_TRACE`. The command
 returns non-zero on missing, unexpected or reordered call/execute events.
 Trace files may declare `trace_image_start` and `trace_image_end`; addresses
 inside that proven image range are compared as image-relative offsets, which
-avoids false mismatches from ASLR while leaving external targets absolute.
+are printed as `image+OFFSET`. External addresses stay absolute. Both bounds
+are required for normalization.
 Behavioral events `return`, `memory_read`, `memory_write`, and `error` are also
-compared by ordered metadata keys (address, result/target, and size); raw
-memory contents are never stored by this trace contract. Capture validation
+compared by ordered metadata keys (address, result/target, and size). Return
+values, error codes, and untyped register values are compared as recorded.
+The trace contract stores metadata only. Capture validation
 requires readable mappings for reads and writable mappings for writes.
 Linux and Android ptrace tracers also record ABI register checkpoints at
 observed call/return boundaries (`rax/rdi/rsi/rdx/rsp/rbp` on x86-64 and

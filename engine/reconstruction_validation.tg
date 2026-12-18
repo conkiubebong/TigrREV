@@ -2,7 +2,7 @@
 
 from engine.binary import BinaryInfo
 from engine.diff import BinaryDiff, diff_bytes
-from engine.runtime_trace import (RuntimeTrace, normalized_trace_address)
+from engine.runtime_trace import (RuntimeTrace, normalized_trace_address, trace_address_in_image)
 from engine.trace_compare import TraceComparison, compare_runtime_calls
 
 
@@ -77,15 +77,15 @@ class ReconstructionValidation:
             if observation.kind != "call" \
                     and observation.kind != "execute":
                 continue
-            address: int = normalized_trace_address(trace,
-                                                    observation.address)
             mapped: bool = False
-            for section in info.sections:
-                if section.flags & 0x4 != 0 \
-                        and address >= section.address \
-                        and address < section.address + section.size:
-                    mapped = True
-                    break
+            if trace_address_in_image(trace, observation.address):
+                address: int = normalized_trace_address(trace, observation.address)
+                for section in info.sections:
+                    if section.flags & 0x4 != 0 \
+                            and address >= section.address \
+                            and address < section.address + section.size:
+                        mapped = True
+                        break
             if original_side:
                 if mapped:
                     self.original_mapped_sites = \

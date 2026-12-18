@@ -73,6 +73,50 @@ def test_trace_compare_keeps_external_addresses_absolute() -> None:
     assert not comparison.exact_sequence
 
 
+def test_trace_compare_requires_bounded_and_distinct_address_domains() -> None:
+    original: RuntimeTrace = parse_runtime_trace(
+        "trace_image_start=65536\nevent=0 kind=call address=65552 target=65568")
+    rebuilt: RuntimeTrace = parse_runtime_trace(
+        "trace_image_start=131072\nevent=0 kind=call address=131088 target=131104")
+    assert not compare_runtime_calls(original, rebuilt).exact_sequence
+    original.image_end = 69632
+    rebuilt.image_end = 135168
+    assert compare_runtime_calls(original, rebuilt).exact_sequence
+    rebuilt.observations[0].target = 32
+    comparison = compare_runtime_calls(original, rebuilt)
+    assert not comparison.exact_sequence and not comparison.same_edge_set
+    assert comparison.missing[0] == "image+16->image+32:call"
+    assert comparison.unexpected[0] == "image+16->32:call"
+    add_observation(original, "memory_write", 65568, 0, 4)
+    add_observation(rebuilt, "memory_write", 32, 0, 4)
+    assert not compare_runtime_calls(original, rebuilt).exact_effect_sequence
+
+
+def test_trace_compare_preserves_scalar_payloads() -> None:
+    original: RuntimeTrace = RuntimeTrace()
+    rebuilt: RuntimeTrace = RuntimeTrace()
+    original.image_start = 65536
+    original.image_end = 69632
+    rebuilt.image_start = 131072
+    rebuilt.image_end = 135168
+    add_observation(original, "return", 65552, 65568)
+    add_observation(rebuilt, "return", 131088, 65568)
+    add_observation(original, "error", 65552, 65568)
+    add_observation(rebuilt, "error", 131088, 65568)
+    add_observation(original, "register", 0, 65568, note="x0")
+    add_observation(rebuilt, "register", 0, 65568, note="x0")
+    comparison = compare_runtime_calls(original, rebuilt)
+    assert comparison.exact_effect_sequence and comparison.exact_register_sequence
+    rebuilt.observations[0].target = 131104
+    rebuilt.observations[1].target = 131104
+    rebuilt.observations[2].target = 131104
+    comparison = compare_runtime_calls(original, rebuilt)
+    assert not comparison.exact_effect_sequence and not comparison.exact_register_sequence
+    assert comparison.missing_effects[0] == "return@image+16=65568:0"
+    assert comparison.missing_effects[1] == "error@image+16=65568:0"
+    assert comparison.missing_registers[0] == "x0=65568"
+
+
 def test_trace_compare_checks_return_and_memory_effects() -> None:
     original: RuntimeTrace = RuntimeTrace()
     rebuilt: RuntimeTrace = RuntimeTrace()
@@ -141,6 +185,8 @@ test_trace_compare_accepts_identical_call_edges()
 test_runtime_trace_round_trip()
 test_trace_compare_normalizes_proven_image_addresses()
 test_trace_compare_keeps_external_addresses_absolute()
+test_trace_compare_requires_bounded_and_distinct_address_domains()
+test_trace_compare_preserves_scalar_payloads()
 test_trace_compare_checks_return_and_memory_effects()
 test_trace_compare_accepts_matching_behavior_effects()
 test_trace_compare_checks_register_observations()

@@ -56,6 +56,9 @@ def test_runtime_sites_are_joined_to_executable_sections() -> None:
     assert result.rebuilt_mapped_sites == 1
     assert result.original_unmapped_sites == 0
     assert result.rebuilt_unmapped_sites == 0
+    add_observation(original, "call", 0x1010, 0xA000)
+    result = ReconstructionValidation(static_diff, original, rebuilt)
+    assert result.original_mapped_sites == 1 and result.original_unmapped_sites == 1
 
 
 test_empty_runtime_evidence_does_not_pass()
