@@ -20,9 +20,10 @@ and the exact narrow prototypes against the JVM.
 For an AArch64 private stack frame, verify the complete executable symbol,
 balanced stack adjustment, and each encoded access before rewriting memory
 as SSA values. Keep the incoming argument positions observed in eliminated
-stores. For unsigned byte, halfword, and word spills, match the same stack
-version, displacement, and width. Mask the stored value to the transfer
-width before assigning the zero-extended X-register result. Replay both
+stores. For byte, halfword, and word spills, match the same stack version,
+displacement, and width. Extend the narrowed value with the encoded
+signedness to the destination width. Clear the upper 32 bits for a W
+destination, including a sign-extending byte or halfword load. Replay both
 boundary and random inputs against the original before claiming equivalent
 behavior on the tested cases.
 

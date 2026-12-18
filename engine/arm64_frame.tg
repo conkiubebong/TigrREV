@@ -63,7 +63,10 @@ def arm64_private_stack_access(word: int, frame_size: int, item: SsaInstruction)
     operation: int = (word >> 22) & 3
     if operation == 0 and item.opcode == "memory.store":
         return len(item.memory_writes) == 1 and item.memory_writes[0] == slot
-    if operation != 1 or item.opcode != "memory.load" \
+    signed_load: bool = (operation == 2 and width <= 4) or (operation == 3 and width <= 2)
+    if (operation != 1 and not signed_load) or item.opcode != "memory.load" \
+            or signed_load != ("sign_extend" in item.effects) \
+            or (width < 8 and (operation != 2) != ("arm64_w_load" in item.effects)) \
             or len(item.memory_reads) != 1 or item.memory_reads[0] != slot \
             or len(item.memory_values) != 1:
         return False

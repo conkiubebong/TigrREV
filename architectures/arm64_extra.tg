@@ -51,12 +51,10 @@ def unscaled_scalar_mnemonic(word: int) -> str:
         return "sturb" if size == 0 else "sturh" if size == 1 else "stur"
     if opcode == 1:
         return "ldurb" if size == 0 else "ldurh" if size == 1 else "ldur"
-    if opcode == 2 and size == 1:
-        return "ldursh"
     if opcode == 2 and size == 2:
         return "ldursw"
-    if opcode == 3:
-        return "ldursb" if size == 0 else "ldursh" if size == 1 else "ldur"
+    if opcode == 2 or opcode == 3:
+        return "ldursb" if size == 0 else "ldursh" if size == 1 else "word"
     return "word"
 
 

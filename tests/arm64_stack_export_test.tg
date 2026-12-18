@@ -22,16 +22,18 @@ def check_private_frame(halfword_store: int, use_frame_address: bool,
 
 
 def check_frame(words: list[int], declared: bool, expected: int, signature: str,
-                mask: str = "") -> None:
+                expression: str = "", load_operands: str = "") -> None:
     data: list[int] = []
     for word in words:
         for shift in range(4):
             data.append((word >> (shift * 8)) & 255)
     decoded = decode_block(data, 0, 0x4000, len(words))
+    if load_operands != "":
+        assert decoded[len(words) - 3].operands == load_operands
     instructions = lift_arm64_block(decoded)
     function = build_ssa(build_cfg(instructions), instructions)
-    if mask != "":
-        assert "x0#1 = arg_x0 & " + mask in render_function(function)
+    if expression != "":
+        assert "x0#1 = " + expression + ";" in render_function(function)
     symbols: list[SymbolInfo] = [
         SymbolInfo("candidate", 0x4000, len(data) if declared else 0, "func", "global", True)
     ]
@@ -44,8 +46,8 @@ def check_frame(words: list[int], declared: bool, expected: int, signature: str,
     if expected >= 0:
         assert signature in source.source
         assert "return x0_v1" in source.source
-        if mask != "":
-            assert "arg_x0 & " + mask in source.source
+        if expression != "":
+            assert "x0_v1 = " + expression in source.source
     else:
         assert "memory operations require a target runtime adapter" in source.warnings
 
@@ -61,15 +63,25 @@ check_private_frame(0x790023E1, False, False, -1)
 
 signature: str = "def candidate(arg_x0: int) -> int:"
 check_frame([0xD10083FF, 0x390023E0, 0x394023E0, 0x910083FF, 0xD65F03C0],
-            True, 1, signature, "255")
+            True, 1, signature, "arg_x0 & 255")
 check_frame([0xD10083FF, 0x780083E0, 0x784083E0, 0x910083FF, 0xD65F03C0],
-            True, 1, signature, "65535")
+            True, 1, signature, "arg_x0 & 65535")
 check_frame([0xD10083FF, 0xB9000BE0, 0xB9400BE0, 0x910083FF, 0xD65F03C0],
-            True, 1, signature, "4294967295")
-# A wide reload, signed reload, or overlapping store lacks a proven unsigned value.
+            True, 1, signature, "arg_x0 & 4294967295")
+check_frame([0xD10083FF, 0x390023E0, 0x398023E0, 0x910083FF, 0xD65F03C0],
+            True, 1, signature, "((arg_x0 & 255) ^ 128) - 128", "x0, [sp, #8]")
+check_frame([0xD10083FF, 0x390023E0, 0x39C023E0, 0x910083FF, 0xD65F03C0],
+            True, 1, signature, "(((arg_x0 & 255) ^ 128) - 128) & 4294967295", "w0, [sp, #8]")
+check_frame([0xD10083FF, 0x780083E0, 0x788083E0, 0x910083FF, 0xD65F03C0],
+            True, 1, signature, "((arg_x0 & 65535) ^ 32768) - 32768", "x0, [sp, #8]")
+check_frame([0xD10083FF, 0x780083E0, 0x78C083E0, 0x910083FF, 0xD65F03C0],
+            True, 1, signature, "(((arg_x0 & 65535) ^ 32768) - 32768) & 4294967295", "w0, [sp, #8]")
+check_frame([0xD10083FF, 0xB9000BE0, 0xB9800BE0, 0x910083FF, 0xD65F03C0],
+            True, 1, signature, "((arg_x0 & 4294967295) ^ 2147483648) - 2147483648", "x0, [sp, #8]")
+# A mismatched width or overlapping store leaves the reload unresolved.
 check_frame([0xD10083FF, 0xB9000BE0, 0xF94007E0, 0x910083FF, 0xD65F03C0],
             True, -1, signature)
-check_frame([0xD10083FF, 0x390023E0, 0x398023E0, 0x910083FF, 0xD65F03C0],
+check_frame([0xD10083FF, 0x390023E0, 0x798013E0, 0x910083FF, 0xD65F03C0],
             True, -1, signature)
 check_frame([0xD10083FF, 0xB9000BE0, 0x390027E1, 0xB9400BE0, 0x910083FF, 0xD65F03C0],
             True, -1, signature)

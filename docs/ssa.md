@@ -15,9 +15,10 @@ semantic-gap warning instead of emitting the slot expression as if it were a
 known value.
 
 For AArch64 scalar stack spills, an integer store can supply a later
-64-bit or unsigned 8-, 16-, or 32-bit load when the incoming `SP` version,
-displacement, and width agree. For a narrow load, rendering masks the stored
-value to the transfer width and the result defines the full X register.
+load when the incoming `SP` version, displacement, and width agree. For
+8-, 16-, and 32-bit loads, the renderer masks the value to the transfer
+width and applies the encoded sign extension. A W destination clears the
+upper half of the corresponding X register.
 Disjoint immediate stack stores preserve the fact. Overlapping stores
 invalidate it, and loads of a different width require their own evidence.
 A store through an unmodeled address, an opaque call, or an unknown encoding
@@ -61,6 +62,15 @@ The direct Linux x86-64 exports and checked ABI callbacks each matched QEMU
 on 4,137 inputs per function, including signed 64-bit boundaries and values
 around the 8-, 16-, and 32-bit truncation boundaries.
 [Candidate packaging and replay](repackaging.md#replay-a-native-x86-64-scalar-candidate)
+
+The signed-stack fixture uses the same build and input protocol in
+`work/arm64-stack-signed` with `tests/fixtures/arm64-stack-signed.s`. It emits
+five results per input in this order: `signed_byte_x`, `signed_byte_w`,
+`signed_half_x`, `signed_half_w`, and `signed_word_x`. GNU `objdump` agreed
+with TigrRev on the instruction boundaries and all five signed-load
+operands. Each generated Linux x86-64 export and checked ABI callback
+matched QEMU on 4,137 inputs per function. The inputs include sign-bit
+boundaries for all three transfer widths.
 
 Register phi inputs from completed
 back-edges are refreshed after the forward pass, so loop-carried values are

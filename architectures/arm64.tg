@@ -122,7 +122,7 @@ def load_store_mnemonic(opcode: int, size: int) -> str:
         return "ldr"
     if opcode == 2 and size == 2:
         return "ldrsw"
-    if opcode == 3:
+    if opcode == 2 or opcode == 3:
         if size == 0:
             return "ldrsb"
         if size == 1:
@@ -1348,7 +1348,7 @@ def decode_scalar_memory(word: int, address: int) -> Instruction | None:
         base_signed: str = reg_name((word >> 5) & 0x1F, True)
         signed_size: int = (word >> 30) & 0x3
         signed_opcode: int = (word >> 22) & 0x3
-        signed_is64: bool = signed_size == 3
+        signed_is64: bool = signed_size == 3 or signed_opcode == 2
         register_signed: str = reg_name_width(word & 0x1F, signed_is64)
         is_load_signed: bool = (word & 0x00400000) != 0
         mnemonic_signed: str = load_store_mnemonic(signed_opcode, signed_size)
@@ -1378,7 +1378,7 @@ def decode_scalar_memory(word: int, address: int) -> Instruction | None:
         if load_store_name == "word":
             return Instruction(address, 4, "word", str(word))
         return Instruction(address, 4, load_store_name,
-            reg_name_width(register_ls, load_size == 3) + ", " + memory_ls)
+            reg_name_width(register_ls, load_size == 3 or load_store_opcode == 2) + ", " + memory_ls)
 
     # Register-pair loads/stores for both W and X registers, including
     # pre/post-index forms.  The transfer width controls the immediate scale.

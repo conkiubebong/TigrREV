@@ -1,6 +1,6 @@
 """Semantic-equivalent C-like rendering from TigrRev SSA."""
 
-from engine.ssa import SsaBlock, SsaFunction, SsaInstruction, unsigned_load_mask
+from engine.ssa import SsaBlock, SsaFunction, SsaInstruction, narrow_transfer_mask
 from engine.symbols import SymbolInfo
 from engine.types import TypeFact, infer_types
 from engine.import_prototypes import (prototype_for, prototype_text, rendered_prototype,
@@ -260,9 +260,9 @@ def memory_access_name(instruction: SsaInstruction) -> str:
     if signed and width == "32":
         return "memory_i32"
     if width == "8":
-        return "memory_u8"
+        return "memory_i8" if signed else "memory_u8"
     if width == "16":
-        return "memory_u16"
+        return "memory_i16" if signed else "memory_u16"
     if width == "32":
         return "memory_u32"
     if width == "128":
@@ -357,6 +357,16 @@ def render_pointer_auth(instruction: SsaInstruction) -> str:
     return "return " + call + ";" if returns else first(instruction.writes, "unknown") + " = " + call + ";"
 
 
+def extended_load_value(source: str, mask: int, effects: list[str]) -> str:
+    value: str = source + " & " + str(mask)
+    if "sign_extend" in effects:
+        sign: str = str((mask >> 1) + 1)
+        value = "((" + value + ") ^ " + sign + ") - " + sign
+        if "arm64_w_load" in effects:
+            value = "(" + value + ") & 4294967295"
+    return value
+
+
 def render_memory_load(instruction: SsaInstruction, destination: str, source: str) -> str:
     memory_read: str = first(instruction.memory_reads, "memory")
     resolved_memory: str = first(instruction.memory_values, "undef")
@@ -385,17 +395,26 @@ def render_memory_load(instruction: SsaInstruction, destination: str, source: st
         return destination + " = memory_read(0); /* uncertain memory after call: " \
             + memory_read + " */"
     if resolved_memory != "undef":
-        mask: int = unsigned_load_mask(instruction.effects)
-        if "arm64_unsigned_w_load" in instruction.effects:
-            return destination + " = " + resolved_memory + " & " + str(mask) + "; /* " \
-                + memory_read + " */"
+        mask: int = narrow_transfer_mask(instruction.effects)
+        if "arm64_w_load" in instruction.effects or "arm64_signed_load" in instruction.effects:
+            return destination + " = " + extended_load_value(resolved_memory, mask, instruction.effects) \
+                + "; /* " + memory_read + " */"
         if memory_name == "memory":
             return destination + " = " + resolved_memory + "; /* " \
                 + memory_read + " */"
         return destination + " = " + memory_name + "(" \
                 + resolved_memory + "); /* " \
                 + memory_read + " */"
-    return destination + " = " + memory_name + "[" + memory_read + "];"
+    expression: str = memory_name + "[" + memory_read + "]"
+    if "sign_extend" in instruction.effects and "arm64_w_load" in instruction.effects:
+        expression = "(" + expression + ") & 4294967295"
+    return destination + " = " + expression + ";"
+
+
+def render_move(instruction: SsaInstruction, destination: str, source: str) -> str:
+    if len(instruction.reads) == 0:
+        source = scalar_literal(instruction.immediate)
+    return destination + " = " + result_expression(instruction, source) + ";"
 
 
 def render_instruction_with_symbols(instruction: SsaInstruction,
@@ -408,9 +427,9 @@ def render_instruction_with_symbols(instruction: SsaInstruction,
     memory_write: str = first(instruction.memory_writes, "memory")
     memory_name: str = memory_access_name(instruction)
     if instruction.opcode == "reg.move":
-        if len(instruction.reads) == 0:
-            source = scalar_literal(instruction.immediate)
-        return destination + " = " + result_expression(instruction, source) + ";"
+        return render_move(instruction, destination, source)
+    if instruction.opcode == "reg.extend_load":
+        return destination + " = " + extended_load_value(source, instruction.immediate, instruction.effects) + ";"
     if instruction.opcode == "reg.mvn":
         return destination + " = " + result_expression(
             instruction, "~(" + register_operand(instruction, source) + ")") + ";"

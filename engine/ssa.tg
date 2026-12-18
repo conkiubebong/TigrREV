@@ -203,14 +203,13 @@ def invalidate_arm64_store(state: MemoryState, key: str) -> None:
             state.values[index] = "undef"
 
 
-def unsigned_load_mask(effects: list[str]) -> int:
-    if "sign_extend" not in effects:
-        if "width=8" in effects:
-            return 255
-        if "width=16" in effects:
-            return 65535
-        if "width=32" in effects:
-            return 4294967295
+def narrow_transfer_mask(effects: list[str]) -> int:
+    if "width=8" in effects:
+        return 255
+    if "width=16" in effects:
+        return 65535
+    if "width=32" in effects:
+        return 4294967295
     return 0
 
 
@@ -659,14 +658,19 @@ def apply_stack_local_promotion(block: SsaBlock) -> None:
         item: SsaInstruction = block.instructions[ssa_index]
         if item.opcode == "memory.load":
             value: str = item.memory_values[0]
-            mask: int = unsigned_load_mask(item.effects)
-            item.opcode = "reg.and" if mask != 0 else "reg.move"
+            mask: int = narrow_transfer_mask(item.effects)
+            item.opcode = "reg.extend_load" if mask != 0 else "reg.move"
             item.reads = [value]
-            if mask != 0:
-                item.reads.append(str(mask))
             item.memory_reads = []
             item.memory_values = []
+            item.immediate = mask
+            signed_load: bool = "sign_extend" in item.effects
+            word_load: bool = "arm64_w_load" in item.effects
             item.effects = []
+            if signed_load:
+                item.effects.append("sign_extend")
+            if word_load:
+                item.effects.append("arm64_w_load")
         elif ssa_index == 0 or ssa_index == count - 2 \
                 or item.opcode == "memory.store":
             item.opcode = "nop"
@@ -734,9 +738,11 @@ def build_ssa(graph: ControlFlowGraph, instructions: list[IrInstruction],
         for address in block.addresses:
             instruction: SourceInfo = source_at(instructions, address)
             ssa_instruction: SsaInstruction = SsaInstruction(address, instruction.opcode)
-            arm64_word_load: bool = function.architecture == "arm64" \
+            arm64_narrow_load: bool = function.architecture == "arm64" \
                 and instruction.opcode == "memory.load" and len(instruction.writes) > 0 \
-                and instruction.writes[0].startswith("w") and unsigned_load_mask(instruction.effects) != 0
+                and narrow_transfer_mask(instruction.effects) != 0
+            arm64_word_load: bool = arm64_narrow_load and instruction.writes[0].startswith("w")
+            arm64_signed_load: bool = arm64_narrow_load and "sign_extend" in instruction.effects
             for register in instruction.reads:
                 if function.architecture == "riscv" and register == "x0":
                     ssa_instruction.reads.append("0")
@@ -760,14 +766,16 @@ def build_ssa(graph: ControlFlowGraph, instructions: list[IrInstruction],
             for effect in instruction.effects:
                 ssa_instruction.effects.append(effect)
             if arm64_word_load:
-                ssa_instruction.effects.append("arm64_unsigned_w_load")
+                ssa_instruction.effects.append("arm64_w_load")
+            if arm64_signed_load:
+                ssa_instruction.effects.append("arm64_signed_load")
             for memory_read in instruction.memory_reads:
                 ssa_instruction.memory_reads.append(memory_read)
                 if "word_load_at" not in instruction.effects:
                     read_key: str = memory_read
                     if function.architecture == "arm64":
                         read_key = ""
-                        if arm64_word_load or (instruction.opcode == "memory.load" \
+                        if arm64_word_load or arm64_signed_load or (instruction.opcode == "memory.load" \
                                 and len(instruction.writes) > 0 and instruction.writes[0].startswith("x") \
                                 and "width=64" in instruction.effects):
                             read_key = arm64_stack_key(memory_read, incoming_sp, instruction.effects)
@@ -788,7 +796,7 @@ def build_ssa(graph: ControlFlowGraph, instructions: list[IrInstruction],
                         stored_register: str = instruction.reads[0]
                         if stored_register == "zero" \
                                 or (stored_register.startswith("x") and "width=64" in instruction.effects) \
-                                or (stored_register.startswith("w") and unsigned_load_mask(instruction.effects) != 0):
+                                or (stored_register.startswith("w") and narrow_transfer_mask(instruction.effects) != 0):
                             set_memory_value(memory_state, write_key, ssa_instruction.reads[0])
                 elif len(instruction.memory_writes) > 0 or "write_memory" in instruction.effects \
                         or instruction.opcode == "unknown" or instruction.opcode == "data.word":

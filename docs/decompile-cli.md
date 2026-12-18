@@ -39,10 +39,11 @@ Tigr values. It requires the full executable symbol range, one straight-line
 body, a balanced 16-byte-aligned frame, and a canonical `ret`. It checks each
 immediate stack access against the frame and requires SSA to identify a store
 to the same byte range. A 64-bit load takes the stored value directly.
-Unsigned 8-, 16-, and 32-bit loads take the low bits and zero-extend into
-the corresponding X register. Register-only instructions cannot observe or
-modify the private frame. Incoming ABI slots referenced by removed stores
-remain in the generated signature.
+Loads of 8, 16, and 32 bits take the low bits of the stored value. A signed
+load extends to its encoded destination width. A W destination clears the
+upper 32 bits of the corresponding X register. Register-only instructions
+cannot observe or modify the private frame. Incoming ABI slots referenced
+by removed stores remain in the generated signature.
 
 Functions with a call, an out-of-frame access, a changed stack base in the
 body, or a load with unresolved memory retain the corresponding warnings.
