@@ -10,6 +10,45 @@ from engine.callgraph import indirect_slot_target
 from engine.indirect_flow import detect_indirect_flow
 
 
+def test_register_shifts() -> None:
+    code: list[int] = [
+        0x33, 0x15, 0xB5, 0x00,  # sll x10, x10, x11
+        0x33, 0x55, 0xB5, 0x00,  # srl
+        0x33, 0x55, 0xB5, 0x40,  # sra
+        0x3B, 0x15, 0xB5, 0x00,  # sllw
+        0x3B, 0x55, 0xB5, 0x00,  # srlw
+        0x3B, 0x55, 0xB5, 0x40,  # sraw
+        0x67, 0x80, 0x00, 0x00,  # ret
+        0x33, 0x55, 0xB5, 0x60,  # ror, a distinct extension encoding
+        0x33, 0x15, 0x05, 0x00,  # sll x10, x10, x0
+        0x33, 0x10, 0xB5, 0x00,  # sll x0, x10, x11
+    ]
+    rows = decode_block(code, 0, 0, 10)
+    names: list[str] = ["sll", "srl", "sra", "sllw", "srlw", "sraw"]
+    lifted: list[IrInstruction] = lift_riscv_block(rows)
+    for index in range(6):
+        assert rows[index].mnemonic == names[index]
+        assert rows[index].register_width == 64 and "riscv_register_shift" in lifted[index].effects
+        assert lifted[index].reads[0] == "x10" and lifted[index].reads[1] == "x11"
+        assert ("sign_extend_i32_result" in lifted[index].effects) == (index >= 3)
+    assert rows[7].mnemonic == "word" and lifted[9].opcode == "nop"
+    rv32 = decode_block(code, 0, 0, 4, -1, 32)
+    assert rv32[0].mnemonic == "sll" and rv32[3].mnemonic == "word"
+    ir32 = lift_riscv_block(rv32)
+    assert "riscv_shift32" in ir32[0].effects and "sign_extend_i32_result" not in ir32[0].effects
+    zero_count = lift_riscv_block(decode_block(code, 32, 32, 1))
+    assert zero_count[0].reads[1] == "x0"
+    body: list[IrInstruction] = lift_riscv_block(decode_block(code, 0, 0, 7))
+    ssa = build_ssa(build_cfg(body), body)
+    source = render_tigr_source(ssa)
+    assert source.complete and "def riscv_register_shift(" in source.source
+    assert ", arg_x11, 64, 0)" in source.source
+    assert "sign_extend_i32(riscv_register_shift(" in source.source
+
+
+test_register_shifts()
+
+
 def test_common_instructions() -> None:
     code: list[int] = [
         0x13, 0x05, 0x10, 0x00,

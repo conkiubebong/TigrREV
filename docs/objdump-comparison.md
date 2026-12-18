@@ -285,6 +285,13 @@ inputs. The shift fixture exercises left, logical-right, and
 arithmetic-right shifts at 63 bits and their RV64 word counterparts at
 31 bits. Its nine ABI calls matched the original on QEMU.
 
+The register-shift fixture covers `SLL`, `SRL`, `SRA`, `SLLW`, `SRLW`,
+and `SRAW`. The Tigr helper masks the shift count to six bits for RV64
+register shifts and five bits for word shifts. Word results are
+sign-extended after the shift. The replay checks counts 0, 31, 32, 63,
+64, and −1, plus inputs whose low word and full register have opposite
+signs. [RISC-V RV64I specification](https://docs.riscv.org/reference/isa/unpriv/rv64.html)
+
 The RV64 loop fixtures cover a trailing condition in the loop body and a
 leading condition in a separate header. They check empty entry, one
 iteration, and repeated updates. After register SSA resolves the inputs,

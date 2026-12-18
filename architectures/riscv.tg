@@ -200,6 +200,11 @@ def decode_one(data: list[int], offset: int, address: int, bits: int = 64) -> In
         arithmetic: str = "subw" if funct7 == 0x20 else "addw"
         return Instruction(address, 4, arithmetic, reg_name(rd) + ", "
                            + reg_name(rs1) + ", " + reg_name(rs2))
+    if (opcode == 0x33 or (opcode == 0x3B and bits == 64)) \
+            and ((funct3 == 1 and funct7 == 0) or (funct3 == 5 and (funct7 == 0 or funct7 == 0x20))):
+        shift: str = "sll" if funct3 == 1 else "srl" if funct7 == 0 else "sra"
+        return Instruction(address, 4, shift + ("w" if opcode == 0x3B else ""),
+                           reg_name(rd) + ", " + reg_name(rs1) + ", " + reg_name(rs2), bits)
     if opcode == 0x33 and funct3 == 0 and (funct7 == 0 or funct7 == 0x20):
         arithmetic: str = "sub" if funct7 == 0x20 else "add"
         return Instruction(address, 4, arithmetic, reg_name(rd) + ", "

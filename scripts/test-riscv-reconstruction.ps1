@@ -111,6 +111,90 @@ $fixtures = @(
         )
     }
     @{
+        Id = "register-sll"; Symbol = "rv_sll"; Count = 2; Arity = 2
+        Source = "acceptance-riscv-register-shifts.s"; Address = 0; FileOffset = 64
+        Cases = @(
+            @{ Arguments = "-9223372034707292159,0"; Result = "-9223372034707292159" }
+            @{ Arguments = "-9223372034707292159,31"; Result = "4611686020574871552" }
+            @{ Arguments = "-9223372034707292159,32"; Result = "-9223372032559808512" }
+            @{ Arguments = "-9223372034707292159,63"; Result = "-9223372036854775808" }
+            @{ Arguments = "-9223372034707292159,64"; Result = "-9223372034707292159" }
+            @{ Arguments = "-9223372034707292159,-1"; Result = "-9223372036854775808" }
+            @{ Arguments = "6442450947,1"; Result = "12884901894" }
+            @{ Arguments = "-9223372036854775805,1"; Result = "6" }
+        )
+    }
+    @{
+        Id = "register-srl"; Symbol = "rv_srl"; Count = 2; Arity = 2
+        Source = "acceptance-riscv-register-shifts.s"; Address = 8; FileOffset = 72
+        Cases = @(
+            @{ Arguments = "-9223372034707292159,0"; Result = "-9223372034707292159" }
+            @{ Arguments = "-9223372034707292159,31"; Result = "4294967297" }
+            @{ Arguments = "-9223372034707292159,32"; Result = "2147483648" }
+            @{ Arguments = "-9223372034707292159,63"; Result = "1" }
+            @{ Arguments = "-9223372034707292159,64"; Result = "-9223372034707292159" }
+            @{ Arguments = "-9223372034707292159,-1"; Result = "1" }
+            @{ Arguments = "6442450947,1"; Result = "3221225473" }
+            @{ Arguments = "-9223372036854775805,1"; Result = "4611686018427387905" }
+        )
+    }
+    @{
+        Id = "register-sra"; Symbol = "rv_sra"; Count = 2; Arity = 2
+        Source = "acceptance-riscv-register-shifts.s"; Address = 16; FileOffset = 80
+        Cases = @(
+            @{ Arguments = "-9223372034707292159,0"; Result = "-9223372034707292159" }
+            @{ Arguments = "-9223372034707292159,31"; Result = "-4294967295" }
+            @{ Arguments = "-9223372034707292159,32"; Result = "-2147483648" }
+            @{ Arguments = "-9223372034707292159,63"; Result = "-1" }
+            @{ Arguments = "-9223372034707292159,64"; Result = "-9223372034707292159" }
+            @{ Arguments = "-9223372034707292159,-1"; Result = "-1" }
+            @{ Arguments = "6442450947,1"; Result = "3221225473" }
+            @{ Arguments = "-9223372036854775805,1"; Result = "-4611686018427387903" }
+        )
+    }
+    @{
+        Id = "register-sllw"; Symbol = "rv_sllw"; Count = 2; Arity = 2
+        Source = "acceptance-riscv-register-shifts.s"; Address = 24; FileOffset = 88
+        Cases = @(
+            @{ Arguments = "-9223372034707292159,0"; Result = "-2147483647" }
+            @{ Arguments = "-9223372034707292159,31"; Result = "-2147483648" }
+            @{ Arguments = "-9223372034707292159,32"; Result = "-2147483647" }
+            @{ Arguments = "-9223372034707292159,63"; Result = "-2147483648" }
+            @{ Arguments = "-9223372034707292159,64"; Result = "-2147483647" }
+            @{ Arguments = "-9223372034707292159,-1"; Result = "-2147483648" }
+            @{ Arguments = "6442450947,1"; Result = "6" }
+            @{ Arguments = "-9223372036854775805,1"; Result = "6" }
+        )
+    }
+    @{
+        Id = "register-srlw"; Symbol = "rv_srlw"; Count = 2; Arity = 2
+        Source = "acceptance-riscv-register-shifts.s"; Address = 32; FileOffset = 96
+        Cases = @(
+            @{ Arguments = "-9223372034707292159,0"; Result = "-2147483647" }
+            @{ Arguments = "-9223372034707292159,31"; Result = "1" }
+            @{ Arguments = "-9223372034707292159,32"; Result = "-2147483647" }
+            @{ Arguments = "-9223372034707292159,63"; Result = "1" }
+            @{ Arguments = "-9223372034707292159,64"; Result = "-2147483647" }
+            @{ Arguments = "-9223372034707292159,-1"; Result = "1" }
+            @{ Arguments = "6442450947,1"; Result = "1073741825" }
+            @{ Arguments = "-9223372036854775805,1"; Result = "1" }
+        )
+    }
+    @{
+        Id = "register-sraw"; Symbol = "rv_sraw"; Count = 2; Arity = 2
+        Source = "acceptance-riscv-register-shifts.s"; Address = 40; FileOffset = 104
+        Cases = @(
+            @{ Arguments = "-9223372034707292159,0"; Result = "-2147483647" }
+            @{ Arguments = "-9223372034707292159,31"; Result = "-1" }
+            @{ Arguments = "-9223372034707292159,32"; Result = "-2147483647" }
+            @{ Arguments = "-9223372034707292159,63"; Result = "-1" }
+            @{ Arguments = "-9223372034707292159,64"; Result = "-2147483647" }
+            @{ Arguments = "-9223372034707292159,-1"; Result = "-1" }
+            @{ Arguments = "6442450947,1"; Result = "-1073741823" }
+            @{ Arguments = "-9223372036854775805,1"; Result = "1" }
+        )
+    }
+    @{
         Id = "join"; Symbol = "rv_join"; Count = 7; Arity = 2
         Cases = @(
             @{ Arguments = "-12,-12"; Result = "-17" }

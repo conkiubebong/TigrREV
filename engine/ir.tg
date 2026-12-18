@@ -1490,6 +1490,33 @@ def riscv_immediate(text: str) -> int:
     return int(text.replace("#", ""))
 
 
+def lift_riscv_shift(ir: IrInstruction, instruction: RiscvInstruction, parts: list[str]) -> None:
+    mnemonic: str = instruction.mnemonic
+    compressed: bool = mnemonic.startswith("c.")
+    word_shift: bool = mnemonic.endswith("w")
+    width: int = 32 if word_shift else instruction.register_width
+    if (width != 32 and width != 64) or len(parts) != (2 if compressed else 3):
+        return
+    operand: str = parts[len(parts) - 1]
+    register_shift: bool = is_register(operand)
+    amount: int = 0 if register_shift else riscv_immediate(operand)
+    if amount < 0 or amount >= width:
+        return
+    if parts[0] == "x0":
+        ir.opcode = "nop"
+        return
+    ir.opcode = "reg.lsl" if "sll" in mnemonic else "reg.lsr" if "srl" in mnemonic else "reg.asr"
+    ir.writes.append(parts[0])
+    ir.reads.append(parts[0] if compressed else parts[1])
+    ir.immediate = amount
+    ir.effects.append("riscv_shift32" if width == 32 else "riscv_shift64")
+    if register_shift:
+        ir.reads.append(operand)
+        ir.effects.append("riscv_register_shift")
+    if word_shift:
+        ir.effects.append("sign_extend_i32_result")
+
+
 def lift_riscv_instruction(instruction: RiscvInstruction) -> IrInstruction:
     ir: IrInstruction = IrInstruction(instruction.address, instruction.size,
                                       "unknown")
@@ -1564,23 +1591,10 @@ def lift_riscv_instruction(instruction: RiscvInstruction) -> IrInstruction:
         ir.effects.append("immediate=" + str(ir.immediate))
     elif mnemonic == "slli" or mnemonic == "srli" or mnemonic == "srai" \
             or mnemonic == "slliw" or mnemonic == "srliw" or mnemonic == "sraiw" \
-            or mnemonic == "c.slli" or mnemonic == "c.srli" or mnemonic == "c.srai":
-        compressed: bool = mnemonic.startswith("c.")
-        word_shift: bool = mnemonic.endswith("w")
-        width: int = 32 if word_shift else instruction.register_width
-        if (compressed and len(parts) == 2) or (not compressed and len(parts) == 3):
-            amount: int = riscv_immediate(parts[len(parts) - 1])
-            if parts[0] == "x0":
-                ir.opcode = "nop"
-            elif (width == 32 or width == 64) and amount >= 0 and amount < width:
-                ir.opcode = "reg.lsl" if "slli" in mnemonic else "reg.lsr" \
-                    if "srli" in mnemonic else "reg.asr"
-                ir.writes.append(parts[0])
-                ir.reads.append(parts[0] if compressed else parts[1])
-                ir.immediate = amount
-                ir.effects.append("riscv_shift32" if width == 32 else "riscv_shift64")
-                if word_shift:
-                    ir.effects.append("sign_extend_i32_result")
+            or mnemonic == "c.slli" or mnemonic == "c.srli" or mnemonic == "c.srai" \
+            or mnemonic == "sll" or mnemonic == "srl" or mnemonic == "sra" \
+            or mnemonic == "sllw" or mnemonic == "srlw" or mnemonic == "sraw":
+        lift_riscv_shift(ir, instruction, parts)
     elif mnemonic == "lw" or mnemonic == "c.lw" or mnemonic == "c.lwsp":
         if len(parts) == 2 and is_register(parts[0]):
             base: str = memory_base_register(parts[1])

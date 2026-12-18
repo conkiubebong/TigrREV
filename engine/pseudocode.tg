@@ -48,6 +48,10 @@ def arithmetic_operand(instruction: SsaInstruction, operand: str) -> str:
 
 def riscv_shift_expression(instruction: SsaInstruction, source: str) -> str:
     wide: bool = "riscv_shift64" in instruction.effects
+    if "riscv_register_shift" in instruction.effects:
+        operation: str = "0" if instruction.opcode == "reg.lsl" else "1" if instruction.opcode == "reg.lsr" else "2"
+        return "riscv_register_shift(" + source + ", " + second(instruction.reads, "undef") \
+            + ", " + ("64" if wide else "32") + ", " + operation + ")"
     return integer_shift_expression(instruction.opcode[4:], source, instruction.immediate, wide)
 
 

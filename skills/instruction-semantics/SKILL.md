@@ -10,6 +10,11 @@ boundaries against the original. Check the word forms separately because
 they sign-extend the low 32 bits. See the
 [RISC-V reconstruction gate](../../docs/objdump-comparison.md#risc-v-reconstruction).
 
+For RV64 shifts with a register count, preserve both operands in SSA.
+Mask the count to five bits for word forms and six bits for full-width
+forms. For `SRAW`, take the sign from bit 31 before shifting. Sign-extend
+all word results, including `SRLW` with a masked count of zero.
+
 For AArch64 logical register operations, keep the shift kind, amount,
 operand inversion and register width together in the lift. Verify the
 W-register result as a full-width scalar return to catch sign-extension
