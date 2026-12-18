@@ -1,5 +1,7 @@
 .text
 
+.ifndef replay_only
+
 .macro load_x_lane name, result:vararg
     .global \name
     .type \name, %function
@@ -45,6 +47,9 @@ pair_load_x_cross:
 
 load_w_lane pair_load_w_low
 load_w_lane pair_load_w_high, mov x0, x1
+
+.endif
+.ifndef leaves_only
 
 .macro pair_result function, offset
     ldp x0, x1, [sp]
@@ -115,5 +120,6 @@ _start:
     mov x8, #93
     svc #0
 .size _start, .-_start
+.endif
 
 .section .note.GNU-stack,"",%progbits

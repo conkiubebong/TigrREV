@@ -1,0 +1,46 @@
+"""Replay the reconstructed stack-pair functions on Android."""
+
+import fs
+import sys
+from pair_load_x_first import pair_load_x_first
+from pair_load_x_second import pair_load_x_second
+from pair_load_x_cross import pair_load_x_cross
+from pair_load_w_low import pair_load_w_low
+from pair_load_w_high import pair_load_w_high
+
+
+def read_i64(data: list[int], offset: int) -> int:
+    value: int = 0
+    for index in range(7):
+        value = value | (data[offset + index] << (index * 8))
+    high: int = data[offset + 7]
+    if high >= 128:
+        high = high - 256
+    return value | (high * 72057594037927936)
+
+
+def append_i64(data: list[int], value: int) -> None:
+    for index in range(8):
+        data.append((value >> (index * 8)) & 255)
+
+
+def main() -> int:
+    inputs: list[int] = fs.read_bytes("inputs.bin")
+    if len(inputs) == 0 or len(inputs) % 16 != 0:
+        return 2
+    results: list[int] = []
+    offset: int = 0
+    while offset < len(inputs):
+        first: int = read_i64(inputs, offset)
+        second: int = read_i64(inputs, offset + 8)
+        append_i64(results, pair_load_x_first(first, second))
+        append_i64(results, pair_load_x_second(first, second))
+        append_i64(results, pair_load_x_cross(first, second))
+        append_i64(results, pair_load_w_low(first))
+        append_i64(results, pair_load_w_high(first))
+        offset = offset + 16
+    fs.write_bytes("candidate.bin", results)
+    return 0
+
+
+sys.exit(main())

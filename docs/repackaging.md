@@ -38,6 +38,28 @@ python3 scripts/candidate_abi_harness.py --cases SO FUNCTION CONTRACT ARITY CSV
 This packaging path uses the Linux x86-64 ELF target. The installed
 DaoMai 0.2.29 rejects Android shared-library emission.
 
+## Compare reconstructed code on Android ARM64
+
+```powershell
+.\scripts\test-android-arm64-reconstruction.ps1 -DeviceSerial SERIAL
+```
+
+The replay uses an ARM64 Android device, DaoMai, ADB and the WSL AArch64 GNU
+assembler and linker. It builds a source-backed ELF shared library with five
+scalar stack-pair functions and exports their Tigr candidates from that
+library. An Android reference executable loads the original library through
+the Android linker. A second Android executable calls the five generated
+Tigr functions with the same binary input.
+
+On Android ARM64 API 36 with DaoMai 0.2.29, both executables produced the same
+1,685 signed 64-bit results over 81 boundary pairs and 256 seeded operand
+pairs. The five functions exercise register aliasing, wrapping subtraction
+and zero extension of word loads. The test checks the static exports and the
+digests of staged files, and compares full result files. The output and
+candidates stay under ignored `work/`. The verified Tigr artifact is an
+executable. Android shared-library emission and arbitrary JNI behavior
+require separate verification.
+
 ## Package existing Tigr source
 
 TigrRev now has a deliberately narrow packaging contract for reconstructed
