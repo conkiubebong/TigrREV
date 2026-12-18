@@ -110,6 +110,22 @@ The pending-frame measurements show how long the shell spends on individual
 updates while it waits. The CSV files with input and executable digests
 remain under ignored `work/desktop-worker-bench/`.
 
+### Snapshot reader comparison
+
+The Windows x64 release builds used DaoMai 0.2.29. The baseline is commit
+`47202b1`. Each build read the same 40,101-byte `TAR1` report generated for
+`libmediapage.so`. Replay also measured the result frame on the original
+input. The harnesses alternated order across six batches.
+
+| Measurement | Samples per build | Baseline median ms | Updated median ms | Baseline max ms | Updated max ms |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Read and decode snapshot | 174 | 4.419 | 2.629 | 7.837 | 10.777 |
+| Result frame including report read, state update, and rasterization | 18 | 18.237 | 17.444 | 36.050 | 41.051 |
+
+Both medians fell and the observed maxima rose. Input and executable
+digests and individual samples are in the ignored `work/desktop-report-opt/`
+directory.
+
 ## In-process native engine timings
 
 Use `-EngineByteCount` with `-FunctionAddress` to time stages of the engine

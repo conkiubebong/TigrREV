@@ -48,6 +48,11 @@ limit. The desktop removes the file after consuming it, after superseding a
 request, and after the worker exits on shutdown. The native report test
 covers Unicode paths, multiline source and malformed reports.
 
+The reader checks the file length and checksum before decoding from a single
+bounded payload buffer. It validates the full UTF-8 byte range of each text
+field, including text after an embedded NUL. The report format stays `TAR1`.
+[Windows UTF-8 validation](https://learn.microsoft.com/en-us/windows/win32/api/stringapiset/nf-stringapiset-multibytetowidechar)
+
 In the desktop analysis view, choose a string in **Hex source** to see
 up to 64 bytes of that string. The menu lists up to 64 strings in pages
 of eight. **Function bytes** restores the current function preview.

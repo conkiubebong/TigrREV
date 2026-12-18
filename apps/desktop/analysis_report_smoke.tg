@@ -142,6 +142,12 @@ def exercise_report() -> None:
     malformed[HEADER_SIZE + 4] = 255
     reject_with_matching_checksum(path, malformed)
 
+    # Native validation must check the whole field, even after an embedded NUL.
+    malformed = populated[:]
+    malformed[HEADER_SIZE + 4] = 0
+    malformed[HEADER_SIZE + 5] = 255
+    reject_with_matching_checksum(path, malformed)
+
     assert remove_file(path) == 0
     print("TigrRev analysis report: ok")
 

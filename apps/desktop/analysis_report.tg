@@ -1,5 +1,6 @@
 """Versioned, bounded local snapshot files exchanged with the analysis worker."""
 
+import mem
 from apps.desktop.comparison_report import append_number
 from apps.desktop.model import AnalysisSnapshot
 from engine.binary import read_u32
@@ -9,6 +10,24 @@ MAGIC: int = 0x31524154  # TAR1
 HEADER_SIZE: int = 12
 MAX_PAYLOAD_BYTES: int = 16777216
 MAX_LIST_ITEMS: int = 262144
+CP_UTF8: int = 65001
+MB_ERR_INVALID_CHARS: int = 8
+
+
+@extern("C", dll="kernel32.dll")
+def MultiByteToWideChar(code_page: u32, flags: u32, source: int, source_bytes: i32,
+                        destination: int, destination_units: i32) -> i32:
+    pass
+
+
+@extern("C", dll="msvcrt.dll")
+def memchr(source: int, value: i32, length: u64) -> int:
+    pass
+
+
+@extern("C", dll="msvcrt.dll")
+def memcpy(destination: list[u8], source: int, length: u64) -> int:
+    pass
 
 
 def _checksum(data: list[int]) -> int:
@@ -17,6 +36,20 @@ def _checksum(data: list[int]) -> int:
     for byte in data:
         value = ((value ^ byte) * 16777619) & 0xFFFFFFFF
     return value
+
+
+def _checksum_buffer(buffer: int, length: int) -> int:
+    value: int = 2166136261
+    for index in range(length):
+        value = ((value ^ int(mem.read_u8(buffer + index))) * 16777619) & 0xFFFFFFFF
+    return value
+
+
+def _decode_nonzero_utf8(source: int, length: int) -> str:
+    encoded: list[u8] = []
+    encoded.resize(length)
+    memcpy(encoded, source, u64(length))
+    return encoded.decode_utf8()
 
 
 class _SnapshotWriter:
@@ -74,17 +107,19 @@ class _SnapshotWriter:
 
 
 class _SnapshotReader:
-    data: list[int]
+    buffer: int
+    length: int
     offset: int
     valid: bool
 
-    def __init__(self, data: list[int]) -> None:
-        self.data = data
+    def __init__(self, buffer: int, length: int) -> None:
+        self.buffer = buffer
+        self.length = length
         self.offset = 0
         self.valid = True
 
     def _take(self, size: int) -> int:
-        if not self.valid or size < 0 or size > len(self.data) - self.offset:
+        if not self.valid or size < 0 or size > self.length - self.offset:
             self.valid = False
             return -1
         start: int = self.offset
@@ -92,47 +127,43 @@ class _SnapshotReader:
         return start
 
     def _count(self) -> int:
-        return read_u32(self.data, self._take(4))
+        start: int = self._take(4)
+        return int(mem.read_u32(self.buffer + start)) if start >= 0 else -1
 
     def text(self) -> str:
         length: int = self._count()
         start: int = self._take(length)
-        if start < 0:
+        if start < 0 or length == 0:
             return ""
-        parts: list[str] = []
-        encoded: list[u8] = []
-        zeroes: int = 0
-        for index in range(start, start + length):
-            byte: int = self.data[index]
-            if byte == 0:
-                if len(encoded) > 0:
-                    parts.append(encoded.decode_utf8())
-                    encoded = []
-                zeroes += 1
-            else:
-                if zeroes > 0:
-                    parts.append(chr(0) * zeroes)
-                    zeroes = 0
-                encoded.append(u8(byte))
-        # decode_utf8 stops at NUL, so decode each non-NUL run separately.
-        if zeroes > 0:
-            parts.append(chr(0) * zeroes)
-        parts.append(encoded.decode_utf8())
-        text: str = "".join(parts)
-        # The codec may replace malformed UTF-8. A canonical re-encode must match.
-        canonical: list[u8] = text.encode_utf8z()
-        if len(canonical) != length + 1:
+        source: int = self.buffer + start
+        # With an explicit byte count and no output buffer, Win32 validates
+        # the complete field, including bytes following an embedded NUL.
+        if int(MultiByteToWideChar(u32(CP_UTF8), u32(MB_ERR_INVALID_CHARS), source,
+                                   i32(length), 0, i32(0))) == 0:
             self.valid = False
-        else:
-            for index in range(length):
-                if int(canonical[index]) != self.data[start + index]:
-                    self.valid = False
-                    break
-        return text
+            return ""
+        next_zero: int = memchr(source, i32(0), u64(length))
+        if next_zero == 0:
+            return _decode_nonzero_utf8(source, length)
+        # The Tigr decoder stops at NUL. Preserve NUL runs as separate text.
+        parts: list[str] = []
+        cursor: int = source
+        end: int = source + length
+        while next_zero != 0:
+            if next_zero > cursor:
+                parts.append(_decode_nonzero_utf8(cursor, next_zero - cursor))
+            cursor = next_zero + 1
+            while cursor < end and mem.read_u8(cursor) == 0:
+                cursor += 1
+            parts.append(chr(0) * (cursor - next_zero))
+            next_zero = memchr(cursor, i32(0), u64(end - cursor)) if cursor < end else 0
+        if cursor < end:
+            parts.append(_decode_nonzero_utf8(cursor, end - cursor))
+        return "".join(parts)
 
     def _list_count(self, minimum_width: int) -> int:
         count: int = self._count()
-        if count < 0 or count > MAX_LIST_ITEMS or count * minimum_width > len(self.data) - self.offset:
+        if count < 0 or count > MAX_LIST_ITEMS or count * minimum_width > self.length - self.offset:
             self.valid = False
             return 0
         return count
@@ -149,8 +180,8 @@ class _SnapshotReader:
         start: int = self._take(8)
         if start < 0:
             return 0
-        low: int = read_u32(self.data, start)
-        high: int = read_u32(self.data, start + 4)
+        low: int = int(mem.read_u32(self.buffer + start))
+        high: int = int(mem.read_u32(self.buffer + start + 4))
         if high >= 2147483648:
             high -= 4294967296
         return high * 4294967296 + low
@@ -165,7 +196,7 @@ class _SnapshotReader:
         start: int = self._take(1)
         if start < 0:
             return False
-        value: int = self.data[start]
+        value: int = int(mem.read_u8(self.buffer + start))
         if value > 1:
             self.valid = False
         return value == 1
@@ -229,15 +260,25 @@ def read_analysis_report(path: str) -> AnalysisSnapshot | None:
         return None
     header: list[int] = file.read(HEADER_SIZE)
     length: int = read_u32(header, 4)
-    if read_u32(header, 0) != MAGIC or length != size - HEADER_SIZE:
+    if read_u32(header, 0) != MAGIC or length <= 0 or length != size - HEADER_SIZE:
         file.close()
         return None
-    data: list[int] = file.read(length)
-    file.close()
-    if len(data) != length or _checksum(data) != read_u32(header, 8):
+    buffer: int = mem.alloc(length)
+    if buffer == 0:
+        file.close()
         return None
+    received: int = file.read_block(buffer, length)
+    file.close()
+    if received != length or _checksum_buffer(buffer, length) != read_u32(header, 8):
+        mem.free(buffer)
+        return None
+    snapshot = _decode_analysis_payload(buffer, length)
+    mem.free(buffer)
+    return snapshot
 
-    reader: _SnapshotReader = _SnapshotReader(data)
+
+def _decode_analysis_payload(buffer: int, length: int) -> AnalysisSnapshot | None:
+    reader: _SnapshotReader = _SnapshotReader(buffer, length)
     snapshot: AnalysisSnapshot = AnalysisSnapshot()
     snapshot.file_name = reader.text()
     snapshot.format = reader.text()
