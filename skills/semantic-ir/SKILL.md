@@ -80,11 +80,12 @@ When one arithmetic handler is proven, branch on the divisor before
 defining its result registers. Only the normal edge executes the write.
 Verify that a shared handler's phis receive the register state preceding
 each possible failure. Preserve the original offset for relocated
-operations. Export a handler only when its managed exception value is
-unused or rethrown out of the method and its reachable instructions fit the
-scalar model. Before lowering `throw`, require SSA provenance from a
-`move-exception` bound to an arithmetic handler. Replay an uncaught rethrow
-through the checked ABI and an outer recovery through a bundled caller.
+operations. Export a handler when its reachable instructions fit the scalar
+model and its exception value is unused or rethrown. Before lowering `throw`,
+require SSA provenance from a `move-exception` bound to an arithmetic
+handler. Transfer the pre-throw register state to a proven local handler.
+Replay a local rethrow, an uncaught rethrow through the checked ABI, and an
+outer recovery through a bundled caller.
 
 For an arithmetic handler around a bundled call, validate the callee body
 before exporting the caller. Catch the modeled arithmetic exception at the

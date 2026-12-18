@@ -3,7 +3,8 @@ import sys
 from engine.export_policy import is_export_path_allowed
 from tests.fixtures.dex_native_fixture import (caught_call_fixture, caught_division_fixture,
                                                 cross_member_dex_fixture, division_dex_calls_fixture,
-                                                local_dex_calls_fixture, native_dex_fixture,
+                                                local_dex_calls_fixture, locally_rethrown_division_fixture,
+                                                native_dex_fixture,
                                                 wide_dex_calls_fixture)
 
 
@@ -30,6 +31,8 @@ def main() -> None:
         data = caught_division_fixture()
         data[462] = 0x27  # throw v1 from the catch-all instead of returning v0
         data[463] = 1
+    elif mode == "--locally-rethrown-division":
+        data = locally_rethrown_division_fixture()
     elif mode == "--caught-call":
         data = caught_call_fixture()
     else:

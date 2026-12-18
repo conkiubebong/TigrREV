@@ -6,7 +6,7 @@ from engine.symbols import SymbolInfo, parse_symbols
 from engine.tigr_source import TigrSourceResult
 from formats.dex_code import DexCodeItem, read_dex_code_item
 from tests.fixtures.dex_native_fixture import (caught_call_fixture, caught_division_fixture, cross_member_dex_fixture,
-                                                local_dex_calls_fixture,
+                                                local_dex_calls_fixture, locally_rethrown_division_fixture,
                                                 put_word, wide_dex_calls_fixture)
 
 
@@ -186,6 +186,17 @@ assert "\n            raise ZeroDivisionError" in caught_source.source
 caught_dex[463] = 0
 caught_source = render_dex_tigr(caught_dex, caught_item, caught_symbols[1], caught_symbols)
 assert not caught_source.complete and "unresolved Dalvik throw value" in caught_source.warnings[0]
+
+nested_dex: list[int] = locally_rethrown_division_fixture()
+nested_symbols: list[SymbolInfo] = parse_symbols(nested_dex)
+nested_item: DexCodeItem = read_dex_code_item(nested_dex, 436, len(nested_dex))
+nested_source: TigrSourceResult = render_dex_tigr(nested_dex, nested_item, nested_symbols[1], nested_symbols)
+assert nested_source.complete
+assert "block = 464" in nested_source.source and "dex_i32(v0_v1 + 17)" in nested_source.source
+assert "\n            raise ZeroDivisionError" not in nested_source.source
+nested_dex[463] = 0
+nested_source = render_dex_tigr(nested_dex, nested_item, nested_symbols[1], nested_symbols)
+assert not nested_source.complete and "unresolved Dalvik throw value" in nested_source.warnings[0]
 
 caught_call_dex: list[int] = caught_call_fixture()
 caught_call_symbols: list[SymbolInfo] = parse_symbols(caught_call_dex)

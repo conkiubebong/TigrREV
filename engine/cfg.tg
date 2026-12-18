@@ -55,7 +55,8 @@ def is_branch(opcode: str) -> bool:
 
 def is_terminal(opcode: str) -> bool:
     return opcode == "control.jump" or opcode == "control.indirect_jump" \
-        or opcode == "control.return" or opcode == "control.switch" or opcode == "control.dex_throw"
+        or opcode == "control.return" or opcode == "control.switch" or opcode == "control.dex_throw" \
+        or opcode == "control.dex_rethrow_local"
 
 
 def block_index(graph: ControlFlowGraph, start: int) -> int:
@@ -86,6 +87,7 @@ def build_cfg(instructions: list[IrInstruction],
         instruction: IrInstruction = instructions[i]
         if instruction.opcode == "control.jump" \
                 or instruction.opcode == "control.indirect_jump" \
+                or instruction.opcode == "control.dex_rethrow_local" \
                 or is_branch(instruction.opcode):
             add_leader(leaders, instruction.target)
             if i + 1 < len(instructions):
@@ -108,7 +110,7 @@ def build_cfg(instructions: list[IrInstruction],
             continue
         last_address: int = block.addresses[len(block.addresses) - 1]
         last: EdgeInfo = instruction_at(instructions, last_address)
-        if last.opcode == "control.jump":
+        if last.opcode == "control.jump" or last.opcode == "control.dex_rethrow_local":
             add_successor(graph, block, last.target)
         elif last.opcode == "control.switch":
             if last_address in switch_targets:

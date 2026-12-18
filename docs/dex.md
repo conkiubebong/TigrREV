@@ -160,12 +160,14 @@ sign. For the minimum signed integer divided by `-1`, the quotient wraps
 to the minimum and the remainder is zero. A zero divisor branches to a
 resolved local arithmetic handler when available. An uncaught zero divisor
 raises a Tigr `ZeroDivisionError`. A handler may discard its `move-exception`
-value and continue with scalar instructions, or throw the captured value out
-of the method. For a proven arithmetic rethrow, the exporter signals the
-same modeled arithmetic failure through `ZeroDivisionError`. This preserves
-the outcome observed by another bundled handler or the checked ABI. The
-scalar model leaves managed object identity, stack traces, other uses of the
-caught object, and rethrow dispatch within the same method open.
+value and continue with scalar instructions, or throw the captured value.
+SSA must trace the `throw` operand directly to an arithmetic `move-exception`.
+If the rethrow has a matching handler in the same method, `dex-ir` reports
+`control.dex_rethrow_local` with its target. Source export transfers directly
+to that handler using the register state at the `throw`. If the exception
+leaves the method, export signals `ZeroDivisionError` for the bundled caller
+or checked ABI. Managed object identity, stack traces and other uses of the
+caught object remain outside the scalar model.
 [Dalvik integer instructions](https://source.android.com/docs/core/runtime/dalvik-bytecode#mathematical-operation-details)
 
 A protected same-class static call can transfer a callee's arithmetic
@@ -266,3 +268,7 @@ A nonzero divisor returns the quotient. A zero divisor with a nonnegative
 dividend recovers in the inner handler. A negative dividend with a zero
 divisor produces an uncaught arithmetic exception from `conditionalRethrow`
 and an outer recovery value from `catchRethrown`.
+
+Export `nestedRethrow` to replay the same three paths with both handlers in
+one method. Inspect its `dex-ir` report to confirm the local rethrow targets
+the second `move-exception`.

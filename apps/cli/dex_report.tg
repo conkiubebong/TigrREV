@@ -113,7 +113,7 @@ def report_scalar_dex(data: list[int], item: DexCodeItem, symbol: SymbolInfo,
                 or (ir.opcode == "reg.move" and len(ir.reads) == 0):
             values = values + " immediate=" + str(ir.immediate)
         if ir.opcode == "control.branch_condition" or ir.opcode == "control.jump" \
-                or ir.opcode == "control.dex_divisor_zero":
+                or ir.opcode == "control.dex_divisor_zero" or ir.opcode == "control.dex_rethrow_local":
             values = values + " target=" + str(ir.target)
         if ir.opcode == "control.dex_divisor_zero" and len(ir.reads) == 0:
             values = values + " divisor=" + str(ir.immediate)

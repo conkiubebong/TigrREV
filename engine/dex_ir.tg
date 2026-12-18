@@ -233,6 +233,15 @@ def valid_dex_argument_pairs(arguments: list[str], prototype: str) -> bool:
     return True
 
 
+def dex_exception_values(ssa: SsaFunction) -> dict[str, bool]:
+    values: dict[str, bool] = {}
+    for block in ssa.blocks:
+        for instruction in block.instructions:
+            if instruction.opcode == "reg.dex_exception":
+                values[instruction.writes[0]] = True
+    return values
+
+
 def analyze_dex_scalar(data: list[int], item: DexCodeItem, caller_type: int = -1,
                        symbols: list[SymbolInfo] = [], methods: dict[int, int] = {}) -> DexScalarAnalysis:
     result: DexScalarAnalysis = DexScalarAnalysis()
@@ -245,20 +254,24 @@ def analyze_dex_scalar(data: list[int], item: DexCodeItem, caller_type: int = -1
     decoded: list[Instruction] = decode_block(data, item.insns_offset, item.insns_offset,
                                               item.units, item.units * 2)
     tables: DexTables = DexTables(data)
-    arithmetic_calls: dict[int, bool] = {}
-    if caller_type >= 0 and item.tries > 0:
+    arithmetic_sites: dict[int, bool] = {}
+    if item.tries > 0:
         for instruction in decoded:
+            if instruction.mnemonic == "throw":
+                # Use this candidate type to build the graph. Reject it below unless SSA proves it.
+                arithmetic_sites[instruction.address] = True
+                continue
             method: int = instruction.method_index
-            if not instruction.mnemonic.startswith("invoke-static") or method not in methods:
+            if caller_type < 0 or not instruction.mnemonic.startswith("invoke-static") or method not in methods:
                 continue
             # Export checks these callees recursively against the same scalar model.
             if read_u16(data, tables.methods + method * 8) == caller_type \
                     and dex_static_integral_prototype(data, tables, symbols[methods[method]]) != "":
-                arithmetic_calls[instruction.address] = True
+                arithmetic_sites[instruction.address] = True
     tail_limit: int = len(data)
     if item.tries > 0 and len(symbols) > 0:
         tail_limit = dex_exception_limit(data, item.insns_offset - 16, symbols)
-    flow: DexGraph = build_dex_cfg(data, item, decoded, tail_limit, arithmetic_calls)
+    flow: DexGraph = build_dex_cfg(data, item, decoded, tail_limit, arithmetic_sites)
     if len(flow.notes) != 0:
         result.error = flow.notes[0]
         return result
@@ -279,7 +292,7 @@ def analyze_dex_scalar(data: list[int], item: DexCodeItem, caller_type: int = -1
         if not edge.resolved:
             result.error = "unresolved Dalvik edge " + str(edge.source) + " -> " + str(edge.target)
             return result
-        if edge.kind != "fallthrough" or last_at[edge.source] not in arithmetic_calls:
+        if edge.kind != "fallthrough" or last_at[edge.source] not in arithmetic_sites:
             entered_blocks[edge.target] = True
         if edge.throw_site < 0:
             normal_entries[edge.target] = True
@@ -409,7 +422,10 @@ def analyze_dex_scalar(data: list[int], item: DexCodeItem, caller_type: int = -1
                 destinations.append(target)
             result.switch_cases[ir.address] = cases
             switch_targets[ir.address] = destinations
-        if ir.address in caught_at:
+        if ir.opcode == "control.dex_throw" and ir.address in caught_at:
+            ir.opcode = "control.dex_rethrow_local"
+            ir.target = caught_at[ir.address]
+        elif ir.address in caught_at:
             # Branch with the input register state. Only the success block writes the destination.
             guard: IrInstruction = IrInstruction(ir.address, 0, "control.dex_divisor_zero")
             guard.architecture = "dex"
@@ -428,6 +444,14 @@ def analyze_dex_scalar(data: list[int], item: DexCodeItem, caller_type: int = -1
             lifted.append(guard)
         lifted.append(ir)
     graph: ControlFlowGraph = build_cfg(lifted, switch_targets)
-    result.ssa = build_ssa(graph, lifted, False, False, item.registers + result_word_count)
+    ssa: SsaFunction = build_ssa(graph, lifted, False, False, item.registers + result_word_count)
+    exception_values: dict[str, bool] = dex_exception_values(ssa)
+    for ssa_block in ssa.blocks:
+        for operation in ssa_block.instructions:
+            if (operation.opcode == "control.dex_throw" or operation.opcode == "control.dex_rethrow_local") \
+                    and operation.reads[0] not in exception_values:
+                result.error = "unresolved Dalvik throw value at " + str(operation.address)
+                return result
+    result.ssa = ssa
     result.instructions = lifted
     return result

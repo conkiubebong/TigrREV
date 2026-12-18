@@ -93,6 +93,21 @@ public final class DalvikBoundsFixture {
         }
     }
 
+    public static int nestedRethrow(int dividend, int divisor) {
+        try {
+            try {
+                return dividend / divisor;
+            } catch (ArithmeticException first) {
+                if (dividend < 0) {
+                    throw first;
+                }
+                return dividend ^ 31;
+            }
+        } catch (ArithmeticException second) {
+            return dividend ^ 63;
+        }
+    }
+
     private static native int nativeStep(int value);
 
     private static int adjust(int value) {

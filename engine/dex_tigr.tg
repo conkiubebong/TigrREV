@@ -2,7 +2,7 @@
 
 from engine.binary import read_u16
 from engine.dex_ir import (DexScalarAnalysis, analyze_dex_scalar, dex_body_indices,
-                            dex_integral_parameter_words, dex_static_integral_prototype)
+                            dex_exception_values, dex_integral_parameter_words, dex_static_integral_prototype)
 from engine.dex_native import DexTables, dex_method_identity
 from engine.pseudocode import safe_function_name
 from engine.ssa import SsaBlock, SsaInstruction
@@ -190,11 +190,7 @@ def render_dex_tigr_body(analysis: DexScalarAnalysis, identity: str,
     return_words: int = 2 if prototype.endswith(")J") else 1
     wide_temporary: bool = False
     call_temporary: bool = False
-    exception_values: dict[str, bool] = {}
-    for block in analysis.ssa.blocks:
-        for instruction in block.instructions:
-            if instruction.opcode == "reg.dex_exception":
-                exception_values[instruction.writes[0]] = True
+    exception_values: dict[str, bool] = dex_exception_values(analysis.ssa)
     for index in range(len(analysis.ssa.blocks)):
         block: SsaBlock = analysis.ssa.blocks[index]
         indices[block.start] = index
@@ -212,11 +208,7 @@ def render_dex_tigr_body(analysis: DexScalarAnalysis, identity: str,
                 return result
             locals.append(normalize_value(phi.result))
         for instruction in block.instructions:
-            if instruction.opcode == "control.dex_throw":
-                if instruction.reads[0] not in exception_values:
-                    result.complete = False
-                    result.warnings.append("unresolved Dalvik throw value at " + str(instruction.address))
-                    return result
+            if instruction.opcode == "control.dex_throw" or instruction.opcode == "control.dex_rethrow_local":
                 continue
             for value in instruction.reads:
                 if value in exception_values:
@@ -314,7 +306,7 @@ def render_dex_tigr_body(analysis: DexScalarAnalysis, identity: str,
                     value_returned = join_dex_words(instruction.reads, 0, helpers)
                 lines.append(indent + "return " + value_returned)
                 terminal = True
-            elif instruction.opcode == "control.jump":
+            elif instruction.opcode == "control.jump" or instruction.opcode == "control.dex_rethrow_local":
                 emit_dex_transfer(lines, indent, block.start, analysis.ssa.blocks[indices[instruction.target]])
                 terminal = True
             elif instruction.opcode == "control.branch_condition" or instruction.opcode == "control.dex_divisor_zero":
