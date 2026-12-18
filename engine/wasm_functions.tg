@@ -183,11 +183,13 @@ def read_function_import_types(data: list[int], start: int, end: int,
     return len(function_types) if cursor == end else -1
 
 
-def local_declaration_end(data: list[int], body_start: int, body_end: int) -> int:
+def local_declaration_end(data: list[int], body_start: int, body_end: int,
+                          parameter_count: int = 0, limits: list[int] = [],
+                          types: list[str] = [], capture: bool = False) -> int:
     count, cursor = read_wasm_u32(data, body_start, body_end)
-    if cursor < 0 or count > 100000:
+    if cursor < 0 or count > 100000 or count > (body_end - cursor) // 2:
         return -1
-    locals_count: int = 0
+    locals_count: int = parameter_count
     for _index in range(count):
         run, cursor = read_wasm_u32(data, cursor, body_end)
         if cursor < 0 or cursor >= body_end or not supported_value_type(data[cursor]):
@@ -195,6 +197,9 @@ def local_declaration_end(data: list[int], body_start: int, body_end: int) -> in
         locals_count = locals_count + run
         if locals_count > 4294967295:
             return -1
+        if capture:
+            limits.append(locals_count)
+            types.append(value_type_name(data[cursor]))
         cursor = cursor + 1
     return cursor
 

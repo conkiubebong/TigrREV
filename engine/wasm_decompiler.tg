@@ -2,8 +2,8 @@
 
 from architectures.wasm import Instruction, decode_block
 from engine.pseudocode import safe_function_name
-from engine.wasm_functions import WasmFunction, WasmFunctionIndex, WasmSignature, equal_types, value_type_name
-from formats.wasm_leb import read_wasm_u32
+from engine.wasm_functions import (WasmFunction, WasmFunctionIndex, WasmSignature,
+                                   equal_types, local_declaration_end)
 
 
 class WasmRegion:
@@ -144,28 +144,18 @@ def render_branch_table(lines: list[str], stack: list[str], top: int, floor: int
     return True
 
 
-def initialize_region_locals(data: list[int], locals_offset: int, end: int, parameter_types: list[str],
-                             referenced: list[int], written: dict[int, bool], lines: list[str]) -> bool:
+def initialize_locals(data: list[int], locals_offset: int, end: int, parameter_types: list[str],
+                      referenced: dict[int, bool], lines: list[str]) -> bool:
     parameter_count: int = len(parameter_types)
     limits: list[int] = []
     types: list[str] = []
     if locals_offset >= 0:
-        count, cursor = read_wasm_u32(data, locals_offset, end)
-        if cursor < 0 or count > end - cursor:
+        if local_declaration_end(data, locals_offset, end, parameter_count, limits, types, True) != end:
             return False
-        first: int = parameter_count
-        for _index in range(count):
-            run, type_offset = read_wasm_u32(data, cursor, end)
-            if type_offset < 0 or type_offset >= end:
-                return False
-            first = first + run
-            limits.append(first)
-            types.append(value_type_name(data[type_offset]))
-            cursor = type_offset + 1
     for local in referenced:
         name: str = str(local)
         if local < parameter_count:
-            if local in written:
+            if referenced[local]:
                 lines.append("    " + parameter_types[local] + " local_" + name + " = param_" + name + ";")
         else:
             low: int = 0
@@ -334,27 +324,18 @@ def render_wasm_stack(data: list[int], offset: int, name: str, size: int,
             parameters.append(signature.parameters[index] + " " + parameter)
     lines: list[str] = [result_type + " " + safe_function_name(name)
                         + "(" + ", ".join(parameters) + ") {"]
-    structured: bool = False
-    for operation in instructions:
-        if unsupported_control(operation.mnemonic):
-            break
-        if typed and starts_region(operation.mnemonic):
-            structured = True
-            break
-    written: dict[int, bool] = {}
-    if structured:
-        referenced: list[int] = []
+    referenced: dict[int, bool] = {}
+    if typed:
         for operation in instructions:
             if unsupported_control(operation.mnemonic):
                 break
             if operation.mnemonic.startswith("local."):
                 local: int = operand_value(operation.operands)
                 if local not in referenced:
-                    referenced.append(local)
+                    referenced[local] = False
                 if operation.mnemonic != "local.get":
-                    written[local] = True
-        if not initialize_region_locals(data, locals_offset, offset, parameter_types,
-                                    referenced, written, lines):
+                    referenced[local] = True
+        if not initialize_locals(data, locals_offset, offset, parameter_types, referenced, lines):
             return "/* WebAssembly locals unavailable for " + safe_function_name(name) + " */"
     regions: list[WasmRegion] = []
     reachable: bool = True
@@ -510,7 +491,7 @@ def render_wasm_stack(data: list[int], offset: int, name: str, size: int,
         elif instruction.mnemonic == "local.get":
             local_index: int = operand_value(instruction.operands)
             local_value: str = "local_" + instruction.operands
-            if structured and local_index in written:
+            if typed and referenced[local_index]:
                 temporary: str = "value_" + str(instruction.address)
                 lines.append(indent + temporary + " = " + local_value + ";")
                 local_value = temporary
@@ -522,13 +503,15 @@ def render_wasm_stack(data: list[int], offset: int, name: str, size: int,
             if top > 0:
                 top = top - 1
             set_index: int = operand_value(instruction.operands)
-            locals[set_index] = value
+            if not typed:
+                locals[set_index] = value
             lines.append(indent + "local_" + instruction.operands + " = "
                          + value + ";")
         elif instruction.mnemonic == "local.tee":
             value_tee: str = top_value(stack, top)
             tee_index: int = operand_value(instruction.operands)
-            locals[tee_index] = value_tee
+            if not typed:
+                locals[tee_index] = value_tee
             lines.append(indent + "local_" + instruction.operands + " = "
                          + value_tee + ";")
         elif instruction.mnemonic == "i32.const" or \

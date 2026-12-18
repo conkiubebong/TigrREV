@@ -33,3 +33,9 @@ independently. Count imported tables before defined tables and take the
 selector from the stack above the signature's parameters. Preserve runtime
 table checks in pseudocode. Check a nonzero table index and verify dispatch
 and traps with the [WAT fixture](../../docs/wasm-desktop.md#check-an-indirect-call).
+
+For WebAssembly locals, keep declaration runs compact and apply type-specific
+defaults. Snapshot reads of writable locals at the instruction address.
+Keep the value consumed by `local.tee` on the stack even when a later
+instruction overwrites the local. Include a
+[straight-line fixture](../../docs/wasm-desktop.md#check-local-values-across-writes).

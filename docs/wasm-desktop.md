@@ -44,6 +44,15 @@ instructions stop rendering with a diagnostic. See the
 [WebAssembly instruction format](https://webassembly.github.io/spec/core/binary/instructions.html)
 and [execution rules](https://webassembly.github.io/spec/core/exec/instructions.html).
 
+For typed bodies, declared locals start with the default for their type.
+When a local can be assigned, each `local.get` captures the current value
+in a temporary. A later `local.set` or `local.tee` can then write the local
+without changing an earlier value on the operand stack. `local.tee` also
+leaves its input value on the stack. Local declaration runs stay compact
+even when the body references a high local index. Unavailable declarations
+or out-of-range local indices stop the preview.
+[WebAssembly variable instructions](https://webassembly.github.io/spec/core/exec/instructions.html#variable-instructions)
+
 Malformed lengths, invalid local declarations, and mismatched declaration
 and body counts suppress the entire index. The loader bounds the integer
 encodings and recognizes common 32-bit import descriptors, including shared
@@ -109,3 +118,16 @@ contain `call_indirect_checked(table_1[param_2], type_0, param_0, param_1)`.
 A WebAssembly runtime should return 26 and 12 from `dispatch(19, 7, slot)`
 at slots 0 and 1 respectively. Slots 2 through 4 should trap for an
 incompatible function, a null entry, and an out-of-bounds index respectively.
+
+## Check local values across writes
+
+```bash
+mkdir -p work/wasm-linear-locals
+wat2wasm tests/fixtures/wasm-linear-locals.wat -o work/wasm-linear-locals/capture.wasm
+./out/tigrrev-linux wasm-functions work/wasm-linear-locals/capture.wasm
+```
+
+Run `decompile FILE OFFSET` on function 0. The preview should initialize the
+scratch local to zero and preserve the reads on either side of the writes.
+The original `capture(input)` returns `input + 14` with i32 wrapping. For
+example, `capture(2147483634)` returns `-2147483648`.

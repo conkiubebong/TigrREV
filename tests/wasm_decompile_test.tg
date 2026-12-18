@@ -95,6 +95,45 @@ def test_indirect_call() -> None:
 test_indirect_call()
 
 
+def test_linear_locals() -> None:
+    module: WasmFunctionIndex = WasmFunctionIndex()
+    signature: WasmSignature = WasmSignature()
+    signature.parameters = ["i32"]
+    signature.results = ["i32"]
+    module.signatures.append(signature)
+    module.function_types = [0]
+    bytecode: list[int] = [1, 1, 0x7F, 0x20, 0, 0x20, 1, 0x6A,
+                           0x41, 7, 0x21, 0, 0x41, 9, 0x22, 1,
+                           0x41, 11, 0x21, 1, 0x6A, 0x0B]
+    function: WasmFunction = WasmFunction(0, 3, len(bytecode) - 3, 0, 0)
+    output: str = render_wasm_body(bytecode, function, module)
+    assert output.find("i32 local_0 = param_0;") >= 0
+    assert output.find("i32 local_1 = 0;") >= 0
+    assert output.find("value_3 = local_0;") >= 0 and output.find("value_5 = local_1;") >= 0
+    assert output.find("value_7 = i32.add(value_3, value_5);") >= 0
+    assert output.find("local_0 = 7;") > output.find("value_7 =")
+    assert output.find("local_1 = 11;") > output.find("local_1 = 9;")
+    assert output.find("value_20 = i32.add(value_7, 9);") >= 0
+    assert output.find("return value_20;") >= 0
+
+    bytecode[6] = 2
+    assert render_wasm_body(bytecode, function, module).find("locals unavailable") >= 0
+    bytecode[6] = 1
+    bytecode[2] = 0x01
+    assert render_wasm_body(bytecode, function, module).find("locals unavailable") >= 0
+
+    # A large local index is resolved using run limits without expanding the run.
+    sparse: list[int] = [2, 0, 0x7E, 0x80, 0x80, 0x80, 0x08, 0x7F,
+                         0x20, 0x80, 0x80, 0x80, 0x08, 0x0B]
+    sparse_function: WasmFunction = WasmFunction(0, 8, len(sparse) - 8, 0, 0)
+    output = render_wasm_body(sparse, sparse_function, module)
+    assert output.find("i32 local_16777216 = 0;") >= 0
+    assert output.find("return local_16777216;") >= 0
+
+
+test_linear_locals()
+
+
 def test_structured_if_results() -> None:
     module: WasmFunctionIndex = WasmFunctionIndex()
     signature: WasmSignature = WasmSignature()
