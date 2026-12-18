@@ -1,7 +1,8 @@
 """Bounded Dalvik control flow over decoded executable byte offsets."""
 
-from architectures.dex import Instruction, SwitchCase, dex_can_throw, read_switch_cases, u16
+from architectures.dex import Instruction, SwitchCase, dex_can_throw, dex_integer_division, read_switch_cases, u16
 from engine.binary import inspect_dex, read_u32
+from engine.symbols import dex_type_descriptor
 from formats.dex_code import DexCodeItem, DexExceptionTable, read_dex_exceptions
 
 
@@ -22,13 +23,16 @@ class DexEdge:
     kind: str
     resolved: bool
     throw_site: int
+    exception_type: str
 
-    def __init__(self, source: int, target: int, kind: str, resolved: bool, throw_site: int = -1) -> None:
+    def __init__(self, source: int, target: int, kind: str, resolved: bool, throw_site: int = -1,
+                 exception_type: str = "") -> None:
         self.source = source
         self.target = target
         self.kind = kind
         self.resolved = resolved
         self.throw_site = throw_site
+        self.exception_type = exception_type
 
 
 class DexGraph:
@@ -165,6 +169,9 @@ def build_dex_cfg(data: list[int], item: DexCodeItem, instructions: list[Instruc
     for edge in explicit:
         graph.edges.append(DexEdge(block_at[edge.source], edge.target, edge.kind, edge.resolved))
 
+    descriptors: dict[int, str] = {}
+    arithmetic_types: list[str] = ["Ljava/lang/ArithmeticException;", "Ljava/lang/RuntimeException;",
+                                   "Ljava/lang/Exception;", "Ljava/lang/Throwable;"]
     remaining_exceptions: int = 4096
     for block in graph.blocks:
         if block.last not in terminals and block.end <= item.insns_offset + item.units * 2:
@@ -178,9 +185,23 @@ def build_dex_cfg(data: list[int], item: DexCodeItem, instructions: list[Instruc
             remaining_exceptions = -1
             continue
         remaining_exceptions = remaining_exceptions - handler_count
+        arithmetic: bool = dex_integer_division(data[block.last])
+        exception_type: str = arithmetic_types[0] if arithmetic else ""
         for handler in table.regions[region_index].handlers:
-            label: str = "catch-all" if handler.type_index < 0 else "catch:type@" + str(handler.type_index)
-            graph.edges.append(DexEdge(block.start, handler.target, label, handler.target in valid, block.last))
+            type_index: int = handler.type_index
+            descriptor: str = ""
+            if arithmetic and type_index >= 0 and type_count >= 0:
+                if type_index not in descriptors:
+                    descriptors[type_index] = dex_type_descriptor(data, type_index)
+                descriptor = descriptors[type_index]
+                if descriptor != "" and descriptor not in arithmetic_types:
+                    continue
+            label: str = "catch-all" if type_index < 0 else "catch:type@" + str(type_index)
+            graph.edges.append(DexEdge(block.start, handler.target, label, handler.target in valid,
+                                       block.last, exception_type))
+            # With one known thrown class, no later handler sees it once a match is proven.
+            if arithmetic and descriptor in arithmetic_types:
+                break
     return graph
 
 

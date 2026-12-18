@@ -3,6 +3,7 @@
 from engine.dex_cfg import DexGraph, build_dex_cfg, dex_cfg_preview
 from engine.dex_decompiler import decode_dex_method, render_dex_method
 from formats.dex_code import DexCodeItem, DexCursor, read_dex_code_item
+from tests.fixtures.dex_native_fixture import native_dex_fixture, put_text, put_word
 
 
 def put_u16(data: list[int], offset: int, value: int) -> None:
@@ -180,6 +181,46 @@ def test_monitor_exit_boundary() -> None:
 
 
 test_monitor_exit_boundary()
+
+
+def test_typed_arithmetic_catch() -> None:
+    data: list[int] = native_dex_fixture()
+    put_word(data, 116, 280)
+    put_text(data, 280, "Ljava/lang/NullPointerException;")
+    put_word(data, 120, 464)
+    put_text(data, 464, "Ljava/lang/RuntimeException;")
+    put_u16(data, 406, 1)
+    words: list[int] = [0x0012, 0x10B3, 0x000F, 0x000D, 0x000F, 0x000D, 0x000F, 0x000D, 0x000F]
+    for index in range(len(words)):
+        put_u16(data, 416 + index * 2, words[index])
+    table: list[int] = [0, 0, 2, 0, 1, 0, 1, 0x7E, 1, 3, 2, 5, 7]
+    for index in range(len(table)):
+        data[438 + index] = table[index]
+    item: DexCodeItem = read_dex_code_item(data, 400, len(data))
+    instructions = decode_dex_method(data, item, 64)
+    graph: DexGraph = build_dex_cfg(data, item, instructions, len(data))
+    assert not has_edge(graph, 416, 422, "catch:type@1")
+    assert has_edge(graph, 416, 426, "catch:type@2")
+    assert not has_edge(graph, 416, 430, "catch-all")
+    for edge in graph.edges:
+        if edge.kind == "catch:type@2":
+            assert edge.throw_site == 418 and edge.exception_type == "Ljava/lang/ArithmeticException;"
+
+    put_word(data, 116, 352)  # The descriptor becomes an unresolved primitive type.
+    graph = build_dex_cfg(data, item, instructions, len(data))
+    assert has_edge(graph, 416, 422, "catch:type@1")
+    assert has_edge(graph, 416, 426, "catch:type@2")
+    assert not has_edge(graph, 416, 430, "catch-all")
+
+    put_word(data, 116, 280)
+    put_text(data, 464, "Ljava/lang/IllegalArgumentException;")
+    graph = build_dex_cfg(data, item, instructions, len(data))
+    assert not has_edge(graph, 416, 422, "catch:type@1")
+    assert not has_edge(graph, 416, 426, "catch:type@2")
+    assert has_edge(graph, 416, 430, "catch-all")
+
+
+test_typed_arithmetic_catch()
 
 leb_data: list[int] = [0xC0, 0, 0xBF, 0x7F, 0x80, 0x80, 0x80, 0x80, 0x78,
                        0x80, 0x80, 0x80, 0x80, 0x08]

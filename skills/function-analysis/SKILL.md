@@ -8,7 +8,9 @@ Check symbols, unwind evidence and decoded control flow before choosing a bounde
 For Dalvik, split blocks at protected-range boundaries, decoded handler
 targets, and after each protected instruction that can throw. Record the
 throwing instruction's byte offset on the catch edge. Retain conservative
-edges for calls or unknown effects. Use `tigrrev dex-cfg FILE CODE_OFF` and the [D8 fixture
+edges for calls or unknown effects. For an exact arithmetic exception, honor
+table order and stop after a resolved compatible handler. Keep earlier
+candidates with unreadable descriptors. Use `tigrrev dex-cfg FILE CODE_OFF` and the [D8 fixture
 workflow](../../docs/dex.md#compare-with-android-build-tools) to check branch,
 switch, and catch destinations.
 

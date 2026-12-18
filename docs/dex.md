@@ -50,8 +50,14 @@ and remainder with a register divisor can throw. An encoded nonzero
 divisor, moves, and other nonthrowing arithmetic add no catch edges.
 Invocations and unclassified opcodes retain conservative catch edges.
 For `monitor-exit`, the try lookup uses the following PC while
-`throw_site` still identifies the instruction itself. Handler type matching
-remains open. [Dalvik opcode semantics](https://source.android.com/docs/core/runtime/dalvik-bytecode)
+`throw_site` still identifies the instruction itself. [Dalvik opcode semantics](https://source.android.com/docs/core/runtime/dalvik-bytecode)
+
+Integer division and remainder attach `exception_type=Ljava/lang/ArithmeticException;`
+to catch edges. For a valid DEX with resolved descriptors, the graph selects
+the first compatible handler in table order, including a catch-all if needed.
+Unreadable descriptors retain candidate edges. The graph models the arithmetic
+exception on valid bytecode. It leaves class resolution failures and other
+runtime exception types to later analysis. [ArithmeticException hierarchy](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/ArithmeticException.html)
 Graph nodes cover decoded executable instructions. A missing target
 remains an unresolved edge or, for a missing switch payload, a diagnostic.
 
@@ -191,8 +197,9 @@ rethrowing the saved exception.
 Use `dex-cfg` to check the same switch cases and catches as graph edges.
 For `guardedDivide`, the block covering the division has a normal
 fallthrough, a typed catch edge, and a catch-all edge. The block covering
-the call in the typed handler shares the catch-all destination. Match each
-`throw_site` with the division or invocation offset shown by `dexdump`.
+the invocation in the typed handler can reach the catch-all. The division
+reaches only the earlier matching typed handler. Match each `throw_site`
+with the division or invocation offset shown by `dexdump`.
 
 For `invokeShapes`, compare the two `adjust` overloads, virtual call to
 `readInstance`, and native declaration for `nativeStep` against
