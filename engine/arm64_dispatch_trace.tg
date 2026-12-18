@@ -1,0 +1,118 @@
+"""Compare SSA-computed AArch64 call targets with mapped runtime observations."""
+
+from engine.binary import BinaryInfo
+from engine.functions import executable_file_offset, is_executable
+from engine.indirect_flow import IndirectFlowEvidence
+from engine.memory import MemoryRange
+from engine.runtime_trace import RuntimeTrace
+
+
+def has_unique_trace_image(ranges: list[MemoryRange], mapped_path: str) -> bool:
+    device: str = ""
+    inode: int = 0
+    for mapping in ranges:
+        if mapping.pathname != mapped_path or not mapping.executable:
+            continue
+        if mapping.inode <= 0 or mapping.device == "":
+            return False
+        if inode > 0 and (mapping.inode != inode or mapping.device != device):
+            return False
+        inode = mapping.inode
+        device = mapping.device
+    return inode > 0
+
+
+def mapped_arm64_trace_address(info: BinaryInfo, ranges: list[MemoryRange],
+                                runtime_address: int, mapped_path: str, file_size: int) -> int:
+    if runtime_address <= 0 or runtime_address % 4 != 0 or mapped_path == "" or file_size < 4:
+        return -1
+    offset: int = -1
+    for mapping in ranges:
+        if runtime_address >= mapping.end or runtime_address + 3 < mapping.start:
+            continue
+        delta: int = runtime_address - mapping.start
+        if delta < 0 or offset >= 0 or mapping.pathname != mapped_path or not mapping.executable \
+                or mapping.end - runtime_address < 4 or mapping.file_offset < 0 \
+                or delta > file_size - 4 - mapping.file_offset:
+            return -1
+        offset = mapping.file_offset + delta
+    if offset < 0:
+        return -1
+    address: int = -1
+    for section in info.sections:
+        if not is_executable(section) or section.file_offset < 0 or section.address < 0:
+            continue
+        delta = offset - section.file_offset
+        if delta < 0 or delta > min(section.file_size, section.size) - 4 \
+                or delta > 9223372036854775807 - section.address:
+            continue
+        candidate: int = section.address + delta
+        if address >= 0 and address != candidate:
+            return -1
+        address = candidate
+    if address < 0 or address % 4 != 0 or executable_file_offset(info, address, 4, file_size) != offset:
+        return -1
+    return address
+
+
+class DispatchTraceMatch:
+    address: int
+    static_target: int
+    matching: int
+    conflicting: int
+    unmapped: int
+
+    def __init__(self, address: int, target: int) -> None:
+        self.address = address
+        self.static_target = target
+        self.matching = 0
+        self.conflicting = 0
+        self.unmapped = 0
+
+
+def compare_arm64_dispatch_trace(info: BinaryInfo, evidence: list[IndirectFlowEvidence],
+                                  trace: RuntimeTrace, ranges: list[MemoryRange],
+                                  mapped_path: str, file_size: int) -> list[DispatchTraceMatch]:
+    matches: list[DispatchTraceMatch] = []
+    sites: dict[int, int] = {}
+    for item in evidence:
+        if item.opcode == "control.indirect_call" and item.pattern == "ssa-computed-register" \
+                and item.static_target >= 0:
+            sites[item.address] = len(matches)
+            matches.append(DispatchTraceMatch(item.address, item.static_target))
+    if len(sites) == 0 or not has_unique_trace_image(ranges, mapped_path):
+        return matches
+    for observation in trace.observations:
+        if observation.kind != "call" or observation.confidence.strip() != "observed":
+            continue
+        source: int = mapped_arm64_trace_address(info, ranges, observation.address, mapped_path, file_size)
+        if source not in sites:
+            continue
+        match = matches[sites[source]]
+        target: int = mapped_arm64_trace_address(info, ranges, observation.target, mapped_path, file_size)
+        if target < 0 or observation.address - source != observation.target - target:
+            match.unmapped = match.unmapped + 1
+        elif target == match.static_target:
+            match.matching = match.matching + 1
+        else:
+            match.conflicting = match.conflicting + 1
+    return matches
+
+
+def dispatch_trace_status(match: DispatchTraceMatch) -> str:
+    if match.conflicting > 0:
+        return "conflict"
+    if match.unmapped > 0:
+        return "unmapped-target"
+    if match.matching > 0:
+        return "match"
+    return "not-observed"
+
+
+def render_dispatch_trace_matches(matches: list[DispatchTraceMatch]) -> str:
+    lines: list[str] = ["dispatch_trace_sites=" + str(len(matches))]
+    for match in matches:
+        lines.append("dispatch_trace=" + str(match.address) + " static_target=" + str(match.static_target)
+                     + " status=" + dispatch_trace_status(match) + " matches=" + str(match.matching)
+                     + " conflicts=" + str(match.conflicting) + " unmapped_targets=" + str(match.unmapped))
+    return "\n".join(lines)

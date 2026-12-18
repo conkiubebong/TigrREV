@@ -11,3 +11,9 @@ with a Tigr executable built from its exported functions. Include operands
 that set bit 63 and produce arithmetic wraparound. Preserve the 64-bit
 payload when decoding corpus records so the harness itself can handle
 negative inputs.
+
+For an SSA-computed AArch64 call, use [dispatch-trace](../../docs/callgraph.md#verify-an-aarch64-call-target-with-a-trace)
+with observed addresses, maps from the capture, and the matching ELF build.
+Check both a real observation and a deliberately changed target. Record
+address agreement separately from ABI, return-value, and memory-effect
+checks.

@@ -262,6 +262,12 @@ with medium-confidence static provenance.
 The bounded `analyze` report and desktop Call Graph display the same
 evidence as an SSA candidate edge.
 
+`dispatch-trace IMAGE OFFSET COUNT ADDRESS TRACE MAPS MAPPED_PATH` compares
+those AArch64 ELF call candidates with observed calls from a saved trace.
+It uses the capture's file mappings to account for ASLR and reports matching,
+conflicting, unmapped, and unobserved sites. See the [call graph documentation](docs/callgraph.md#verify-an-aarch64-call-target-with-a-trace)
+for input requirements and the Android fixture.
+
 For an authorized runtime capture, `tigrrev dispatch-runtime IMAGE CAPTURE
 CAPTURE_ADDRESS MAPS OFFSET COUNT [ADDRESS]` joins the original image's
 sections, local capture and saved maps listing. It resolves a pointer only

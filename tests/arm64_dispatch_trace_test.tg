@@ -1,0 +1,42 @@
+from engine.arm64_dispatch_trace import (compare_arm64_dispatch_trace, dispatch_trace_status,
+                                          has_unique_trace_image, mapped_arm64_trace_address)
+from engine.binary import BinaryInfo, SectionInfo
+from engine.indirect_flow import IndirectFlowEvidence
+from engine.memory import parse_maps
+from engine.runtime_trace import RuntimeTrace, add_observation
+
+
+def test_computed_target_trace_join() -> None:
+    sections: list[SectionInfo] = [SectionInfo(".text", 0x4000, 0x80, 0x100, 0x80, 4)]
+    info = BinaryInfo("ELF", 64, "arm64", 0x4000, sections)
+    evidence: list[IndirectFlowEvidence] = [IndirectFlowEvidence(0x4004, "control.indirect_call", "x8")]
+    evidence[0].static_target = 0x4020
+    evidence[0].pattern = "ssa-computed-register"
+    maps: str = "700000-701000 r-xp 00000000 08:01 9 /fixture.so\n" \
+        + "710000-711000 r-xp 00000000 08:01 9 /fixture.so\n" \
+        + "720000-721000 r-xp 00000000 08:01 10 /other.so\n"
+    ranges = parse_maps(maps)
+    assert has_unique_trace_image(ranges, "/fixture.so")
+    trace = RuntimeTrace()
+    add_observation(trace, "call", 0x700104, 0x700120, confidence="inferred")
+    unseen = compare_arm64_dispatch_trace(info, evidence, trace, ranges, "/fixture.so", 0x200)
+    assert dispatch_trace_status(unseen[0]) == "not-observed"
+    add_observation(trace, "call", 0x700104, 0x700120)
+    add_observation(trace, "call", 0x700104, 0x700120)
+    add_observation(trace, "call", 0x720104, 0x720120)
+    matched = compare_arm64_dispatch_trace(info, evidence, trace, ranges, "/fixture.so", 0x200)
+    assert dispatch_trace_status(matched[0]) == "match" and matched[0].matching == 2
+    add_observation(trace, "call", 0x700104, 0x710120)
+    unmapped = compare_arm64_dispatch_trace(info, evidence, trace, ranges, "/fixture.so", 0x200)
+    assert dispatch_trace_status(unmapped[0]) == "unmapped-target" and unmapped[0].unmapped == 1
+    add_observation(trace, "call", 0x700104, 0x700124)
+    conflict = compare_arm64_dispatch_trace(info, evidence, trace, ranges, "/fixture.so", 0x200)
+    assert dispatch_trace_status(conflict[0]) == "conflict" and conflict[0].conflicting == 1
+    ambiguous = parse_maps(maps + "730000-731000 r-xp 00000000 08:01 11 /fixture.so\n")
+    assert not has_unique_trace_image(ambiguous, "/fixture.so")
+    overlapping = parse_maps(maps + "700122-700126 r--p 00000000 00:00 0\n")
+    assert mapped_arm64_trace_address(info, overlapping, 0x700120, "/fixture.so", 0x200) == -1
+
+
+test_computed_target_trace_join()
+print("AArch64 dispatch trace tests: ok")

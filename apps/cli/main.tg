@@ -10,6 +10,8 @@ from engine.elf_exports import (ElfExports, ElfExportComparison, elf_export_name
                                 render_elf_export_comparison)
 from engine.arm64_indirect import (annotate_arm64_computed_targets, arm64_window_starts,
                                     is_arm64_indirect_window, prove_arm64_indirect_targets)
+from engine.arm64_dispatch_trace import (compare_arm64_dispatch_trace, dispatch_trace_status,
+                                          has_unique_trace_image, render_dispatch_trace_matches)
 from formats.macho_universal import (MachoSlice, MachoUniversal, copy_macho_slice,
                                      read_macho_universal)
 from apps.cli.decompile import (decompile_address_bytes, decompile_file, decompile_name_file, find_range,
@@ -104,6 +106,7 @@ def usage() -> None:
     print("       tigrrev abi-raw ARCH FILE ADDRESS COUNT [SYMBOL]")
     print("       tigrrev dispatch-raw ARCH FILE ADDRESS COUNT")
     print("       tigrrev dispatch FILE OFFSET COUNT [ADDRESS]")
+    print("       tigrrev dispatch-trace IMAGE OFFSET COUNT ADDRESS TRACE MAPS MAPPED_PATH")
     print("       tigrrev dispatch-runtime IMAGE CAPTURE CAPTURE_ADDRESS MAPS OFFSET COUNT [ADDRESS]")
     print("       tigrrev decompile-raw ARCH FILE ADDRESS COUNT OUTPUT")
     print("       tigrrev decompile-region FILE OFFSET COUNT OUTPUT [ADDRESS]")
@@ -1149,6 +1152,40 @@ def dispatch_file(path: str, offset_text: str, count_text: str,
     return 0
 
 
+def dispatch_trace_file(image_path: str, offset_text: str, count_text: str, address_text: str,
+                        trace_path: str, maps_path: str, mapped_path: str) -> int:
+    offset: int = parse_decimal(offset_text)
+    count: int = parse_decimal(count_text)
+    address: int = parse_decimal(address_text)
+    if offset < 0 or address <= 0 or address % 4 != 0 or count < 1 or count > 4096 or mapped_path == "":
+        print("invalid AArch64 dispatch-trace window or mapped path")
+        return 2
+    data: list[int] = fs.read_bytes(image_path)
+    info: BinaryInfo = inspect_bytes(data)
+    if info.format != "ELF" or info.machine != "arm64" \
+            or offset != executable_file_offset(info, address, count * 4, len(data)):
+        print("dispatch-trace requires an exact file-backed AArch64 ELF window")
+        return 2
+    instructions = lift_arm64_block(decode_arm64_block(data, offset, address, count))
+    evidence = detect_indirect_flow(instructions)
+    symbols: list[SymbolInfo] = parse_symbols(data)
+    starts: dict[int, bool] = arm64_window_starts(symbols, [], address, count * 4)
+    annotate_arm64_computed_targets(instructions, info, offset, len(data), evidence, starts)
+    trace = parse_runtime_trace(fs.read_text(trace_path))
+    ranges = parse_maps(fs.read_text(maps_path))
+    if not has_unique_trace_image(ranges, mapped_path):
+        print("dispatch-trace requires a unique executable mapping identity for MAPPED_PATH")
+        return 2
+    matches = compare_arm64_dispatch_trace(info, evidence, trace, ranges, mapped_path, len(data))
+    print(render_dispatch_trace_matches(matches))
+    if len(matches) == 0:
+        return 1
+    for match in matches:
+        if dispatch_trace_status(match) != "match":
+            return 1
+    return 0
+
+
 def dispatch_runtime_file(image_path: str, capture_path: str,
                           capture_address_text: str, maps_path: str,
                           offset_text: str, count_text: str,
@@ -2033,7 +2070,7 @@ def main() -> None:
             or args[0] == "syscalls-raw"
             or args[0] == "abi-raw"
             or args[0] == "dispatch-raw"
-            or args[0] == "dispatch"
+            or args[0] == "dispatch" or args[0] == "dispatch-trace"
             or args[0] == "dispatch-runtime"
             or args[0] == "package-candidate"
             or args[0] == "decompile-raw"
@@ -2140,6 +2177,9 @@ def main() -> None:
     if count == 5 and args[base] == "dispatch":
         sys.exit(dispatch_file(args[base + 1], args[base + 2],
                                args[base + 3], args[base + 4]))
+    if count == 8 and args[base] == "dispatch-trace":
+        sys.exit(dispatch_trace_file(args[base + 1], args[base + 2], args[base + 3],
+                                      args[base + 4], args[base + 5], args[base + 6], args[base + 7]))
     if count == 7 and args[base] == "dispatch-runtime":
         sys.exit(dispatch_runtime_file(args[base + 1], args[base + 2],
                                        args[base + 3], args[base + 4],

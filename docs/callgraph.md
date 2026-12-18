@@ -69,6 +69,43 @@ indirect instruction and call remain in the export.
 Vtable discovery and general pointer/data-flow based indirect-call recovery
 remain later evidence passes.
 
+### Verify an AArch64 call target with a trace
+
+```text
+tigrrev dispatch-trace IMAGE OFFSET COUNT ADDRESS TRACE MAPS MAPPED_PATH
+```
+
+Use the AArch64 ELF build that produced the trace and a maps listing from
+the same process at capture time. `MAPPED_PATH` is the exact path in that
+listing. `OFFSET`, `COUNT`, and `ADDRESS` are decimal values for the file
+offset, instruction count, and ELF virtual address of the analysis window.
+The window must be file-backed executable code and contain 1 to 4,096
+instructions.
+
+The command compares `ssa-computed-register` indirect calls with trace
+records marked `kind=call confidence=observed`. It requires one executable
+device/inode identity for the named path. A comparison uses the mapped
+file offsets of the call site and target, and both must belong to the same
+loaded instance. Targets outside that instance are reported as
+`unmapped-target`. `match` confirms the recorded addresses at a site.
+The call ABI and runtime effects require separate evidence.
+
+Exit code `0` requires at least one SSA call candidate and a match at every
+candidate site. Exit code `1` means no candidates or at least one
+`not-observed`, `unmapped-target`, or `conflict` result. Exit code `2`
+indicates an invalid window or mapping identity.
+
+```powershell
+.\scripts\test-android-dispatch-trace.ps1 -DeviceSerial SERIAL
+```
+
+The device test builds a source-backed ARM64 PIE fixture with GNU binutils
+under WSL and verifies the digest of the copy staged through ADB. The
+fixture records the relocated caller and callee addresses and its own maps
+listing. The test requires one match, then changes the target in a copy of
+the trace and requires one conflict. Build and trace artifacts stay under
+the ignored `work/` directory.
+
 ### PE ordinal import fixture
 
 ```bash
