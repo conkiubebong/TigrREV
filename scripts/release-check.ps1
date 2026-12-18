@@ -46,6 +46,14 @@ try {
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
     $artifacts = @(& (Join-Path $PSScriptRoot "verify-release-artifacts.ps1") -ArtifactDirectory out)
+    $windowsReceipt = & (Join-Path $PSScriptRoot "test-release-windows.ps1") -ArtifactDirectory out
+    $windowsArtifact = $artifacts | Where-Object { $_.target -ceq "windows-x64" -and $_.role -ceq "cli" }
+    if ($windowsReceipt.target -cne $windowsArtifact.target -or $windowsReceipt.role -cne $windowsArtifact.role -or
+            $windowsReceipt.file -cne $windowsArtifact.file -or
+            $windowsReceipt.sha256 -cne $windowsArtifact.sha256 -or $windowsReceipt.bytes -ne $windowsArtifact.bytes) {
+        throw "Windows runtime receipt does not match the verified artifact"
+    }
+    Write-Host "Windows portable release smoke: ok"
     $wslRoot = (& wsl.exe -- wslpath -a $repoRoot.Replace("\", "/"))
     if ($LASTEXITCODE -ne 0 -or -not $wslRoot) { throw "Could not locate the release checkout in WSL" }
     $linuxReport = & wsl.exe -- sh "$wslRoot/scripts/test-release-posix.sh" "$wslRoot/out" linux-x64
@@ -57,7 +65,8 @@ try {
         throw "Linux runtime receipt does not match the verified artifact"
     }
     Write-Host "Linux portable release smoke: ok"
-    $runtimeSmoke = @("windows-x64 cli version", "windows-x64 desktop startup", "linux-x64 portable CLI via WSL")
+    $runtimeSmoke = @("windows-x64 cli version", "windows-x64 desktop startup", "linux-x64 portable CLI via WSL",
+        "windows-x64 portable CLI")
     if ($RunWasmTarget) {
         & $node.Source (Join-Path $PSScriptRoot "test-release-wasm.mjs") out
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -87,6 +96,7 @@ try {
         checked_at_utc = [DateTime]::UtcNow.ToString("o")
         full_test_suite = -not $SkipTests
         runtime_smoke = $runtimeSmoke
+        windows_runtime_receipts = @($windowsReceipt)
         posix_runtime_receipts = @($linuxReceipt)
         artifacts = $artifacts
     }

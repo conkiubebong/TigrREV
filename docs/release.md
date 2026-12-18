@@ -19,12 +19,22 @@ All outputs remain in ignored `out/`. The gate checks the format, machine,
 bitness and native entry point of each artifact and records its byte count
 and SHA-256 in `out/release-manifest.json`. The manifest captures the source
 commit, whether the checkout was clean, and the DaoMai version. It also
-records the Windows CLI and desktop smoke checks and a Linux portable-run
-receipt in WSL under `posix_runtime_receipts`. The portable test stages the
-exact artifact under a Unicode path with spaces, runs it outside the checkout
-without the compiler in PATH, and checks version, self-inspection, plugin
-output, and a rejected byte range. The receipt records the artifact SHA-256
-and the host OS and architecture.
+records the Windows desktop startup check and separate CLI receipts under
+`windows_runtime_receipts` and `posix_runtime_receipts`. Each portable test
+stages the exact artifact under a Unicode path with spaces, runs it outside
+the checkout with a system-only PATH, and checks version, self-inspection,
+plugin output, and a rejected byte range. The receipts record the tested
+artifact's SHA-256 and the host OS and architecture. The Windows receipt
+identifies the CLI role because the same target also has a desktop artifact.
+
+To verify the Windows CLI from an existing release directory, run:
+
+```powershell
+.\scripts\test-release-windows.ps1 -ArtifactDirectory out |
+    ConvertTo-Json | Set-Content -Encoding UTF8 work/windows-x64-receipt.json
+.\scripts\verify-release-runtime-receipt.ps1 -ManifestPath out/release-manifest.json `
+    -ReceiptPath work/windows-x64-receipt.json
+```
 
 The Windows release gate builds and inspects the two Mach-O files. To gather
 runtime evidence, copy the artifact and `scripts/test-release-posix.sh` to a
