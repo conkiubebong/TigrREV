@@ -110,6 +110,44 @@ The pending-frame measurements show how long the shell spends on individual
 updates while it waits. The CSV files with input and executable digests
 remain under ignored `work/desktop-worker-bench/`.
 
+### Function Explorer replay
+
+The Windows x64 release harness also measures three operations through the
+background worker. `-IncludeFunctionPageReplay` clicks **Next functions** on
+a file with at least two pages. `-FunctionFilterReplay QUERY` enters the
+query before timing and measures **Filter functions**.
+`-FunctionSelectionReplay ADDRESS` prepares an exact decimal address filter
+and measures opening the matching row. Each replay checks the result against direct analysis of
+the same selection. The CSV includes the replay arguments, input hash, and
+executable hash alongside the usual worker timing phases.
+
+```powershell
+.\scripts\benchmark-ui.ps1 -InputPath E:\path\to\authorized\lib.so `
+  -Iterations 7 -IncludeWorkerReplay -IncludeFunctionPageReplay `
+  -FunctionFilterReplay jni_onload -FunctionSelectionReplay 1394216
+```
+
+The following runs used DaoMai 0.2.29, Windows x64 release builds, and seven
+iterations per operation. Each row gives mean and maximum click-to-result
+latency and the slowest pending frame, in milliseconds.
+
+| Input | Operation | Mean click ms | Max click ms | Slowest pending frame ms |
+| --- | --- | ---: | ---: | ---: |
+| `libnzxkjmfw.so` | Analyze | 205.82 | 228.55 | 23.77 |
+| `libnzxkjmfw.so` | Next page | 222.13 | 242.54 | 18.01 |
+| `libnzxkjmfw.so` | Filter `jni_onload` | 217.49 | 224.98 | 18.05 |
+| `libnzxkjmfw.so` | Open address `12248708` | 214.31 | 222.74 | 17.88 |
+| `libmediapage.so` | Analyze | 391.20 | 422.33 | 18.18 |
+| `libmediapage.so` | Next page | 392.49 | 411.38 | 18.54 |
+| `libmediapage.so` | Filter `jni_onload` | 490.46 | 1006.78 | 19.78 |
+| `libmediapage.so` | Open address `5932748` | 1281.90 | 2773.39 | 377.52 |
+
+In these runs, advancing one page took about as long as Analyze. Opening the
+selected `libmediapage.so` function had the largest spread, from 565.70 to
+2773.39 ms. These are end-to-end observations, including worker startup
+and polling pauses. CSV results are local under `work/desktop-worker-bench/` as
+`navigation-comv-20261218.csv` and `navigation-comx-20261218.csv`.
+
 ### Snapshot reader comparison
 
 The Windows x64 release builds used DaoMai 0.2.29. The baseline is commit

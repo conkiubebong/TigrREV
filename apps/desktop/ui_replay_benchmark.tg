@@ -2,7 +2,7 @@
 
 import sys
 from apps.desktop.analysis_worker import AnalysisJob, analysis_worker
-from apps.desktop.model import AnalysisSnapshot, snapshot_from_file
+from apps.desktop.model import AnalysisSnapshot, FUNCTION_PAGE_SIZE, explorer_filter_address, snapshot_from_file
 from apps.desktop.shell import ShellState, shell_frame
 from daomaiui.core.context import Ui
 from daomaiui.core.types import DUI_BTN_PRIMARY, UiInput
@@ -12,22 +12,23 @@ from win32.clock import Sleep
 
 
 def draw_frame(ui: Ui, input_state: UiInput, state: ShellState,
-               framebuffer: UiFramebuffer) -> None:
+               framebuffer: UiFramebuffer) -> int:
     ui.begin_frame(input_state)
-    shell_frame(ui, state)
+    selected: int = shell_frame(ui, state)
     ui.end_frame()
     input_state.frame_done()
     dui_render(framebuffer, ui.draw)
+    return selected
 
 
-def measure_worker(path: str, original: AnalysisSnapshot, state: ShellState,
+def measure_worker(path: str, state: ShellState,
                    ui: Ui, input_state: UiInput, framebuffer: UiFramebuffer,
-                   start: int, frequency: int) -> None:
+                   start: int, frequency: int, address: int, offset: int, query: str) -> None:
     job: AnalysisJob = AnalysisJob()
     state.status = "Analyzing file…"
     state.analysis_busy = True
     submitted: int = dui_win32_ticks()
-    job.submit(path, 0, "", 0, "", "", -1)
+    job.submit(path, address, "", 0, "", "", -1, offset, query)
     pending_frames: int = 0
     first_frame: int = 0
     longest_pending_frame: int = 0
@@ -41,11 +42,14 @@ def measure_worker(path: str, original: AnalysisSnapshot, state: ShellState,
         step_end: int = dui_win32_ticks()
         if refreshed is not None:
             job.close()
+            expected: AnalysisSnapshot = snapshot_from_file(path, address, function_offset=offset,
+                                                            function_query=query)
             assert pending_frames > 0 and not state.analysis_busy
-            assert refreshed.file_name == original.file_name and refreshed.status == original.status
-            assert refreshed.format == original.format and refreshed.machine == original.machine
-            assert refreshed.pseudocode_lines == original.pseudocode_lines
-            assert refreshed.tigr_source == original.tigr_source
+            assert refreshed.file_name == expected.file_name and refreshed.status == expected.status
+            assert refreshed.format == expected.format and refreshed.machine == expected.machine
+            assert refreshed.function_count == expected.function_count and refreshed.function_offset == offset
+            assert refreshed.function_addresses == expected.function_addresses and refreshed.function_lines == expected.function_lines
+            assert refreshed.pseudocode_lines == expected.pseudocode_lines and refreshed.tigr_source == expected.tigr_source
             assert state.action == "" and len(ui.draw.cmds) > 0
             print("click_us=" + str((step_end - start) * 1000000 // frequency))
             print("first-frame_us=" + str(first_frame * 1000000 // frequency))
@@ -59,23 +63,44 @@ def measure_worker(path: str, original: AnalysisSnapshot, state: ShellState,
         longest_pending_frame = max(longest_pending_frame, step_end - step_start)
         Sleep(u32(16))
     job.close()
-    print("Analyze replay worker timed out")
+    print("Desktop replay worker timed out")
     sys.exit(1)
 
 
+def aim_at(ui: Ui, input_state: UiInput, label: str) -> None:
+    control: int = ui.make_id(label)
+    hit: int = 0
+    while hit < len(ui.hits) and ui.hits[hit] != control:
+        hit = hit + 6
+    assert hit < len(ui.hits), "Replay control has no visible hit bounds: " + label
+    input_state.pointer_move(ui.hits[hit + 1] + ui.hits[hit + 3] // 2,
+                             ui.hits[hit + 2] + ui.hits[hit + 4] // 2)
+
+
 def main(args: list[str]) -> None:
-    worker: bool = len(args) == 3 and args[2] == "--worker"
-    if len(args) != 2 and not worker:
-        print("usage: ui_replay_benchmark FILE [--worker]")
+    mode: str = args[2] if len(args) > 2 else ""
+    worker: bool = len(args) == 3 and (mode == "--worker" or mode == "--next-functions")
+    scoped: bool = len(args) == 4 and (mode == "--filter-functions" or mode == "--select-function")
+    if len(args) != 2 and not worker and not scoped:
+        print("usage: ui_replay_benchmark FILE [--worker|--next-functions|--filter-functions QUERY|--select-function ADDRESS]")
         sys.exit(2)
     path: str = args[1]
-    original: AnalysisSnapshot = snapshot_from_file(path)
+    address: int = explorer_filter_address(args[3].strip().lower()) if mode == "--select-function" else 0
+    if mode == "--select-function" and address <= 0:
+        print("Expected a positive function address")
+        sys.exit(2)
+    initial_query: str = str(address) if address > 0 else ""
+    offset: int = FUNCTION_PAGE_SIZE if mode == "--next-functions" else 0
+    query: str = args[3] if mode == "--filter-functions" else initial_query
+    original: AnalysisSnapshot = snapshot_from_file(path, function_query=initial_query)
     if original.format == "unknown":
         print("unsupported or malformed input")
         sys.exit(1)
     state: ShellState = ShellState()
     state.tab_paths = [path]
     state.apply_snapshot(original)
+    state.function_query = initial_query
+    state.function_filter_input = initial_query
     ui: Ui = Ui()
     input_state: UiInput = UiInput()
     input_state.screen_w = 1280
@@ -83,25 +108,41 @@ def main(args: list[str]) -> None:
     framebuffer: UiFramebuffer = UiFramebuffer()
     framebuffer.resize(input_state.screen_w, input_state.screen_h)
     draw_frame(ui, input_state, state, framebuffer)
-    analyze_id: int = ui.make_id("Analyze")
-    hit: int = 0
-    while hit < len(ui.hits) and ui.hits[hit] != analyze_id:
-        hit = hit + 6
-    assert hit < len(ui.hits), "Analyze has no visible hit bounds"
-    x: int = ui.hits[hit + 1] + ui.hits[hit + 3] // 2
-    y: int = ui.hits[hit + 2] + ui.hits[hit + 4] // 2
+    label: str = "Analyze"
+    expected_action: str = "analyze"
+    if mode == "--next-functions":
+        assert original.function_count > offset, "No second function page in this input"
+        label = "Next functions"
+        expected_action = "functions:" + str(offset)
+    elif mode == "--filter-functions":
+        aim_at(ui, input_state, "Function filter")
+        input_state.pointer_button(DUI_BTN_PRIMARY, True)
+        draw_frame(ui, input_state, state, framebuffer)
+        input_state.pointer_button(DUI_BTN_PRIMARY, False)
+        draw_frame(ui, input_state, state, framebuffer)
+        input_state.text(query)
+        draw_frame(ui, input_state, state, framebuffer)
+        query = query.strip().replace(chr(0), "")[:256]
+        label = "Filter functions"
+        expected_action = "filter-functions"
+    elif mode == "--select-function":
+        assert address > 0 and len(original.function_addresses) > 0 and original.function_addresses[0] == address, \
+            "No function at the requested address"
+        label = original.function_lines[0]
+        expected_action = ""
 
     frequency: int = dui_win32_ticks_per_second()
+    aim_at(ui, input_state, label)
     start: int = dui_win32_ticks()
-    input_state.pointer_move(x, y)
     input_state.pointer_button(DUI_BTN_PRIMARY, True)
-    draw_frame(ui, input_state, state, framebuffer)
-    assert state.action == "", "Analyze ran on press"
+    pressed: int = draw_frame(ui, input_state, state, framebuffer)
+    assert state.action == "" and pressed == 0, "Replay action ran on press"
     input_state.pointer_button(DUI_BTN_PRIMARY, False)
-    draw_frame(ui, input_state, state, framebuffer)
-    assert state.action == "analyze", "Analyze did not run on release"
-    if worker:
-        measure_worker(path, original, state, ui, input_state, framebuffer, start, frequency)
+    selected: int = draw_frame(ui, input_state, state, framebuffer)
+    assert state.action == expected_action and selected == address, "Replay action did not run on release"
+    assert state.function_query == query, "Replay applied a different filter"
+    if mode != "":
+        measure_worker(path, state, ui, input_state, framebuffer, start, frequency, address, offset, query)
         return
     model_start: int = dui_win32_ticks()
     refreshed: AnalysisSnapshot = snapshot_from_file(path)
