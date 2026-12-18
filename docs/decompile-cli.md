@@ -35,8 +35,9 @@ The output is semantic pseudocode, not a claim that original names, comments,
 macros, templates, or source structure were recovered.
 
 For a named AArch64 ELF leaf, the CLI and desktop can emit private stack spills as plain
-Tigr values. It requires the full executable symbol range, one straight-line
-body, a balanced 16-byte-aligned frame, and a canonical `ret`. It checks each
+Tigr values. It requires the full executable symbol range, a balanced
+16-byte-aligned frame, and a canonical `ret`. It accepts straight-line
+functions and verified forward branches that reach a common release. It checks each
 immediate stack access against the frame and requires SSA to identify a store
 covering each load. A 64-bit load takes the stored value directly. Loads of
 8, 16, and 32 bits extract their byte range from the stored value. A signed

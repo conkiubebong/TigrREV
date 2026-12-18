@@ -273,6 +273,44 @@ foreach ($name in 'fp_mix', 'fp_narrow_half') {
 wsl.exe -- python3 tests/fixtures/verify-arm64-frame-pointer.py "$dir/fixture" --candidate-dir $dir
 ```
 
+### Private frames across forward branches
+
+The exporter can eliminate a private frame across forward `CBZ`, `CBNZ`
+and direct `B` edges. It checks instruction coverage, the encoded branch
+targets and CFG predecessors. Each path must reach the common frame
+release before the final return. Loops, exits from the symbol, branches
+that bypass release, and conflicting memory at a required reload leave
+the frame unresolved.
+
+At a proven diamond, structured rendering assigns each joined register
+value in the arm that produced it. The stack fixture checks a sub/add
+frame with `CBZ W2` and a frame-pointer variant with `CBNZ X2`. The
+corpus includes values with only high bits set to distinguish the
+32-bit and 64-bit predicates. Both generated Linux x64 libraries and
+their checked ABI callbacks matched QEMU and the Python model on 1,312
+results over 656 input triples.
+GNU `objdump` matched all 17 instructions in the two function windows.
+
+```sh
+mkdir -p work/arm64-stack-branch
+aarch64-linux-gnu-as tests/fixtures/arm64-stack-branch.s -o work/arm64-stack-branch/fixture.o
+aarch64-linux-gnu-ld -static work/arm64-stack-branch/fixture.o -o work/arm64-stack-branch/fixture
+```
+
+```powershell
+$dir = 'work/arm64-stack-branch'
+.\scripts\compare-objdump.ps1 -InputPath "$dir/fixture" -FileOffset 0xb0 `
+  -Address 0x4000b0 -InstructionCount 17 -Architecture arm64 -StrictCount
+foreach ($name in 'branch_stack_sp', 'branch_stack_fp') {
+    .\out\tigrrev.exe decompile-name "$dir/fixture" $name "$dir/$name.tg"
+    if ($LASTEXITCODE -ne 0) { throw "Export failed for $name" }
+    .\scripts\package-tigr-candidate.ps1 -CandidatePath "$dir/$name.tg" `
+      -FunctionName $name -Arity 3 -ProjectDir "$dir/$name-project" -OutputPath "$dir/$name.so"
+    if ($LASTEXITCODE -ne 0) { throw "Packaging failed for $name" }
+}
+wsl.exe -- python3 tests/fixtures/verify-arm64-stack-branch.py "$dir/fixture" --candidate-dir $dir
+```
+
 ### Register joins and analysis limits
 
 Register phi inputs from completed

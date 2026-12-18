@@ -674,7 +674,7 @@ def promote_rv64_stack_locals(function: SsaFunction,
             return
     if not loaded:
         return
-    apply_stack_local_promotion(function.blocks[0])
+    apply_stack_local_promotion(function.blocks[0], 0, count - 2)
 
 
 def promote_arm64_pair_load(item: SsaInstruction) -> SsaInstruction:
@@ -697,14 +697,13 @@ def promote_arm64_pair_load(item: SsaInstruction) -> SsaInstruction:
     return second
 
 
-def apply_stack_local_promotion(block: SsaBlock, release_index: int = -1,
-                                frame_link: bool = False) -> None:
+def apply_stack_local_promotion(block: SsaBlock, allocation_index: int, release_index: int,
+                                bind_index: int = -1, link_release: bool = False) -> None:
     """Rewrite a proven private frame after every memory access is checked."""
     count: int = len(block.instructions)
-    release: int = count - 2 if release_index < 0 else release_index
-    for ssa_index in range(count - 2, -1, -1):
+    for ssa_index in range(count - 1, -1, -1):
         item: SsaInstruction = block.instructions[ssa_index]
-        frame_link_only: bool = frame_link and (ssa_index == 1 or ssa_index == release)
+        frame_link_only: bool = ssa_index == bind_index or (link_release and ssa_index == release_index)
         if "arm64_stack_pair_load" in item.effects and not frame_link_only:
             second: SsaInstruction = promote_arm64_pair_load(item)
             block.instructions.insert(ssa_index + 1, second)
@@ -724,7 +723,7 @@ def apply_stack_local_promotion(block: SsaBlock, release_index: int = -1,
                 item.effects.append("sign_extend")
             if word_load:
                 item.effects.append("arm64_w_load")
-        elif ssa_index == 0 or ssa_index == release or frame_link_only \
+        elif ssa_index == allocation_index or ssa_index == release_index or frame_link_only \
                 or item.opcode == "memory.store" or "arm64_stack_pair" in item.effects:
             item.opcode = "nop"
             item.reads = []

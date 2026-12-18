@@ -131,4 +131,18 @@ check_frame([0xA9BE7BFD, 0x910003FD, 0xF90007A0, 0xF94007E0, 0xA8C27BFD, 0xD65F0
             True, -1, signature)
 check_frame([0xA9BE7BFD, 0x910003FD, 0xF90013A0, 0xF94013A0, 0xA8C27BFD, 0xD65F03C0],
             True, -1, signature)
+branch_signature: str = "def candidate(arg_x0: int, arg_x1: int, arg_x2: int) -> int:"
+diamond: list[int] = [0xD10043FF, 0xA90007E0, 0x34000062, 0xF94007E0, 0x14000002,
+                      0xF94003E0, 0x910043FF, 0xD65F03C0]
+check_frame(diamond, True, 2, branch_signature, "", "", "x0_v3")
+diamond[2] = 0x340000A2  # The taken path would skip stack release.
+check_frame(diamond, True, -1, branch_signature)
+diamond[2] = 0x34000102  # The taken path would leave the symbol.
+check_frame(diamond, True, -1, branch_signature)
+diamond[2] = 0x34000062
+diamond[4] = 0x17FFFFFE  # A back edge requires a different memory proof.
+check_frame(diamond, True, -1, branch_signature)
+check_frame([0xD10043FF, 0xB4000062, 0xF90003E0, 0x14000002,
+             0xF90003E1, 0xF94003E0, 0x910043FF, 0xD65F03C0],
+            True, -1, branch_signature)
 print("ARM64 private stack export tests: ok")

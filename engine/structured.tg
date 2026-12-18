@@ -497,7 +497,7 @@ def render_structured_function_named_symbols(function: SsaFunction, name: str,
                         join: SsaBlock = function.blocks[join_index]
                         lower_phis: bool = target_index == index + 2 \
                             and join_index == target_index + 1 \
-                            and (direct_condition != "" or arm_join_verified \
+                            and ((not arm_flag_branch and return_condition != "") or arm_join_verified \
                                 or (len(comparison_structured) == 2 \
                                     and comparison_operator(last.condition) != "")) \
                             and can_lower_join_phis(join, block.start,
