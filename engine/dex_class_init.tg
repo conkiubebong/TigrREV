@@ -1,0 +1,105 @@
+"""Evidence for scalar calls that do not execute a Dalvik class initializer."""
+
+from engine.binary import read_u16, read_u32
+from engine.dex_native import DexTables, dex_ascii_token, dex_descriptor
+from formats.dex_code import DexCursor
+
+OBJECT_DESCRIPTOR: str = "Ljava/lang/Object;"
+
+
+def dex_package(descriptor: str) -> str:
+    end: int = 0
+    for index in range(len(descriptor)):
+        if descriptor[index] == "/":
+            end = index + 1
+    return descriptor[:end]
+
+
+class DexClassInitialization:
+    definitions: dict[int, int]
+    checked: dict[int, bool]
+    indexed: bool
+
+    def __init__(self) -> None:
+        self.definitions = {}
+        self.checked = {}
+        self.indexed = False
+
+    def allows_call(self, data: list[int], tables: DexTables, caller: int,
+                    target: int, access: int) -> bool:
+        if caller == target:
+            return True
+        if not self.indexed:
+            self.indexed = True
+            count: int = read_u32(data, 96)
+            start: int = read_u32(data, 100)
+            if count > 65536:
+                return False
+            for index in range(count):
+                definition: int = start + index * 32
+                identifier: int = read_u32(data, definition)
+                self.definitions[identifier] = -1 if identifier in self.definitions else definition
+        if target not in self.definitions or self.definitions[target] < 0 or access & 2 != 0:
+            return False
+        flags: int = read_u32(data, self.definitions[target] + 4)
+        if flags & 1 == 0 or access & 1 == 0:
+            left: str = dex_descriptor(data, tables, caller)
+            right: str = dex_descriptor(data, tables, target)
+            if left == "" or right == "" or dex_package(left) != dex_package(right):
+                return False
+        if target not in self.checked:
+            self.checked[target] = self.initialization_free(data, tables, target)
+        return self.checked[target]
+
+    def initialization_free(self, data: list[int], tables: DexTables, target: int) -> bool:
+        seen: dict[int, bool] = {}
+        for _ in range(64):
+            descriptor: str = dex_descriptor(data, tables, target)
+            if descriptor == OBJECT_DESCRIPTOR:
+                return target not in self.definitions
+            if not descriptor.startswith("L") or target in seen or target not in self.definitions \
+                    or self.definitions[target] < 0:
+                return False
+            seen[target] = True
+            definition: int = self.definitions[target]
+            if read_u32(data, definition + 4) & 0x200 != 0 \
+                    or read_u32(data, definition + 12) != 0 or read_u32(data, definition + 28) != 0:
+                return False
+            if not no_dex_initializer(data, tables, target, read_u32(data, definition + 24)):
+                return False
+            target = read_u32(data, definition + 8)
+        return False
+
+
+def no_dex_initializer(data: list[int], tables: DexTables, owner: int, offset: int) -> bool:
+    if offset == 0:
+        return True
+    if offset < tables.data_start or offset >= tables.data_end:
+        return False
+    cursor: DexCursor = DexCursor(offset, tables.data_end)
+    static_fields: int = cursor.uleb32(data)
+    instance_fields: int = cursor.uleb32(data)
+    direct: int = cursor.uleb32(data)
+    virtual: int = cursor.uleb32(data)
+    if static_fields < 0 or instance_fields < 0 or direct < 0 or virtual < 0 \
+            or static_fields + instance_fields + direct + virtual > 65536 \
+            or not cursor.skip_fields(data, static_fields + instance_fields):
+        return False
+    for group in range(2):
+        method_id: int = 0
+        for index in range(direct if group == 0 else virtual):
+            delta: int = cursor.uleb32(data)
+            flags: int = cursor.uleb32(data)
+            code: int = cursor.uleb32(data)
+            if delta < 0 or flags < 0 or code < 0 or (index > 0 and delta == 0):
+                return False
+            method_id = method_id + delta
+            if method_id >= tables.method_count:
+                return False
+            entry: int = tables.methods + method_id * 8
+            if read_u16(data, entry) != owner:
+                return False
+            name: str = dex_ascii_token(data, tables, read_u32(data, entry + 4), True)
+            if name == "" or name == "<clinit>":
+                return False
+    return True

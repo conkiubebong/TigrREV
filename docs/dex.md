@@ -134,13 +134,27 @@ the sanitized class and method with the decimal `code_off`.
 
 The exporter also bundles an acyclic chain of `invoke-static` and
 `invoke-static/range` targets with `int` or `long` arguments and returns.
-Each target must have a bounded body in the same class and DEX member.
+Each target must have a bounded body in the same DEX member.
 Arguments follow the encoded register-word order and each `long` uses an
 adjacent pair. The result width must match `move-result` or
-`move-result-wide` when the bytecode consumes it. The same-class boundary keeps class initialization
-outside the exported call chain. The bundle limit is 64 methods and 16
-levels including the root. Unresolved, cross-class, recursive, and
-non-scalar calls produce diagnostics before a source file is written.
+`move-result-wide` when the bytecode consumes it. For a call to another
+class, the exporter checks method and class access and verifies that the
+target and each in-member superclass through `java.lang.Object` have
+no initializer, encoded static values or interfaces needing analysis.
+The root method runs with its class assumed initialized. The bundle
+limit is 64 methods and 16 levels including the root. Missing class
+metadata, synchronized calls, recursion and non-scalar calls produce
+diagnostics before a source file is written.
+[DEX class definitions](https://source.android.com/docs/core/runtime/dex-format#class-def-item)
+· [Java class initialization](https://docs.oracle.com/javase/specs/jls/se26/html/jls-12.html#jls-12.4.1)
+
+The [class initialization fixture](../tests/fixtures/DalvikClassInitialization.java)
+includes a cross-class scalar chain, a caught arithmetic exception across
+a call, and targets with direct or inherited initialization and a monitor.
+Compile it with `javac` and D8, then find `entry` and `caught` via
+`tigrrev symbols classes.dex`. Export those offsets and replay the same
+arguments against the fixture's Java entry point and generated Tigr.
+The three `guarded` methods exercise rejection before source is written.
 
 Generated Tigr uses signed 32-bit or 64-bit results inside the Tigr `int`
 type and masks shift counts to five or six bits for the corresponding

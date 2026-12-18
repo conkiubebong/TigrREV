@@ -4,6 +4,7 @@ from architectures.dex import Instruction, SwitchCase, decode_block
 from engine.binary import read_u16
 from engine.cfg import ControlFlowGraph, build_cfg
 from engine.dex_cfg import DexGraph, build_dex_cfg
+from engine.dex_class_init import DexClassInitialization
 from engine.dex_native import DexTables, dex_method_identity
 from engine.ir import IrInstruction, parse_ir_number
 from engine.ssa import SsaFunction, build_ssa
@@ -199,7 +200,8 @@ def reachable_dex_blocks(flow: DexGraph, entry: int) -> dict[int, bool]:
 def dex_static_integral_prototype(data: list[int], tables: DexTables, symbol: SymbolInfo) -> str:
     identity: str = dex_method_identity(data, tables, symbol.dex_method_index)
     prototype: int = identity.find("(")
-    if symbol.dex_flags & 8 == 0 or prototype < 0 or (not identity.endswith(")I") and not identity.endswith(")J")):
+    if symbol.dex_flags & 8 == 0 or symbol.dex_flags & 0x20020 != 0 \
+            or prototype < 0 or (not identity.endswith(")I") and not identity.endswith(")J")):
         return ""
     parameters: str = identity[prototype + 1:-2]
     return identity[prototype:] if parameters.replace("I", "").replace("J", "") == "" else ""
@@ -254,6 +256,7 @@ def analyze_dex_scalar(data: list[int], item: DexCodeItem, caller_type: int = -1
     decoded: list[Instruction] = decode_block(data, item.insns_offset, item.insns_offset,
                                               item.units, item.units * 2)
     tables: DexTables = DexTables(data)
+    initialization: DexClassInitialization = DexClassInitialization()
     arithmetic_sites: dict[int, bool] = {}
     if item.tries > 0:
         for instruction in decoded:
@@ -265,8 +268,10 @@ def analyze_dex_scalar(data: list[int], item: DexCodeItem, caller_type: int = -1
             if caller_type < 0 or not instruction.mnemonic.startswith("invoke-static") or method not in methods:
                 continue
             # Export checks these callees recursively against the same scalar model.
-            if read_u16(data, tables.methods + method * 8) == caller_type \
-                    and dex_static_integral_prototype(data, tables, symbols[methods[method]]) != "":
+            target_symbol: SymbolInfo = symbols[methods[method]]
+            target_type: int = read_u16(data, tables.methods + method * 8)
+            if initialization.allows_call(data, tables, caller_type, target_type, target_symbol.dex_flags) \
+                    and dex_static_integral_prototype(data, tables, target_symbol) != "":
                 arithmetic_sites[instruction.address] = True
     tail_limit: int = len(data)
     if item.tries > 0 and len(symbols) > 0:
@@ -336,7 +341,8 @@ def analyze_dex_scalar(data: list[int], item: DexCodeItem, caller_type: int = -1
             if prototype == "" or dex_integral_parameter_words(prototype) != words:
                 result.error = "unsupported static Dalvik call prototype at " + str(instruction.address)
                 return result
-            if read_u16(data, tables.methods + method * 8) != caller_type:
+            target_type: int = read_u16(data, tables.methods + method * 8)
+            if not initialization.allows_call(data, tables, caller_type, target_type, target_symbol.dex_flags):
                 result.error = "cross-class Dalvik call requires initialization semantics at " + str(instruction.address)
                 return result
             if words > item.outgoing or not valid_dex_registers(instruction.argument_words, item.registers):

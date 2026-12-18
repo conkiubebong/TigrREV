@@ -5,6 +5,11 @@ description: Export and build Tigr candidates while preserving argument position
 
 Generate source from explicit IR evidence. Preserve checked-versus-wrapping arithmetic behavior and the supported ABI. Build the candidate and record warnings. A successful build advances the candidate to runtime verification.
 
+For Dalvik scalar calls into another class in the same DEX, check access
+and prove that the target and its superclass chain have no initialization
+code, encoded static values or unmodeled interfaces. Preserve the
+assumption that the root method's owner is already initialized.
+
 For an AArch64 private stack frame, verify the complete executable symbol,
 balanced stack adjustment, and each encoded access before rewriting memory
 as SSA values. Keep the incoming argument positions observed in eliminated

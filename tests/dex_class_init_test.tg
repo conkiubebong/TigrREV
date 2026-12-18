@@ -1,0 +1,69 @@
+"""Exercise class metadata that can or cannot justify a scalar static call."""
+
+from engine.dex_class_init import DexClassInitialization
+from engine.dex_native import DexTables
+from tests.fixtures.dex_native_fixture import put_text, put_word
+
+
+def initializer_fixture() -> list[int]:
+    data: list[int] = []
+    data.resize(640)
+    strings: list[str] = ["Lp/Caller;", "Lp/Leaf;", "Lp/Parent;", "Ljava/lang/Object;",
+                          "Lq/Caller;", "run", "<clinit>"]
+    put_word(data, 56, len(strings))
+    put_word(data, 60, 112)
+    put_word(data, 64, 5)
+    put_word(data, 68, 144)
+    put_word(data, 88, 2)
+    put_word(data, 92, 168)
+    put_word(data, 96, 2)
+    put_word(data, 100, 184)
+    put_word(data, 104, 384)
+    put_word(data, 108, 256)
+    for index in range(len(strings)):
+        offset: int = 256 + 32 * index
+        put_word(data, 112 + index * 4, offset)
+        put_text(data, offset, strings[index])
+    for index in range(5):
+        put_word(data, 144 + index * 4, index)
+    put_word(data, 168, 1)  # Method zero belongs to Leaf.
+    put_word(data, 172, 5)
+    put_word(data, 176, 2)  # Method one belongs to Parent.
+    put_word(data, 180, 6)
+    put_word(data, 184, 1)
+    put_word(data, 188, 1)
+    put_word(data, 192, 2)  # Leaf extends Parent.
+    put_word(data, 208, 512)
+    put_word(data, 216, 2)
+    put_word(data, 220, 1)
+    put_word(data, 224, 3)  # Parent extends Object.
+    data[512:519] = [0, 0, 1, 0, 0, 9, 0]
+    data[528:535] = [0, 0, 1, 0, 1, 8, 0]
+    return data
+
+
+def allows(data: list[int], caller: int = 0, access: int = 9) -> bool:
+    tables: DexTables = DexTables(data)
+    proof: DexClassInitialization = DexClassInitialization()
+    return proof.allows_call(data, tables, caller, 1, access)
+
+
+def test_initialization() -> None:
+    data: list[int] = initializer_fixture()
+    assert allows(data)
+    assert allows(data, 0, 8)  # Package access from the same package.
+    assert not allows(data, 4, 8)
+    assert not allows(data, 0, 10)  # Private target.
+
+    put_word(data, 240, 528)
+    assert not allows(data)  # Parent declares <clinit>.
+    put_word(data, 240, 0)
+    put_word(data, 228, 544)
+    assert not allows(data)  # Unmodeled interface initialization.
+    put_word(data, 228, 0)
+    put_word(data, 224, 1)
+    assert not allows(data)  # Invalid cyclic hierarchy.
+
+
+test_initialization()
+print("Dalvik class initialization evidence: ok")
