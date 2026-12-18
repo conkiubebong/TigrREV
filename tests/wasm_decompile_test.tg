@@ -59,6 +59,29 @@ def test_typed_calls_and_return() -> None:
 test_typed_calls_and_return()
 
 
+def test_integer_memory_operands() -> None:
+    module: WasmFunctionIndex = WasmFunctionIndex()
+    signature: WasmSignature = WasmSignature()
+    signature.parameters = ["i32", "i64"]
+    signature.results = ["i64", "i64"]
+    module.signatures = [signature]
+    module.function_types = [0]
+    code: list[int] = [0x20, 0, 0x20, 1, 0x3E, 0, 1, 0x20, 0, 0x34, 0, 1,
+                       0x20, 0, 0x35, 0, 1, 0x0B]
+    function: WasmFunction = WasmFunction(0, 0, len(code), 0)
+    output: str = render_wasm_body(code, function, module)
+    store: int = output.find("i64.store32_checked(param_0, param_1, offset=1, align_log2=0);")
+    signed: int = output.find("value_9 = i64.load32_s_checked(param_0, offset=1, align_log2=0);")
+    unsigned: int = output.find("value_14 = i64.load32_u_checked(param_0, offset=1, align_log2=0);")
+    assert store >= 0 and signed > store and unsigned > signed
+    assert output.find("return (value_9, value_14);") > unsigned
+    raw: list[int] = [0x28, 2, 0, 0x0F]
+    assert render_wasm_method(raw, 0, "underflow").find("insufficient operands at 0") >= 0
+
+
+test_integer_memory_operands()
+
+
 def test_indirect_call() -> None:
     module: WasmFunctionIndex = WasmFunctionIndex()
     target: WasmSignature = WasmSignature()

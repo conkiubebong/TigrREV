@@ -44,4 +44,18 @@ assert decoded[0].type_index == 129 and decoded[0].table_index == 130
 assert decoded[0].operands == "type=129, table=130" and decoded[1].address == 5
 assert len(decode_block(indirect, 0, 0, 2, 4)) == 0
 assert len(decode_block([0x11, 0, 0x80, 0x80, 0x80, 0x80, 0x10], 0, 0, 1)) == 0
+
+memory: list[int] = [0x2C, 0, 1, 0x2F, 1, 0x81, 1, 0x34, 2, 0, 0x35, 1, 2,
+                     0x29, 3, 0, 0x37, 3, 0, 0x3E, 2, 0, 0x0B]
+decoded = decode_block(memory, 0, 0, 8)
+assert len(decoded) == 8 and decoded[7].mnemonic == "end"
+assert decoded[0].mnemonic == "i32.load8_s" and decoded[0].memory_operands == 1
+assert decoded[1].mnemonic == "i32.load16_u" and decoded[1].operands == "offset=129"
+assert decoded[2].mnemonic == "i64.load32_s" and decoded[3].mnemonic == "i64.load32_u"
+assert decoded[3].memory_alignment == 1 and decoded[4].mnemonic == "i64.load"
+assert decoded[5].mnemonic == "i64.store" and decoded[6].mnemonic == "i64.store32"
+assert decoded[6].memory_operands == 2 and decoded[6].memory_alignment == 2
+assert len(decode_block([0x2C, 1, 0], 0, 0, 1)) == 0
+assert len(decode_block([0x3E, 2, 0x80, 1], 0, 0, 1, 3)) == 0
+assert len(decode_block([0x29, 0, 0x80, 0x80, 0x80, 0x80, 0x10], 0, 0, 1)) == 0
 print("wasm tests: ok")

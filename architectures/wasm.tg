@@ -10,6 +10,8 @@ class Instruction:
     operands: str
     type_index: int
     table_index: int
+    memory_operands: int
+    memory_alignment: int
 
     def __init__(self, address: int, size: int, mnemonic: str,
                  operands: str, type_index: int = -1, table_index: int = -1) -> None:
@@ -19,10 +21,36 @@ class Instruction:
         self.operands = operands
         self.type_index = type_index
         self.table_index = table_index
+        self.memory_operands = 0
+        self.memory_alignment = -1
 
 
 def invalid(address: int) -> Instruction:
     return Instruction(address, 0, "invalid", "")
+
+
+def decode_integer_memory(data: list[int], offset: int, address: int, end: int,
+                          opcode: int) -> Instruction:
+    names: list[str] = ["i32.load", "i64.load", "", "", "i32.load8_s", "i32.load8_u",
+                        "i32.load16_s", "i32.load16_u", "i64.load8_s", "i64.load8_u",
+                        "i64.load16_s", "i64.load16_u", "i64.load32_s", "i64.load32_u",
+                        "i32.store", "i64.store", "", "", "i32.store8", "i32.store16",
+                        "i64.store8", "i64.store16", "i64.store32"]
+    natural_alignments: list[int] = [2, 3, 0, 0, 0, 0, 1, 1, 0, 0, 1, 1, 2, 2,
+                                     2, 3, 0, 0, 0, 1, 0, 1, 2]
+    index: int = opcode - 0x28
+    if names[index] == "":
+        return Instruction(address, 1, "byte", str(opcode))
+    alignment, offset_at = read_wasm_u32(data, offset + 1, end)
+    if offset_at < 0 or alignment > natural_alignments[index]:
+        return invalid(address)
+    displacement, next_offset = read_wasm_u32(data, offset_at, end)
+    if next_offset < 0:
+        return invalid(address)
+    result = Instruction(address, next_offset - offset, names[index], "offset=" + str(displacement))
+    result.memory_operands = 1 if opcode < 0x36 else 2
+    result.memory_alignment = alignment
+    return result
 
 
 def decode_one(data: list[int], offset: int, address: int, limit: int = -1) -> Instruction:
@@ -117,15 +145,8 @@ def decode_one(data: list[int], offset: int, address: int, limit: int = -1) -> I
         arithmetic = "i64.add"
     if arithmetic != "":
         return Instruction(address, 1, arithmetic, "")
-    if opcode == 0x28 or opcode == 0x36:
-        alignment, offset_at = read_wasm_u32(data, offset + 1, end)
-        if offset_at < 0 or alignment > 2:
-            return invalid(address)
-        displacement, next_offset = read_wasm_u32(data, offset_at, end)
-        if next_offset < 0:
-            return invalid(address)
-        name = "i32.load" if opcode == 0x28 else "i32.store"
-        return Instruction(address, next_offset - offset, name, "offset=" + str(displacement))
+    if opcode >= 0x28 and opcode <= 0x3E:
+        return decode_integer_memory(data, offset, address, end, opcode)
     return Instruction(address, 1, "byte", str(opcode))
 
 

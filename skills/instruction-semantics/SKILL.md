@@ -58,6 +58,11 @@ Keep the value consumed by `local.tee` on the stack even when a later
 instruction overwrites the local. Include a
 [straight-line fixture](../../docs/wasm-desktop.md#check-local-values-across-writes).
 
+For WebAssembly integer memory access, validate the encoded alignment against
+the access width and preserve the unsigned displacement. Materialize each
+load before later stores. Verify sign and zero extension, store truncation,
+and the last valid address with the [memory fixture](../../docs/wasm-desktop.md#check-integer-memory-access).
+
 For AArch64 authenticated returns, keep `RETAA` and `RETAB` as return
 terminators with an explicit authentication effect. Track the incoming link
 and stack pointer, and preserve the selected instruction in pseudocode.

@@ -266,11 +266,10 @@ def comparison_arity(mnemonic: str) -> int:
 def required_operands(mnemonic: str, compare_count: int) -> int:
     if compare_count > 0:
         return compare_count
-    if mnemonic == "local.set" or mnemonic == "local.tee" or mnemonic == "i32.load" \
-            or mnemonic == "drop":
+    if mnemonic == "local.set" or mnemonic == "local.tee" or mnemonic == "drop":
         return 1
     if mnemonic == "i32.add" or mnemonic == "i32.sub" or mnemonic == "i32.mul" \
-            or mnemonic == "i64.add" or mnemonic == "i32.store":
+            or mnemonic == "i64.add":
         return 2
     return 0
 
@@ -475,7 +474,10 @@ def render_wasm_stack(data: list[int], offset: int, name: str, size: int,
             reachable = conditional
             continue
         compare_count: int = comparison_arity(mnemonic)
-        if typed and top - floor < required_operands(mnemonic, compare_count):
+        operand_count: int = instruction.memory_operands
+        if typed and operand_count == 0:
+            operand_count = required_operands(mnemonic, compare_count)
+        if top - floor < operand_count:
             lines.append(indent + "/* insufficient operands at " + str(instruction.address) + " */")
             unsupported = True
             break
@@ -554,25 +556,17 @@ def render_wasm_stack(data: list[int], offset: int, name: str, size: int,
             else:
                 lines.append("    call_func_" + instruction.operands + "();")
                 top = push_value(stack, top, "result_" + instruction.operands)
-        elif instruction.mnemonic == "i32.load":
-            address: str = top_value(stack, top)
-            if top > 0:
-                top = top - 1
-            memory_value: str = "memory[" + address + ", " + instruction.operands + "]"
-            if typed:
+        elif instruction.memory_operands > 0:
+            arguments = stack[top - operand_count:top]
+            top = top - operand_count
+            access: str = mnemonic + "_checked(" + ", ".join(arguments) + ", " \
+                + instruction.operands + ", align_log2=" + str(instruction.memory_alignment) + ");"
+            if operand_count == 1:
                 load_name: str = "value_" + str(instruction.address)
-                lines.append(indent + load_name + " = " + memory_value + ";")
-                memory_value = load_name
-            top = push_value(stack, top, memory_value)
-        elif instruction.mnemonic == "i32.store":
-            value_store: str = top_value(stack, top)
-            if top > 0:
-                top = top - 1
-            address_store: str = top_value(stack, top)
-            if top > 0:
-                top = top - 1
-            lines.append(indent + "memory[" + address_store + ", "
-                         + instruction.operands + "] = " + value_store + ";")
+                lines.append(indent + load_name + " = " + access)
+                top = push_value(stack, top, load_name)
+            else:
+                lines.append(indent + access)
         elif typed and (instruction.mnemonic == "return" or instruction.mnemonic == "end"):
             if (reachable and top - floor < result_count) or (mnemonic == "end"
                     and ((reachable and top != result_count) or consumed != available)):

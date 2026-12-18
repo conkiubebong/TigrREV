@@ -131,3 +131,29 @@ Run `decompile FILE OFFSET` on function 0. The preview should initialize the
 scratch local to zero and preserve the reads on either side of the writes.
 The original `capture(input)` returns `input + 14` with i32 wrapping. For
 example, `capture(2147483634)` returns `-2147483648`.
+
+## Check integer memory access
+
+```bash
+mkdir -p work/wasm-memory-widths
+wat2wasm tests/fixtures/wasm-memory-widths.wat -o work/wasm-memory-widths/widths.wasm
+wasm-objdump -d work/wasm-memory-widths/widths.wasm
+tigrrev wasm-functions work/wasm-memory-widths/widths.wasm
+tigrrev decompile work/wasm-memory-widths/widths.wasm 69
+tigrrev decompile work/wasm-memory-widths/widths.wasm 102
+```
+
+The renderer supports single-memory `memory32` integer loads and stores,
+including the narrow variants. The mnemonic records sign extension, zero
+extension, or store width. A load is evaluated into a temporary at its
+original position so a later store cannot change its result. In the
+pseudocode, `_checked` denotes a bounds-checked WebAssembly access to memory
+0. Its effective address is the unsigned i32 operand plus the immediate
+offset without i32 wraparound. `align_log2` records the alignment hint.
+[WebAssembly memory instruction semantics](https://webassembly.github.io/spec/core/exec/instructions.html#memory-instructions)
+
+The fixture's `observe(0, 0x1234567880000001n)` returns
+`[-2147483647n, 2147483649n, 255]` in a JavaScript WebAssembly runtime. The
+first two values read the same four bytes before the later byte store. The
+third value reads the truncated byte from that store. With one 64 KiB page,
+`probe(65530)` returns `0n` and both `probe(65531)` and `probe(-1)` trap.
