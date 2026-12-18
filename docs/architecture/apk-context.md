@@ -298,8 +298,11 @@ TigrRev treats the platform register `x18` as unavailable to the scalar
 model after a call. Linking checks the encoding for register moves and
 bitwise operations, NOP, or `RET x30`. Register logic supports LSL,
 LSR, ASR and ROR, including inverted operands. W-register results
-are zero-extended into the corresponding X register. Flag-setting
-operations remain outside the linked leaf model. For a caller
+are zero-extended into the corresponding X register. Scalar
+addition and subtraction cover immediate and shifted-register forms,
+including NEG. They keep the low 32 or 64 result bits without relying
+on signed host overflow. Flag-setting and extended-register arithmetic
+remain outside the linked leaf model. For a caller
 with an exact ELF symbol range, TigrRev can omit the private AArch64
 frame from the scalar reconstruction. It verifies matching pre-index
 `STP x29, x30` and post-index `LDP x29, x30`, optionally with
@@ -332,10 +335,11 @@ in WSL, plus the DaoMai Linux x86-64 target.
 ```
 
 The gate verifies matching caller and leaf encodings with GNU objdump.
-It checks sixteen scalar returns from 16-byte and 32-byte frame variants
+It checks 26 scalar returns from 16-byte and 32-byte frame variants
 on QEMU and through the rebuilt Linux x86-64 shared libraries. It rejects
-a clobbered argument and checks warnings for a frame read, a mismatched
-restore and a flag-setting leaf.
+arguments from clobbered registers or unresolved extensions. It also
+checks warnings for a frame read, a mismatched restore, a flag-setting
+leaf and an extended-register leaf.
 
 ### Verify the RV64 APK fixture
 

@@ -14,6 +14,10 @@ caller arm_scalar_call, arm_xor
 caller arm_shifted_call, arm_shifted
 caller arm_shift_suite_call, arm_shift_suite
 caller arm_flagged_call, arm_flagged
+caller arm_add_call, arm_add
+caller arm_arithmetic_call, arm_arithmetic
+caller arm_word_call, arm_word_mix
+caller arm_extended_call, arm_extended
 
 .global arm_scalar_framed
 .type arm_scalar_framed, %function
@@ -57,6 +61,16 @@ arm_stale_call:
     ret
 .size arm_stale_call, .-arm_stale_call
 
+.global arm_extended_argument
+.type arm_extended_argument, %function
+arm_extended_argument:
+    stp x29, x30, [sp, #-16]!
+    add x0, x0, w1, sxtw #2
+    bl arm_xor
+    ldp x29, x30, [sp], #16
+    ret
+.size arm_extended_argument, .-arm_extended_argument
+
 .type arm_xor, %function
 arm_xor:
     eor x0, x0, x1
@@ -83,6 +97,43 @@ arm_flagged:
     ands x0, x0, x1, lsr #1
     ret
 .size arm_flagged, .-arm_flagged
+
+.type arm_add, %function
+arm_add:
+    add x0, x0, x1
+    ret
+.size arm_add, .-arm_add
+
+.type arm_arithmetic, %function
+arm_arithmetic:
+    add x2, x0, x1, lsr #63
+    sub x2, x2, x1, asr #63
+    add x2, x2, #1, lsl #12
+    sub x0, x2, #1
+    ret
+.size arm_arithmetic, .-arm_arithmetic
+
+.type arm_word_mix, %function
+arm_word_mix:
+    add w2, w0, w1, lsl #1
+    sub w0, w2, #1
+    ret
+.size arm_word_mix, .-arm_word_mix
+
+.type arm_extended, %function
+arm_extended:
+    add x0, x0, w1, sxtw #2
+    ret
+.size arm_extended, .-arm_extended
+
+.macro check_call target, left, right, expected
+    ldr x0, =\left
+    ldr x1, =\right
+    bl \target
+    ldr x9, =\expected
+    cmp x0, x9
+    b.ne fail
+.endm
 
 .global _start
 .type _start, %function
@@ -158,6 +209,16 @@ _start:
     mov x9, #0x100000000
     cmp x0, x9
     b.ne fail
+    check_call arm_add_call, 9223372036854775807, 1, -9223372036854775808
+    check_call arm_add_call, -9223372036854775808, -1, 9223372036854775807
+    check_call arm_add_call, 4294967296, 3, 4294967299
+    check_call arm_arithmetic_call, 9223372036854775807, 0, -9223372036854771714
+    check_call arm_arithmetic_call, -9223372036854775808, -1, -9223372036854771711
+    check_call arm_arithmetic_call, 9223372036854771712, 0, 9223372036854775807
+    check_call arm_word_call, 4294967295, 1, 0
+    check_call arm_word_call, 0, 0, 4294967295
+    check_call arm_word_call, 0, 2147483648, 4294967295
+    check_call arm_word_call, 2147483648, 0, 2147483647
     mov x0, #0
     mov x1, #0x100000000
     bl arm_scalar_framed
@@ -182,3 +243,4 @@ exit:
     mov x8, #93
     svc #0
 .size _start, .-_start
+.ltorg

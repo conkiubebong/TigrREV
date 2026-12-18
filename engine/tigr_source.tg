@@ -341,7 +341,7 @@ def render_register_leaf(instructions: list[IrInstruction], name: str, arity: in
     temporaries: list[str] = []
     operations: list[str] = ["reg.move", "reg.mvn", "reg.eor", "reg.eon",
                              "reg.orr", "reg.orn", "reg.and", "reg.bic", "nop"]
-    arithmetic: list[str] = ["reg.add_reg", "reg.add_imm", "reg.sub_reg"]
+    arithmetic: list[str] = ["reg.add_reg", "reg.add_imm", "reg.sub_reg", "reg.sub_imm", "reg.neg"]
     defined: list[str] = []
     if architecture == "riscv":
         defined.append("x0")
@@ -363,10 +363,12 @@ def render_register_leaf(instructions: list[IrInstruction], name: str, arity: in
             if instruction.opcode != "control.return":
                 return ""
         elif instruction.opcode not in operations:
-            if instruction.opcode not in arithmetic or (
+            if instruction.opcode not in arithmetic or "sets_flags" in instruction.effects \
+                    or "unmodeled_arithmetic_operand" in instruction.effects or (
                     "wrap_add_i64" not in instruction.effects
                     and "wrap_sub_i64" not in instruction.effects
-                    and "sign_extend_i32_result" not in instruction.effects):
+                    and "sign_extend_i32_result" not in instruction.effects
+                    and "wrap_u32" not in instruction.effects):
                 return ""
         # The current LUI lift leaves a high RV64 immediate zero-extended.
         if instruction.opcode == "reg.move" and instruction.immediate > 2147483647:
@@ -670,6 +672,8 @@ def render_tigr_source_named_symbols(function: SsaFunction, name: str,
                 add_warning(result, "undefined SSA input remains in source")
             if "unmodeled_compare_operand" in instruction.effects:
                 add_warning(result, "shifted or extended compare operand is unresolved")
+            if "unmodeled_arithmetic_operand" in instruction.effects:
+                add_warning(result, "extended arithmetic operand is unresolved")
             if instruction.opcode == "memory.load" \
                     or instruction.opcode == "memory.store" or instruction.opcode == "stack.push" \
                     or instruction.opcode == "stack.pop" or instruction.opcode == "stack.leave":

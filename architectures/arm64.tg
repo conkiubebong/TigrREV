@@ -57,7 +57,7 @@ def reg_name(number: int, sp_allowed: bool = False) -> str:
 
 def reg_name_width(number: int, is64: bool, sp_allowed: bool = False) -> str:
     if number == 31 and sp_allowed:
-        return "sp"
+        return "sp" if is64 else "wsp"
     if number == 31:
         return "xzr" if is64 else "wzr"
     prefix: str = "x" if is64 else "w"
@@ -286,7 +286,7 @@ def decode_common(word: int, address: int) -> Instruction | None:
 
     # ADD/SUB (immediate), for both W and X forms.  The flag-setting form
     # with WZR/XZR as destination is rendered as CMP.
-    add_sub: int = word & 0x1F000000
+    add_sub: int = word & 0x1F800000
     if add_sub == 0x11000000:
         immediate12: int = (word >> 10) & 0xFFF
         if (word & 0x00400000) != 0:
@@ -335,16 +335,6 @@ def decode_common(word: int, address: int) -> Instruction | None:
 
 
 def decode_integer_alu(word: int, address: int) -> Instruction | None:
-    # NEG is the SUB Xd, XZR, Xm alias (and has no flag update).
-    if ((word & 0x1F200000) == 0x0B000000
-            or (word & 0x1F200000) == 0x0B200000) \
-            and (word & 0x000003E0) == 0x000003E0 \
-            and (word & 0x20000000) == 0:
-        neg_destination: int = word & 0x1F
-        neg_source: int = (word >> 16) & 0x1F
-        return Instruction(address, 4, "neg", reg_name(neg_destination)
-                           + ", " + reg_name(neg_source))
-
     if (word & 0xFFE0FC00) == 0xDA000000:
         return Instruction(address, 4, "ngc",
                            reg_name(word & 0x1F) + ", "
@@ -365,7 +355,7 @@ def decode_integer_alu(word: int, address: int) -> Instruction | None:
             + reg_name_width((word >> 5) & 0x1F, carry_is64) + ", "
             + reg_name_width((word >> 16) & 0x1F, carry_is64))
 
-    # ADD/SUB (shifted register), including CMP/CMN when the destination is XZR.
+    # ADD/SUB shifted and extended register forms have different operand fields.
     add_sub_register_class: int = word & 0x1F200000
     if add_sub_register_class == 0x0B000000 \
             or add_sub_register_class == 0x0B200000:
@@ -376,35 +366,40 @@ def decode_integer_alu(word: int, address: int) -> Instruction | None:
         register_second: int = (word >> 16) & 0x1F
         register_shift: int = (word >> 10) & 0x3F
         register_is64: bool = (word & 0x80000000) != 0
-        if register_sets_flags and register_destination == 31:
+        extended: bool = add_sub_register_class == 0x0B200000
+        compare: bool = register_sets_flags and register_destination == 31
+        negate: bool = register_sub and register_first == 31 and not extended and not compare
+        if compare:
             register_mnemonic: str = "cmp" if register_sub else "cmn"
+        elif negate:
+            register_mnemonic = "negs" if register_sets_flags else "neg"
         elif register_sets_flags:
             register_mnemonic = "subs" if register_sub else "adds"
         else:
             register_mnemonic = "sub" if register_sub else "add"
-        register_text: str = reg_name_width(register_destination,
-                                            register_is64) + ", " \
-            + reg_name_width(register_first, register_is64) + ", " \
-            + reg_name_width(register_second, register_is64)
-        if register_shift != 0:
-            register_text = register_text + ", lsl #" + str(register_shift)
-        if register_mnemonic == "cmp":
-            register_text = reg_name_width(register_first, register_is64) \
-                + ", " + reg_name_width(register_second, register_is64)
-            if add_sub_register_class == 0x0B200000:
-                extensions: list[str] = ["uxtb", "uxth", "uxtw", "uxtx",
-                                         "sxtb", "sxth", "sxtw", "sxtx"]
-                extension: int = (word >> 13) & 0x7
-                rm_is64: bool = register_is64 and (extension == 3 or extension == 7)
-                register_text = reg_name_width(register_first, register_is64, True) \
-                    + ", " + reg_name_width(register_second, rm_is64) \
-                    + ", " + extensions[extension] + " #" + str((word >> 10) & 7)
-            else:
-                shift_kind: int = (word >> 22) & 3
-                if shift_kind != 0 or register_shift != 0:
-                    shifts: list[str] = ["lsl", "lsr", "asr", "reserved"]
-                    register_text = register_text + ", " + shifts[shift_kind] \
-                        + " #" + str(register_shift)
+        register_text: str = ""
+        if extended:
+            extension_shift: int = (word >> 10) & 7
+            if extension_shift > 4 or ((word >> 22) & 3) != 0:
+                return None
+            extensions: list[str] = ["uxtb", "uxth", "uxtw", "uxtx", "sxtb", "sxth", "sxtw", "sxtx"]
+            extension: int = (word >> 13) & 7
+            rm_is64: bool = register_is64 and (extension == 3 or extension == 7)
+            register_text = reg_name_width(register_second, rm_is64) \
+                + ", " + extensions[extension] + " #" + str(extension_shift)
+        else:
+            shift_kind: int = (word >> 22) & 3
+            if shift_kind == 3 or (not register_is64 and register_shift >= 32):
+                return None
+            register_text = reg_name_width(register_second, register_is64)
+            if shift_kind != 0 or register_shift != 0:
+                shifts: list[str] = ["lsl", "lsr", "asr"]
+                register_text = register_text + ", " + shifts[shift_kind] + " #" + str(register_shift)
+        if not negate:
+            register_text = reg_name_width(register_first, register_is64, extended) + ", " + register_text
+        if not compare:
+            register_text = reg_name_width(register_destination, register_is64, extended and not register_sets_flags) \
+                + ", " + register_text
         return Instruction(address, 4, register_mnemonic, register_text)
 
     # Variable register shifts (LSLV/LSRV/ASRV/RORV), used by optimized

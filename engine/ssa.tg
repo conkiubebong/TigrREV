@@ -335,6 +335,10 @@ def resolve_scalar_call_arguments(function: SsaFunction) -> None:
                 result: str = instruction.writes[0]
                 if result in unavailable:
                     continue
+                if "unmodeled_arithmetic_operand" in instruction.effects:
+                    unavailable[result] = True
+                    changed = True
+                    continue
                 for operand in instruction.reads:
                     if operand in unavailable:
                         unavailable[result] = True

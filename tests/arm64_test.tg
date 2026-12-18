@@ -131,6 +131,30 @@ def test_logical_shift_width_and_aliases() -> None:
     assert "return x0_v1" in candidate.source
 
 
+def test_wrapping_arithmetic_decode_and_lift() -> None:
+    code: list[int] = [
+        0xE0, 0x03, 0x01, 0x8B,  # add x0, xzr, x1
+        0x00, 0x00, 0x01, 0xAB,  # adds x0, x0, x1
+        0x02, 0xFC, 0x41, 0x8B,  # add x2, x0, x1, lsr #63
+        0xE0, 0x07, 0x41, 0x4B,  # neg w0, w1, lsr #1
+        0x00, 0xC8, 0x21, 0x8B,  # add x0, x0, w1, sxtw #2
+        0x00, 0x80, 0x01, 0x0B,  # reserved W-register shift of 32
+    ]
+    decoded = decode_block(code, 0, 0, 6)
+    assert decoded[0].mnemonic == "add" and decoded[0].operands == "x0, xzr, x1"
+    assert decoded[1].mnemonic == "adds"
+    assert decoded[2].operands == "x2, x0, x1, lsr #63"
+    assert decoded[3].mnemonic == "neg" and decoded[3].operands == "w0, w1, lsr #1"
+    assert decoded[4].operands == "x0, x0, w1, sxtw #2"
+    assert decoded[5].mnemonic == "word"
+    lifted = lift_arm64_block(decoded)
+    assert "wrap_add_i64" in lifted[0].effects
+    assert lifted[1].opcode == "reg.add_reg" and "sets_flags" in lifted[1].effects
+    assert "logical_lsr=63" in lifted[2].effects
+    assert "wrap_u32" in lifted[3].effects and lifted[3].writes[0] == "x0"
+    assert "unmodeled_arithmetic_operand" in lifted[4].effects
+
+
 test_prologue_and_memory()
 test_branches_and_adrp()
 test_truncated()
@@ -138,4 +162,5 @@ test_android_control_and_signed_memory()
 test_common_arithmetic_and_literals()
 test_nzcv_system_register_operands()
 test_logical_shift_width_and_aliases()
+test_wrapping_arithmetic_decode_and_lift()
 print("arm64 tests: ok")

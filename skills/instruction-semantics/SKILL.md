@@ -14,3 +14,7 @@ For AArch64 logical register operations, keep the shift kind, amount,
 operand inversion and register width together in the lift. Verify the
 W-register result as a full-width scalar return to catch sign-extension
 errors. See the [ARM64 APK replay](../../docs/architecture/apk-context.md#declare-the-abi-of-a-direct-elf-call).
+
+For AArch64 ADD and SUB, distinguish the immediate, shifted-register and
+extended-register encodings before lowering. Include signed 64-bit
+wraparound and unsigned 32-bit zero-extension cases in the native replay.

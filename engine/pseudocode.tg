@@ -41,6 +41,8 @@ def arithmetic_operand(instruction: SsaInstruction, operand: str) -> str:
     # while computing a result that small-width machine arithmetic truncates.
     if "sign_extend_i32_result" in instruction.effects:
         return "sign_extend_i32(" + operand + ")"
+    if "wrap_u32" in instruction.effects:
+        return "(" + operand + " & 4294967295)"
     return operand
 
 
@@ -474,7 +476,11 @@ def render_instruction_with_symbols(instruction: SsaInstruction,
                 return destination + " = (" + source + " & " + lane_effect[14:] \
                     + ") | " + scalar_literal(instruction.immediate) + ";"
     if instruction.opcode == "reg.neg":
-        return destination + " = -" + source + ";"
+        shifted_source: str = logical_operand(instruction, source)
+        if "wrap_sub_i64" in instruction.effects:
+            return destination + " = wrap_sub_i64(0, " + shifted_source + ");"
+        return destination + " = " + result_expression(
+            instruction, "0 - " + arithmetic_operand(instruction, shifted_source)) + ";"
     if instruction.opcode == "reg.lsl" or instruction.opcode == "reg.lsr" \
             or instruction.opcode == "reg.asr":
         if "riscv_shift32" in instruction.effects or "riscv_shift64" in instruction.effects:
@@ -621,7 +627,9 @@ def render_instruction_with_symbols(instruction: SsaInstruction,
         return destination + " = negate_with_carry(" + source + ");"
     if instruction.opcode == "reg.add_reg" or instruction.opcode == "reg.sub_reg":
         operation: str = "+" if instruction.opcode == "reg.add_reg" else "-"
-        right: str = second(instruction.reads, "unknown")
+        if "unmodeled_arithmetic_operand" in instruction.effects:
+            return destination + " = undef;"
+        right: str = logical_operand(instruction, second(instruction.reads, "unknown"))
         if "wrap_add_i64" in instruction.effects:
             return destination + " = wrap_add_i64(" + source + ", " + right + ");"
         if "wrap_sub_i64" in instruction.effects:
@@ -663,8 +671,10 @@ def render_instruction_with_symbols(instruction: SsaInstruction,
             instruction, arithmetic_operand(instruction, source)
             + " + " + str(instruction.immediate)) + ";"
     if instruction.opcode == "reg.sub_imm":
+        if "wrap_sub_i64" in instruction.effects:
+            return destination + " = wrap_sub_i64(" + source + ", " + str(instruction.immediate) + ");"
         return destination + " = " + result_expression(
-            instruction, source + " - " + str(instruction.immediate)) + ";"
+            instruction, arithmetic_operand(instruction, source) + " - " + str(instruction.immediate)) + ";"
     if instruction.opcode == "reg.xor":
         return destination + " = xor(" + source + ");"
     if instruction.opcode == "stack.push":

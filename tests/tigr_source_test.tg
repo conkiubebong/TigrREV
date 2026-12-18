@@ -215,7 +215,7 @@ def test_arm64_cbz_and_sparse_abi() -> None:
     result = render_tigr_source(function)
     assert result.complete
     assert result.source.find("(arg_x0: int, arg_x1: int, arg_x2: int)") >= 0
-    assert result.source.find("\n    x0_v1 = arg_x2 - arg_x0\n    if (") >= 0
+    assert result.source.find("\n    x0_v1 = wrap_sub_i64(arg_x2, arg_x0)\n    if (") >= 0
 
     code[7] = 0x34  # W0 tests only the low 32 bits of the X0 SSA value.
     decoded_w = decode_block(code, 0, 0, 6)
@@ -240,16 +240,16 @@ def test_arm64_cbz_and_sparse_abi() -> None:
     assert result_move.complete
     assert result_move.source.find("x0_v1 = 1") >= 0
 
-    # A W0 arithmetic write without a width model invalidates the old X0.
+    # A modeled W0 arithmetic write zero-extends into the X0 SSA value.
     code[0] = 0
     code[1] = 4
     code[2] = 0
     code[3] = 0x11
-    lifted_unknown = lift_arm64_block(decode_block(code, 0, 0, 6))
-    result_unknown = render_tigr_source(build_ssa(build_cfg(lifted_unknown),
-                                                  lifted_unknown))
-    assert not result_unknown.complete
-    assert "undefined SSA input remains in source" in result_unknown.warnings
+    lifted_add = lift_arm64_block(decode_block(code, 0, 0, 6))
+    result_add = render_tigr_source(build_ssa(build_cfg(lifted_add), lifted_add))
+    assert result_add.complete
+    assert "x0_v1 = ((arg_x0 & 4294967295) + 1) & 4294967295" in result_add.source
+    assert "if ((x0_v1 & 4294967295) != 0):" in result_add.source
 
 
 def test_arm64_move_wide_lanes() -> None:

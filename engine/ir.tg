@@ -85,7 +85,7 @@ def decimal_register_suffix(text: str) -> bool:
 
 
 def is_register(text: str) -> bool:
-    if text == "sp" or text == "xzr" or text == "wzr":
+    if text == "sp" or text == "wsp" or text == "xzr" or text == "wzr":
         return True
     if len(text) >= 2 and text[0] == "x" \
             and decimal_register_suffix(text[1:]):
@@ -887,28 +887,29 @@ def lift_arm64_instruction(instruction: Arm64Instruction) -> IrInstruction:
     elif instruction.mnemonic == "add" or instruction.mnemonic == "sub" \
             or instruction.mnemonic == "adds" or instruction.mnemonic == "subs":
         if len(parts) >= 3:
+            addition: bool = instruction.mnemonic == "add" or instruction.mnemonic == "adds"
             if is_register(parts[0]):
                 ir.writes.append(parts[0])
             if is_register(parts[1]):
                 ir.reads.append(parts[1])
             if is_register(parts[2]):
-                ir.opcode = "reg.add_reg" if instruction.mnemonic == "add" \
-                    else "reg.sub_reg"
+                ir.opcode = "reg.add_reg" if addition else "reg.sub_reg"
                 ir.reads.append(parts[2])
-                if len(parts) >= 4 and parts[3].startswith("lsl #"):
-                    ir.effects.append("shift=" + parts[3][5:])
-                if instruction.mnemonic == "adds" \
-                        or instruction.mnemonic == "subs":
-                    ir.effects.append("sets_flags")
+                if len(parts) >= 4:
+                    modifier_arithmetic: str = arm64_logical_shift_effect(parts[3])
+                    if modifier_arithmetic == "":
+                        ir.effects.append("unmodeled_arithmetic_operand")
+                    else:
+                        ir.effects.append(modifier_arithmetic)
             else:
-                ir.opcode = "reg.add_imm" if instruction.mnemonic == "add" \
-                    or instruction.mnemonic == "adds" \
-                    else "reg.sub_imm"
+                ir.opcode = "reg.add_imm" if addition else "reg.sub_imm"
                 ir.immediate = int(parts[2])
-                if instruction.mnemonic == "adds" or instruction.mnemonic == "subs":
-                    ir.effects.append("sets_flags")
-                if instruction.mnemonic == "adds" or instruction.mnemonic == "subs":
-                    ir.effects.append("sets_flags")
+            if parts[0].startswith("w"):
+                ir.effects.append("wrap_u32")
+            else:
+                ir.effects.append("wrap_add_i64" if addition else "wrap_sub_i64")
+            if instruction.mnemonic == "adds" or instruction.mnemonic == "subs":
+                ir.effects.append("sets_flags")
     elif instruction.mnemonic == "adrp":
         ir.opcode = "address.make"
         if len(parts) == 2:
@@ -942,13 +943,20 @@ def lift_arm64_instruction(instruction: Arm64Instruction) -> IrInstruction:
             modifier: str = arm64_logical_shift_effect(parts[2])
             if modifier != "":
                 ir.effects.append(modifier)
-    elif instruction.mnemonic == "neg":
+    elif instruction.mnemonic == "neg" or instruction.mnemonic == "negs":
         ir.opcode = "reg.neg"
-        if len(parts) == 2:
+        if len(parts) >= 2:
             if is_register(parts[0]):
                 ir.writes.append(parts[0])
             if is_register(parts[1]):
                 ir.reads.append(parts[1])
+            ir.effects.append("wrap_u32" if parts[0].startswith("w") else "wrap_sub_i64")
+        if len(parts) == 3:
+            modifier_negation: str = arm64_logical_shift_effect(parts[2])
+            if modifier_negation != "":
+                ir.effects.append(modifier_negation)
+        if instruction.mnemonic == "negs":
+            ir.effects.append("sets_flags")
     elif instruction.mnemonic == "lsl" or instruction.mnemonic == "lsr" \
             or instruction.mnemonic == "asr":
         ir.opcode = "reg.lsr"
@@ -1274,14 +1282,16 @@ def lift_arm64_instruction(instruction: Arm64Instruction) -> IrInstruction:
         if read == "xzr" or read == "wzr":
             normalized_reads.append("zero")
         elif "wrap_u32" in ir.effects and read.startswith("w"):
-            normalized_reads.append("x" + read[1:])
+            normalized_reads.append("sp" if read == "wsp" else "x" + read[1:])
         else:
             normalized_reads.append(read)
     normalized_writes: list[str] = []
     for write in ir.writes:
         if write != "xzr" and write != "wzr":
-            normalized_writes.append("x" + write[1:] if "wrap_u32" in ir.effects
-                                     and write.startswith("w") else write)
+            if "wrap_u32" in ir.effects and write.startswith("w"):
+                normalized_writes.append("sp" if write == "wsp" else "x" + write[1:])
+            else:
+                normalized_writes.append(write)
     ir.reads = normalized_reads
     ir.writes = normalized_writes
     return ir

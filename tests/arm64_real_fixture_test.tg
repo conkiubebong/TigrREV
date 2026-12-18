@@ -44,7 +44,7 @@ def test_fixture_words() -> None:
     assert lifted[1].opcode == "reg.lsr"
     assert lifted[1].reads[0] == "w10"
     assert lifted[1].immediate == 24
-    assert lifted[3].writes[0] == "w10"
+    assert lifted[3].writes[0] == "x10" and "wrap_u32" in lifted[3].effects
     rendered: str = render_function(build_ssa(build_cfg(lifted), lifted))
     assert " >> 24;" in rendered
 
