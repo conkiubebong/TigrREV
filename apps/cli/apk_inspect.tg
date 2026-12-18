@@ -15,6 +15,7 @@ from engine.dex_package_calls import DexPackageCalls
 from engine.elf_dependencies import ElfDependencies, read_elf_dependencies
 from engine.memory import parse_decimal
 from engine.symbols import SymbolInfo, parse_symbols
+from engine.unwind import UnwindEvidence, read_unwind_evidence
 from engine.elf_jni_exports import ElfJniExports, read_elf_jni_exports
 from engine.jni_names import jni_short_name, jni_long_name
 from engine.android_manifest import ManifestMetadata, read_android_manifest
@@ -30,6 +31,7 @@ APK_MEMBER_LIMIT: int = 8 * 1024 * 1024
 APK_ANALYSIS_BUDGET: int = 32 * 1024 * 1024
 APK_ANALYSIS_MEMBER_COUNT: int = 64
 APK_FUNCTION_EXPORT_LIMIT: int = 16384
+APK_NATIVE_RANGE_MEMBER_LIMIT: int = 32 * 1024 * 1024
 
 
 def read_small_apk_input(path: str) -> list[int]:
@@ -425,7 +427,8 @@ def inspect_apk(path: str, analyze: bool = False, trace_path: str = "", dot: boo
         return 1
 
 
-def read_unique_apk_member(archive: ZipFile, member: str, operation: str) -> list[int]:
+def read_unique_apk_member(archive: ZipFile, member: str, operation: str,
+                           byte_limit: int = APK_MEMBER_LIMIT) -> list[int]:
     selected_index: int = -1
     member_count: int = 0
     manifest_count: int = 0
@@ -443,11 +446,11 @@ def read_unique_apk_member(archive: ZipFile, member: str, operation: str) -> lis
         print("APK " + operation + " requires one manifest and one regular member=" + member)
         return []
     selected = archive.entries[selected_index]
-    if selected.size > APK_MEMBER_LIMIT or selected.comp_size > APK_MEMBER_LIMIT:
-        print("APK member exceeds " + operation + " budget bytes=" + str(APK_MEMBER_LIMIT))
+    if selected.size > byte_limit or selected.comp_size > byte_limit:
+        print("APK member exceeds " + operation + " budget bytes=" + str(byte_limit))
         return []
     try:
-        data: list[int] = archive.read(selected_index, APK_MEMBER_LIMIT)
+        data: list[int] = archive.read(selected_index, byte_limit)
         return data
     except Exception as error:
         print("APK member is unreadable=" + member)
@@ -612,22 +615,66 @@ def analyze_apk_dex(path: str, member: str, operation: str, offset_text: str = "
         return 1
 
 
+def apk_elf_identity(data: list[int], member: str, info: BinaryInfo) -> str:
+    abi: str = native_abi(member)
+    if info.format != "ELF" or read_u16(data, 16) != 3 \
+            or abi_status(abi, info.bits, read_u16(data, 18)) != "match":
+        print("APK member is not an ELF shared library matching its declared ABI=" + abi)
+        return ""
+    return "apk_member=" + member + " abi=" + abi + " member_sha256=" + sha256_hex(data)
+
+
 def decompile_apk_bytes(data: list[int], member: str, symbol: str, output: str,
                         rva: int = -1, next_rva: int = 0,
                         call_abis: list[CallAbiEntry] = []) -> int:
     if len(data) == 0:
         return 1
-    abi: str = native_abi(member)
     info: BinaryInfo = inspect_bytes(data)
-    if info.format != "ELF" or read_u16(data, 16) != 3 \
-            or abi_status(abi, info.bits, read_u16(data, 18)) != "match":
-        print("APK member is not an ELF shared library matching its declared ABI=" + abi)
+    identity: str = apk_elf_identity(data, member, info)
+    if identity == "":
         return 1
-    print("apk_member=" + member + " abi=" + abi + " member_sha256=" + sha256_hex(data))
+    print(identity)
     if rva >= 0:
         return decompile_trace_entry(data, info, rva, output, APK_FUNCTION_EXPORT_LIMIT, next_rva, call_abis)
     else:
         return decompile_named_bytes(data, info, symbol, output, APK_FUNCTION_EXPORT_LIMIT, True, call_abis)
+
+
+def apk_native_rva(path: str, member: str, address_text: str = "", output: str = "") -> int:
+    if native_abi(member) == "":
+        print("expected a lib/<abi>/<library>.so member")
+        return 2
+    address: int = -1
+    if output != "":
+        address = parse_decimal(address_text) if len(address_text) <= 18 else -1
+        if address < 0 or path == output or not output.endswith(".tg") or not decompile_output_allowed(output):
+            print("expected a decimal ELF address and a separate .tg destination")
+            return 2
+    try:
+        archive: ZipFile = ZipFile(path)
+        data: list[int] = read_unique_apk_member(archive, member, "native ranges", APK_NATIVE_RANGE_MEMBER_LIMIT)
+        archive.close()
+        if len(data) == 0:
+            return 1
+        info: BinaryInfo = inspect_bytes(data)
+        identity: str = apk_elf_identity(data, member, info)
+        if identity == "":
+            return 1
+        print(identity)
+        if output == "":
+            evidence: UnwindEvidence = read_unwind_evidence(data, info, 0, True)
+            print("unwind_starts=" + str(len(evidence.starts)) + " verified_ranges=" + str(len(evidence.pc_ends)))
+            for start in evidence.starts:
+                end: str = str(evidence.pc_ends[start]) if start in evidence.pc_ends else "unknown"
+                print("unwind_start=" + str(start) + " fde_pc_end=" + end)
+            return 0
+        symbols: list[SymbolInfo] = parse_symbols(data)
+        thumb_mode: bool = info.machine == "arm" and (address & 1) != 0
+        return decompile_binary(data, info, symbols, address, output, thumb_mode, APK_FUNCTION_EXPORT_LIMIT,
+                                True, provenance=identity, require_verified_extent=True)
+    except Exception as error:
+        print("APK native range error: could not read the archive or write the candidate")
+        return 1
 
 
 def decompile_apk_member(path: str, member: str, symbol: str, output: str,
@@ -757,6 +804,11 @@ def main() -> None:
     if (count == 5 or count == 6) and arguments[count - 5] == "decompile-native":
         sys.exit(decompile_apk_member(arguments[count - 4], arguments[count - 3],
                                       arguments[count - 2], arguments[count - 1]))
+    if (count == 5 or count == 6) and arguments[count - 5] == "decompile-native-rva" and arguments[count - 1] != "":
+        sys.exit(apk_native_rva(arguments[count - 4], arguments[count - 3],
+                               arguments[count - 2], arguments[count - 1]))
+    if (count == 3 or count == 4) and arguments[count - 3] == "native-ranges":
+        sys.exit(apk_native_rva(arguments[count - 2], arguments[count - 1]))
     if (count == 3 or count == 4) and arguments[count - 3] == "graph-dot" and arguments[count - 1] != "":
         sys.exit(inspect_apk(arguments[count - 2], True, arguments[count - 1], True))
     if (count == 3 or count == 4) and arguments[count - 3] == "analyze-runtime" \
@@ -776,6 +828,8 @@ def main() -> None:
     print("       tigrrev-apk dex-call-dot APK MEMBER CODE_OFF [TRACE]")
     print("       tigrrev-apk export-dex-tigr APK MEMBER CODE_OFF OUTPUT.tg")
     print("       tigrrev-apk decompile-native APK MEMBER SYMBOL OUTPUT.tg [--call-abi CONTRACT]")
+    print("       tigrrev-apk native-ranges APK MEMBER")
+    print("       tigrrev-apk decompile-native-rva APK MEMBER RVA OUTPUT.tg")
     print("       tigrrev-apk decompile-jni APK TRACE OWNER METHOD DESCRIPTOR OUTPUT.tg [--abi CONTRACT]")
     sys.exit(2)
 

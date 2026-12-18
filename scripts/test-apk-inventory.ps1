@@ -1,6 +1,7 @@
 param(
     [string]$ModuleRoot,
     [switch]$IncludeElfFixture,
+    [switch]$RunNativeRanges,
     [switch]$RunArm64DirectCalls,
     [string]$WslAapt,
     [string]$WslFramework,
@@ -50,6 +51,70 @@ function Write-ApkEntries {
     } finally {
         $archive.Dispose()
     }
+}
+
+function Test-NativeRanges {
+    param([string]$Cli, [string]$Work, [string]$WorkRelative, [string]$WslWork, [string]$WslRepo)
+    $lib = Join-Path $Work 'libunwind.so'
+    $apk = Join-Path $Work 'unwind.apk'
+    $member = 'lib/arm64-v8a/libunwind.so'
+    & wsl.exe -- aarch64-linux-gnu-as "$WslRepo/tests/fixtures/apk-native-unwind.s" -o "$WslWork/unwind.o"
+    if ($LASTEXITCODE -ne 0) { throw 'could not assemble the unwind fixture' }
+    & wsl.exe -- aarch64-linux-gnu-ld -shared --eh-frame-hdr "$WslWork/unwind.o" -o "$WslWork/unwind-original.so"
+    if ($LASTEXITCODE -ne 0) { throw 'could not link the unwind fixture' }
+    $frames = @(& wsl.exe -- aarch64-linux-gnu-readelf --debug-dump=frames "$WslWork/unwind-original.so")
+    if ($LASTEXITCODE -ne 0) { throw 'could not read the reference FDE ranges' }
+    $spans = @($frames | ForEach-Object {
+        if ($_ -match 'pc=([0-9a-f]+)\.\.([0-9a-f]+)') {
+            @{ Start = [Convert]::ToInt64($Matches[1], 16); End = [Convert]::ToInt64($Matches[2], 16) }
+        }
+    })
+    if ($spans.Count -ne 2 -or $spans[0].End - $spans[0].Start -ne 8) {
+        throw 'unexpected reference FDE ranges'
+    }
+    & wsl.exe -- aarch64-linux-gnu-strip --strip-section-headers -o "$WslWork/libunwind.so" "$WslWork/unwind-original.so"
+    if ($LASTEXITCODE -ne 0) { throw 'could not prepare the sectionless ELF fixture' }
+    $file = [System.IO.File]::Open($lib, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Write)
+    try { $file.SetLength(12MB) } finally { $file.Dispose() }
+    $zip = [System.IO.Compression.ZipFile]::Open($apk, [System.IO.Compression.ZipArchiveMode]::Create)
+    try {
+        $null = $zip.CreateEntry('AndroidManifest.xml')
+        $null = [System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip, $lib, $member)
+    } finally {
+        $zip.Dispose()
+    }
+    $originalApkDigest = (Get-FileHash -LiteralPath $apk).Hash
+    $digest = (Get-FileHash -LiteralPath $lib).Hash.ToLowerInvariant()
+    $identity = "apk_member=$member abi=arm64-v8a member_sha256=$digest"
+    $ranges = @(& $Cli native-ranges $apk $member)
+    if ($LASTEXITCODE -ne 0 -or $ranges -cnotcontains $identity -or
+        $ranges -cnotcontains 'unwind_starts=2 verified_ranges=2') {
+        throw "missing APK range provenance: $ranges"
+    }
+    foreach ($span in $spans) {
+        if ($ranges -cnotcontains "unwind_start=$($span.Start) fde_pc_end=$($span.End)") {
+            throw 'APK unwind range disagrees with GNU readelf'
+        }
+    }
+    $output = "$WorkRelative/unnamed.tg"
+    $report = @(& $Cli decompile-native-rva $apk $member "$($spans[0].Start)" $output)
+    if ($LASTEXITCODE -ne 0 -or $report -cnotcontains 'start_source=unwind end_source=fde-pc-range' -or
+        (Get-Content -LiteralPath $output -TotalCount 1) -cne "# $identity") {
+        throw "missing address-based APK export provenance: $report"
+    }
+    & daomai build --strict --path . $output -o "$WorkRelative/unnamed.exe"
+    if ($LASTEXITCODE -ne 0) { throw 'generated Tigr candidate failed to build' }
+    $blocked = "$WorkRelative/refused.tg"
+    foreach ($address in @(($spans[0].Start + 4), $spans[1].Start)) {
+        $null = & $Cli decompile-native-rva $apk $member "$address" $blocked
+        if ($LASTEXITCODE -eq 0 -or (Test-Path -LiteralPath $blocked)) {
+            throw "export accepted an interior address or oversized range: $address"
+        }
+    }
+    if ((Get-FileHash -LiteralPath $apk).Hash -cne $originalApkDigest) {
+        throw 'APK was modified during analysis'
+    }
+    Write-Host 'APK native unwind ranges and address export: ok'
 }
 
 function Test-Arm64DirectCalls {
@@ -489,12 +554,15 @@ try {
     }
     Write-Host 'APK cross-DEX calls: ok (exact overload, duplicate owner and incomplete index)'
 
-    if ($IncludeElfFixture -or $RunArm64DirectCalls -or $WslAapt -or $WslFramework -or $WslRv64Clang) {
+    if ($IncludeElfFixture -or $RunArm64DirectCalls -or $RunNativeRanges -or $WslAapt -or $WslFramework -or $WslRv64Clang) {
         $wslWork = (& wsl.exe -- wslpath -a $work.Replace("\", "/")).Trim()
         $wslRepo = (& wsl.exe -- wslpath -a $repoRoot.Replace("\", "/")).Trim()
         if ($LASTEXITCODE -ne 0 -or -not $wslWork -or -not $wslRepo) {
             throw "could not map the test paths to WSL"
         }
+    }
+    if ($IncludeElfFixture -or $RunNativeRanges) {
+        Test-NativeRanges $cli $work $workRelative $wslWork $wslRepo
     }
     if ($WslRv64Clang) {
         $library = Join-Path $work 'libcall-contract.so'

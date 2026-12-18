@@ -147,6 +147,28 @@ ranges above 16 KiB are rejected before reconstruction. The export requires
 a named function and a `.tg` output under a work path or at an explicitly
 selected absolute destination.
 
+For a library with no usable function names, list the ELF unwind starts
+and select a decimal address from the same member:
+
+```powershell
+.\out\tigrrev-apk.exe native-ranges work\app.apk lib/arm64-v8a/libnative.so
+.\out\tigrrev-apk.exe decompile-native-rva work\app.apk lib/arm64-v8a/libnative.so 4096 work\native.tg
+```
+
+Use the actual address reported for the member. Address-based export
+requires a symbol with a declared size or verified FDE coverage at that
+address, a file-backed executable mapping, and a range of at most 16 KiB.
+These two commands allow up to 32 MiB of compressed and uncompressed bytes
+for the explicitly selected ELF member.
+Interior addresses without their own range evidence are rejected. The
+exported source records the member path, ABI, and SHA-256. FDE-bounded
+output remains an incomplete reconstruction because an FDE may cover a
+fragment. [ELF unwind ranges](../functions.md)
+
+Run `scripts\test-apk-inventory.ps1 -RunNativeRanges` to compare a
+sectionless AArch64 library inside an APK against GNU `readelf`, compile
+the exported Tigr candidate, and verify the size limit and input digest.
+
 ## Static JNI candidates
 
 For ABI-matching ELF members, `analyze` enumerates visible, defined JNI

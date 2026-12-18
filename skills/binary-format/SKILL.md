@@ -11,6 +11,9 @@ offsets relative to that image and record the slice index, architecture and
 container byte range alongside any exported evidence.
 
 For Android inputs, start with the [APK inventory](../../docs/architecture/apk-context.md). A packaged library path establishes membership and a declared ABI. Record ELF and JNI evidence separately.
+For a native export by address, select the unique library member, verify
+its ELF ABI and range, and carry its decompressed digest into the source.
+Treat FDE evidence as coverage even when it bounds the export.
 
 Use the DEX native inventory for class, method and prototype evidence. A declaration leaves the implementing library and runtime registration unresolved.
 
