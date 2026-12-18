@@ -3,7 +3,8 @@
 from engine.binary import read_u32
 from engine.cfg import is_branch
 from engine.ir import arm64_stack_slot
-from engine.ssa import SsaFunction, SsaInstruction, apply_stack_local_promotion
+from engine.pseudocode import arm64_cmp_condition
+from engine.ssa import SsaBlock, SsaFunction, SsaInstruction, apply_stack_local_promotion, arm64_cmp_index
 from engine.symbols import SymbolInfo
 
 
@@ -211,18 +212,40 @@ def index_arm64_private_frame(function: SsaFunction, count: int, blocks: list[in
     return False
 
 
-def arm64_private_frame_branch(word: int, item: SsaInstruction, release_address: int) -> bool:
+def arm64_private_compare(word: int, item: SsaInstruction) -> bool:
+    if item.opcode != "flags.compare" or "arm64_cmp" not in item.effects \
+            or "unmodeled_compare_operand" in item.effects:
+        return False
+    first: int = (word >> 5) & 31
+    if (word & 0x7F80001F) == 0x7100001F:
+        return first <= 17
+    if (word & 0x7F20001F) != 0x6B00001F or ((word >> 22) & 3) == 3 \
+            or ((word & 0x80000000) == 0 and (word & 0x8000) != 0):
+        return False
+    second: int = (word >> 16) & 31
+    return (first <= 17 or first == 31) and (second <= 17 or second == 31)
+
+
+def arm64_private_frame_branch(word: int, block: SsaBlock, item: SsaInstruction, release_address: int) -> bool:
     # With only forward in-range edges and the final RET, no path can skip the release.
     if item.target <= item.address or item.target > release_address:
         return False
     if item.opcode == "control.jump":
         return (word & 0xFC000000) == 0x14000000 \
             and item.address + (word & 0x03FFFFFF) * 4 == item.target
+    if item.address + ((word >> 5) & 0x7FFFF) * 4 != item.target:
+        return False
+    if (word & 0xFF000010) == 0x54000000:
+        conditions: list[str] = ["eq", "ne", "cs", "cc", "mi", "pl", "vs", "vc",
+                                 "hi", "ls", "ge", "lt", "gt", "le", "al", "nv"]
+        if len(item.reads) != 0 or item.condition != conditions[word & 15]:
+            return False
+        producer: int = arm64_cmp_index(block, item)
+        return producer >= 0 and arm64_cmp_condition(block.instructions[producer], item.condition) != ""
     nonzero: bool = (word & 0x01000000) != 0
     return (word & 0x7E000000) == 0x34000000 and (word & 31) <= 17 \
         and item.opcode == ("control.branch_nonzero" if nonzero else "control.branch_zero") \
-        and len(item.reads) == 1 and item.reads[0] != "undef" \
-        and item.address + ((word >> 5) & 0x7FFFF) * 4 == item.target
+        and len(item.reads) == 1 and item.reads[0] != "undef"
 
 
 def promote_arm64_private_stack(data: list[int], offset: int, size: int,
@@ -262,7 +285,7 @@ def promote_arm64_private_stack(data: list[int], offset: int, size: int,
         item: SsaInstruction = block.instructions[positions[index]]
         if item.opcode == "control.jump" or is_branch(item.opcode):
             if positions[index] != len(block.instructions) - 1 \
-                    or not arm64_private_frame_branch(word, item, function.entry + release_index * 4):
+                    or not arm64_private_frame_branch(word, block, item, function.entry + release_index * 4):
                 return -1
             continue
         if frame_link and index == 1:
@@ -282,7 +305,7 @@ def promote_arm64_private_stack(data: list[int], offset: int, size: int,
             if not arm64_private_stack_access(word, frame_size, item, frame_link):
                 return -1
             has_load = has_load or item.opcode == "memory.load"
-        elif not arm64_scalar_register_word(word):
+        elif not arm64_scalar_register_word(word) and not arm64_private_compare(word, item):
             # A constant write to LR is harmless when the epilogue proves restoration.
             if not frame_link or (word & 0xFF80001F) != 0xD280001E or item.opcode != "reg.move":
                 return -1

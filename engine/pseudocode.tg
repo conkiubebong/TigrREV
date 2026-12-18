@@ -157,7 +157,7 @@ def comparison_operator(condition: str) -> str:
         return ">="
     if condition == "le":
         return "<="
-    if condition == "g":
+    if condition == "g" or condition == "gt":
         return ">"
     if condition == "b":
         return "<u"
@@ -177,7 +177,9 @@ def arm64_cmp_condition(producer: SsaInstruction, condition: str) -> str:
     if len(operands) != 2 or "undef" in operands or "unknown" in operands:
         return ""
     left: str = operands[0]
-    right: str = register_operand(producer, operands[1])
+    right: str = operands[1]
+    if len(producer.reads) == 2:
+        right = register_operand(producer, right)
     if right == "undef":
         return ""
     # CMP computes subtraction flags. Carry conditions compare unsigned
@@ -189,6 +191,8 @@ def arm64_cmp_condition(producer: SsaInstruction, condition: str) -> str:
     if not unsigned and condition not in signed_conditions:
         return ""
     operator: str = unsigned_operators[condition] if unsigned else comparison_operator(condition)
+    if operator == "":
+        return ""
     if "wrap_u32" in producer.effects:
         if unsigned or condition == "eq" or condition == "ne":
             left = "(" + left + " & 4294967295)"

@@ -145,4 +145,18 @@ check_frame(diamond, True, -1, branch_signature)
 check_frame([0xD10043FF, 0xB4000062, 0xF90003E0, 0x14000002,
              0xF90003E1, 0xF94003E0, 0x910043FF, 0xD65F03C0],
             True, -1, branch_signature)
+compare_branch: list[int] = [0xD10043FF, 0xA90007E0, 0x71001C5F, 0x5400006C,
+                            0xF94003E0, 0x14000002, 0xF94007E0, 0x910043FF, 0xD65F03C0]
+check_frame(compare_branch, True, 2, branch_signature, "", "", "x0_v3")
+compare_branch[2] = 0xF140045F  # cmp x2, #1, lsl #12
+compare_branch[3] = 0x54000068  # b.hi
+check_frame(compare_branch, True, 2, branch_signature, "", "", "x0_v3")
+compare_branch[3] = 0x54000066  # b.vs needs an explicit overflow model.
+check_frame(compare_branch, True, -1, branch_signature)
+check_frame([0xD10043FF, 0xA90007E0, 0xEB00005F, 0xF94007E0, 0x5400006B,
+             0xF94003E0, 0x14000002, 0xF94007E0, 0x910043FF, 0xD65F03C0],
+            True, 2, branch_signature, "", "", "x0_v4")
+check_frame([0xD10043FF, 0xA90007E0, 0xEB00005F, 0xAB040063, 0x5400006B,
+             0xF94003E0, 0x14000002, 0xF94007E0, 0x910043FF, 0xD65F03C0],
+            True, -1, branch_signature)
 print("ARM64 private stack export tests: ok")

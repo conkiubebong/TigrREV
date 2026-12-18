@@ -9,9 +9,10 @@ import struct
 import subprocess
 
 
-SYMBOLS = ("branch_stack_sp", "branch_stack_fp")
+SYMBOLS = ("branch_stack_sp", "branch_stack_fp", "branch_stack_signed",
+           "branch_stack_unsigned", "branch_stack_cmp_live")
 INPUT = struct.Struct("<qqq")
-OUTPUT = struct.Struct("<qq")
+OUTPUT = struct.Struct("<5q")
 
 
 def cases() -> list[tuple[int, int, int]]:
@@ -20,7 +21,20 @@ def cases() -> list[tuple[int, int, int]]:
     pairs = list(itertools.product(edges, repeat=2))
     pairs.extend((rng.randrange(-(1 << 63), 1 << 63), rng.randrange(-(1 << 63), 1 << 63))
                  for _ in range(128))
-    return [(a, b, flag) for a, b in pairs for flag in (0, 1, -1, 1 << 32)]
+    flags = (0, 1, -1, 1 << 32, 1 << 31, 4096, 4097, 7, 8, (1 << 32) | 8)
+    return [(a, b, flag) for a, b in pairs for flag in flags]
+
+
+def expected(a: int, b: int, flag: int) -> tuple[int, ...]:
+    signed_word = (flag & 0x7FFF_FFFF) - (flag & 0x8000_0000)
+    unsigned = flag & 0xFFFF_FFFF_FFFF_FFFF
+    return (
+        b if flag & 0xFFFF_FFFF else a,
+        a if flag else b,
+        b if signed_word > 7 else a,
+        b if unsigned > 4096 else a,
+        b if flag < a else a,
+    )
 
 
 def verify(original: Path, candidates_dir: Path | None) -> None:
@@ -42,10 +56,9 @@ def verify(original: Path, candidates_dir: Path | None) -> None:
             function.restype = ctypes.c_int64
             candidates.append(function)
     for case, actual in zip(corpus, OUTPUT.iter_unpack(result.stdout)):
-        a, b, flag = case
-        expected = (b if flag & 0xFFFF_FFFF else a, a if flag else b)
-        if actual != expected:
-            raise SystemExit(f"{case}: QEMU={actual}, expected={expected}")
+        model = expected(*case)
+        if actual != model:
+            raise SystemExit(f"{case}: QEMU={actual}, expected={model}")
         if candidates:
             rebuilt = tuple(function(*case) for function in candidates)
             if rebuilt != actual:

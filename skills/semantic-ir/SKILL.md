@@ -52,6 +52,12 @@ promoting stack accesses. Lower each register phi on its matching edge
 and check both branch widths and both arms with the
 [stack branch fixture](../../docs/ssa.md#private-frames-across-forward-branches).
 
+For a frame containing `B.cond`, resolve the predicate against the SSA
+values at the encoded `CMP`. A flag-preserving load can replace a register
+before the branch, so retain the earlier comparison's operands. Replay
+signed word conditions and unsigned high-bit inputs in the stack branch
+fixture.
+
 At an opaque call, capture operand values before applying ABI clobbers.
 For the RISC-V scalar path, define the result in `a0` and invalidate the
 other caller-saved integer registers. Track undefined inputs through

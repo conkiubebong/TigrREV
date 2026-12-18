@@ -31,6 +31,44 @@ branch_stack_fp:
     ret
 .size branch_stack_fp, .-branch_stack_fp
 
+.macro stack_compare name, register, immediate, condition
+    .global \name
+    .type \name, %function
+\name:
+    sub sp, sp, #16
+    stp x0, x1, [sp]
+    cmp \register, #\immediate
+    b.\condition .Ltake\@
+    ldr x0, [sp]
+    b .Ljoin\@
+.Ltake\@:
+    ldr x0, [sp, #8]
+.Ljoin\@:
+    add sp, sp, #16
+    ret
+    .size \name, .-\name
+.endm
+
+stack_compare branch_stack_signed, w2, 7, gt
+stack_compare branch_stack_unsigned, x2, 4096, hi
+
+.global branch_stack_cmp_live
+.type branch_stack_cmp_live, %function
+branch_stack_cmp_live:
+    sub sp, sp, #16
+    stp x0, x1, [sp]
+    cmp x2, x0
+    ldr x0, [sp, #8]
+    b.lt .Llive_take
+    ldr x0, [sp]
+    b .Llive_join
+.Llive_take:
+    ldr x0, [sp, #8]
+.Llive_join:
+    add sp, sp, #16
+    ret
+.size branch_stack_cmp_live, .-branch_stack_cmp_live
+
 .macro replay name, output
     ldp x0, x1, [sp]
     ldr x2, [sp, #16]
@@ -41,11 +79,11 @@ branch_stack_fp:
 .endm
 
 // Each stdin record has three little-endian i64 arguments.
-// Stdout contains the two little-endian i64 results in declaration order.
+// Stdout contains five little-endian i64 results in declaration order.
 .global _start
 .type _start, %function
 _start:
-    sub sp, sp, #48
+    sub sp, sp, #64
     mov x20, sp
 .Lnext:
     mov x19, #0
@@ -65,20 +103,23 @@ _start:
 
     replay branch_stack_sp, 24
     replay branch_stack_fp, 32
+    replay branch_stack_signed, 40
+    replay branch_stack_unsigned, 48
+    replay branch_stack_cmp_live, 56
 
     mov x19, #0
 .Lwrite:
     mov x0, #1
     add x1, sp, #24
     add x1, x1, x19
-    mov x2, #16
+    mov x2, #40
     sub x2, x2, x19
     mov x8, #64
     svc #0
     cmp x0, #0
     b.le .Lwrite_error
     add x19, x19, x0
-    cmp x19, #16
+    cmp x19, #40
     b.lo .Lwrite
     b .Lnext
 .Lread_error:
@@ -96,7 +137,7 @@ _start:
 .Lerror:
     mov x0, #1
 .Lexit:
-    add sp, x20, #48
+    add sp, x20, #64
     mov x8, #93
     svc #0
 .size _start, .-_start

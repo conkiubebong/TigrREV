@@ -415,7 +415,8 @@ def substitute_value(values: list[str], old: str, replacement: str) -> None:
 def arm64_preserves_flags(instruction: SsaInstruction) -> bool:
     scalar_ops: list[str] = ["nop", "reg.move", "reg.insert_wide", "reg.add_imm", "reg.sub_imm",
                              "reg.add_reg", "reg.sub_reg", "reg.neg", "reg.mvn", "reg.and", "reg.bic",
-                             "reg.orr", "reg.orn", "reg.eor", "reg.eon", "control.jump", "control.return"]
+                             "reg.orr", "reg.orn", "reg.eor", "reg.eon", "control.jump", "control.return",
+                             "memory.load", "memory.store", "stack.save", "stack.restore", "reg.extend_load"]
     return (instruction.opcode in scalar_ops or "arm64_integer_select" in instruction.effects) \
         and "sets_flags" not in instruction.effects and "clobber_flags" not in instruction.effects \
         and "write_nzcv" not in instruction.effects
