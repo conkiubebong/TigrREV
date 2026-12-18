@@ -4,6 +4,7 @@ from daomaiui.core.context import Ui
 from daomaiui.core.types import UiInput, DUI_BTN_PRIMARY, DUI_KEY_DOWN, DUI_KEY_ESCAPE, DUI_KEY_UP
 from daomaiui.debug.snapshot import dui_debug_snapshot
 from apps.desktop.shell import ShellState, shell_frame
+from apps.desktop.model import AnalysisSnapshot
 
 
 ui = Ui()
@@ -152,5 +153,52 @@ def test_comparison_control() -> None:
     assert shell.action == "compare-cancel" and not shell.comparing and shell.active_tab == 1
 
 
+def test_string_hex_control() -> None:
+    view: Ui = Ui()
+    view.inspect = True
+    input_state: UiInput = UiInput()
+    input_state.screen_w = 900
+    input_state.screen_h = 720
+    shell: ShellState = ShellState()
+    fixture: AnalysisSnapshot = AnalysisSnapshot()
+    fixture.hex_lines = ["4096: C3"]
+    for index in range(10):
+        fixture.strings_lines.append("file+" + str(64 + index * 4) + "  String " + str(index))
+        fixture.string_hex_previews.append("file+" + str(64 + index * 4) + ": 41 42 43 44")
+    shell.apply_snapshot(fixture)
+    replay_frame(view, input_state, shell)
+    assert "4096: C3" in dui_debug_snapshot(view), "function bytes are missing"
+    widget_id: int = view.kind_ids[view.kinds.index("combo")]
+    hit: int = 0
+    while hit < len(view.hits) and view.hits[hit] != widget_id:
+        hit = hit + 6
+    assert hit < len(view.hits), "hex source has no hit target"
+    input_state.pointer_move(view.hits[hit + 1] + 5, view.hits[hit + 2] + 5)
+    input_state.pointer_button(DUI_BTN_PRIMARY, True)
+    replay_frame(view, input_state, shell)
+    input_state.pointer_button(DUI_BTN_PRIMARY, False)
+    replay_frame(view, input_state, shell)
+    assert view.focus_id == widget_id and view.popup_id != 0, "hex source did not open"
+    replay_frame(view, input_state, shell)
+    assert "file+64  String 0" in dui_debug_snapshot(view), "first string missing from menu"
+    input_state.key(DUI_KEY_ESCAPE, True)
+    replay_frame(view, input_state, shell)
+    input_state.key(DUI_KEY_DOWN, True)
+    replay_frame(view, input_state, shell)
+    assert shell.hex_choice == 1 and "file+64: 41 42 43 44" in dui_debug_snapshot(view), "wrong selected bytes"
+    click_button(view, input_state, shell, 4)
+    assert shell.string_page == 1 and shell.hex_choice == 0, "next page failed"
+    replay_frame(view, input_state, shell)
+    assert "Strings 2 / 2" in dui_debug_snapshot(view), "second page missing"
+    new_image: AnalysisSnapshot = AnalysisSnapshot()
+    new_image.hex_lines = ["8192: C3"]
+    shell.apply_snapshot(new_image)
+    replay_frame(view, input_state, shell)
+    assert shell.string_page == 0 and shell.hex_choice == 0
+    assert "8192: C3" in dui_debug_snapshot(view)
+    assert not ("file+64: 41 42 43 44" in dui_debug_snapshot(view))
+
+
 test_comparison_control()
+test_string_hex_control()
 print("TigrRev DaoMaiUI snapshot smoke: ok")

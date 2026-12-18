@@ -23,12 +23,12 @@ def virtual_address(sections: list[SectionInfo], offset: int) -> int:
 
 
 def extract_strings(data: list[int], sections: list[SectionInfo],
-                    minimum: int = 4) -> list[StringInfo]:
+                    minimum: int = 4, limit: int = 4096, text_limit: int = -1) -> list[StringInfo]:
     """Extract bounded ASCII runs; no input is treated as executable code."""
     result: list[StringInfo] = []
     required: int = minimum if minimum >= 1 else 1
     cursor: int = 0
-    while cursor < len(data):
+    while cursor < len(data) and len(result) < limit:
         start: int = cursor
         while cursor < len(data) and data[cursor] >= 32 \
                 and data[cursor] <= 126:
@@ -36,13 +36,12 @@ def extract_strings(data: list[int], sections: list[SectionInfo],
         if cursor - start >= required:
             text: str = ""
             index: int = start
-            while index < cursor:
+            end: int = cursor if text_limit < 0 else start + min(text_limit, cursor - start)
+            while index < end:
                 text = text + chr(data[index])
                 index = index + 1
             result.append(StringInfo(start, virtual_address(sections, start),
                                      text))
         if cursor == start:
             cursor = cursor + 1
-        if len(result) >= 4096:
-            break
     return result

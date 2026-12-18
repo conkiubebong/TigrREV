@@ -33,6 +33,14 @@ inspecting the result, cancelling, and returning to the original tab.
 The same gate builds a native comparison worker smoke test and verifies
 completion, a second launch while busy, random access to a large report,
 process failure, cancellation, and temporary report cleanup.
+
+In the desktop analysis view, choose a string in **Hex source** to see
+up to 64 bytes of that string. The menu lists up to 64 strings in pages
+of eight. **Function bytes** restores the current function preview.
+`file+` offsets are relative to the open file. `slice+` offsets are
+relative to the selected Mach-O slice. Opening another tab or refreshing
+analysis resets the selector. The snapshot replay checks keyboard
+selection, the displayed bytes, pagination, and reset on a replacement view.
 Validate the MCP tool advertisement separately with:
 
 ```powershell

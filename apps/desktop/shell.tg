@@ -16,6 +16,9 @@ class ShellState:
     selected_slice: int
     section_lines: list[str]
     strings_lines: list[str]
+    string_hex_previews: list[str]
+    string_page: int
+    hex_choice: int
     import_lines: list[str]
     export_lines: list[str]
     relocation_lines: list[str]
@@ -53,6 +56,9 @@ class ShellState:
         self.selected_slice = -1
         self.section_lines = []
         self.strings_lines = []
+        self.string_hex_previews = []
+        self.string_page = 0
+        self.hex_choice = 0
         self.import_lines = []
         self.export_lines = []
         self.relocation_lines = []
@@ -86,6 +92,9 @@ class ShellState:
         self.selected_slice = value.selected_slice
         self.section_lines = value.section_lines[:len(value.section_lines)]
         self.strings_lines = value.strings_lines[:len(value.strings_lines)]
+        self.string_hex_previews = value.string_hex_previews[:len(value.string_hex_previews)]
+        self.string_page = 0
+        self.hex_choice = 0
         self.import_lines = value.import_lines[:len(value.import_lines)]
         self.export_lines = value.export_lines[:len(value.export_lines)]
         self.relocation_lines = value.relocation_lines[:len(value.relocation_lines)]
@@ -286,6 +295,44 @@ def comparison_frame(ui: Ui, state: ShellState) -> None:
             ui.label(row)
 
 
+def strings_and_hex(ui: Ui, state: ShellState) -> None:
+    page_size: int = 8
+    count: int = min(len(state.strings_lines), len(state.string_hex_previews))
+    page_count: int = (count + page_size - 1) // page_size
+    first: int = state.string_page * page_size
+    sources: list[str] = ["Function bytes"]
+    for index in range(first, min(first + page_size, count)):
+        sources.append(state.strings_lines[index])
+    ui.label("[Strings / Hex]" if count > 0 else "[Hex]")
+    if count > 0:
+        ui.begin_row()
+        ui.set_next_width(420)
+        state.hex_choice = ui.combo("Hex source", state.hex_choice, sources)
+        page: int = state.string_page
+        if page > 0 and ui.small_button("Previous strings"):
+            page = page - 1
+        if state.string_page + 1 < page_count and ui.small_button("Next strings"):
+            page = page + 1
+        if page_count > 1:
+            ui.label("Strings " + str(page + 1) + " / " + str(page_count))
+        ui.end_row()
+        if page != state.string_page:
+            state.string_page = page
+            state.hex_choice = 0
+            ui.out.request_repaint(0)
+    index: int = first + state.hex_choice - 1
+    if state.hex_choice > 0 and index < count:
+        preview: str = state.string_hex_previews[index]
+        rows: list[str] = preview.split("\n")
+        for row in rows:
+            ui.label(row)
+    elif len(state.hex_lines) > 0:
+        for row in state.hex_lines:
+            ui.label(row)
+    else:
+        ui.label("No bytes loaded")
+
+
 def shell_frame(ui: Ui, state: ShellState) -> int:
     state.action = ""
     if state.comparing:
@@ -346,6 +393,7 @@ def shell_frame(ui: Ui, state: ShellState) -> int:
         ui.label("[RE Skills] " + state.knowledge_lines[0])
     else:
         ui.label("[RE Skills] No evidence-driven skill selected")
+    strings_and_hex(ui, state)
     function_lines: list[str] = []
     for line in state.function_lines:
         function_lines.append(line)
@@ -388,12 +436,6 @@ def shell_frame(ui: Ui, state: ShellState) -> int:
     if len(pseudocode_lines) == 0:
         pseudocode_lines.append("No semantic pseudocode")
     shell_panel(ui, "Pseudocode", pseudocode_lines)
-    hex_lines: list[str] = []
-    for line in state.hex_lines:
-        hex_lines.append(line)
-    if len(hex_lines) == 0:
-        hex_lines.append("No bytes loaded")
-    shell_panel(ui, "Hex", hex_lines)
     cfg_lines: list[str] = []
     for line in state.cfg_lines:
         cfg_lines.append(line)
@@ -436,12 +478,6 @@ def shell_frame(ui: Ui, state: ShellState) -> int:
     if len(xref_lines) == 0:
         xref_lines.append("No direct cross-references")
     shell_panel(ui, "Cross-references", xref_lines)
-    strings_lines: list[str] = []
-    for line in state.strings_lines:
-        strings_lines.append(line)
-    if len(strings_lines) == 0:
-        strings_lines.append("No printable strings")
-    shell_panel(ui, "Strings", strings_lines)
     memory_lines: list[str] = []
     for line in state.memory_lines:
         memory_lines.append(line)

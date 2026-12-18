@@ -106,6 +106,7 @@ def test_desktop_slice_selection() -> None:
     arm_slice: int = 0x380
     put_word(data, arm_slice + 168, 8, 4)
     put_word(data, arm_slice + 0x200, 4, 0xD65F03C0)
+    put_word(data, arm_slice + 0x210, 4, 0x44434241)
     summary: AnalysisSnapshot = snapshot_from_bytes("dual.macho", data)
     assert summary.format == "Mach-O universal" and summary.selected_slice == -1
     assert len(summary.slice_choices) == 3 and len(summary.assembly_lines) == 0
@@ -118,6 +119,9 @@ def test_desktop_slice_selection() -> None:
     assert arm.hex_lines[0].find("C0 03 5F D6") >= 0
     assert x86.hex_lines[0].find("C3") >= 0
     assert arm.status.find("file offset 896") >= 0
+    assert "slice+528  VA 4294967824  ABCD" in arm.strings_lines
+    assert "slice+528: 41 42 43 44" in arm.string_hex_previews
+    assert not ("slice+528: 41 42 43 44" in x86.string_hex_previews)
     unavailable: AnalysisSnapshot = snapshot_from_bytes("dual.macho", data, 0, "", 0, "", "", 2)
     assert unavailable.selected_slice == -1 and len(unavailable.assembly_lines) == 0
     put_be(data, 16, 4, 16)

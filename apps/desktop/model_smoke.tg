@@ -102,6 +102,30 @@ def test_portable_model() -> None:
     assert not truncated.tigr_complete
 
 
+def test_string_hex_preview() -> None:
+    data: list[int] = arm64_stack_elf()
+    offset: int = len(data)
+    for code in range(80):
+        data.append(65 + code % 26)
+    data.append(0)
+    for code in range(4):
+        data.append(97 + code)
+    snapshot: AnalysisSnapshot = snapshot_from_bytes("strings-fixture.elf", data)
+    assert len(snapshot.strings_lines) == len(snapshot.string_hex_previews)
+    for index in range(len(snapshot.strings_lines)):
+        if snapshot.strings_lines[index].startswith("file+" + str(offset) + "  "):
+            rendered: str = snapshot.string_hex_previews[index]
+            assert rendered.startswith("file+640: 41 42 43 44")
+            assert "file+688: " in rendered and not ("file+704: " in rendered)
+            next_preview: str = snapshot.string_hex_previews[index + 1]
+            assert next_preview == "file+721: 61 62 63 64"
+            return
+    assert False, "file-backed string missing from desktop snapshot"
+
+
+test_string_hex_preview()
+
+
 def test_comparison_model() -> None:
     original: list[int] = arm64_stack_elf()
     left: ComparisonInput = comparison_input("original.elf", original, -1)

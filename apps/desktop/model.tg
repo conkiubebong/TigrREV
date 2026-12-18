@@ -27,7 +27,7 @@ from engine.runtime_trace import (parse_runtime_trace, render_runtime_trace,
                                    runtime_effect_sequence)
 from engine.runtime_graph import (join_runtime_calls,
                                   render_runtime_call_matches)
-from engine.memory import parse_maps
+from engine.memory import format_bytes, parse_maps
 from engine.functions import (FunctionInfo, add_symbol_functions,
                               add_unwind_functions, executable_file_offset, is_executable,
                               macho_start_index)
@@ -52,6 +52,7 @@ class AnalysisSnapshot:
     selected_slice: int
     section_lines: list[str]
     strings_lines: list[str]
+    string_hex_previews: list[str]
     import_lines: list[str]
     export_lines: list[str]
     relocation_lines: list[str]
@@ -81,6 +82,7 @@ class AnalysisSnapshot:
         self.selected_slice = -1
         self.section_lines = []
         self.strings_lines = []
+        self.string_hex_previews = []
         self.import_lines = []
         self.export_lines = []
         self.relocation_lines = []
@@ -260,7 +262,7 @@ def snapshot_from_bytes(path: str, data: list[int], requested_address: int = 0,
         thin: list[int] = copy_macho_slice(data, selected)
         result: AnalysisSnapshot = snapshot_from_image(path, thin, requested_address,
                                                        requested_section, analysis_limit,
-                                                       runtime_trace_path, runtime_maps_path)
+                                                       runtime_trace_path, runtime_maps_path, "slice+")
         result.slice_choices = choices
         result.selected_slice = slice_index
         result.status = result.status + " · slice " + str(slice_index) \
@@ -279,9 +281,23 @@ def snapshot_from_bytes(path: str, data: list[int], requested_address: int = 0,
     return summary
 
 
+def hex_preview(data: list[int], file_offset: int, size: int, address: int,
+                prefix: str = "") -> list[str]:
+    rows: list[str] = []
+    if file_offset < 0 or file_offset >= len(data):
+        return rows
+    count: int = min(64, min(size, len(data) - file_offset))
+    for cursor in range(0, count, 16):
+        start: int = file_offset + cursor
+        row: list[int] = data[start:start + min(16, count - cursor)]
+        rows.append(prefix + str(address + cursor) + ": " + format_bytes(row))
+    return rows
+
+
 def snapshot_from_image(path: str, data: list[int], requested_address: int,
                         requested_section: str, analysis_limit: int,
-                        runtime_trace_path: str, runtime_maps_path: str) -> AnalysisSnapshot:
+                        runtime_trace_path: str, runtime_maps_path: str,
+                        string_offset_prefix: str = "file+") -> AnalysisSnapshot:
     result: AnalysisSnapshot = AnalysisSnapshot()
     result.file_name = path
     load_runtime_evidence(result, runtime_trace_path)
@@ -313,16 +329,15 @@ def snapshot_from_image(path: str, data: list[int], requested_address: int,
             result.memory_lines.append("image " + section.name + " @"
                 + str(section.address) + " size=" + str(section.size)
                 + " file=" + str(section.file_offset))
-    extracted_strings = extract_strings(data, info.sections, 4)
+    extracted_strings = extract_strings(data, info.sections, 4, 64, 96)
     for item in extracted_strings:
-        if item.address == 0:
-            result.strings_lines.append("@file+" + str(item.offset)
-                                       + "  " + item.text)
-        else:
-            result.strings_lines.append("@" + str(item.address) + "  "
-                                       + item.text)
-        if len(result.strings_lines) >= 64:
-            break
+        location: str = string_offset_prefix + str(item.offset)
+        if item.address != 0:
+            location = location + "  VA " + str(item.address)
+        result.strings_lines.append(location + "  " + item.text)
+        preview: list[str] = hex_preview(data, item.offset, len(item.text), item.offset, string_offset_prefix)
+        rendered: str = "\n".join(preview)
+        result.string_hex_previews.append(rendered)
     symbols: list[SymbolInfo] = parse_symbols(data)
     jni_result = analyze_jni_evidence(data, info, symbols, relocations)
     jni_text: str = render_jni_evidence(jni_result)
@@ -608,24 +623,7 @@ def snapshot_from_image(path: str, data: list[int], requested_address: int,
         if info.machine == "arm":
             abi_architecture = "arm32"
         abi_signature = infer_abi_signature([], abi_architecture)
-        hex_count: int = selected_size
-        if hex_count > 64:
-            hex_count = 64
-        hex_cursor: int = 0
-        while hex_cursor < hex_count:
-            hex_text: str = str(decode_address + hex_cursor) + ": "
-            column: int = 0
-            while column < 16 and hex_cursor + column < hex_count:
-                byte_value: int = data[file_offset + hex_cursor + column]
-                high: int = byte_value // 16
-                low: int = byte_value % 16
-                digits: str = "0123456789ABCDEF"
-                hex_text = hex_text + digits[high] + digits[low]
-                if column != 15 and hex_cursor + column + 1 < hex_count:
-                    hex_text = hex_text + " "
-                column = column + 1
-            result.hex_lines.append(hex_text)
-            hex_cursor = hex_cursor + 16
+        result.hex_lines = hex_preview(data, file_offset, selected_size, decode_address)
         if info.machine == "arm64":
             decoded_arm64 = decode_arm64_block(data, file_offset,
                                                decode_address,
