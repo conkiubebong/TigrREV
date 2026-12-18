@@ -20,7 +20,17 @@ bitness and native entry point of each artifact and records its byte count
 and SHA-256 in `out/release-manifest.json`. The manifest captures the source
 commit, whether the checkout was clean, and the DaoMai version. It also
 records the Windows CLI and desktop smoke checks and the Linux CLI check in
-WSL. Android, macOS and WASM entries have build and header verification.
+WSL. macOS entries have build and header verification.
+With `-AndroidDeviceSerial SERIAL`, the gate stages both Android CLI
+artifacts on the specified ADB device. It checks the SHA-256 there, runs
+`version` and ELF inspection, and removes the temporary files. The device
+must support both `arm64-v8a` and `armeabi-v7a`. Use `-Adb PATH` when the
+ADB executable is outside `PATH`. Without a device serial the Android
+entries have build and header verification.
+With `-RunWasmTarget`, Node.js runs the two compiled WASM test modules and
+the manifest records the Node.js version. The check runs each module's
+`_start` and requires its test completion line. Without this switch the WASM
+entries have build and header verification.
 
 `-SkipTests` rebuilds the same matrix and retains the runtime smoke checks.
 It skips the full regression suite and records `full_test_suite=false`.

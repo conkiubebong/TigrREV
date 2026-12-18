@@ -1,5 +1,8 @@
 param(
-    [switch]$SkipTests
+    [switch]$SkipTests,
+    [switch]$RunWasmTarget,
+    [string]$AndroidDeviceSerial,
+    [string]$Adb = "adb"
 )
 
 $ErrorActionPreference = "Stop"
@@ -12,6 +15,9 @@ try {
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     $toolchain = & daomai --version
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    if ($RunWasmTarget) {
+        $node = Get-Command node -CommandType Application
+    }
 
     & (Join-Path $repoRoot "scripts\test.ps1") `
         -IncludeTargetSpecific -RunLinuxTarget -BuildOnly:$SkipTests
@@ -40,6 +46,20 @@ try {
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
     $artifacts = @(& (Join-Path $PSScriptRoot "verify-release-artifacts.ps1") -ArtifactDirectory out)
+    $runtimeSmoke = @("windows-x64 cli version", "windows-x64 desktop startup", "linux-x64 cli version via WSL")
+    if ($RunWasmTarget) {
+        & $node.Source (Join-Path $PSScriptRoot "test-release-wasm.mjs") out
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        $nodeVersion = & $node.Source --version
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        $runtimeSmoke += "wasm32 decoder and decompiler tests via Node.js $nodeVersion"
+    }
+    if ($AndroidDeviceSerial) {
+        $androidSmoke = @(& (Join-Path $PSScriptRoot "test-release-android.ps1") `
+            -DeviceSerial $AndroidDeviceSerial -ArtifactDirectory out -Adb $Adb)
+        $androidSmoke | ForEach-Object { Write-Host $_ }
+        $runtimeSmoke += $androidSmoke
+    }
     $builtCommit = & git rev-parse HEAD
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     $builtStatus = @(& git status --porcelain)
@@ -55,7 +75,7 @@ try {
         toolchain = $toolchain
         checked_at_utc = [DateTime]::UtcNow.ToString("o")
         full_test_suite = -not $SkipTests
-        runtime_smoke = @("windows-x64 cli version", "windows-x64 desktop startup", "linux-x64 cli version via WSL")
+        runtime_smoke = $runtimeSmoke
         artifacts = $artifacts
     }
     $manifest | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath out\release-manifest.json -Encoding UTF8
