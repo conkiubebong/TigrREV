@@ -652,10 +652,11 @@ def snapshot_from_image(path: str, data: list[int], requested_address: int,
         else:
             decoded_x86: list[Instruction] = decode_block(data, file_offset,
                                                            selected_address,
+                                                           selected_size,
                                                            selected_size)
             lifted_x86: list[IrInstruction] = lift_block(decoded_x86)
-            abi_signature = infer_abi_signature(lifted_x86,
-                                                abi_architecture)
+            convention: str = "windows-x64" if info.format == "PE" else ""
+            abi_signature = infer_abi_signature(lifted_x86, abi_architecture, 0, -1, convention)
             graph = build_cfg(lifted_x86)
             session = build_analysis_session(lifted_x86, info,
                                              analysis_symbols, 0,
@@ -666,7 +667,7 @@ def snapshot_from_image(path: str, data: list[int], requested_address: int,
                 result.xref_lines.append(str(xref.source) + " -> "
                                          + str(xref.target) + " ["
                                          + xref.kind + "]")
-            function_ssa = build_ssa(graph, lifted_x86)
+            function_ssa = build_ssa(graph, lifted_x86, False, False, -1, convention)
             for x86_instruction in decoded_x86:
                 x86_text: str = str(x86_instruction.address) + ": " \
                     + x86_instruction.mnemonic

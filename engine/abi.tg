@@ -22,7 +22,7 @@ def argument_value(register: str) -> str:
     return "arg_" + register
 
 
-def call_argument_registers(architecture: str) -> list[str]:
+def call_argument_registers(architecture: str, convention: str = "") -> list[str]:
     """Integer/pointer argument registers in ABI order for call sites."""
     if architecture == "arm64":
         return ["x0", "x1", "x2", "x3", "x4", "x5", "x6", "x7"]
@@ -30,6 +30,8 @@ def call_argument_registers(architecture: str) -> list[str]:
         return ["r0", "r1", "r2", "r3"]
     if architecture == "riscv":
         return ["x10", "x11", "x12", "x13", "x14", "x15", "x16", "x17"]
+    if architecture == "x86-64" and convention == "windows-x64":
+        return ["rcx", "rdx", "r8", "r9"]
     return ["rdi", "rsi", "rdx", "rcx", "r8", "r9"]
 
 

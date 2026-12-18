@@ -287,7 +287,7 @@ def discovered_arguments(function: SsaFunction, symbols: list[SymbolInfo]) -> li
         # order or an earlier argument slot is unused by the body.
         ordered: list[str] = []
         used_count: int = 0
-        registers: list[str] = call_argument_registers(function.architecture)
+        registers: list[str] = call_argument_registers(function.architecture, function.convention)
         for register in registers:
             argument: str = argument_value(register)
             ordered.append(argument)
@@ -301,9 +301,11 @@ def discovered_arguments(function: SsaFunction, symbols: list[SymbolInfo]) -> li
     return result
 
 
-def known_abi_arguments(name: str) -> list[str]:
+def known_abi_arguments(name: str, convention: str = "") -> list[str]:
     """Keep mandatory entry-point arity when the body never reads an argument."""
     if name == "JNI_OnLoad" or name == "JNI_OnUnload":
+        if convention == "windows-x64":
+            return ["arg_rcx", "arg_rdx"]
         return ["arg_x0", "arg_x1"]
     return []
 
@@ -449,7 +451,7 @@ def render_tigr_source_named_symbols(function: SsaFunction, name: str,
                 has_sign_extension = True
             if "word_load_at" in instruction_return.effects:
                 has_word_load_at = True
-    arguments: list[str] = known_abi_arguments(name)
+    arguments: list[str] = known_abi_arguments(name, function.convention)
     discovered: list[str] = discovered_arguments(function, symbols)
     for argument in discovered:
         if argument not in arguments:

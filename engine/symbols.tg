@@ -474,6 +474,54 @@ def pe_rva_offset(data: list[int], info: BinaryInfo, rva: int,
     return -1
 
 
+def pe_x64_runtime_sizes(data: list[int], info: BinaryInfo) -> dict[int, int]:
+    """Read non-overlapping executable ranges from the PE exception directory."""
+    sizes: dict[int, int] = {}
+    if info.bits != 64 or info.machine != "x86-64":
+        return sizes
+    header: int = read_u32(data, 0x3C)
+    optional: int = header + 24
+    if read_u16(data, header + 20) < 144 or read_u32(data, optional + 108) < 4:
+        return sizes
+    table_rva: int = read_u32(data, optional + 136)
+    table_size: int = read_u32(data, optional + 140)
+    if table_rva <= 0 or table_size <= 0 or table_size % 12 != 0 or table_size > 3145728:
+        return sizes
+    table_offset: int = pe_rva_offset(data, info, table_rva, table_size)
+    if table_offset < 0:
+        return sizes
+    previous_end: int = 0
+    for index in range(table_size // 12):
+        entry: int = table_offset + index * 12
+        start: int = read_u32(data, entry)
+        end: int = read_u32(data, entry + 4)
+        unwind_rva: int = read_u32(data, entry + 8)
+        unwind_offset: int = pe_rva_offset(data, info, unwind_rva, 4)
+        if start <= 0 or start < previous_end or end <= start or unwind_rva <= 0 \
+                or unwind_rva % 4 != 0 or unwind_offset < 0:
+            return {}
+        executable: bool = False
+        for section in info.sections:
+            if section.flags & 0x20000000 != 0 and start >= section.address \
+                    and end - section.address <= min(section.size, section.file_size):
+                executable = True
+                break
+        if not executable:
+            return {}
+        previous_end = end
+        version: int = data[unwind_offset] & 7
+        flags: int = data[unwind_offset] >> 3
+        if (version != 1 and version != 2) or flags & 4 != 0:
+            # Chained unwind entries describe fragments rather than complete functions.
+            continue
+        codes: int = data[unwind_offset + 2]
+        unwind_size: int = 4 + ((codes + 1) & ~1) * 2 + (4 if flags & 3 != 0 else 0)
+        if pe_rva_offset(data, info, unwind_rva, unwind_size) < 0:
+            return {}
+        sizes[start] = end - start
+    return sizes
+
+
 def parse_pe_symbols(data: list[int], symbols: list[SymbolInfo]) -> None:
     """Read bounded named exports from a little-endian PE image."""
     info: BinaryInfo = inspect_bytes(data)
@@ -502,6 +550,7 @@ def parse_pe_symbols(data: list[int], symbols: list[SymbolInfo]) -> None:
                                          name_count * 2)
     if functions_offset < 0 or names_offset < 0 or ordinals_offset < 0:
         return
+    runtime_sizes: dict[int, int] = pe_x64_runtime_sizes(data, info)
     for i in range(name_count):
         name_rva: int = read_u32(data, names_offset + i * 4)
         name_offset: int = pe_rva_offset(data, info, name_rva, 1)
@@ -515,7 +564,8 @@ def parse_pe_symbols(data: list[int], symbols: list[SymbolInfo]) -> None:
             and function_rva < export_rva + export_size
         if name == "" or function_rva <= 0 or is_forwarder:
             continue
-        candidate: SymbolInfo = SymbolInfo(name, function_rva, 0, "func",
+        size: int = runtime_sizes[function_rva] if function_rva in runtime_sizes else 0
+        candidate: SymbolInfo = SymbolInfo(name, function_rva, size, "func",
                                             "global", True)
         if not duplicate_symbol(symbols, candidate):
             symbols.append(candidate)

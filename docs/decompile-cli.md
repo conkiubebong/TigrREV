@@ -39,8 +39,25 @@ emitted as arithmetic on SSA values. The base, scaled index and signed
 displacement produce a result modulo 2^32. The exporter keeps argument
 slots in SysV order even when a base or index reads a later argument first.
 RIP-relative and stack-based addresses still require target runtime
-evidence. x86-64 PE candidates that use arguments report the Windows calling
-convention as unresolved.
+evidence.
+
+For x86-64 PE, TigrRev reads the file-backed exception directory to size
+named exports with a matching runtime-function record. It validates the
+ordered executable ranges and associated unwind headers before using the
+sizes. Chained unwind fragments retain their existing inferred boundaries.
+[Microsoft x64 exception-handling format](https://learn.microsoft.com/en-us/cpp/build/exception-handling-x64)
+
+The PE scalar model uses `RCX`, `RDX`, `R8` and `R9` in argument order.
+It preserves unused earlier slots when a later slot is live and invalidates
+volatile integer registers after opaque calls. Stack arguments, shadow space,
+mixed floating-point signatures and opaque callees require additional
+evidence. [Microsoft x64 calling convention](https://learn.microsoft.com/en-us/cpp/build/x64-calling-convention)
+
+Rebuild `tests/fixtures/acceptance-win64.c` with MinGW GCC using `-O2 -shared`.
+Resolve `fourth` and `mixed` with `symbols`, then use `export-tigr` with their
+decimal RVAs. Compare the emitted functions with calls to the original DLL
+using a four-argument unsigned 32-bit contract. `on_stack` is the negative
+case because it reads the fifth argument from the caller's stack.
 
 ## Batch export index
 
@@ -63,8 +80,10 @@ inside the decode window. Duplicate addresses are emitted once. Passing
 over executable sections; direct-call and prologue seeds discovered there are
 added as `source=callgraph-seed` after metadata candidates. Omitting it keeps
 the operation metadata-only, so ABI status is `unknown` for candidates outside
-the window. A failed function does not stop later functions; the command
-returns a non-zero status and records the failure in the index.
+the window. For Windows x64 PE exports sized by runtime function records,
+the ABI evidence comes from a decode starting at the export address if the
+whole function fits within `MAX_BYTES`. The command continues after an
+individual failure, records it in the index, and returns a non-zero status.
 
 Example:
 

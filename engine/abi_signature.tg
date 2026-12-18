@@ -1,6 +1,7 @@
 """Conservative ABI signature evidence from lifted TigrIL instructions."""
 
 from engine.ir import IrInstruction
+from engine.abi import call_argument_registers
 
 
 class AbiArgument:
@@ -19,6 +20,7 @@ class AbiArgument:
 
 class AbiSignature:
     architecture: str
+    convention: str
     arguments: list[AbiArgument]
     return_register: str
     return_type: str
@@ -26,20 +28,15 @@ class AbiSignature:
 
     def __init__(self, architecture: str) -> None:
         self.architecture = architecture
+        self.convention = ""
         self.arguments = []
         self.return_register = "unknown"
         self.return_type = "unknown"
         self.return_confidence = "unknown"
 
 
-def abi_registers(architecture: str) -> list[str]:
-    if architecture == "arm64":
-        return ["x0", "x1", "x2", "x3", "x4", "x5", "x6", "x7"]
-    if architecture == "arm32" or architecture == "thumb":
-        return ["r0", "r1", "r2", "r3"]
-    if architecture == "riscv":
-        return ["x10", "x11", "x12", "x13", "x14", "x15", "x16", "x17"]
-    return ["rdi", "rsi", "rdx", "rcx", "r8", "r9"]
+def abi_registers(architecture: str, convention: str = "") -> list[str]:
+    return call_argument_registers(architecture, convention)
 
 
 def return_register(architecture: str) -> str:
@@ -89,14 +86,15 @@ def infer_argument_type(instructions: list[IrInstruction],
 
 def infer_abi_signature(instructions: list[IrInstruction],
                         architecture: str, start: int = 0,
-                        stop: int = -1) -> AbiSignature:
+                        stop: int = -1, convention: str = "") -> AbiSignature:
     """Infer ABI facts from the borrowed instruction window [start, stop)."""
     if start < 0:
         start = 0
     if stop == -1 or stop > len(instructions):
         stop = len(instructions)
     result: AbiSignature = AbiSignature(architecture)
-    registers: list[str] = abi_registers(architecture)
+    result.convention = convention
+    registers: list[str] = abi_registers(architecture, convention)
     written: list[str] = []
     used: list[str] = []
     for index in range(start, stop):
@@ -132,7 +130,7 @@ def apply_known_abi_contract(signature: AbiSignature, name: str) -> None:
     """Add an exact, caller-supplied ABI contract without hiding raw evidence."""
     if name != "JNI_OnLoad" and name != "JNI_OnUnload":
         return
-    registers: list[str] = abi_registers(signature.architecture)
+    registers: list[str] = abi_registers(signature.architecture, signature.convention)
     if len(registers) < 2:
         return
     required: list[str] = [registers[0], registers[1]]
@@ -162,6 +160,8 @@ def apply_known_abi_contract(signature: AbiSignature, name: str) -> None:
 
 def render_abi_signature(signature: AbiSignature) -> str:
     lines: list[str] = ["architecture=" + signature.architecture]
+    if signature.convention != "":
+        lines.append("calling_convention=" + signature.convention)
     for argument in signature.arguments:
         lines.append("argument=" + argument.register + " type="
                      + argument.type_name + " confidence="

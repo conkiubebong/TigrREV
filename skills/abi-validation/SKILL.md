@@ -10,3 +10,9 @@ range and verify that the instruction encodings and register effects
 fit the declared scalar ABI.
 Run the caller and linked callee together through the
 [APK fixture replay](../../docs/architecture/apk-context.md#declare-the-abi-of-a-direct-elf-call).
+
+For x86-64 PE scalar functions, get named bounds from valid PE runtime
+function records where available. Seed `RCX`, `RDX`, `R8`, and `R9` in
+Windows ABI order and preserve the earlier slots if only a late argument
+is live. Compare against a native DLL made from the same fixture. Validate
+a fifth argument as a separate unsupported stack case.

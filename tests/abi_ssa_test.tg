@@ -39,7 +39,25 @@ def test_implicit_entry_machine_state_seed() -> None:
     assert values[1] == "entry_x19"
 
 
+def test_windows_argument_seed_and_opaque_call() -> None:
+    read: IrInstruction = IrInstruction(0x4000, 2, "reg.add_reg")
+    read.architecture = "x86-64"
+    read.reads = ["rcx", "rdx", "r8", "r9", "rdi"]
+    call: IrInstruction = IrInstruction(0x4002, 5, "control.call")
+    after: IrInstruction = IrInstruction(0x4007, 2, "reg.move")
+    after.reads = ["rcx", "r9", "rax"]
+    instructions: list[IrInstruction] = [read, call, after]
+    function: SsaFunction = build_ssa(build_cfg(instructions), instructions, False, False, -1, "windows-x64")
+    block = function.blocks[0]
+    args: list[str] = ["arg_rcx", "arg_rdx", "arg_r8", "arg_r9"]
+    assert block.instructions[0].reads[4] == "undef"
+    assert block.instructions[1].call_arguments == args
+    assert block.instructions[2].reads[0] == "undef" and block.instructions[2].reads[1] == "undef"
+    assert block.instructions[2].reads[2] == "rax#1"
+
+
 test_arm64_argument_seed()
 test_sysv_argument_seed()
 test_implicit_entry_machine_state_seed()
+test_windows_argument_seed_and_opaque_call()
 print("ABI SSA tests: ok")

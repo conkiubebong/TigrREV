@@ -5,7 +5,8 @@ import fs
 from engine.binary import BinaryInfo, SectionInfo, inspect_bytes, read_u32
 from formats.macho_universal import (MachoSlice, MachoUniversal, copy_macho_slice,
                                      read_macho_universal)
-from apps.cli.decompile import (decompile_file, decompile_name_file, find_range,
+from apps.cli.decompile import (decompile_file, decompile_name_file,
+                                executable_file_offset, find_range,
                                 merge_function_seeds, normalize_thumb_addresses)
 from engine.callgraph import callee_label, indirect_slot_target
 from engine.diff import BinaryDiff, diff_bytes
@@ -1656,6 +1657,24 @@ def export_tigr_index_file(path: str, output_index: str,
             + " end_source=" + end_source \
             + " output=" + output_path \
             + " status=" + status + "\n"
+        abi_convention: str = "windows-x64" if info.format == "PE" and info.machine == "x86-64" else ""
+        # A trusted PE export does not depend on the discovery scan decoding
+        # correctly from the start of the section.
+        if abi_convention != "" and symbol.size > 0 and symbol.size <= max_bytes \
+                and candidate_sources[index] == "symbol" and result == 0:
+            function_offset: int = executable_file_offset(
+                info, symbol.address, symbol.size, len(data))
+            if function_offset >= 0:
+                export_instructions: list[IrInstruction] = lift_block(decode_block(
+                    data, function_offset, symbol.address, symbol.size, symbol.size))
+                abi_start_result = infer_abi_signature(
+                    export_instructions, info.machine, 0, -1, abi_convention)
+                apply_known_abi_contract(abi_start_result, symbol.name)
+                export_signature: str = render_abi_signature(abi_start_result).replace("\n", ";")
+                manifest = manifest + "abi_address=" + str(symbol.address) \
+                    + " status=ok " + export_signature + "\n"
+                fs.write_text(output_index, manifest)
+                continue
         abi_start: int = -1
         for instruction_index in range(len(analysis_instructions)):
             if analysis_instructions[instruction_index].address \
@@ -1680,7 +1699,7 @@ def export_tigr_index_file(path: str, output_index: str,
             if info.machine == "arm":
                 abi_architecture = "arm32"
             abi_result = infer_abi_signature(analysis_instructions,
-                                             abi_architecture, abi_start, abi_stop)
+                                             abi_architecture, abi_start, abi_stop, abi_convention)
             apply_known_abi_contract(abi_result, symbol.name)
             signature = render_abi_signature(abi_result).replace("\n", ";")
             manifest = manifest + "abi_address=" + str(symbol.address) \

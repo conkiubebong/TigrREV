@@ -70,11 +70,13 @@ class SsaFunction:
     entry: int
     blocks: list[SsaBlock]
     architecture: str
+    convention: str
 
     def __init__(self, entry: int) -> None:
         self.entry = entry
         self.blocks = []
         self.architecture = "x86-64"
+        self.convention = ""
 
 
 class RegisterState:
@@ -453,7 +455,7 @@ def simplify_register_phis(function: SsaFunction, has_calls: bool) -> None:
                 block.phis.pop(index)
 
 
-def seed_entry_arguments(state: RegisterState, architecture: str) -> None:
+def seed_entry_arguments(state: RegisterState, architecture: str, convention: str) -> None:
     if architecture == "riscv":
         abi_registers: list[str] = call_argument_registers(architecture)
         for register in abi_registers:
@@ -468,7 +470,11 @@ def seed_entry_arguments(state: RegisterState, architecture: str) -> None:
         set_value(state, "sp", "stack_entry")
         set_value(state, "lr", "return_link")
         return
-    registers: list[str] = argument_registers()
+    registers: list[str] = []
+    if convention == "windows-x64":
+        registers = call_argument_registers(architecture, convention)
+    else:
+        registers = argument_registers()
     for register in registers:
         set_value(state, register, argument_value(register))
     # The incoming stack pointer is an implicit ABI value, not a missing input.
@@ -614,7 +620,7 @@ def promote_rv64_stack_locals(function: SsaFunction,
 
 def build_ssa(graph: ControlFlowGraph, instructions: list[IrInstruction],
               rv64_stack_locals: bool = False, arm64_scalar_calls: bool = False,
-              dex_register_count: int = -1) -> SsaFunction:
+              dex_register_count: int = -1, convention: str = "") -> SsaFunction:
     counters: RegisterState = RegisterState(dex_register_count)
     outputs: list[RegisterState] = []
     memory_outputs: list[MemoryState] = []
@@ -623,7 +629,8 @@ def build_ssa(graph: ControlFlowGraph, instructions: list[IrInstruction],
         memory_outputs.append(MemoryState())
     function: SsaFunction = SsaFunction(graph.entry)
     function.architecture = infer_architecture(instructions)
-    call_registers: list[str] = call_argument_registers(function.architecture)
+    function.convention = convention
+    call_registers: list[str] = call_argument_registers(function.architecture, convention)
     call_clobbers: list[str] = []
     provisional_registers: list[str] = []
     has_scalar_call: bool = False
@@ -637,6 +644,8 @@ def build_ssa(graph: ControlFlowGraph, instructions: list[IrInstruction],
         call_clobbers = riscv_call_clobbers()
     if arm64_analysis:
         call_clobbers = arm64_scalar_call_clobbers()
+    if convention == "windows-x64":
+        call_clobbers = ["rax", "eax", "rcx", "rdx", "r8", "r9", "r10", "r11"]
     if scalar_analysis:
         for source in instructions:
             for register in source.reads + source.writes:
@@ -661,7 +670,7 @@ def build_ssa(graph: ControlFlowGraph, instructions: list[IrInstruction],
         state: RegisterState = incoming_state(graph, block, outputs, counters, ssa_block,
                                               block_index_value, provisional_registers)
         if dex_register_count < 0 and block.start == graph.entry and len(block.predecessors) == 0:
-            seed_entry_arguments(state, function.architecture)
+            seed_entry_arguments(state, function.architecture, convention)
         memory_state: MemoryState = incoming_memory(graph, block, memory_outputs)
         local_arm64_cmp: int = -1
         for address in block.addresses:

@@ -1,4 +1,4 @@
-from engine.abi_signature import (apply_known_abi_contract,
+from engine.abi_signature import (AbiSignature, apply_known_abi_contract,
                                   infer_abi_signature,
                                   render_abi_signature)
 from engine.ir import IrInstruction
@@ -70,6 +70,14 @@ def test_abi_window_excludes_adjacent_functions() -> None:
 
 test_abi_signature_preserves_pointer_uncertainty()
 test_abi_signature_tracks_sysv_integer_argument()
+win64_read: IrInstruction = IrInstruction(0x2100, 3, "reg.move")
+win64_read.reads = ["r9", "rdi", "rdx"]
+win64_instructions: list[IrInstruction] = [win64_read]
+win64_signature: AbiSignature = infer_abi_signature(win64_instructions, "x86-64", 0, -1, "windows-x64")
+assert len(win64_signature.arguments) == 2
+assert win64_signature.arguments[0].register == "rdx"
+assert win64_signature.arguments[1].register == "r9"
+assert "calling_convention=windows-x64" in render_abi_signature(win64_signature)
 test_known_jni_contract_is_explicit()
 test_unknown_name_does_not_get_jni_contract()
 test_abi_window_excludes_adjacent_functions()

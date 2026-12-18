@@ -21,8 +21,7 @@ from engine.ssa import SsaFunction, build_ssa
 from engine.structured import render_structured_function_named_symbols
 from engine.symbols import (SymbolInfo, append_sectionless_x86_imports, dex_exception_limit,
                             parse_dex_method_names, parse_symbols)
-from engine.tigr_source import (TigrSourceResult, discovered_arguments, render_register_leaf,
-                                render_tigr_source_named_symbols)
+from engine.tigr_source import TigrSourceResult, render_register_leaf, render_tigr_source_named_symbols
 from engine.unwind import parse_eh_frame_hdr
 from engine.wasm_decompiler import render_wasm_body
 from engine.wasm_functions import WasmFunctionIndex, read_wasm_functions
@@ -455,7 +454,8 @@ def decompile_binary(data: list[int], info: BinaryInfo, symbols: list[SymbolInfo
             if instruction.opcode == "control.call" and instruction.target not in targets:
                 targets.append(instruction.target)
         append_sectionless_x86_imports(data, info, targets, symbols)
-        function_ssa = build_ssa(build_cfg(lifted_x86), lifted_x86)
+        convention: str = "windows-x64" if info.format == "PE" else ""
+        function_ssa = build_ssa(build_cfg(lifted_x86), lifted_x86, False, False, -1, convention)
         final_session = build_analysis_session(lifted_x86, info, symbols,
                                                address, [], unwind_starts)
     else:
@@ -491,13 +491,6 @@ def decompile_binary(data: list[int], info: BinaryInfo, symbols: list[SymbolInfo
                                                    output_symbol, symbols, bodies)
         source = render_tigr_source_named_symbols(function_ssa,
                                                   display_name, symbols, bodies, linked_effects)
-        if info.format == "PE" and info.machine == "x86-64":
-            arguments_pe: list[str] = discovered_arguments(function_ssa, symbols)
-            if len(arguments_pe) > 0:
-                warning_pe_abi: str = "Windows x64 argument positions require a target ABI model"
-                source.source = source.source + "\n# - " + warning_pe_abi
-                source.complete = False
-                source.warnings.append(warning_pe_abi)
         if elided_frame:
             source.source = "# Private AArch64 ABI frame verified from the ELF instruction range.\n" + source.source
         if trace_entry and not exact_symbol:

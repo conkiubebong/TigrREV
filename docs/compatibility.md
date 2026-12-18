@@ -26,6 +26,11 @@ type recovery, control-flow reconstruction, and platform privileges remain
 bounded and are reported through explicit unknown records, confidence values,
 or warnings.
 
+PE x86-64 ABI reports add `calling_convention=windows-x64`. SysV x86-64
+reports retain the default register order. The Windows x64 scalar model
+reports observed register uses without inferring a full source-language
+prototype. [Decompiler and ABI scope](decompile-cli.md)
+
 Project manifests and cache indexes contain metadata and an optional input
 SHA-256 only. They must not contain executable bytes, APKs, shared libraries,
 RAM captures, or generated candidate source; keep those work products under
