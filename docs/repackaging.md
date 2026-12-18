@@ -58,6 +58,28 @@ requested candidate function name with that integer ABI. It is useful for
 proving packaging and call boundaries, not for pretending that arbitrary
 JNI/native signatures are equivalent.
 
+### Replay a native x86-64 scalar candidate
+
+Compile `tests/fixtures/acceptance-compiler.c` as a Linux x86-64 shared
+library with `gcc -O2 -fPIC -shared`, then locate its `arithmetic` symbol.
+The measured build used address `4368`. Export that bounded function and
+package the resulting Tigr with the declared arity of two.
+
+```powershell
+.\out\tigrrev.exe export-tigr work\reference-x64.so 4368 work\arithmetic.tg
+.\scripts\package-tigr-candidate.ps1 -CandidatePath work\arithmetic.tg `
+  -FunctionName arithmetic -Arity 2 -ProjectDir work\arithmetic-package `
+  -OutputPath work\arithmetic.so
+```
+
+To check the result, build a CSV with a direct call to the original C
+function for each pair of inputs. Its arguments and result use `uint32_t`.
+The Tigr library uses `tigrrev-i64/1`, consumes the low 32 bits of each
+argument and returns the zero-extended result. In WSL, replay the same
+CSV with `candidate_abi_harness.py --cases` and contract
+`tigrrev-i64/1:arithmetic:2`. Include signed host inputs and inputs with
+bits set above bit 31 to exercise truncation and wraparound.
+
 The packaging helper now rejects output paths outside ignored local-work
 directories and runs `verify-shared-library-abi.ps1` after the compiler. The
 DaoMai toolchain currently reports that shared libraries are unsupported

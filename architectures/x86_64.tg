@@ -7,6 +7,10 @@ class Instruction:
     mnemonic: str
     operands: str
     operand_bits: int
+    address_base: str
+    address_index: str
+    address_scale: int
+    address_displacement: int
 
     def __init__(self, address: int, size: int, mnemonic: str,
                  operands: str, operand_bits: int = 0) -> None:
@@ -15,6 +19,10 @@ class Instruction:
         self.mnemonic = mnemonic
         self.operands = operands
         self.operand_bits = operand_bits
+        self.address_base = ""
+        self.address_index = ""
+        self.address_scale = -1
+        self.address_displacement = 0
 
 
 def invalid(address: int) -> Instruction:
@@ -34,12 +42,11 @@ def u32(data: list[int], offset: int) -> int:
             + data[offset + 2] * 65536 + data[offset + 3] * 16777216)
 
 
-def u64(data: list[int], offset: int) -> int:
+def mov_immediate64(data: list[int], offset: int) -> int:
     low: int = u32(data, offset)
     high: int = u32(data, offset + 4)
-    if low < 0 or high < 0:
-        return -1
-    return low + high * 4294967296
+    # Keep the encoded bits in Tigr's signed 64-bit representation.
+    return (signed32(high) << 32) | low
 
 
 def signed8(value: int) -> int:
@@ -108,10 +115,19 @@ def full_register_for_dword(name: str) -> str:
 class ModRmMemory:
     size: int
     operand: str
+    base: str
+    index: str
+    scale: int
+    displacement: int
 
-    def __init__(self, size: int, operand: str) -> None:
+    def __init__(self, size: int, operand: str, base: str = "", index: str = "",
+                 scale: int = 0, displacement: int = 0) -> None:
         self.size = size
         self.operand = operand
+        self.base = base
+        self.index = index
+        self.scale = scale
+        self.displacement = displacement
 
 
 def modrm_memory(data: list[int], offset: int, address: int,
@@ -153,14 +169,16 @@ def modrm_memory(data: list[int], offset: int, address: int,
         displacement = signed32(displacement_word)
         size = size + 4
     if rip_relative:
-        return ModRmMemory(size, memory_operand("rip", address + bytes_before_modrm + size + displacement))
+        return ModRmMemory(size, memory_operand("rip", address + bytes_before_modrm + size + displacement), "rip")
     if base == "":
         if index_name == "":
-            return ModRmMemory(size, "[" + str(displacement) + "]")
-        return ModRmMemory(size, memory_operand(index_name + "*" + str(scale), displacement))
+            return ModRmMemory(size, "[" + str(displacement) + "]", "", "", 0, displacement)
+        return ModRmMemory(size, memory_operand(index_name + "*" + str(scale), displacement),
+                           "", index_name, scale, displacement)
     if index_name != "":
-        return ModRmMemory(size, scaled_memory_operand(base, index_name, scale, displacement))
-    return ModRmMemory(size, memory_operand(base, displacement))
+        return ModRmMemory(size, scaled_memory_operand(base, index_name, scale, displacement),
+                           base, index_name, scale, displacement)
+    return ModRmMemory(size, memory_operand(base, displacement), base, "", 0, displacement)
 
 
 def decode_lea(data: list[int], offset: int, address: int, rex: int = 0) -> Instruction:
@@ -172,8 +190,13 @@ def decode_lea(data: list[int], offset: int, address: int, rex: int = 0) -> Inst
     register: int = ((data[modrm_offset] >> 3) & 7) + (8 if (rex & 4) != 0 else 0)
     wide: bool = (rex & 8) != 0
     name: str = register64_extended(register) if wide else register32_extended(register)
-    return Instruction(address, prefix_size + 1 + memory.size, "lea", name + ", " + memory.operand,
-                       64 if wide else 32)
+    result: Instruction = Instruction(address, prefix_size + 1 + memory.size, "lea", name + ", " + memory.operand,
+                                      64 if wide else 32)
+    result.address_base = memory.base
+    result.address_index = memory.index
+    result.address_scale = memory.scale
+    result.address_displacement = memory.displacement
+    return result
 
 
 def decode_dword_binary(data: list[int], offset: int, address: int, op: int, rex: int = 0) -> Instruction:
@@ -250,9 +273,9 @@ def decode_one(data: list[int], offset: int, address: int) -> Instruction:
             return Instruction(address, 2, "pop",
                                register64_extended((rex_op - 0x58) + rex_b))
         if rex_w and rex_op >= 0xB8 and rex_op <= 0xBF:
-            value_rex: int = u64(data, offset + 2)
-            if value_rex < 0:
+            if byte_at(data, offset + 9) < 0:
                 return invalid(address)
+            value_rex: int = mov_immediate64(data, offset + 2)
             destination_rex: str = register64_extended(
                 (rex_op - 0xB8) + rex_b)
             return Instruction(address, 10, "mov",
@@ -751,11 +774,6 @@ def decode_one(data: list[int], offset: int, address: int) -> Instruction:
                                        rm_compare + ", " + reg_compare)
                 return Instruction(address, 3, "cmp",
                                    reg_compare + ", " + rm_compare)
-        if op2 == 0xB8:
-            value64: int = u64(data, offset + 2)
-            if value64 < 0:
-                return invalid(address)
-            return Instruction(address, 10, "mov", "rax, " + str(value64))
         # Common frame-relative ModR/M forms emitted by native compilers.
         if op2 == 0x8B or op2 == 0x89:
             modrm: int = byte_at(data, offset + 2)

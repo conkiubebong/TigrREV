@@ -262,7 +262,18 @@ def lift_instruction(instruction: Instruction) -> IrInstruction:
                     ir.effects.append("wrap_u32")
             if "[" in parts[1]:
                 ir.effects.append("address_of=" + ("memory" + parts[1] if "*" in parts[1] else memory_slot(parts[1])))
-                add_x86_address_registers(ir, parts[1])
+                if instruction.operand_bits == 32 and instruction.address_scale >= 0 \
+                        and instruction.address_base != "rip" and instruction.address_base != "rsp" \
+                        and instruction.address_base != "rbp" and instruction.address_index != "rbp":
+                    ir.effects.append("x86_lea_u32")
+                    if instruction.address_base != "":
+                        ir.reads.append(instruction.address_base)
+                    if instruction.address_index != "":
+                        ir.reads.append(instruction.address_index)
+                        ir.effects.append("x86_lea_scale=" + str(instruction.address_scale))
+                    ir.immediate = instruction.address_displacement
+                else:
+                    add_x86_address_registers(ir, parts[1])
     elif instruction.mnemonic == "add" or instruction.mnemonic == "sub" \
             or instruction.mnemonic == "adds" or instruction.mnemonic == "subs":
         ir.opcode = "reg.add_imm" if instruction.mnemonic == "add" else "reg.sub_imm"

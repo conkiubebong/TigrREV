@@ -251,6 +251,17 @@ def test_indexed_lea_and_dword_arithmetic() -> None:
 test_indexed_lea_and_dword_arithmetic()
 
 
+def test_high_bit_mov_immediates() -> None:
+    negative = decode_one([0x49, 0xB8, 255, 255, 255, 255, 255, 255, 255, 255], 0, 0)
+    assert negative.size == 10 and negative.operands == "r8, -1"
+    minimum = decode_one([0x48, 0xB8, 0, 0, 0, 0, 0, 0, 0, 128], 0, 0)
+    assert minimum.size == 10 and minimum.operands == "rax, -9223372036854775808"
+    assert decode_one([0x48, 0xB8, 0, 0, 0, 0, 0, 0, 0], 0, 0).size == 0
+
+
+test_high_bit_mov_immediates()
+
+
 def test_rex_stack_register_store() -> None:
     decoded = decode_one([0x4C, 0x89, 0x4C, 0x24, 0x48], 0, 0x1000)
     assert decoded.mnemonic == "mov"

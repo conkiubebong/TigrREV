@@ -739,6 +739,26 @@ def render_instruction_with_symbols(instruction: SsaInstruction,
         return "test(" + source + ", " + register_operand(instruction,
             second(instruction.reads, "unknown")) + ");"
     if instruction.opcode == "address.make":
+        if "x86_lea_u32" in instruction.effects:
+            scale: int = 0
+            for effect in instruction.effects:
+                if effect.startswith("x86_lea_scale="):
+                    scale = parse_ir_number(effect[14:])
+            expression: str = ""
+            if len(instruction.reads) > (1 if scale > 0 else 0):
+                expression = "(" + instruction.reads[0] + " & 4294967295)"
+            if scale > 0:
+                if expression != "":
+                    expression = expression + " + "
+                expression = expression + "(" + instruction.reads[len(instruction.reads) - 1] \
+                    + " & 4294967295) * " + str(scale)
+            if expression == "":
+                expression = str(instruction.immediate)
+            elif instruction.immediate < 0:
+                expression = expression + " - " + str(-instruction.immediate)
+            elif instruction.immediate > 0:
+                expression = expression + " + " + str(instruction.immediate)
+            return destination + " = " + result_expression(instruction, expression) + ";"
         for effect_address in instruction.effects:
             if effect_address.startswith("address_of="):
                 return destination + " = " + result_expression(instruction, "&" + effect_address[11:]) + ";"

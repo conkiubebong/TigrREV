@@ -281,7 +281,7 @@ def discovered_arguments(function: SsaFunction, symbols: list[SymbolInfo]) -> li
             for value in instruction.memory_values:
                 if value.startswith("arg_") and value not in result:
                     result.append(value)
-    if function.architecture == "riscv" or function.architecture == "arm64" \
+    if function.architecture == "x86-64" or function.architecture == "riscv" or function.architecture == "arm64" \
             or function.architecture == "arm32" or function.architecture == "thumb":
         # Preserve the positional ABI even when a register is read out of
         # order or an earlier argument slot is unused by the body.
@@ -293,6 +293,10 @@ def discovered_arguments(function: SsaFunction, symbols: list[SymbolInfo]) -> li
             ordered.append(argument)
             if argument in result:
                 used_count = len(ordered)
+        if function.architecture == "x86-64":
+            for value_found in result:
+                if value_found not in ordered:
+                    return result
         return ordered[:used_count]
     return result
 
@@ -417,6 +421,7 @@ def render_tigr_source_named_symbols(function: SsaFunction, name: str,
     has_wrapped_subtraction: bool = "wrap_sub_i64" in linked_effects
     has_sign_extension: bool = "sign_extend_i32_result" in linked_effects
     has_x86_dword_memory: bool = False
+    has_x86_dword_value: bool = False
     has_word_load_at: bool = False
     arm64_direct_contract: bool = False
     if function.architecture == "arm64":
@@ -437,6 +442,8 @@ def render_tigr_source_named_symbols(function: SsaFunction, name: str,
                 has_x86_dword_memory = True
                 if "sign_extend" in instruction_return.effects:
                     has_sign_extension = True
+            if function.architecture == "x86-64" and "wrap_u32" in instruction_return.effects:
+                has_x86_dword_value = True
             if instruction_return.opcode == "reg.sxtw" \
                     or "sign_extend_i32_result" in instruction_return.effects:
                 has_sign_extension = True
@@ -677,7 +684,7 @@ def render_tigr_source_named_symbols(function: SsaFunction, name: str,
         add_warning(result, "external call stub requires a target runtime adapter")
     for block in function.blocks:
         for instruction in block.instructions:
-            if function.architecture == "x86-64" and (has_x86_dword_memory or has_sign_extension) \
+            if function.architecture == "x86-64" and (has_x86_dword_memory or has_sign_extension or has_x86_dword_value) \
                     and (legacy_x86_dword_value(instruction.reads) or legacy_x86_dword_value(instruction.writes)):
                 add_warning(result, "mixed x86 register aliases require a complete subregister model")
             rendered: str = render_instruction_with_symbols(instruction,
@@ -688,6 +695,13 @@ def render_tigr_source_named_symbols(function: SsaFunction, name: str,
                 add_warning(result, "shifted or extended compare operand is unresolved")
             if "unmodeled_arithmetic_operand" in instruction.effects:
                 add_warning(result, "extended arithmetic operand is unresolved")
+            if instruction.opcode == "address.make" and function.architecture == "x86-64" \
+                    and "x86_lea_u32" not in instruction.effects:
+                add_warning(result, "x86 effective address requires a target runtime adapter")
+            if function.architecture == "x86-64" \
+                    and ("entry_rsp" in instruction.reads or "entry_rbp" in instruction.reads
+                         or "stack_entry" in instruction.reads):
+                add_warning(result, "x86 entry stack state requires a target runtime adapter")
             if instruction.opcode == "memory.load" \
                     or instruction.opcode == "memory.store" or instruction.opcode == "stack.push" \
                     or instruction.opcode == "stack.pop" or instruction.opcode == "stack.leave":

@@ -2,8 +2,9 @@
 
 from architectures.arm64 import decode_block
 from architectures.riscv import decode_block as decode_riscv
+from architectures.x86_64 import decode_block as decode_x86
 from engine.cfg import build_cfg
-from engine.ir import lift_arm64_block, lift_riscv_block
+from engine.ir import lift_arm64_block, lift_block, lift_riscv_block
 from engine.ssa import SsaBlock, SsaFunction, SsaInstruction, build_ssa
 from engine.symbols import SymbolInfo
 from engine.tigr_source import (normalize_value, render_tigr_source,
@@ -39,6 +40,52 @@ def test_condition_literals_are_valid_tigr() -> None:
         == "value = condition_mask(\"mi\")"
     assert tigr_line("value = select(eq, left, right);") \
         == "value = select(\"eq\", left, right)"
+
+
+def test_x86_lea_scalar_source() -> None:
+    # Read RSI before RDI in the address expression, but keep ABI argument order.
+    code: list[int] = [0x8D, 0x04, 0x3E, 0x29, 0xF7, 0x31, 0xF8, 0xC3]
+    instructions = lift_block(decode_x86(code, 0, 0x1110, 4))
+    output: TigrSourceResult = render_tigr_source(build_ssa(build_cfg(instructions), instructions))
+    assert output.complete
+    assert "def reconstructed(arg_rdi: int, arg_rsi: int) -> int:" in output.source
+    assert "rax_v1 = ((arg_rsi & 4294967295) + (arg_rdi & 4294967295) * 1) & 4294967295" in output.source
+    assert "return rax_v2" in output.source
+
+    # A no-base SIB reads only the second argument and sign-decodes disp32.
+    no_base: list[int] = [0x8D, 0x04, 0xF5, 0xD0, 0xFF, 0xFF, 0xFF, 0xC3]
+    instructions = lift_block(decode_x86(no_base, 0, 0, 2))
+    output = render_tigr_source(build_ssa(build_cfg(instructions), instructions))
+    assert output.complete
+    assert "def reconstructed(arg_rdi: int, arg_rsi: int) -> int:" in output.source
+    assert "rax_v1 = ((arg_rsi & 4294967295) * 8 - 48) & 4294967295" in output.source
+
+    rip_relative: list[int] = [0x8D, 0x05, 0xFA, 0xFF, 0xFF, 0xFF, 0xC3]
+    instructions = lift_block(decode_x86(rip_relative, 0, 0x1000, 2))
+    output = render_tigr_source(build_ssa(build_cfg(instructions), instructions))
+    assert not output.complete
+    assert "x86 effective address requires a target runtime adapter" in output.warnings
+
+    stack_address: list[int] = [0x8D, 0x44, 0x24, 0x04, 0xC3]
+    instructions = lift_block(decode_x86(stack_address, 0, 0, 2))
+    output = render_tigr_source(build_ssa(build_cfg(instructions), instructions))
+    assert not output.complete
+    assert "x86 effective address requires a target runtime adapter" in output.warnings
+
+    mixed_alias: list[int] = [0xBF, 7, 0, 0, 0, 0x8D, 0x04, 0x37, 0xC3]
+    instructions = lift_block(decode_x86(mixed_alias, 0, 0, 3))
+    output = render_tigr_source(build_ssa(build_cfg(instructions), instructions))
+    assert not output.complete
+    assert "mixed x86 register aliases require a complete subregister model" in output.warnings
+
+    copied_stack: list[int] = [0x48, 0x89, 0xE7, 0x8D, 0x07, 0xC3]
+    instructions = lift_block(decode_x86(copied_stack, 0, 0, 3))
+    output = render_tigr_source(build_ssa(build_cfg(instructions), instructions))
+    assert not output.complete
+    assert "x86 entry stack state requires a target runtime adapter" in output.warnings
+
+
+test_x86_lea_scalar_source()
 
 
 def test_condition_runtime_gap_is_explicit() -> None:

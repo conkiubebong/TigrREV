@@ -34,6 +34,14 @@ present.
 The output is semantic pseudocode, not a claim that original names, comments,
 macros, templates, or source structure were recovered.
 
+For the x86-64 SysV scalar subset, `LEA` into a 32-bit destination can be
+emitted as arithmetic on SSA values. The base, scaled index and signed
+displacement produce a result modulo 2^32. The exporter keeps argument
+slots in SysV order even when a base or index reads a later argument first.
+RIP-relative and stack-based addresses still require target runtime
+evidence. x86-64 PE candidates that use arguments report the Windows calling
+convention as unresolved.
+
 ## Batch export index
 
 For a bounded batch of native function candidates, use:
