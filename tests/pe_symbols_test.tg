@@ -1,8 +1,10 @@
 """Synthetic PE export-table parser tests."""
 
 from apps.desktop.model import snapshot_from_bytes
+from engine.binary import BinaryInfo, SectionInfo, inspect_bytes
 from engine.diff import BinaryDiff, diff_bytes
 from engine.symbols import SymbolInfo, parse_symbols
+from engine.unwind import UnwindEvidence, read_unwind_evidence
 
 
 def put_u16(data: list[int], offset: int, value: int) -> None:
@@ -105,6 +107,20 @@ def test_pe_exports() -> None:
     # mov rax, r9; nop; nop; nop; nop; ret. The following mov reads RCX.
     image[0x300:0x30C] = [0x4C, 0x89, 0xC8, 0x90, 0x90, 0x90, 0x90, 0xC3,
                           0x48, 0x89, 0xC8, 0xC3]
+    image[0x310:0x318] = [0x48, 0x89, 0xC8, 0x90, 0x90, 0x90, 0x90, 0xC3]
+    info: BinaryInfo = inspect_bytes(image)
+    evidence: UnwindEvidence = read_unwind_evidence(image, info, include_ranges=True)
+    assert evidence.range_source == "pe-pdata-range"
+    assert len(evidence.starts) == 2 and evidence.starts[0] == 0x1100 and evidence.starts[1] == 0x1110
+    assert evidence.pc_ends[0x1110] == 0x1118
+    ambiguous: BinaryInfo = inspect_bytes(image)
+    ambiguous.sections.append(SectionInfo(".overlap", 0x1114, 4, 0x330, 4, 0x60000020))
+    rejected: UnwindEvidence = read_unwind_evidence(image, ambiguous, include_ranges=True)
+    assert len(rejected.starts) == 0
+    unnamed = snapshot_from_bytes("fixture.dll", image, 0x1110)
+    assert len(unnamed.assembly_lines) == 6, "anonymous PE preview crosses the exception bound"
+    assert "PE exception coverage ends at 4376" in unnamed.pseudocode_lines, "PE preview lacks range provenance"
+    assert not unnamed.tigr_complete, "PE unwind coverage must remain an incomplete reconstruction"
     snapshot = snapshot_from_bytes("fixture.dll", image, 0x1100)
     assert "calling_convention=windows-x64" in snapshot.abi_lines
     argument_count: int = 0
@@ -124,14 +140,24 @@ def test_pe_exports() -> None:
     assert comparison.function_matches[0].size == 8
     assert len(diff_bytes(image, renamed).function_matches) == 0
 
+    renamed[0x312] = 0xD0
+    comparison = diff_bytes(image, renamed, False, True)
+    assert len(comparison.unwind_entries) == 2
+    assert comparison.unwind_entries[1].content == "different"
+    assert comparison.unwind_entries[1].left_size_source == "pe-pdata-range"
+
     image[0x320] = 0x21  # A chained fragment cannot size the whole export.
     symbols = parse_symbols(image)
     assert symbols[0].size == 0
+    evidence = read_unwind_evidence(image, info, include_ranges=True)
+    assert len(evidence.starts) == 1 and evidence.starts[0] == 0x1110
     image[0x320] = 1
 
     put_u32(image, 0x34C, 0x1104)  # Overlap invalidates the table.
     symbols = parse_symbols(image)
     assert symbols[0].size == 0
+    evidence = read_unwind_evidence(image, info, include_ranges=True)
+    assert len(evidence.starts) == 0
     put_u32(image, 0x34C, 0x1110)
     put_u32(image, 0x354, 0x1200)  # Unwind info has no file backing.
     symbols = parse_symbols(image)

@@ -1,17 +1,24 @@
-"""Bounded ELF unwind-header function-start evidence."""
+"""Bounded ELF and PE unwind range evidence."""
 
 from engine.binary import (BinaryInfo, SectionInfo, elf_program_sections, elf_program_table,
                            read_nonnegative_u64, read_u16, read_u32)
 from engine.functions import executable_file_offset
+from engine.symbols import pe_x64_runtime_sizes
 
 
 class UnwindEvidence:
     starts: list[int]
     pc_ends: dict[int, int]
+    range_source: str
 
     def __init__(self) -> None:
         self.starts = []
         self.pc_ends = {}
+        self.range_source = ""
+
+
+def supports_unwind(info: BinaryInfo) -> bool:
+    return info.format == "ELF" or (info.format == "PE" and info.machine == "x86-64" and info.bits == 64)
 
 
 def covering_file_range(section: SectionInfo, address: int, size: int,
@@ -298,8 +305,19 @@ def read_unwind_evidence(data: list[int], info: BinaryInfo,
                          required_start: int = 0) -> UnwindEvidence:
     """Return file-backed table starts and optionally verify their FDE PC spans."""
     evidence: UnwindEvidence = UnwindEvidence()
+    if info.format == "PE":
+        evidence.range_source = "pe-pdata-range"
+        sizes: dict[int, int] = pe_x64_runtime_sizes(data, info)
+        for start in sizes.keys():
+            if max_starts > 0 and len(evidence.starts) >= max_starts:
+                break
+            evidence.starts.append(start)
+            if include_ranges and (required_start == 0 or required_start == start):
+                evidence.pc_ends[start] = start + sizes[start]
+        return evidence
     if info.format != "ELF" or (info.bits != 64 and info.bits != 32):
         return evidence
+    evidence.range_source = "fde-pc-range"
     header_offset, header_address, header_size = unwind_header_location(data, info)
     if header_size < 8 or header_offset < 0 or header_offset > len(data) - header_size \
             or header_address < 0 or header_address > 9223372036854775807 - header_size:
@@ -364,5 +382,11 @@ def read_unwind_evidence(data: list[int], info: BinaryInfo,
 
 def parse_eh_frame_hdr(data: list[int], info: BinaryInfo,
                        max_starts: int = 0) -> list[int]:
+    if info.format != "ELF":
+        return []
+    return read_unwind_starts(data, info, max_starts)
+
+
+def read_unwind_starts(data: list[int], info: BinaryInfo, max_starts: int = 0) -> list[int]:
     evidence: UnwindEvidence = read_unwind_evidence(data, info, max_starts)
     return evidence.starts[:len(evidence.starts)]

@@ -70,6 +70,24 @@ start can still supply `next-unwind-seed`. DaoMaiUI previews at most 4,096
 bytes using the same coverage evidence. Tigr export marks an FDE-bounded
 preview as incomplete because unwind coverage may describe a fragment.
 
+On x64 PE, the same command reads the exception directory and reports
+`pdata_end` as an image-relative address. TigrRev requires uniquely mapped
+executable bytes and bounded unwind metadata. Chained entries and
+unsupported unwind encodings do not supply a range. CLI decompilation,
+batch exports and the desktop function preview can use this evidence for
+anonymous entries. The CLI reports `pe-pdata-range` and marks Tigr
+reconstruction from that coverage incomplete.
+[Microsoft x64 exception handling](https://learn.microsoft.com/en-us/cpp/build/exception-handling-x64)
+
+```sh
+mkdir -p work/pe-unwind
+x86_64-w64-mingw32-as tests/fixtures/pe-unwind-x64.S -o work/pe-unwind/fixture.o
+x86_64-w64-mingw32-ld -s -e fixture_entry work/pe-unwind/fixture.o -o work/pe-unwind/fixture.exe
+objdump -p work/pe-unwind/fixture.exe
+tigrrev unwind work/pe-unwind/fixture.exe --ranges
+tigrrev decompile work/pe-unwind/fixture.exe 4112
+```
+
 The source-backed ELF fixture can be built with GCC and compared with GNU
 `readelf` before stripping its section headers. `tigrrev unwind` should
 report the same executable starts on both copies.

@@ -4,7 +4,7 @@ from engine.binary import BinaryInfo, SectionInfo, inspect_bytes
 from engine.functions import executable_file_offset, is_executable, macho_start_index
 from engine.macho_ranges import cached_macho_body_size, recover_macho_body_sizes, supports_macho_body_recovery
 from engine.symbols import SymbolInfo, parse_symbols
-from engine.unwind import UnwindEvidence, read_unwind_evidence
+from engine.unwind import UnwindEvidence, read_unwind_evidence, supports_unwind
 
 
 class DiffEntry:
@@ -412,7 +412,7 @@ def unwind_body_index(data: list[int], info: BinaryInfo, sizes: dict[int, int]) 
 
 def append_unwind_diffs(result: BinaryDiff, left_data: list[int], right_data: list[int],
                         match_ranges: bool) -> None:
-    if result.left.format != "ELF" or result.right.format != "ELF" \
+    if result.left.format != result.right.format or not supports_unwind(result.left) \
             or result.left.machine == "unknown" or result.left.machine != result.right.machine \
             or result.left.bits != result.right.bits:
         return
@@ -432,8 +432,8 @@ def append_unwind_diffs(result: BinaryDiff, left_data: list[int], right_data: li
         compare_content(entry,
                         left_data, executable_file_offset(result.left, address, left_size, len(left_data)), left_size,
                         right_data, executable_file_offset(result.right, address, right_size, len(right_data)), right_size)
-        entry.left_size_source = "fde-pc-range" if left_size > 0 else ""
-        entry.right_size_source = "fde-pc-range" if right_size > 0 else ""
+        entry.left_size_source = left.range_source if left_size > 0 else ""
+        entry.right_size_source = right.range_source if right_size > 0 else ""
         result.unwind_entries.append(entry)
     if match_ranges:
         left_bodies: dict[str, int] = unwind_body_index(left_data, result.left, left_sizes)

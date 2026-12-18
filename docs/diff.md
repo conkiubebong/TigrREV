@@ -137,6 +137,10 @@ tigrrev diff work/elf-unwind-diff/left-stripped.so work/elf-unwind-diff/right-st
     --unwind-ranges --match-functions
 ```
 
+The same options compare x64 PE exception-directory coverage between
+two PE images. Addresses are RVAs, and inferred coverage is labeled
+`pe-pdata-range`. [PE range replay](functions.md)
+
 Run the source-backed regression cases with
 `daomai run --strict --path . tests/diff_test.tg`. They cover equal fingerprints
 with different bytes, moved sections, duplicate names and bodies, ARM code

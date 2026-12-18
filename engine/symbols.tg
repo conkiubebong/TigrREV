@@ -461,23 +461,32 @@ def parse_macho_symbols(data: list[int], symbols: list[SymbolInfo]) -> None:
 
 
 def pe_rva_offset(data: list[int], info: BinaryInfo, rva: int,
-                  size: int) -> int:
+                  size: int, unique: bool = False, executable: bool = False) -> int:
     if rva < 0 or size < 0:
         return -1
+    mapped: int = -1
     for section in info.sections:
+        if unique and rva < section.address + section.size and section.address < rva + size \
+                and (rva < section.address or size > section.size - (rva - section.address)):
+            return -1
         if rva >= section.address and rva < section.address + section.size:
             delta: int = rva - section.address
-            if delta <= section.file_size and size <= section.file_size - delta:
+            if delta <= section.file_size and size <= section.file_size - delta \
+                    and (not unique or size <= section.size - delta):
                 offset: int = section.file_offset + delta
                 if offset >= 0 and offset + size <= len(data):
-                    return offset
-    return -1
+                    if not unique:
+                        return offset
+                    if mapped >= 0 or (executable and section.flags & 0x20000000 == 0):
+                        return -1
+                    mapped = offset
+    return mapped
 
 
 def pe_x64_runtime_sizes(data: list[int], info: BinaryInfo) -> dict[int, int]:
     """Read non-overlapping executable ranges from the PE exception directory."""
     sizes: dict[int, int] = {}
-    if info.bits != 64 or info.machine != "x86-64":
+    if info.format != "PE" or info.bits != 64 or info.machine != "x86-64":
         return sizes
     header: int = read_u32(data, 0x3C)
     optional: int = header + 24
@@ -485,9 +494,10 @@ def pe_x64_runtime_sizes(data: list[int], info: BinaryInfo) -> dict[int, int]:
         return sizes
     table_rva: int = read_u32(data, optional + 136)
     table_size: int = read_u32(data, optional + 140)
-    if table_rva <= 0 or table_size <= 0 or table_size % 12 != 0 or table_size > 3145728:
+    if table_rva <= 0 or table_rva % 4 != 0 \
+            or table_size <= 0 or table_size % 12 != 0 or table_size > 3145728:
         return sizes
-    table_offset: int = pe_rva_offset(data, info, table_rva, table_size)
+    table_offset: int = pe_rva_offset(data, info, table_rva, table_size, True)
     if table_offset < 0:
         return sizes
     previous_end: int = 0
@@ -496,27 +506,21 @@ def pe_x64_runtime_sizes(data: list[int], info: BinaryInfo) -> dict[int, int]:
         start: int = read_u32(data, entry)
         end: int = read_u32(data, entry + 4)
         unwind_rva: int = read_u32(data, entry + 8)
-        unwind_offset: int = pe_rva_offset(data, info, unwind_rva, 4)
+        unwind_offset: int = pe_rva_offset(data, info, unwind_rva, 4, True)
         if start <= 0 or start < previous_end or end <= start or unwind_rva <= 0 \
                 or unwind_rva % 4 != 0 or unwind_offset < 0:
             return {}
-        executable: bool = False
-        for section in info.sections:
-            if section.flags & 0x20000000 != 0 and start >= section.address \
-                    and end - section.address <= min(section.size, section.file_size):
-                executable = True
-                break
-        if not executable:
+        if pe_rva_offset(data, info, start, end - start, True, True) < 0:
             return {}
         previous_end = end
         version: int = data[unwind_offset] & 7
         flags: int = data[unwind_offset] >> 3
-        if (version != 1 and version != 2) or flags & 4 != 0:
+        if (version != 1 and version != 2) or flags & ~3 != 0:
             # Chained unwind entries describe fragments rather than complete functions.
             continue
         codes: int = data[unwind_offset + 2]
         unwind_size: int = 4 + ((codes + 1) & ~1) * 2 + (4 if flags & 3 != 0 else 0)
-        if pe_rva_offset(data, info, unwind_rva, unwind_size) < 0:
+        if pe_rva_offset(data, info, unwind_rva, unwind_size, True) < 0:
             return {}
         sizes[start] = end - start
     return sizes

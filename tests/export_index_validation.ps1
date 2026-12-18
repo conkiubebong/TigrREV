@@ -27,7 +27,7 @@ if ($manifest -notmatch "source=callgraph-seed") {
 if ($manifest -notmatch "confidence=.*declared_size=") {
     throw "manifest omitted boundary confidence"
 }
-if ($manifest -notmatch "actual_end=[0-9]+ end_source=(declared-size|next-seed|section-end|decoded-return|reachable-return|analysis-limit|unknown)") {
+if ($manifest -notmatch "actual_end=[0-9]+ end_source=(declared-size|next-seed|section-end|decoded-return|reachable-return|pe-pdata-range|analysis-limit|unknown)") {
     throw "manifest omitted boundary end provenance"
 }
 if ($manifest -notmatch "abi_address=.*status=ok") {

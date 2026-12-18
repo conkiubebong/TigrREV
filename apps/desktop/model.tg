@@ -19,7 +19,7 @@ from engine.symbols import (RelocationInfo, SymbolInfo, dex_exception_limit, par
                             parse_elf_relocations, parse_symbols)
 from engine.jni_evidence import analyze_jni_evidence, render_jni_evidence
 from engine.re_knowledge import recommend_re_skills
-from engine.unwind import UnwindEvidence, parse_eh_frame_hdr, read_unwind_evidence
+from engine.unwind import UnwindEvidence, read_unwind_evidence, read_unwind_starts
 from engine.strings import extract_strings
 from engine.xrefs import XrefInfo, build_xrefs
 from engine.runtime_trace import (parse_runtime_trace, render_runtime_trace,
@@ -29,7 +29,8 @@ from engine.runtime_graph import (join_runtime_calls,
                                   render_runtime_call_matches)
 from engine.memory import parse_maps
 from engine.functions import (FunctionInfo, add_symbol_functions,
-                              add_unwind_functions, executable_file_offset, macho_start_index)
+                              add_unwind_functions, executable_file_offset, is_executable,
+                              macho_start_index)
 from engine.dex_cfg import DexGraph, build_dex_cfg, dex_cfg_preview
 from engine.dex_calls import DexCall, read_dex_calls
 from engine.dex_decompiler import decode_dex_method, render_dex_body
@@ -209,7 +210,7 @@ def unwind_preview_window(info: BinaryInfo, starts: list[int], requested: int,
     if requested != 0 and requested not in starts:
         return []
     for section in info.sections:
-        if section.flags & 4 == 0 or (section_name != "" and section.name != section_name):
+        if not is_executable(section) or (section_name != "" and section.name != section_name):
             continue
         available: int = min(section.file_size, section.size)
         selected: int = 0
@@ -352,7 +353,7 @@ def snapshot_from_image(path: str, data: list[int], requested_address: int,
             break
     # The desktop explorer only needs a bounded seed preview. The CLI unwind
     # command retains the full table for evidence and counting.
-    unwind_starts: list[int] = parse_eh_frame_hdr(data, info, 64)
+    unwind_starts: list[int] = read_unwind_starts(data, info, 64)
     load_runtime_graph_evidence(result, runtime_trace_path,
                                 runtime_maps_path, info.sections, symbols,
                                 unwind_starts)
@@ -756,7 +757,10 @@ def snapshot_from_image(path: str, data: list[int], requested_address: int,
                                               data, info, file_offset, selected_size)
         if unwind_preview:
             tigr_result.complete = False
-            if fde_preview_end > 0:
+            if fde_preview_end > 0 and info.format == "PE":
+                tigr_result.source = tigr_result.source \
+                    + "\n# PE exception entry bounds unwind coverage; function extent remains unverified.\n"
+            elif fde_preview_end > 0:
                 tigr_result.source = tigr_result.source \
                     + "\n# FDE bounds unwind coverage; function extent remains unverified.\n"
             else:
@@ -766,7 +770,8 @@ def snapshot_from_image(path: str, data: list[int], requested_address: int,
         result.tigr_complete = tigr_result.complete
         result.pseudocode_lines.append("Function: " + selected_name)
         if fde_preview_end > 0:
-            result.pseudocode_lines.append("FDE PC coverage ends at " + str(fde_preview_end))
+            coverage: str = "PE exception coverage" if info.format == "PE" else "FDE PC coverage"
+            result.pseudocode_lines.append(coverage + " ends at " + str(fde_preview_end))
         apply_known_abi_contract(abi_signature, selected_name)
         abi_text: str = render_abi_signature(abi_signature).replace(
             "\n", "; ")

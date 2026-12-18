@@ -57,7 +57,8 @@ from engine.syscall_surface import infer_syscalls, render_syscalls
 from engine.symbols import (RelocationInfo, SymbolInfo,
                             parse_elf_relocations, parse_symbols)
 from engine.jni_evidence import analyze_jni_evidence, render_jni_evidence
-from engine.unwind import UnwindEvidence, parse_eh_frame_hdr, read_unwind_evidence
+from engine.unwind import (UnwindEvidence, parse_eh_frame_hdr, read_unwind_evidence,
+                           read_unwind_starts, supports_unwind)
 from engine.strings import extract_strings
 from engine.wasm_functions import WasmFunctionIndex, read_wasm_functions
 from architectures.x86_64 import Instruction, decode_block
@@ -461,10 +462,11 @@ def diff_files(args: list[str], base: int) -> int:
                   + diff_size_sources(unwind.left_size_source, unwind.right_size_source))
         if match_functions:
             print("unwind_matches=" + str(len(diff.unwind_matches)))
+            range_source: str = "pe-pdata-range" if diff.left.format == "PE" else "fde-pc-range"
             for unwind_match in diff.unwind_matches:
                 print("unwind_match=identical-bytes left_address=" + str(unwind_match.left_address)
                       + " right_address=" + str(unwind_match.right_address)
-                      + " size=" + str(unwind_match.size) + " size_source=fde-pc-range")
+                      + " size=" + str(unwind_match.size) + " size_source=" + range_source)
     if match_functions:
         print("function_matches=" + str(len(diff.function_matches)))
         for match in diff.function_matches:
@@ -656,18 +658,19 @@ def jni_file(path: str) -> int:
 def unwind_file(path: str, show_ranges: bool = False) -> int:
     data: list[int] = fs.read_bytes(path)
     info: BinaryInfo = inspect_bytes(data)
-    if info.format != "ELF":
+    if not supports_unwind(info):
         print("format=" + info.format)
         return 1
     evidence: UnwindEvidence = read_unwind_evidence(data, info, 0, show_ranges)
-    print("format=ELF machine=" + info.machine + " unwind_starts="
+    print("format=" + info.format + " machine=" + info.machine + " unwind_starts="
           + str(len(evidence.starts)))
     limit: int = min(32, len(evidence.starts))
     for index in range(limit):
         start: int = evidence.starts[index]
         row: str = "unwind_start=" + str(start)
         if show_ranges:
-            row = row + " fde_pc_end=" + (str(evidence.pc_ends[start]) if start in evidence.pc_ends else "unknown")
+            field: str = " pdata_end=" if info.format == "PE" else " fde_pc_end="
+            row = row + field + (str(evidence.pc_ends[start]) if start in evidence.pc_ends else "unknown")
         print(row)
     return 0
 
@@ -1271,7 +1274,7 @@ def analyze_bytes(data: list[int], offset: int, address: int, count: int,
     info: BinaryInfo = inspect_bytes(data)
     symbols: list[SymbolInfo] = parse_symbols(data)
     relocations = parse_elf_relocations(data)
-    unwind_starts = parse_eh_frame_hdr(data, info)
+    unwind_starts = read_unwind_starts(data, info)
     if info.machine == "dex":
         window_end: int = offset + count * 2
         printed_methods: int = 0
@@ -1649,8 +1652,8 @@ def write_tigr_index(data: list[int], path: str, output_index: str,
         candidate_confidences.append("high")
         if len(candidates) >= max_functions:
             break
-    if len(candidates) < max_functions and info.format == "ELF":
-        unwind_starts: list[int] = parse_eh_frame_hdr(data, info)
+    if len(candidates) < max_functions and supports_unwind(info):
+        unwind_starts: list[int] = read_unwind_starts(data, info)
         for unwind_start in unwind_starts:
             if len(candidates) >= max_functions:
                 break
@@ -1759,7 +1762,7 @@ def write_tigr_index(data: list[int], path: str, output_index: str,
     add_symbol_functions(boundary_functions, symbols, info.sections, len(info.function_starts) == 0)
     for candidate in candidates:
         add_macho_functions(boundary_functions, info, candidate.address, candidate.address, True)
-    if info.format == "ELF":
+    if len(unwind_starts) > 0:
         add_unwind_functions(boundary_functions, unwind_starts,
                              info.sections)
     if len(analysis_instructions) > 0:
