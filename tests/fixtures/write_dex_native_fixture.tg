@@ -1,7 +1,7 @@
 import fs
 import sys
 from engine.export_policy import is_export_path_allowed
-from tests.fixtures.dex_native_fixture import cross_member_dex_fixture, native_dex_fixture
+from tests.fixtures.dex_native_fixture import cross_member_dex_fixture, local_dex_calls_fixture, native_dex_fixture
 
 
 def main() -> None:
@@ -15,6 +15,8 @@ def main() -> None:
     data: list[int] = []
     if mode == "--cross-caller" or mode == "--cross-target":
         data = cross_member_dex_fixture(mode == "--cross-caller")
+    elif mode == "--local-calls":
+        data = local_dex_calls_fixture()
     else:
         data = native_dex_fixture()
     fs.write_bytes(target, data)

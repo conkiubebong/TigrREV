@@ -101,3 +101,21 @@ def cross_member_dex_fixture(caller: bool) -> list[int]:
     for index in range(len(definitions)):
         data[264 + index] = definitions[index]
     return data
+
+
+def local_dex_calls_fixture() -> list[int]:
+    data: list[int] = cross_member_dex_fixture(False)
+    # Keep caller and helper in one class. Both have the (I)I prototype.
+    put_word(data, 216, 0)
+    data[184] = 0
+    data[192] = 0
+    data[272] = 2
+    data[436] = 1
+    data[438] = 1
+    data[440] = 1
+    words: list[int] = [0x1071, 0, 0, 0x000A, 0x00D8, 0x0600, 0x000F]
+    put_word(data, 448, len(words))
+    for index in range(len(words)):
+        data[452 + index * 2] = words[index] & 255
+        data[453 + index * 2] = words[index] >> 8
+    return data

@@ -108,6 +108,15 @@ SSA body and rejects undefined values or operations outside the scalar
 subset before writing the file. The exported function name combines
 the sanitized class and method with the decimal `code_off`.
 
+The exporter also bundles an acyclic chain of `invoke-static` and
+`invoke-static/range` targets with the same scalar prototype constraints.
+Each target must have a bounded body in the same class and DEX member.
+Arguments follow the encoded register-word order, and `move-result`
+copies the return word. The same-class boundary keeps class initialization
+outside the exported call chain. The bundle limit is 64 methods and 16
+levels including the root. Unresolved, cross-class, recursive, and
+non-scalar calls produce diagnostics before a source file is written.
+
 Generated Tigr uses signed 32-bit results inside the Tigr `int` type and
 masks shift counts to five bits. Multi-block methods use a dispatcher.
 Each edge copies its phi inputs through temporaries before updating
@@ -164,4 +173,5 @@ from the back edge.
 Export `scalarJoin`, `scalarBits`, and `scalarSwap` to check branching
 and arithmetic, signed and unsigned shifts, and simultaneous loop
 assignments. Use the Java fixture as the reference for the exported
-functions.
+functions. Export `scalarCalls` to replay those helpers and a
+six-word `invoke-static/range` call as a single Tigr source file.

@@ -272,7 +272,7 @@ def decompile_binary(data: list[int], info: BinaryInfo, symbols: list[SymbolInfo
                         print("DEX export requires a .tg destination")
                         return 2
                     item: DexCodeItem = read_dex_code_item(data, address, address + symbol.size)
-                    source_dex: TigrSourceResult = render_dex_tigr(data, item, symbol)
+                    source_dex: TigrSourceResult = render_dex_tigr(data, item, symbol, symbols)
                     if not source_dex.complete:
                         for warning_dex in source_dex.warnings:
                             print("error=" + warning_dex)

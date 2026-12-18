@@ -5,7 +5,7 @@ from engine.dex_tigr import render_dex_tigr
 from engine.symbols import SymbolInfo, parse_symbols
 from engine.tigr_source import TigrSourceResult
 from formats.dex_code import DexCodeItem, read_dex_code_item
-from tests.fixtures.dex_native_fixture import cross_member_dex_fixture
+from tests.fixtures.dex_native_fixture import cross_member_dex_fixture, local_dex_calls_fixture, put_word
 
 
 def analyze_words(words: list[int], registers: int, incoming: int = 0, tries: int = 0) -> DexScalarAnalysis:
@@ -72,4 +72,35 @@ caller_item: DexCodeItem = read_dex_code_item(caller_dex, 400, len(caller_dex))
 instance_source: TigrSourceResult = render_dex_tigr(caller_dex, caller_item, caller_symbols[0])
 assert not instance_source.complete and instance_source.source == ""
 assert "exact static" in instance_source.warnings[0]
+
+local_dex: list[int] = local_dex_calls_fixture()
+local_symbols: list[SymbolInfo] = parse_symbols(local_dex)
+local_item: DexCodeItem = read_dex_code_item(local_dex, 436, len(local_dex))
+local_source: TigrSourceResult = render_dex_tigr(local_dex, local_item, local_symbols[1], local_symbols)
+assert local_source.complete
+assert "def LExample___call_400(arg0: int)" in local_source.source
+assert "v1_v1 = LExample___call_400(v0_v1)" in local_source.source
+assert "def LExample___work_436(arg0: int)" in local_source.source
+
+put_word(local_dex, 412, 5)
+helper_words: list[int] = [0x1071, 2, 0, 0x000A, 0x000F]
+for index in range(len(helper_words)):
+    local_dex[416 + index * 2] = helper_words[index] & 255
+    local_dex[417 + index * 2] = helper_words[index] >> 8
+recursive_symbols: list[SymbolInfo] = parse_symbols(local_dex)
+recursive_source: TigrSourceResult = render_dex_tigr(local_dex, local_item, recursive_symbols[1],
+                                                     recursive_symbols)
+assert not recursive_source.complete and recursive_source.source == ""
+assert "recursive Dalvik call chain" in recursive_source.warnings[0]
+
+put_word(local_dex, 448, 6)
+invalid_result_words: list[int] = [0x0428, 0x1071, 0, 0, 0x000A, 0x000F]
+for index in range(len(invalid_result_words)):
+    local_dex[452 + index * 2] = invalid_result_words[index] & 255
+    local_dex[453 + index * 2] = invalid_result_words[index] >> 8
+invalid_symbols: list[SymbolInfo] = parse_symbols(local_dex)
+invalid_item: DexCodeItem = read_dex_code_item(local_dex, 436, len(local_dex))
+invalid_source: TigrSourceResult = render_dex_tigr(local_dex, invalid_item, invalid_symbols[1], invalid_symbols)
+assert not invalid_source.complete and invalid_source.source == ""
+assert "branch enters move-result" in invalid_source.warnings[0]
 print("Dalvik TigrIL and SSA tests: ok")

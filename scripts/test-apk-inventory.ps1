@@ -438,6 +438,22 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'APK DEX scalar Tigr candidate did not compile' }
     & $scalarExe
     if ($LASTEXITCODE -ne 0) { throw 'APK DEX scalar Tigr candidate returned the wrong value' }
+    $bundleDex = Join-Path $work 'local-calls.dex'
+    & $dexWriter --local-calls $bundleDex
+    if ($LASTEXITCODE -ne 0) { throw 'could not write the local-call DEX fixture' }
+    $bundleApk = Join-Path $work 'local-calls.apk'
+    Write-ApkEntries $bundleApk @('AndroidManifest.xml', 'classes.dex') $bundleDex $manifestPath
+    $bundleTigr = Join-Path $work 'local-calls.tg'
+    $export = @(& $cli export-dex-tigr $bundleApk classes.dex 436 $bundleTigr)
+    if ($LASTEXITCODE -ne 0 -or $export -cnotcontains "exported=$bundleTigr complete=True warnings=0") {
+        throw "APK local-call export did not bundle its helper: $export"
+    }
+    Add-Content -LiteralPath $bundleTigr -Value 'assert LExample___work_436(37) == 7'
+    $bundleExe = Join-Path $work 'local-calls.exe'
+    & daomai build --strict $bundleTigr --path . -o $bundleExe
+    if ($LASTEXITCODE -ne 0) { throw 'APK local-call Tigr bundle did not compile' }
+    & $bundleExe
+    if ($LASTEXITCODE -ne 0) { throw 'APK local-call Tigr bundle returned the wrong result' }
     $calls = @(& $cli dex-calls $crossApk classes.dex 400)
     $prefix = 'call_site=424 method_index=0 opcode=invoke-static reference=LTarget;->call(I)I status='
     if ($LASTEXITCODE -ne 0 -or $calls -cnotcontains

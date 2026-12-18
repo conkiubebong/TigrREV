@@ -52,3 +52,9 @@ For Dalvik Tigr export, check the exact static integer prototype and all SSA
 operands before writing a candidate. Copy phi operands into temporaries on
 each predecessor edge. Replay signed overflow, masked shifts, and loops
 whose phis exchange values against the original Java fixture.
+
+For bundled Dalvik static calls, bind the encoded method ID and ordered
+register words to the exact same-class definition and scalar prototype.
+Keep the invocation result as a separate SSA word until its adjacent
+`move-result`. Reject branches into a result instruction and cycles
+before emitting source.

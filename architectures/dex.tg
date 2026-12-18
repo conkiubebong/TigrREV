@@ -7,6 +7,7 @@ class Instruction:
     mnemonic: str
     operands: str
     method_index: int
+    argument_words: list[str]
 
     def __init__(self, address: int, size: int, mnemonic: str,
                  operands: str, method_index: int = -1) -> None:
@@ -15,6 +16,7 @@ class Instruction:
         self.mnemonic = mnemonic
         self.operands = operands
         self.method_index = method_index
+        self.argument_words = []
 
 
 def u16(data: list[int], offset: int) -> int:
@@ -239,16 +241,16 @@ def decode_one(data: list[int], offset: int, address: int, limit: int = -1) -> I
         mnemonic: str = invocations[opcode - (0x74 if ranged else 0x6E)]
         if ranged:
             mnemonic = mnemonic + "/range"
-        register_list: str = ""
+        argument_words: list[str] = []
         for index in range(argument_count):
             register_number: int = third_invoke + index if ranged \
                 else ((unit >> 8) & 0xF if index == 4 else ((third_invoke >> (index * 4)) & 0xF))
-            if register_list != "":
-                register_list = register_list + ", "
-            register_list = register_list + register(register_number)
-        return Instruction(address, 6, mnemonic,
-                           "method@" + str(second_invoke) + " {"
-                           + register_list + "}", second_invoke)
+            argument_words.append(register(register_number))
+        invocation: Instruction = Instruction(address, 6, mnemonic,
+                                               "method@" + str(second_invoke) + " {" + ", ".join(argument_words) + "}",
+                                               second_invoke)
+        invocation.argument_words = argument_words
+        return invocation
     return Instruction(address, width, "op_" + str(opcode), str(unit))
 
 

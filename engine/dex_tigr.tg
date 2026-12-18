@@ -1,12 +1,17 @@
 """Emit Tigr for the scalar Dalvik SSA subset with an exact method prototype."""
 
-from engine.dex_ir import DexScalarAnalysis, analyze_dex_scalar
+from engine.binary import read_u16
+from engine.dex_ir import DexScalarAnalysis, analyze_dex_scalar, dex_static_i32_arity
 from engine.dex_native import DexTables, dex_method_identity
 from engine.pseudocode import safe_function_name
 from engine.ssa import SsaBlock, SsaInstruction
 from engine.symbols import SymbolInfo
 from engine.tigr_source import TigrSourceResult, normalize_value
-from formats.dex_code import DexCodeItem
+from formats.dex_code import DexCodeItem, read_dex_code_item
+
+
+def dex_tigr_function_name(symbol: SymbolInfo) -> str:
+    return safe_function_name(symbol.name) + "_" + str(symbol.address)
 
 
 def dex_tigr_expression(instruction: SsaInstruction) -> str:
@@ -42,23 +47,9 @@ def emit_dex_transfer(lines: list[str], indent: str, source: int, target: SsaBlo
     lines.append(indent + "block = " + str(target.start))
 
 
-def render_dex_tigr(data: list[int], item: DexCodeItem, symbol: SymbolInfo) -> TigrSourceResult:
+def render_dex_tigr_body(analysis: DexScalarAnalysis, identity: str, item: DexCodeItem,
+                          symbol: SymbolInfo, callees: dict[int, str]) -> TigrSourceResult:
     result: TigrSourceResult = TigrSourceResult()
-    tables: DexTables = DexTables(data)
-    identity: str = dex_method_identity(data, tables, symbol.dex_method_index)
-    prototype: int = identity.find("(")
-    parameters: str = identity[prototype + 1:-2] if identity.endswith(")I") else ""
-    if symbol.dex_flags & 8 == 0 or prototype < 0 or not identity.endswith(")I") \
-            or len(parameters) != item.incoming or parameters.replace("I", "") != "":
-        result.complete = False
-        result.warnings.append("Dalvik export requires an exact static (int...) -> int prototype")
-        return result
-    analysis: DexScalarAnalysis = analyze_dex_scalar(data, item)
-    if analysis.error != "":
-        result.complete = False
-        result.warnings.append(analysis.error)
-        return result
-
     locals: list[str] = []
     indices: dict[int, int] = {}
     phi_count: int = 0
@@ -81,16 +72,11 @@ def render_dex_tigr(data: list[int], item: DexCodeItem, symbol: SymbolInfo) -> T
             for value in instruction.writes:
                 locals.append(normalize_value(value))
 
-    lines: list[str] = [
-        "# Dalvik method " + identity + " at code_off " + str(symbol.address),
-        "def dex_i32(value: int) -> int:",
-        "    return (value & 2147483647) - (value & 2147483648)",
-        "",
-    ]
+    lines: list[str] = ["# Dalvik method " + identity + " at code_off " + str(symbol.address)]
     arguments: list[str] = []
     for index in range(item.incoming):
         arguments.append("arg" + str(index) + ": int")
-    name: str = safe_function_name(symbol.name) + "_" + str(symbol.address)
+    name: str = dex_tigr_function_name(symbol)
     lines.append("def " + name + "(" + ", ".join(arguments) + ") -> int:")
     for value in locals:
         lines.append("    " + value + ": int = 0")
@@ -112,6 +98,14 @@ def render_dex_tigr(data: list[int], item: DexCodeItem, symbol: SymbolInfo) -> T
                 for argument in range(len(instruction.writes)):
                     lines.append(indent + normalize_value(instruction.writes[argument])
                                  + " = dex_i32(arg" + str(argument) + ")")
+            elif instruction.opcode == "control.dex_call":
+                values: list[str] = []
+                for operand in instruction.reads:
+                    values.append(normalize_value(operand))
+                expression: str = callees[instruction.immediate] + "(" + ", ".join(values) + ")"
+                if len(instruction.writes) > 0:
+                    expression = normalize_value(instruction.writes[0]) + " = " + expression
+                lines.append(indent + expression)
             elif instruction.opcode == "control.return":
                 lines.append(indent + "return " + normalize_value(instruction.reads[0]))
                 terminal = True
@@ -134,4 +128,66 @@ def render_dex_tigr(data: list[int], item: DexCodeItem, symbol: SymbolInfo) -> T
         lines.append("        else:")
         lines.append("            raise ValueError(\"invalid Dalvik block\")")
     result.source = "\n".join(lines) + "\n"
+    return result
+
+
+def collect_dex_tigr(data: list[int], item: DexCodeItem, symbol: SymbolInfo,
+                     symbols: list[SymbolInfo], methods: dict[int, int],
+                     states: dict[int, int], lines: list[str], depth: int) -> str:
+    method: int = symbol.dex_method_index
+    if method in states:
+        return "recursive Dalvik call chain at " + symbol.name if states[method] == 1 else ""
+    if len(states) >= 64 or depth >= 16:
+        return "Dalvik export call graph budget exceeded"
+    tables: DexTables = DexTables(data)
+    arity: int = dex_static_i32_arity(data, tables, symbol)
+    if item.units <= 0 or arity < 0 or arity != item.incoming:
+        return "Dalvik export requires an exact static (int...) -> int prototype with a bounded code item"
+    states[method] = 1
+    caller_type: int = read_u16(data, tables.methods + method * 8)
+    analysis: DexScalarAnalysis = analyze_dex_scalar(data, item, caller_type, symbols, methods)
+    if analysis.error != "":
+        return analysis.error
+    callees: dict[int, str] = {}
+    callee_ids: list[int] = []
+    for instruction in analysis.instructions:
+        if instruction.opcode != "control.dex_call" or instruction.immediate in callees:
+            continue
+        callee_ids.append(instruction.immediate)
+        callees[instruction.immediate] = dex_tigr_function_name(symbols[methods[instruction.immediate]])
+    for callee_id in callee_ids:
+        callee: SymbolInfo = symbols[methods[callee_id]]
+        callee_item: DexCodeItem = read_dex_code_item(data, callee.address, callee.address + callee.size)
+        error: str = collect_dex_tigr(data, callee_item, callee, symbols, methods, states, lines, depth + 1)
+        if error != "":
+            return "callee " + callee.name + ": " + error
+    identity: str = dex_method_identity(data, tables, method)
+    body: TigrSourceResult = render_dex_tigr_body(analysis, identity, item, symbol, callees)
+    if not body.complete:
+        return body.warnings[0]
+    lines.append(body.source)
+    states[method] = 2
+    return ""
+
+
+def render_dex_tigr(data: list[int], item: DexCodeItem, symbol: SymbolInfo,
+                    symbols: list[SymbolInfo] = []) -> TigrSourceResult:
+    result: TigrSourceResult = TigrSourceResult()
+    methods: dict[int, int] = {}
+    for index in range(len(symbols)):
+        candidate: SymbolInfo = symbols[index]
+        if candidate.defined and candidate.dex_method_index >= 0:
+            methods[candidate.dex_method_index] = index
+    lines: list[str] = [
+        "def dex_i32(value: int) -> int:",
+        "    return (value & 2147483647) - (value & 2147483648)",
+        "",
+    ]
+    states: dict[int, int] = {}
+    error: str = collect_dex_tigr(data, item, symbol, symbols, methods, states, lines, 0)
+    if error != "":
+        result.complete = False
+        result.warnings.append(error)
+        return result
+    result.source = "\n".join(lines)
     return result

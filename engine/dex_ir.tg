@@ -1,10 +1,13 @@
 """Lift bounded Dalvik register-word methods into TigrIL and shared SSA."""
 
 from architectures.dex import Instruction, decode_block
+from engine.binary import read_u16
 from engine.cfg import ControlFlowGraph, block_index, build_cfg
 from engine.dex_cfg import DexGraph, build_dex_cfg
+from engine.dex_native import DexTables, dex_method_identity
 from engine.ir import IrInstruction, parse_ir_number
 from engine.ssa import SsaFunction, build_ssa
+from engine.symbols import SymbolInfo
 from formats.dex_code import DexCodeItem
 
 
@@ -98,7 +101,17 @@ class DexScalarAnalysis:
         self.error = ""
 
 
-def analyze_dex_scalar(data: list[int], item: DexCodeItem) -> DexScalarAnalysis:
+def dex_static_i32_arity(data: list[int], tables: DexTables, symbol: SymbolInfo) -> int:
+    identity: str = dex_method_identity(data, tables, symbol.dex_method_index)
+    prototype: int = identity.find("(")
+    if symbol.dex_flags & 8 == 0 or prototype < 0 or not identity.endswith(")I"):
+        return -1
+    parameters: str = identity[prototype + 1:-2]
+    return len(parameters) if parameters.replace("I", "") == "" else -1
+
+
+def analyze_dex_scalar(data: list[int], item: DexCodeItem, caller_type: int = -1,
+                       symbols: list[SymbolInfo] = [], methods: dict[int, int] = {}) -> DexScalarAnalysis:
     result: DexScalarAnalysis = DexScalarAnalysis()
     if item.units <= 0:
         result.error = "missing bounded code item"
@@ -123,7 +136,50 @@ def analyze_dex_scalar(data: list[int], item: DexCodeItem) -> DexScalarAnalysis:
     for index in range(item.registers - item.incoming, item.registers):
         entry.writes.append("v" + str(index))
     lifted.append(entry)
-    for instruction in decoded:
+    tables: DexTables = DexTables(data)
+    result_register: str = "v" + str(item.registers)
+    has_result_word: bool = False
+    result_sites: dict[int, bool] = {}
+    for index in range(len(decoded)):
+        instruction: Instruction = decoded[index]
+        if caller_type >= 0 and instruction.mnemonic.startswith("invoke-static"):
+            method: int = instruction.method_index
+            if method not in methods:
+                result.error = "unresolved static Dalvik call at " + str(instruction.address)
+                return result
+            target_symbol: SymbolInfo = symbols[methods[method]]
+            arity: int = dex_static_i32_arity(data, tables, target_symbol)
+            if arity < 0 or arity != len(instruction.argument_words):
+                result.error = "unsupported static Dalvik call prototype at " + str(instruction.address)
+                return result
+            if read_u16(data, tables.methods + method * 8) != caller_type:
+                result.error = "cross-class Dalvik call requires initialization semantics at " + str(instruction.address)
+                return result
+            if not valid_dex_registers(instruction.argument_words, item.registers):
+                result.error = "invalid Dalvik call argument register at " + str(instruction.address)
+                return result
+            call: IrInstruction = IrInstruction(instruction.address, instruction.size, "control.dex_call")
+            call.architecture = "dex"
+            call.immediate = method
+            call.target = target_symbol.address
+            call.reads.extend(instruction.argument_words)
+            if index + 1 < len(decoded) and decoded[index + 1].mnemonic == "move-result":
+                call.writes.append(result_register)
+                result_sites[decoded[index + 1].address] = True
+                has_result_word = True
+            lifted.append(call)
+            continue
+        if instruction.address in result_sites:
+            if not valid_dex_registers([instruction.operands], item.registers):
+                result.error = "invalid Dalvik result register at " + str(instruction.address)
+                return result
+            move_result: IrInstruction = IrInstruction(instruction.address, instruction.size, "reg.move")
+            move_result.architecture = "dex"
+            move_result.reads.append(result_register)
+            move_result.writes.append(instruction.operands)
+            move_result.effects.append("width=32")
+            lifted.append(move_result)
+            continue
         ir: IrInstruction = lift_dex_instruction(instruction)
         if ir.opcode == "unsupported":
             result.error = "unsupported Dalvik instruction " + instruction.mnemonic + " at " + str(instruction.address)
@@ -135,6 +191,9 @@ def analyze_dex_scalar(data: list[int], item: DexCodeItem) -> DexScalarAnalysis:
     for edge in flow.edges:
         if not edge.resolved:
             result.error = "unresolved Dalvik edge " + str(edge.source) + " -> " + str(edge.target)
+            return result
+        if edge.target in result_sites:
+            result.error = "Dalvik branch enters move-result at " + str(edge.target)
             return result
     graph: ControlFlowGraph = build_cfg(lifted)
     visited: dict[int, bool] = {}
@@ -151,6 +210,6 @@ def analyze_dex_scalar(data: list[int], item: DexCodeItem) -> DexScalarAnalysis:
     if len(visited) != len(graph.blocks):
         result.error = "unreachable Dalvik blocks require CFG pruning"
         return result
-    result.ssa = build_ssa(graph, lifted, False, False, item.registers)
+    result.ssa = build_ssa(graph, lifted, False, False, item.registers + (1 if has_result_word else 0))
     result.instructions = lifted
     return result

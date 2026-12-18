@@ -91,4 +91,19 @@ public final class DalvikBoundsFixture {
         }
         return left * 31 + right;
     }
+
+    private static int helperSix(int a, int b, int c, int d, int e, int f) {
+        return (31 * a + b) ^ (17 * c + d) ^ (7 * e + f);
+    }
+
+    public static int scalarCalls(int limit, int value) {
+        int a = scalarBits(value, limit);
+        int b = scalarJoin(limit, value);
+        int c = scalarSwap(limit, value, a);
+        return helperSix(a, b, c, value, limit, scalarBits(b, c));
+    }
+
+    public static int scalarRecursive(int value) {
+        return value <= 0 ? 0 : 1 + scalarRecursive(value - 1);
+    }
 }
