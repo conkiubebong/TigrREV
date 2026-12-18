@@ -186,18 +186,35 @@ def render_dex_tigr_body(analysis: DexScalarAnalysis, identity: str,
     parameters: str = prototype[1:-2]
     return_words: int = 2 if prototype.endswith(")J") else 1
     wide_temporary: bool = False
+    exception_values: dict[str, bool] = {}
+    for block in analysis.ssa.blocks:
+        for instruction in block.instructions:
+            if instruction.opcode == "reg.dex_exception":
+                exception_values[instruction.writes[0]] = True
     for index in range(len(analysis.ssa.blocks)):
         block: SsaBlock = analysis.ssa.blocks[index]
         indices[block.start] = index
         if len(block.phis) > phi_count:
             phi_count = len(block.phis)
         for phi in block.phis:
+            for value in phi.incoming:
+                if value in exception_values:
+                    result.complete = False
+                    result.warnings.append("Dalvik handler merges a managed exception object at " + str(block.start))
+                    return result
             if "undef" in phi.incoming:
                 result.complete = False
                 result.warnings.append("undefined Dalvik phi input at " + str(block.start))
                 return result
             locals.append(normalize_value(phi.result))
         for instruction in block.instructions:
+            for value in instruction.reads:
+                if value in exception_values:
+                    result.complete = False
+                    result.warnings.append("Dalvik handler uses a managed exception object at " + str(instruction.address))
+                    return result
+            if instruction.opcode == "reg.dex_exception":
+                continue
             if "undef" in instruction.reads \
                     or (instruction.opcode == "control.return" and len(instruction.reads) != return_words):
                 result.complete = False
@@ -270,9 +287,17 @@ def render_dex_tigr_body(analysis: DexScalarAnalysis, identity: str,
             elif instruction.opcode == "control.jump":
                 emit_dex_transfer(lines, indent, block.start, analysis.ssa.blocks[indices[instruction.target]])
                 terminal = True
-            elif instruction.opcode == "control.branch_condition":
-                condition: str = normalize_value(instruction.reads[0]) + " " + operators[instruction.condition] \
-                    + " " + normalize_value(instruction.reads[1])
+            elif instruction.opcode == "control.branch_condition" or instruction.opcode == "control.dex_divisor_zero":
+                condition: str = ""
+                if instruction.opcode == "control.branch_condition":
+                    condition = normalize_value(instruction.reads[0]) + " " + operators[instruction.condition] \
+                        + " " + normalize_value(instruction.reads[1])
+                elif len(instruction.reads) == 0:
+                    condition = "True" if instruction.immediate == 0 else "False"
+                else:
+                    divisor: str = join_dex_words(instruction.reads, 0, helpers) if len(instruction.reads) == 2 \
+                        else normalize_value(instruction.reads[0])
+                    condition = divisor + " == 0"
                 lines.append(indent + "if " + condition + ":")
                 emit_dex_transfer(lines, indent + "    ", block.start, analysis.ssa.blocks[indices[instruction.target]])
                 lines.append(indent + "else:")
@@ -295,7 +320,7 @@ def render_dex_tigr_body(analysis: DexScalarAnalysis, identity: str,
                     emit_dex_pair_value(lines, indent, instruction.writes, calculated)
                 else:
                     lines.append(indent + destination + " = " + calculated)
-            elif instruction.opcode != "nop":
+            elif instruction.opcode != "nop" and instruction.opcode != "reg.dex_exception":
                 lines.append(indent + normalize_value(instruction.writes[0]) + " = "
                              + dex_tigr_expression(instruction, helpers))
         if not terminal:

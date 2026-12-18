@@ -24,8 +24,8 @@ DEX member digests, method offset, source hash and library hash. The
 Use the function name and contract from the origin manifest to replay a
 CSV in WSL. Each row contains the integer arguments followed by the
 expected result. Both the direct export and checked callback are called
-for every numeric row. With Dalvik integer division, use
-`ArithmeticException` as the expected value for a zero-divisor row. The
+for every numeric row, including results returned by a Dalvik handler.
+Use `ArithmeticException` as the expected value for an uncaught zero divisor. The
 harness then calls the checked callback, which must return status `1`
 and leave the result buffer unchanged.
 

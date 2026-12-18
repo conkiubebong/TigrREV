@@ -108,11 +108,15 @@ first decoded instruction can merge with the actual entry path.
 
 The limit is 256 registers and 4,096 code units. The pass excludes
 unreachable blocks and payload records from SSA. Reachable opaque
-operations, unresolved edges, exception regions and malformed switch
+operations, unresolved edges, unsupported exception regions and malformed switch
 tables receive diagnostics. For supported same-class static calls,
 `dex-ir` prints the target method ID, prototype, and its SSA argument and
-result words. Managed types, other dispatch, memory, and exception
-states remain open.
+result words. A resolved arithmetic handler adds a `control.dex_divisor_zero`
+branch at the original instruction offset. Its zero edge reads the old
+register state. The normal edge leads to a synthetic block that performs the
+operation and defines the destination. The relocated operation retains its
+file offset in the `dex_offset` effect. Handler joins therefore retain the
+correct incoming words even when several operations share a handler.
 
 ## Export a scalar method to Tigr
 
@@ -153,9 +157,12 @@ destination share a predecessor at that block's phis.
 
 Division rounds toward zero, and a nonzero remainder takes the dividend's
 sign. For the minimum signed integer divided by `-1`, the quotient wraps
-to the minimum and the remainder is zero. A zero divisor raises a Tigr
-`ZeroDivisionError` at the operation. Dalvik methods with handler tables
-still require exceptional SSA. [Dalvik integer instructions](https://source.android.com/docs/core/runtime/dalvik-bytecode#mathematical-operation-details)
+to the minimum and the remainder is zero. A zero divisor branches to a
+resolved local arithmetic handler when available. An uncaught zero divisor
+raises a Tigr `ZeroDivisionError`. A handler may discard its `move-exception`
+value and continue with scalar instructions. The exporter rejects a live
+managed exception object, ambiguous dispatch, and protected operations with
+unmodeled exceptions. [Dalvik integer instructions](https://source.android.com/docs/core/runtime/dalvik-bytecode#mathematical-operation-details)
 
 Use [Dalvik shared-library packaging](repackaging.md#package-a-reconstructed-dalvik-method)
 to build the exported subset as a Linux x86-64 `.so` and call it through
@@ -230,3 +237,9 @@ Export `divisionChain` and `divByNegativeSeven` to check register and
 literal divisors, mixed operand signs, and the 32-bit and 64-bit
 minimum-value cases. Compare a zero divisor with Java's
 `ArithmeticException` through the checked library callback.
+
+Export `caughtDivide` and `caughtWide` to check the scalar handler path.
+Use a zero divisor at each possible throw site, two nonzero divisors, and
+the minimum signed value. Compare the resulting integers with the original
+Java methods. `caughtWide` uses one handler for both operations, so a zero
+second divisor must preserve the successful first quotient before recovery.

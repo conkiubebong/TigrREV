@@ -5,7 +5,7 @@ from engine.dex_tigr import render_dex_tigr
 from engine.symbols import SymbolInfo, parse_symbols
 from engine.tigr_source import TigrSourceResult
 from formats.dex_code import DexCodeItem, read_dex_code_item
-from tests.fixtures.dex_native_fixture import (cross_member_dex_fixture, local_dex_calls_fixture,
+from tests.fixtures.dex_native_fixture import (caught_division_fixture, cross_member_dex_fixture, local_dex_calls_fixture,
                                                 put_word, wide_dex_calls_fixture)
 
 
@@ -101,7 +101,7 @@ assert wide_remainder.ssa.blocks[0].instructions[1].reads[3] == "v1#1"
 opaque: DexScalarAnalysis = analyze_words([0x001D, 0x000E], 1, 1)
 assert opaque.error == "unsupported Dalvik instruction op_29 at 16"
 exception: DexScalarAnalysis = analyze_words([0x000E], 1, 0, 1)
-assert exception.error == "exception handlers require exceptional SSA"
+assert exception.error.startswith("DEX exception table:")
 
 static_dex: list[int] = cross_member_dex_fixture(False)
 static_symbols: list[SymbolInfo] = parse_symbols(static_dex)
@@ -168,4 +168,14 @@ invalid_width_source: TigrSourceResult = render_dex_tigr(wide_call_dex, wide_cal
                                                         wide_call_symbols)
 assert not invalid_width_source.complete and invalid_width_source.source == ""
 assert "mismatched Dalvik move-result width" in invalid_width_source.warnings[0]
+caught_dex: list[int] = caught_division_fixture()
+caught_symbols: list[SymbolInfo] = parse_symbols(caught_dex)
+caught_item: DexCodeItem = read_dex_code_item(caught_dex, 436, len(caught_dex))
+caught_source: TigrSourceResult = render_dex_tigr(caught_dex, caught_item, caught_symbols[1], caught_symbols)
+assert caught_source.complete
+assert "if v1_v1 == 0:" in caught_source.source
+assert "return v0_v1" in caught_source.source and "return v0_v2" in caught_source.source
+caught_dex[463] = 1  # Reject a handler that reads the managed value captured by move-exception.
+caught_source = render_dex_tigr(caught_dex, caught_item, caught_symbols[1], caught_symbols)
+assert not caught_source.complete and "uses a managed exception object" in caught_source.warnings[0]
 print("Dalvik TigrIL and SSA tests: ok")

@@ -112,8 +112,11 @@ def report_scalar_dex(data: list[int], item: DexCodeItem, symbol: SymbolInfo,
         if ir.opcode.endswith("_imm") or ir.opcode == "reg.wide_const" \
                 or (ir.opcode == "reg.move" and len(ir.reads) == 0):
             values = values + " immediate=" + str(ir.immediate)
-        if ir.opcode == "control.branch_condition" or ir.opcode == "control.jump":
+        if ir.opcode == "control.branch_condition" or ir.opcode == "control.jump" \
+                or ir.opcode == "control.dex_divisor_zero":
             values = values + " target=" + str(ir.target)
+        if ir.opcode == "control.dex_divisor_zero" and len(ir.reads) == 0:
+            values = values + " divisor=" + str(ir.immediate)
         if ir.opcode == "control.dex_call":
             values = values + " target=" + str(ir.target) + " method_index=" + str(ir.immediate) \
                 + " prototype=" + analysis.invoke_prototypes[ir.immediate]

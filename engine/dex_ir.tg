@@ -7,7 +7,7 @@ from engine.dex_cfg import DexGraph, build_dex_cfg
 from engine.dex_native import DexTables, dex_method_identity
 from engine.ir import IrInstruction, parse_ir_number
 from engine.ssa import SsaFunction, build_ssa
-from engine.symbols import SymbolInfo
+from engine.symbols import SymbolInfo, dex_exception_limit
 from formats.dex_code import DexCodeItem
 
 
@@ -236,15 +236,15 @@ def analyze_dex_scalar(data: list[int], item: DexCodeItem, caller_type: int = -1
     if item.units <= 0:
         result.error = "missing bounded code item"
         return result
-    if item.tries != 0:
-        result.error = "exception handlers require exceptional SSA"
-        return result
     if item.registers > 256 or item.units > 4096:
         result.error = "Dalvik SSA register or code-unit budget exceeded"
         return result
     decoded: list[Instruction] = decode_block(data, item.insns_offset, item.insns_offset,
                                               item.units, item.units * 2)
-    flow: DexGraph = build_dex_cfg(data, item, decoded, item.insns_offset + item.units * 2)
+    tail_limit: int = len(data)
+    if item.tries > 0 and len(symbols) > 0:
+        tail_limit = dex_exception_limit(data, item.insns_offset - 16, symbols)
+    flow: DexGraph = build_dex_cfg(data, item, decoded, tail_limit)
     if len(flow.notes) != 0:
         result.error = flow.notes[0]
         return result
@@ -253,6 +253,9 @@ def analyze_dex_scalar(data: list[int], item: DexCodeItem, caller_type: int = -1
         return result
     live: dict[int, bool] = reachable_dex_blocks(flow, item.insns_offset)
     entered_blocks: dict[int, bool] = {}
+    normal_entries: dict[int, bool] = {item.insns_offset: True}
+    handlers: dict[int, bool] = {}
+    caught_at: dict[int, int] = {}
     for edge in flow.edges:
         if edge.source not in live:
             continue
@@ -260,6 +263,14 @@ def analyze_dex_scalar(data: list[int], item: DexCodeItem, caller_type: int = -1
             result.error = "unresolved Dalvik edge " + str(edge.source) + " -> " + str(edge.target)
             return result
         entered_blocks[edge.target] = True
+        if edge.throw_site < 0:
+            normal_entries[edge.target] = True
+        elif not edge.handler_definite or edge.throw_site in caught_at:
+            result.error = "unresolved Dalvik exception semantics at " + str(edge.throw_site)
+            return result
+        else:
+            caught_at[edge.throw_site] = edge.target
+            handlers[edge.target] = True
     lifted: list[IrInstruction] = []
     # Give the method inputs a predecessor even if a branch targets insns[0].
     entry: IrInstruction = IrInstruction(item.insns_offset - 16, 0, "reg.input")
@@ -344,6 +355,12 @@ def analyze_dex_scalar(data: list[int], item: DexCodeItem, caller_type: int = -1
             lifted.append(move_result)
             continue
         ir: IrInstruction = lift_dex_instruction(instruction)
+        if instruction.mnemonic == "move-exception":
+            if instruction.address not in handlers or instruction.address in normal_entries:
+                result.error = "invalid Dalvik move-exception entry at " + str(instruction.address)
+                return result
+            ir.opcode = "reg.dex_exception"
+            ir.writes.append(instruction.operands)
         if ir.opcode == "unsupported":
             result.error = "unsupported Dalvik instruction " + instruction.mnemonic + " at " + str(instruction.address)
             return result
@@ -360,6 +377,23 @@ def analyze_dex_scalar(data: list[int], item: DexCodeItem, caller_type: int = -1
                 destinations.append(target)
             result.switch_cases[ir.address] = cases
             switch_targets[ir.address] = destinations
+        if ir.address in caught_at:
+            # Branch with the input register state. Only the success block writes the destination.
+            guard: IrInstruction = IrInstruction(ir.address, 0, "control.dex_divisor_zero")
+            guard.architecture = "dex"
+            guard.target = caught_at[ir.address]
+            guard.immediate = ir.immediate
+            if ir.opcode.startswith("reg.wide_"):
+                low: str = ir.reads[2]
+                high: str = ir.reads[3]
+                guard.reads.append(low)
+                guard.reads.append(high)
+            elif not ir.opcode.endswith("_imm"):
+                guard.reads.append(ir.reads[1])
+            guard.effects.append("zero_divisor=arithmetic_exception")
+            ir.effects.append("dex_offset=" + str(ir.address))
+            ir.address = len(data) + ir.address
+            lifted.append(guard)
         lifted.append(ir)
     graph: ControlFlowGraph = build_cfg(lifted, switch_targets)
     result.ssa = build_ssa(graph, lifted, False, False, item.registers + result_word_count)

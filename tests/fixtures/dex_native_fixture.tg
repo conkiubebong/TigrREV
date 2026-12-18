@@ -155,3 +155,20 @@ def division_dex_calls_fixture() -> list[int]:
         data[416 + index * 2] = words[index] & 255
         data[417 + index * 2] = words[index] >> 8
     return data
+
+
+def caught_division_fixture() -> list[int]:
+    data: list[int] = local_dex_calls_fixture()
+    # Both paths return v0. Division writes it only on success.
+    data[436] = 2
+    data[442] = 1
+    words: list[int] = [0x0013, 100, 0x10B3, 0x000F, 0x010D, 0x000F]
+    put_word(data, 448, len(words))
+    for index in range(len(words)):
+        data[452 + index * 2] = words[index] & 255
+        data[453 + index * 2] = words[index] >> 8
+    # Try starts at code unit 2. The catch-all begins at code unit 4.
+    table: list[int] = [2, 0, 0, 0, 1, 0, 1, 0, 1, 0, 4]
+    for index in range(len(table)):
+        data[464 + index] = table[index]
+    return data

@@ -24,15 +24,17 @@ class DexEdge:
     resolved: bool
     throw_site: int
     exception_type: str
+    handler_definite: bool
 
     def __init__(self, source: int, target: int, kind: str, resolved: bool, throw_site: int = -1,
-                 exception_type: str = "") -> None:
+                 exception_type: str = "", handler_definite: bool = False) -> None:
         self.source = source
         self.target = target
         self.kind = kind
         self.resolved = resolved
         self.throw_site = throw_site
         self.exception_type = exception_type
+        self.handler_definite = handler_definite
 
 
 class DexGraph:
@@ -197,8 +199,9 @@ def build_dex_cfg(data: list[int], item: DexCodeItem, instructions: list[Instruc
                 if descriptor != "" and descriptor not in arithmetic_types:
                     continue
             label: str = "catch-all" if type_index < 0 else "catch:type@" + str(type_index)
+            definite: bool = arithmetic and (type_index < 0 or descriptor in arithmetic_types)
             graph.edges.append(DexEdge(block.start, handler.target, label, handler.target in valid,
-                                       block.last, exception_type))
+                                       block.last, exception_type, definite))
             # With one known thrown class, no later handler sees it once a match is proven.
             if arithmetic and descriptor in arithmetic_types:
                 break

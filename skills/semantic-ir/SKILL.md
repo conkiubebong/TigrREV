@@ -75,3 +75,10 @@ lowering to host arithmetic. Preserve the minimum divided by minus one
 and keep the zero-divisor exception before any destination write. A
 checked ABI call that observes the exception must leave its result
 buffer unchanged.
+
+When one arithmetic handler is proven, branch on the divisor before
+defining its result registers. Only the normal edge executes the write.
+Verify that a shared handler's phis receive the register state preceding
+each possible failure. Preserve the original offset for relocated
+operations. Export a handler only when its managed exception value is
+unused and its reachable instructions fit the scalar model.
