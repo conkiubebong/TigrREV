@@ -9,12 +9,15 @@ class WasmFunction:
     type_index: int
     address: int
     size: int
+    locals_offset: int
 
-    def __init__(self, index: int, address: int, size: int, type_index: int = -1) -> None:
+    def __init__(self, index: int, address: int, size: int, type_index: int = -1,
+                 locals_offset: int = -1) -> None:
         self.index = index
         self.type_index = type_index
         self.address = address
         self.size = size
+        self.locals_offset = locals_offset
 
 
 class WasmSignature:
@@ -223,7 +226,7 @@ def read_wasm_functions(data: list[int]) -> WasmFunctionIndex:
                     result.error = "invalid WebAssembly locals or body terminator"
                     return result
                 functions.append(WasmFunction(result.imported_functions + index, first_instruction,
-                                              body_end - first_instruction, types[index]))
+                                              body_end - first_instruction, types[index], body_start))
                 cursor = body_end
             if cursor != end:
                 result.error = "trailing bytes in WebAssembly code section"

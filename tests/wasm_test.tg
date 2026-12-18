@@ -29,4 +29,12 @@ crossing: list[int] = [0x41, 0x80, 0x01, 0x0B]
 assert len(decode_block(crossing, 0, 0, 4, 2)) == 0
 overflow: list[int] = [0x10, 0x80, 0x80, 0x80, 0x80, 0x10]
 assert len(decode_block(overflow, 0, 0, 6)) == 0
+control: list[int] = [0x45, 0x04, 0x7F, 0x05, 0x0D, 3, 0x0B]
+decoded = decode_block(control, 0, 0, 7)
+assert decoded[0].mnemonic == "i32.eqz"
+assert decoded[1].mnemonic == "if" and decoded[1].operands == "i32"
+assert decoded[2].mnemonic == "else"
+assert decoded[3].mnemonic == "br_if" and decoded[3].operands == "3"
+truncated_type: list[int] = [0x04, 0x80, 0x01]
+assert len(decode_block(truncated_type, 0, 0, 3, 2)) == 0
 print("wasm tests: ok")

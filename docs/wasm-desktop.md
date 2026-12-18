@@ -20,10 +20,18 @@ For ordinary function signatures, pseudocode uses the declared parameter
 and result types. Each direct call consumes its arguments in stack order and
 produces the declared number of results. Results are named by call-site
 address, including multiple results from one call. An explicit `return` or
-the final `end` of a supported straight-line body emits the result values.
+the final `end` of a supported body emits the result values.
 Unsupported instructions, unresolved signatures, and inconsistent stack
 counts leave an explicit diagnostic. The call and return rules are defined
 in the [WebAssembly execution specification](https://webassembly.github.io/spec/core/exec/instructions.html#function-calls).
+
+The renderer supports nested `if`/`else` regions, including indexed block
+signatures. Each reachable arm assigns the region's merge values from its
+own operand stack. Local assignments stay inside their arms, and an early
+`return` emits its result on that path. Loops, standalone blocks, and
+label-based branches are decoded in the supported encodings and halt
+pseudocode rendering with a diagnostic. The supported binary encodings are
+described in the [WebAssembly instruction format](https://webassembly.github.io/spec/core/binary/instructions.html).
 
 Malformed lengths, invalid local declarations, and mismatched declaration
 and body counts suppress the entire index. The loader bounds the integer
@@ -55,3 +63,17 @@ the two export options with `--export=typed_calls`. The body calls a two-argumen
 import, passes that result to a void import, and returns the result of a
 second two-argument call. Run `decompile FILE OFFSET` at the instruction
 offset reported by `wasm-functions`.
+
+To check an `if` with a value produced by either arm:
+
+```bash
+clang --target=wasm32 -c tests/fixtures/wasm_if_arms.S -o work/wasm-index/if-arms.o
+wasm-ld --no-entry --allow-undefined --export=choose_arm \
+    work/wasm-index/if-arms.o -o work/wasm-index/if-arms.wasm
+llvm-objdump -d work/wasm-index/if-arms.wasm
+./out/tigrrev-linux wasm-functions work/wasm-index/if-arms.wasm
+```
+
+Run `decompile` at the listed offset. Each branch should contain one
+imported call and assign its own result. The addition after `end` uses the
+merged value.

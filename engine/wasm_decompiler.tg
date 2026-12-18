@@ -2,7 +2,114 @@
 
 from architectures.wasm import Instruction, decode_block
 from engine.pseudocode import safe_function_name
-from engine.wasm_functions import WasmFunction, WasmFunctionIndex, WasmSignature
+from engine.wasm_functions import WasmFunction, WasmFunctionIndex, WasmSignature, value_type_name
+from formats.wasm_leb import read_wasm_u32
+
+
+class WasmIf:
+    floor: int
+    arguments: list[str]
+    result_names: list[str]
+    emitted: bool
+    has_else: bool
+    then_reaches_end: bool
+    implicit_else_valid: bool
+
+    def __init__(self, floor: int, emitted: bool) -> None:
+        self.floor = floor
+        self.arguments = []
+        self.result_names = []
+        self.emitted = emitted
+        self.has_else = False
+        self.then_reaches_end = False
+        self.implicit_else_valid = False
+
+
+def if_signature(block_type: str, module: WasmFunctionIndex, signature: WasmSignature) -> bool:
+    if block_type == "void":
+        return True
+    if block_type == "i32" or block_type == "i64" or block_type == "f32" \
+            or block_type == "f64" or block_type == "v128" \
+            or block_type == "funcref" or block_type == "externref":
+        signature.results.append(block_type)
+        return True
+    if block_type.startswith("type="):
+        index: int = int(block_type[5:])
+        if index >= 0 and index < len(module.signatures):
+            declared: WasmSignature = module.signatures[index]
+            signature.parameters = declared.parameters[:len(declared.parameters)]
+            signature.results = declared.results[:len(declared.results)]
+            return True
+    return False
+
+
+def equal_types(left: list[str], right: list[str]) -> bool:
+    if len(left) != len(right):
+        return False
+    for index in range(len(left)):
+        if left[index] != right[index]:
+            return False
+    return True
+
+
+def wasm_indent(depth: int) -> str:
+    indent: str = ""
+    for _index in range(depth):
+        indent = indent + "    "
+    return indent
+
+
+def render_if_results(lines: list[str], stack: list[str], top: int,
+                      region: WasmIf, indent: str) -> bool:
+    if top != region.floor + len(region.result_names):
+        lines.append(indent + "/* branch stack does not match the if signature */")
+        return False
+    for index in range(len(region.result_names)):
+        lines.append(indent + region.result_names[index] + " = " + stack[region.floor + index] + ";")
+    return True
+
+
+def initialize_if_locals(data: list[int], locals_offset: int, end: int, parameter_count: int,
+                         referenced: list[int], written: dict[int, bool], lines: list[str]) -> bool:
+    limits: list[int] = []
+    types: list[str] = []
+    if locals_offset >= 0:
+        count, cursor = read_wasm_u32(data, locals_offset, end)
+        if cursor < 0 or count > end - cursor:
+            return False
+        first: int = parameter_count
+        for _index in range(count):
+            run, type_offset = read_wasm_u32(data, cursor, end)
+            if type_offset < 0 or type_offset >= end:
+                return False
+            first = first + run
+            limits.append(first)
+            types.append(value_type_name(data[type_offset]))
+            cursor = type_offset + 1
+    for local in referenced:
+        name: str = str(local)
+        if local < parameter_count:
+            if local in written:
+                lines.append("    local_" + name + " = param_" + name + ";")
+        else:
+            low: int = 0
+            high: int = len(limits)
+            while low < high:
+                middle: int = low + (high - low) // 2
+                if limits[middle] <= local:
+                    low = middle + 1
+                else:
+                    high = middle
+            if low >= len(types):
+                return False
+            kind: str = types[low]
+            default_value: str = "0"
+            if kind == "funcref" or kind == "externref":
+                default_value = "null"
+            elif kind == "v128":
+                default_value = "(v128)0"
+            lines.append("    " + kind + " local_" + name + " = " + default_value + ";")
+    return True
 
 
 def operand_value(text: str) -> int:
@@ -38,16 +145,17 @@ def result_text(values: list[str], empty: str) -> str:
 
 
 def render_typed_call(lines: list[str], stack: list[str], top: int,
-                      instruction: Instruction, module: WasmFunctionIndex) -> int:
+                      instruction: Instruction, module: WasmFunctionIndex,
+                      floor: int, indent: str) -> int:
     function_index: int = operand_value(instruction.operands)
     type_index: int = signature_index(module, function_index)
     if type_index < 0:
-        lines.append("    /* unresolved signature for call_func_" + instruction.operands + " */")
+        lines.append(indent + "/* unresolved signature for call_func_" + instruction.operands + " */")
         return -1
     signature: WasmSignature = module.signatures[type_index]
     argument_start: int = top - len(signature.parameters)
-    if argument_start < 0:
-        lines.append("    /* insufficient call arguments at " + str(instruction.address) + " */")
+    if argument_start < floor:
+        lines.append(indent + "/* insufficient call arguments at " + str(instruction.address) + " */")
         return -1
     arguments: list[str] = stack[argument_start:top]
     call: str = "call_func_" + instruction.operands + "(" + ", ".join(arguments) + ")"
@@ -59,11 +167,21 @@ def render_typed_call(lines: list[str], stack: list[str], top: int,
     prefix: str = ""
     if len(results) > 0:
         prefix = result_text(results, "") + " = "
-    lines.append("    " + prefix + call + ";")
+    lines.append(indent + prefix + call + ";")
     return argument_start
 
 
-def required_operands(mnemonic: str) -> int:
+def comparison_arity(mnemonic: str) -> int:
+    if mnemonic == "i32.eqz":
+        return 1
+    binary_comparisons: list[str] = ["i32.eq", "i32.ne", "i32.lt_s", "i32.lt_u", "i32.gt_s",
+                                     "i32.gt_u", "i32.le_s", "i32.le_u", "i32.ge_s", "i32.ge_u"]
+    return 2 if mnemonic in binary_comparisons else 0
+
+
+def required_operands(mnemonic: str, compare_count: int) -> int:
+    if compare_count > 0:
+        return compare_count
     if mnemonic == "local.set" or mnemonic == "local.tee" or mnemonic == "i32.load":
         return 1
     if mnemonic == "i32.add" or mnemonic == "i32.sub" or mnemonic == "i32.mul" \
@@ -72,9 +190,14 @@ def required_operands(mnemonic: str) -> int:
     return 0
 
 
+def unsupported_control(mnemonic: str) -> bool:
+    return mnemonic == "byte" or mnemonic == "block" or mnemonic == "loop" \
+        or mnemonic == "br" or mnemonic == "br_if"
+
+
 def render_wasm_body(data: list[int], function: WasmFunction, module: WasmFunctionIndex) -> str:
     return render_wasm_stack(data, function.address, "wasm_function_" + str(function.index),
-                             function.size, module, function.index)
+                             function.size, module, function.index, function.locals_offset)
 
 
 def render_wasm_method(data: list[int], offset: int, name: str, size: int = -1) -> str:
@@ -83,7 +206,7 @@ def render_wasm_method(data: list[int], offset: int, name: str, size: int = -1) 
 
 
 def render_wasm_stack(data: list[int], offset: int, name: str, size: int,
-                      module: WasmFunctionIndex, function_index: int) -> str:
+                      module: WasmFunctionIndex, function_index: int, locals_offset: int = -1) -> str:
     if offset < 0 or offset >= len(data) or size == 0 or size > len(data) - offset:
         return ""
     available: int = len(data) - offset
@@ -111,25 +234,137 @@ def render_wasm_stack(data: list[int], offset: int, name: str, size: int,
             parameters.append(signature.parameters[index] + " " + parameter)
     lines: list[str] = [result_type + " " + safe_function_name(name)
                         + "(" + ", ".join(parameters) + ") {"]
+    structured: bool = False
+    for operation in instructions:
+        if unsupported_control(operation.mnemonic):
+            break
+        if typed and operation.mnemonic == "if":
+            structured = True
+            break
+    written: dict[int, bool] = {}
+    if structured:
+        referenced: list[int] = []
+        for operation in instructions:
+            if unsupported_control(operation.mnemonic):
+                break
+            if operation.mnemonic.startswith("local."):
+                local: int = operand_value(operation.operands)
+                if local not in referenced:
+                    referenced.append(local)
+                if operation.mnemonic != "local.get":
+                    written[local] = True
+        if not initialize_if_locals(data, locals_offset, offset, len(parameters),
+                                    referenced, written, lines):
+            return "/* WebAssembly locals unavailable for " + safe_function_name(name) + " */"
+    regions: list[WasmIf] = []
+    reachable: bool = True
     consumed: int = 0
     unsupported: bool = False
     for instruction in instructions:
         consumed = instruction.address - offset + instruction.size
-        if typed and top < required_operands(instruction.mnemonic):
-            lines.append("    /* insufficient operands at " + str(instruction.address) + " */")
-            unsupported = True
-            break
-        if instruction.mnemonic == "nop":
-            lines.append("    nop;")
-        elif instruction.mnemonic == "unreachable":
-            lines.append("    unreachable;")
-            if typed:
+        mnemonic: str = instruction.mnemonic
+        depth: int = len(regions)
+        indent: str = wasm_indent(depth + 1)
+        floor: int = 0 if depth == 0 else regions[depth - 1].floor
+        if typed and mnemonic == "if":
+            if depth >= 128:
+                lines.append(indent + "/* WebAssembly if nesting exceeds rendering limit */")
                 unsupported = True
                 break
+            if not reachable:
+                regions.append(WasmIf(top, False))
+                continue
+            block: WasmSignature = WasmSignature()
+            if not if_signature(instruction.operands, module, block) \
+                    or top - floor < len(block.parameters) + 1:
+                lines.append(indent + "/* unavailable if signature or operands */")
+                unsupported = True
+                break
+            condition: str = top_value(stack, top)
+            top = top - 1
+            region: WasmIf = WasmIf(top - len(block.parameters), True)
+            region.arguments = stack[region.floor:top]
+            region.implicit_else_valid = equal_types(block.parameters, block.results)
+            for index in range(len(block.results)):
+                merged: str = "if_result_" + str(instruction.address) + "_" + str(index)
+                region.result_names.append(merged)
+                lines.append(indent + block.results[index] + " " + merged + ";")
+            lines.append(indent + "if (" + condition + " != 0) {")
+            regions.append(region)
+            continue
+        if typed and mnemonic == "else":
+            if depth == 0 or regions[depth - 1].has_else:
+                lines.append(indent + "/* unexpected WebAssembly else */")
+                unsupported = True
+                break
+            active: WasmIf = regions[depth - 1]
+            active.has_else = True
+            if not active.emitted:
+                continue
+            active.then_reaches_end = reachable
+            if reachable and not render_if_results(lines, stack, top, active, indent):
+                unsupported = True
+                break
+            lines.append(wasm_indent(depth) + "} else {")
+            top = active.floor
+            for argument in active.arguments:
+                top = push_value(stack, top, argument)
+            reachable = True
+            continue
+        if typed and mnemonic == "end" and depth > 0:
+            closing: WasmIf = regions.pop()
+            if not closing.emitted:
+                continue
+            parent_indent: str = wasm_indent(depth)
+            if reachable and not render_if_results(lines, stack, top, closing, indent):
+                lines.append(parent_indent + "}")
+                unsupported = True
+                break
+            if not closing.has_else:
+                if not closing.implicit_else_valid:
+                    lines.append(parent_indent + "} /* missing compatible else arm */")
+                    unsupported = True
+                    break
+                if len(closing.result_names) > 0:
+                    lines.append(parent_indent + "} else {")
+                    for index in range(len(closing.result_names)):
+                        lines.append(indent + closing.result_names[index] + " = " + closing.arguments[index] + ";")
+                reachable = True
+            else:
+                reachable = reachable or closing.then_reaches_end
+            lines.append(parent_indent + "}")
+            top = closing.floor
+            if reachable:
+                for merged in closing.result_names:
+                    top = push_value(stack, top, merged)
+            continue
+        if unsupported_control(mnemonic) or (not typed and mnemonic == "if") \
+                or (not typed and mnemonic == "else"):
+            lines.append(indent + "/* unsupported opcode " + mnemonic + " "
+                         + instruction.operands + "; remainder omitted */")
+            unsupported = True
+            break
+        if not reachable and mnemonic != "end":
+            continue
+        compare_count: int = comparison_arity(mnemonic)
+        if typed and top - floor < required_operands(mnemonic, compare_count):
+            lines.append(indent + "/* insufficient operands at " + str(instruction.address) + " */")
+            unsupported = True
+            break
+        if mnemonic == "nop":
+            lines.append(indent + "nop;")
+        elif mnemonic == "unreachable":
+            lines.append(indent + "unreachable;")
+            if typed:
+                reachable = False
         elif instruction.mnemonic == "local.get":
             local_index: int = operand_value(instruction.operands)
             local_value: str = "local_" + instruction.operands
-            if local_index in locals:
+            if structured and local_index in written:
+                temporary: str = "value_" + str(instruction.address)
+                lines.append(indent + temporary + " = " + local_value + ";")
+                local_value = temporary
+            elif local_index in locals:
                 local_value = locals[local_index]
             top = push_value(stack, top, local_value)
         elif instruction.mnemonic == "local.set":
@@ -138,17 +373,23 @@ def render_wasm_stack(data: list[int], offset: int, name: str, size: int,
                 top = top - 1
             set_index: int = operand_value(instruction.operands)
             locals[set_index] = value
-            lines.append("    local_" + instruction.operands + " = "
+            lines.append(indent + "local_" + instruction.operands + " = "
                          + value + ";")
         elif instruction.mnemonic == "local.tee":
             value_tee: str = top_value(stack, top)
             tee_index: int = operand_value(instruction.operands)
             locals[tee_index] = value_tee
-            lines.append("    local_" + instruction.operands + " = "
+            lines.append(indent + "local_" + instruction.operands + " = "
                          + value_tee + ";")
         elif instruction.mnemonic == "i32.const" or \
                 instruction.mnemonic == "i64.const":
             top = push_value(stack, top, instruction.operands)
+        elif compare_count > 0 and top - floor >= compare_count:
+            arguments: list[str] = stack[top - compare_count:top]
+            comparison_name: str = "value_" + str(instruction.address)
+            lines.append(indent + comparison_name + " = " + mnemonic
+                         + "(" + ", ".join(arguments) + ");")
+            top = push_value(stack, top - compare_count, comparison_name)
         elif instruction.mnemonic == "i32.add" or \
                 instruction.mnemonic == "i32.sub" or \
                 instruction.mnemonic == "i32.mul" or \
@@ -167,13 +408,13 @@ def render_wasm_stack(data: list[int], offset: int, name: str, size: int,
             expression: str = "(" + left + " " + operator + " " + right + ")"
             if typed:
                 arithmetic_name: str = "value_" + str(instruction.address)
-                lines.append("    " + arithmetic_name + " = " + instruction.mnemonic
+                lines.append(indent + arithmetic_name + " = " + instruction.mnemonic
                              + "(" + left + ", " + right + ");")
                 expression = arithmetic_name
             top = push_value(stack, top, expression)
         elif instruction.mnemonic == "call":
             if typed:
-                top = render_typed_call(lines, stack, top, instruction, module)
+                top = render_typed_call(lines, stack, top, instruction, module, floor, indent)
                 if top < 0:
                     unsupported = True
                     break
@@ -187,7 +428,7 @@ def render_wasm_stack(data: list[int], offset: int, name: str, size: int,
             memory_value: str = "memory[" + address + ", " + instruction.operands + "]"
             if typed:
                 load_name: str = "value_" + str(instruction.address)
-                lines.append("    " + load_name + " = " + memory_value + ";")
+                lines.append(indent + load_name + " = " + memory_value + ";")
                 memory_value = load_name
             top = push_value(stack, top, memory_value)
         elif instruction.mnemonic == "i32.store":
@@ -197,19 +438,22 @@ def render_wasm_stack(data: list[int], offset: int, name: str, size: int,
             address_store: str = top_value(stack, top)
             if top > 0:
                 top = top - 1
-            lines.append("    memory[" + address_store + ", "
+            lines.append(indent + "memory[" + address_store + ", "
                          + instruction.operands + "] = " + value_store + ";")
         elif typed and (instruction.mnemonic == "return" or instruction.mnemonic == "end"):
-            if top < result_count or (instruction.mnemonic == "end"
-                                       and (top != result_count or consumed != available)):
-                lines.append("    /* result stack does not match the function signature */")
-            elif result_count > 0:
+            if (reachable and top - floor < result_count) or (mnemonic == "end"
+                    and ((reachable and top != result_count) or consumed != available)):
+                lines.append(indent + "/* result stack does not match the function signature */")
+                unsupported = True
+                break
+            if reachable and result_count > 0:
                 values: list[str] = stack[top - result_count:top]
-                lines.append("    return " + result_text(values, "") + ";")
-            else:
-                lines.append("    return;")
-            unsupported = True
-            break
+                lines.append(indent + "return " + result_text(values, "") + ";")
+            elif reachable:
+                lines.append(indent + "return;")
+            if mnemonic == "end":
+                break
+            reachable = False
         elif instruction.mnemonic == "return":
             if top > 0:
                 lines.append("    return " + top_value(stack, top) + ";")
@@ -217,14 +461,15 @@ def render_wasm_stack(data: list[int], offset: int, name: str, size: int,
                 lines.append("    return;")
         elif instruction.mnemonic == "end":
             pass
-        elif instruction.mnemonic == "byte":
-            lines.append("    /* unsupported opcode " + instruction.operands + "; remainder omitted */")
-            unsupported = True
-            break
         else:
             lines.append("    /* " + instruction.mnemonic + " "
                          + instruction.operands + " */")
     if consumed < available and not unsupported:
         lines.append("    /* incomplete bytecode decoding within function bounds */")
+    elif len(regions) > 0 and not unsupported:
+        lines.append("    /* unterminated WebAssembly if */")
+    for index in range(len(regions) - 1, -1, -1):
+        if regions[index].emitted:
+            lines.append(wasm_indent(index + 1) + "}")
     lines.append("}")
     return "\n".join(lines)

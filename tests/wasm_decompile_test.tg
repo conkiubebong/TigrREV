@@ -57,4 +57,64 @@ def test_typed_calls_and_return() -> None:
 
 
 test_typed_calls_and_return()
+
+
+def test_structured_if_results() -> None:
+    module: WasmFunctionIndex = WasmFunctionIndex()
+    signature: WasmSignature = WasmSignature()
+    signature.parameters = ["i32", "i32"]
+    signature.results = ["i32"]
+    module.signatures.append(signature)
+    module.function_types.append(0)
+    body: list[int] = [1, 1, 0x7F, 0x20, 0, 0x04, 0x7F,
+                      0x20, 1, 0x21, 2, 0x20, 2, 0x05,
+                      0x20, 2, 0x41, 7, 0x6A, 0x0B, 0x0B]
+    function: WasmFunction = WasmFunction(0, 3, len(body) - 3, 0, 0)
+    output: str = render_wasm_body(body, function, module)
+    assert output.find("    i32 local_2 = 0;") >= 0
+    assert output.find("    if (param_0 != 0) {") >= 0
+    assert output.find("        local_2 = param_1;") >= 0
+    assert output.find("        if_result_5_0 = value_11;") >= 0
+    assert output.find("    } else {") >= 0
+    assert output.find("        value_18 = i32.add(value_14, 7);") >= 0
+    assert output.find("        if_result_5_0 = value_18;") >= 0
+    assert output.find("    return if_result_5_0;") >= 0
+
+    # An operand for the outer expression is inaccessible inside the if.
+    malformed: list[int] = [0x41, 3, 0x20, 0, 0x04, 0x40, 0x21, 0, 0x0B, 0x0B]
+    bad: WasmFunction = WasmFunction(0, 0, len(malformed), 0)
+    output = render_wasm_body(malformed, bad, module)
+    assert output.find("insufficient operands at 6") >= 0
+    assert output.find("return ") < 0
+
+
+def test_nested_and_indexed_if() -> None:
+    module: WasmFunctionIndex = WasmFunctionIndex()
+    signature: WasmSignature = WasmSignature()
+    signature.parameters = ["i32", "i32"]
+    signature.results = ["i32"]
+    module.signatures.append(signature)
+    identity: WasmSignature = WasmSignature()
+    identity.parameters = ["i32"]
+    identity.results = ["i32"]
+    module.signatures.append(identity)
+    module.function_types.append(0)
+    nested: list[int] = [0x20, 0, 0x04, 0x40, 0x41, 11, 0x0F, 0x05,
+                        0x20, 1, 0x04, 0x40, 0x41, 22, 0x0F, 0x0B,
+                        0x0B, 0x41, 33, 0x0B]
+    function: WasmFunction = WasmFunction(0, 0, len(nested), 0)
+    output: str = render_wasm_body(nested, function, module)
+    assert output.find("        return 11;") >= 0
+    assert output.find("            return 22;") >= 0
+    assert output.find("    return 33;") >= 0
+    indexed: list[int] = [0x41, 3, 0x20, 0, 0x04, 1, 0x41, 7, 0x6A, 0x0B, 0x0B]
+    body: WasmFunction = WasmFunction(0, 0, len(indexed), 0)
+    output = render_wasm_body(indexed, body, module)
+    assert output.find("        value_8 = i32.add(3, 7);") >= 0
+    assert output.find("        if_result_4_0 = 3;") >= 0
+    assert output.find("    return if_result_4_0;") >= 0
+
+
+test_structured_if_results()
+test_nested_and_indexed_if()
 print("WASM decompile tests: ok")

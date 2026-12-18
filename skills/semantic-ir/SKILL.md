@@ -28,3 +28,10 @@ For AArch64 integer selects, reuse the same local flag-producer evidence.
 Track the two selected values separately, including the inverted condition
 on aliases such as `CINC` and `CNEG`. Treat a select with unknown flags
 as an unresolved input to a later scalar call.
+
+For WebAssembly `if`, use its block signature to partition the incoming
+operand stack. Restore the same parameters for each arm. Assign merge
+results only on reachable paths and keep local writes in the arm that
+executes them. An early return terminates that arm. Reject a branch stack
+height that disagrees with the declared results. Replay both arms against
+the source-backed [WebAssembly fixture](../../docs/wasm-desktop.md).
