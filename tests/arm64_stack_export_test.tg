@@ -162,7 +162,9 @@ check_frame([0xD10043FF, 0xA90007E0, 0xEB00005F, 0xAB040063, 0x5400006B,
 loop: list[int] = [0xD10043FF, 0xF90003E0, 0xCA000000, 0xB40000A1, 0xF94003E2,
                    0x8B020000, 0xD1000421, 0x17FFFFFC, 0x910043FF, 0xD65F03C0]
 check_frame(loop, True, 1, pair_signature, "", "", "x0_v2")
-loop[5] = 0xF90003E2  # A store on the back-edge path prevents invariant forwarding.
+loop[5] = 0xF90007E2  # A disjoint store leaves the input spill available across the back edge.
+check_frame(loop, True, 1, pair_signature, "", "", "x0_v1")
+loop[5] = 0xF90003E2  # Overlap prevents forwarding the input spill from the preheader.
 check_frame(loop, True, -1, pair_signature)
 loop[5] = 0x94000010  # Unknown callee memory and register effects prohibit promotion.
 check_frame(loop, True, -1, pair_signature)

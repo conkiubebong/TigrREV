@@ -126,12 +126,14 @@ class MemoryState:
 class Arm64LoopFacts:
     back_index: int
     writes: dict[str, bool]
-    read_only: bool
+    memory_known: bool
+    stack_writes: list[str]
 
     def __init__(self) -> None:
         self.back_index = -1
         self.writes = {}
-        self.read_only = True
+        self.memory_known = True
+        self.stack_writes = []
 
 
 def arm64_loop_facts(graph: ControlFlowGraph, instructions: list[IrInstruction],
@@ -174,11 +176,19 @@ def arm64_loop_facts(graph: ControlFlowGraph, instructions: list[IrInstruction],
             if item.opcode not in modeled:
                 return facts
             if item.opcode == "memory.store" or len(item.memory_writes) > 0 or "write_memory" in item.effects:
-                facts.read_only = False
+                key: str = ""
+                if item.opcode == "memory.store" and len(item.memory_writes) == 1 and len(item.writes) == 0:
+                    key = arm64_stack_key(item.memory_writes[0], "loop_sp", item.effects)
+                if key == "":
+                    facts.memory_known = False
+                else:
+                    facts.stack_writes.append(key)
             for register in item.writes:
                 name: str = "sp" if register == "wsp" else "x" + register[1:] if register.startswith("w") else register
                 facts.writes[name] = True
     facts.back_index = header_index + 1
+    if len(facts.stack_writes) > 0 and "sp" in facts.writes:
+        facts.memory_known = False
     return facts
 
 
@@ -274,19 +284,21 @@ def arm64_stack_key(slot: str, base: str, effects: list[str], frame_base: str = 
     return ""
 
 
+def arm64_stack_ranges_overlap(left: list[str], right: list[str]) -> bool:
+    first: int = int(left[1])
+    second: int = int(right[1])
+    return first < second + int(right[2]) and second < first + int(left[2])
+
+
 def invalidate_arm64_store(state: MemoryState, key: str) -> None:
     if key == "":
         for index in range(len(state.values)):
             state.values[index] = "undef"
         return
     written: list[str] = key.split("/")
-    start: int = int(written[1])
-    end: int = start + int(written[2])
     for index in range(len(state.slots)):
         previous: list[str] = state.slots[index].split("/")
-        previous_start: int = int(previous[1])
-        if previous[0] != written[0] or (start < previous_start + int(previous[2])
-                                        and previous_start < end):
+        if previous[0] != written[0] or arm64_stack_ranges_overlap(previous, written):
             state.values[index] = "undef"
 
 
@@ -647,19 +659,35 @@ def seed_entry_arguments(layout: RegisterLayout, state: RegisterState,
     set_value(layout, state, "r15", "entry_r15")
 
 
-def incoming_memory(predecessors: list[int],
-                    outputs: list[MemoryState], invariant_edge: int) -> MemoryState:
+def arm64_loop_preserves_slot(loop: Arm64LoopFacts, slot: str, stack_base: str) -> bool:
+    if loop.back_index < 0 or not loop.memory_known:
+        return False
+    if len(loop.stack_writes) == 0:
+        return True
+    existing: list[str] = slot.split("/")
+    if len(existing) != 3 or existing[0] != stack_base:
+        return False
+    for key in loop.stack_writes:
+        written: list[str] = key.split("/")
+        if arm64_stack_ranges_overlap(existing, written):
+            return False
+    return True
+
+
+def incoming_memory(predecessors: list[int], outputs: list[MemoryState],
+                    loop: Arm64LoopFacts, stack_base: str) -> MemoryState:
     result: MemoryState = MemoryState()
     slots: list[str] = []
     for index in predecessors:
-        if index >= 0 and index != invariant_edge:
+        if index >= 0 and index != loop.back_index:
             for slot in outputs[index].slots:
                 if not contains_text(slots, slot):
                     slots.append(slot)
     for slot in slots:
         values: list[str] = []
+        invariant: bool = arm64_loop_preserves_slot(loop, slot, stack_base)
         for index in predecessors:
-            if invariant_edge >= 0 and index == invariant_edge:
+            if invariant and index == loop.back_index:
                 continue
             value: str = "undef"
             if index >= 0:
@@ -863,13 +891,14 @@ def build_ssa(graph: ControlFlowGraph, instructions: list[IrInstruction],
             loop = arm64_loop_facts(graph, instructions, source_indices, block_index_value)
         if loop.back_index >= 0:
             has_arm64_loop = True
-            if loop.read_only:
+            if loop.memory_known:
                 ssa_block.arm64_loop_back = graph.blocks[loop.back_index].start
         state: RegisterState = incoming_state(predecessors, layout, outputs, counters, ssa_block,
                                               block_index_value, provisional_registers, loop)
         if dex_register_count < 0 and block.start == graph.entry and len(block.predecessors) == 0:
             seed_entry_arguments(layout, state, function.architecture, convention)
-        memory_state: MemoryState = incoming_memory(predecessors, memory_outputs, loop.back_index if loop.read_only else -1)
+        loop_sp: str = value_of(layout, state, "sp") if len(loop.stack_writes) > 0 else "undef"
+        memory_state: MemoryState = incoming_memory(predecessors, memory_outputs, loop, loop_sp)
         local_arm64_cmp: int = -1
         for address in block.addresses:
             if address not in source_indices:

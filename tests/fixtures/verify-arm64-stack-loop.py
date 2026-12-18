@@ -9,8 +9,9 @@ import struct
 import subprocess
 
 
-SYMBOLS = ("stack_loop_sp", "stack_loop_fp")
-RECORD = struct.Struct("<qq")
+SYMBOLS = ("stack_loop_sp", "stack_loop_fp", "stack_loop_scratch")
+INPUT = struct.Struct("<qq")
+OUTPUT = struct.Struct("<qqq")
 
 
 def cases() -> list[tuple[int, int]]:
@@ -21,22 +22,25 @@ def cases() -> list[tuple[int, int]]:
     return samples
 
 
-def expected(value: int, count: int) -> tuple[int, int]:
+def signed_i64(value: int) -> int:
+    return ((value + (1 << 63)) % (1 << 64)) - (1 << 63)
+
+
+def expected(value: int, count: int) -> tuple[int, int, int]:
     total = value * count
-    signed_total = ((total + (1 << 63)) % (1 << 64)) - (1 << 63)
     half = struct.unpack_from("<h", struct.pack("<q", value), 4)[0]
-    return signed_total, half * count
+    return signed_i64(total), half * count, signed_i64(total + count * (count + 1) // 2)
 
 
 def verify(original: Path, candidates_dir: Path | None) -> None:
     corpus = cases()
     result = subprocess.run(
         ["qemu-aarch64", str(original.resolve())],
-        input=b"".join(RECORD.pack(*case) for case in corpus),
+        input=b"".join(INPUT.pack(*case) for case in corpus),
         stdout=subprocess.PIPE,
         check=True,
     )
-    if len(result.stdout) != len(corpus) * RECORD.size:
+    if len(result.stdout) != len(corpus) * OUTPUT.size:
         raise SystemExit("unexpected QEMU output length")
     candidates = []
     if candidates_dir is not None:
@@ -46,14 +50,14 @@ def verify(original: Path, candidates_dir: Path | None) -> None:
             function.argtypes = [ctypes.c_int64] * 2
             function.restype = ctypes.c_int64
             candidates.append(function)
-    for case, actual in zip(corpus, RECORD.iter_unpack(result.stdout)):
+    for case, actual in zip(corpus, OUTPUT.iter_unpack(result.stdout)):
         model = expected(*case)
         if actual != model:
             raise SystemExit(f"{case}: QEMU={actual}, expected={model}")
         if candidates:
             value, count = case
             # The fixture sets a high bit before invoking the W-counter leaf.
-            rebuilt = candidates[0](value, count), candidates[1](value, count | (1 << 32))
+            rebuilt = candidates[0](value, count), candidates[1](value, count | (1 << 32)), candidates[2](value, count)
             if rebuilt != actual:
                 raise SystemExit(f"{case}: Tigr candidates={rebuilt}, QEMU={actual}")
     compared = "QEMU, Python and candidates" if candidates else "QEMU and Python"

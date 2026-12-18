@@ -280,7 +280,7 @@ direct `B`, and `B.cond` edges backed by a recognized `CMP`. It checks
 instruction coverage, the encoded branch targets and CFG predecessors.
 Each returning path must reach the common frame release before the final
 return. Exits from the symbol, branches that bypass release, and conflicting
-memory at a required reload leave the frame unresolved. A read-only loop
+memory at a required reload leave the frame unresolved. A bounded stack loop
 can qualify under the separate proof below.
 
 At a proven diamond, structured rendering assigns each joined register
@@ -329,15 +329,25 @@ before replacing the current ones.
 When the guard and body use modeled instructions and have no memory
 writes or calls, SSA can keep the stack facts from the preheader across
 the back edge. Private-frame export accepts that back edge after checking
-its encoded destination and the common frame release. Stores in the
-loop, calls, and unmodeled operations keep the frame unresolved.
+its encoded destination and the common frame release.
 
-The fixture covers an SP-relative doubleword reload and an FP-relative
-signed halfword reload. Its W-counter case sets a high bit outside the
-counter's low 32 bits before entering the function. QEMU, Python and the
-rebuilt Linux x64 shared libraries agreed on 326 results across 163
-inputs. The checked ABI callbacks matched the same results. GNU `objdump`
-matched all 21 instructions in the two functions.
+### Private frames across loops with stack stores
+
+SSA also handles loops with fixed-offset, SP-relative stores of known
+width and no writeback. SP must stay unchanged through the loop. At the
+header, each incoming stack value survives only if its byte range is
+disjoint from every loop store. An overlapping store can still supply a
+later load in the same iteration when it covers that load. Calls and
+stores with unresolved addresses leave the frame unresolved.
+
+The fixture covers an SP-relative doubleword reload, an FP-relative signed
+halfword reload, and a scratch halfword written and read in every iteration.
+The scratch slot sits next to an invariant doubleword. The W-counter case
+sets a high bit outside the counter's low 32 bits before entering the
+function. QEMU, Python, and the rebuilt Linux x64 shared libraries agreed
+on 489 results across 163 inputs. The checked ABI callbacks matched the
+same results. GNU `objdump` matched all 34 instructions in the three
+functions.
 
 ```sh
 mkdir -p work/arm64-stack-loop
@@ -348,8 +358,8 @@ aarch64-linux-gnu-ld -static work/arm64-stack-loop/fixture.o -o work/arm64-stack
 ```powershell
 $dir = 'work/arm64-stack-loop'
 .\scripts\compare-objdump.ps1 -InputPath "$dir/fixture" -FileOffset 0xb0 `
-  -Address 0x4000b0 -InstructionCount 21 -Architecture arm64 -StrictCount
-foreach ($name in 'stack_loop_sp', 'stack_loop_fp') {
+  -Address 0x4000b0 -InstructionCount 34 -Architecture arm64 -StrictCount
+foreach ($name in 'stack_loop_sp', 'stack_loop_fp', 'stack_loop_scratch') {
     .\out\tigrrev.exe decompile-name "$dir/fixture" $name "$dir/$name.tg"
     if ($LASTEXITCODE -ne 0) { throw "Export failed for $name" }
     .\scripts\package-tigr-candidate.ps1 -CandidatePath "$dir/$name.tg" `

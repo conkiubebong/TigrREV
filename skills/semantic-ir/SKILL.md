@@ -58,12 +58,13 @@ before the branch, so retain the earlier comparison's operands. Replay
 signed word conditions and unsigned high-bit inputs in the stack branch
 fixture.
 
-For a simple AArch64 loop, keep a stack fact across the back edge only
-after checking the guard and body for writes, calls and unmodeled
-instructions. Derive invariant registers from the loop's writes and
-carry changed registers through their phis. Replay empty and repeated
-iterations with the
-[stack loop fixture](../../docs/ssa.md#private-frames-across-read-only-loops).
+For a simple AArch64 loop, check the guard and body for calls and unmodeled
+instructions before carrying stack facts across the back edge. For a loop
+with stores, require a stable SP and a known byte range for every store.
+Carry a stack fact across iterations only if its range is disjoint from
+every store. Derive invariant registers from the loop's writes and carry
+changed registers through their phis. Replay empty and repeated iterations
+with the [stack loop fixture](../../docs/ssa.md#private-frames-across-loops-with-stack-stores).
 
 At an opaque call, capture operand values before applying ABI clobbers.
 For the RISC-V scalar path, define the result in `a0` and invalidate the

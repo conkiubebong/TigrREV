@@ -37,8 +37,8 @@ macros, templates, or source structure were recovered.
 For a named AArch64 ELF leaf, the CLI and desktop can emit private stack spills as plain
 Tigr values. It requires the full executable symbol range, a balanced
 16-byte-aligned frame, and a canonical `ret`. It accepts straight-line
-functions, verified forward branches, and simple read-only loops that reach
-a common release. It checks each
+functions, verified forward branches, and simple loops that reach a common
+release and have verified stack accesses. It checks each
 immediate stack access against the frame and requires SSA to identify a store
 covering each load. A 64-bit load takes the stored value directly. Loads of
 8, 16, and 32 bits extract their byte range from the stored value. A signed

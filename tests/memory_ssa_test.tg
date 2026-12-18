@@ -205,10 +205,18 @@ def test_arm64_loop_stack_invariant() -> None:
     assert stable.blocks[1].arm64_loop_back == 0x4010
     assert stable.blocks[2].instructions[0].memory_values[0] == "arg_x0"
     assert len(stable.blocks[1].phis) == 2
-    words[5] = 0xF90003E2
+    words[5] = 0xF90007E2  # Store to [sp, #8], outside the input spill.
+    disjoint: SsaFunction = arm64_memory_ssa(words)
+    assert disjoint.blocks[1].arm64_loop_back == 0x4010
+    assert disjoint.blocks[2].instructions[0].memory_values[0] == "arg_x0"
+    words[5] = 0x790007E2  # A halfword store inside the input spill.
     changed: SsaFunction = arm64_memory_ssa(words)
-    assert changed.blocks[1].arm64_loop_back == -1
+    assert changed.blocks[1].arm64_loop_back == 0x4010
     assert changed.blocks[2].instructions[0].memory_values[0].startswith("memory_phi_")
+    words[5] = 0xF9000042  # Register-based store with unresolved alias.
+    aliased: SsaFunction = arm64_memory_ssa(words)
+    assert aliased.blocks[1].arm64_loop_back == -1
+    assert aliased.blocks[2].instructions[0].memory_values[0].startswith("memory_phi_")
 
 
 test_store_then_load()
