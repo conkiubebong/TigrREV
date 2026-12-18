@@ -162,8 +162,9 @@ def report_dex_method(data: list[int], symbols: list[SymbolInfo], address: int,
         for block in graph.blocks:
             print("block=" + str(block.start) + " end=" + str(block.end))
         for edge in graph.edges:
+            throw_site: str = " throw_site=" + str(edge.throw_site) if edge.throw_site >= 0 else ""
             print("edge=" + str(edge.source) + " -> " + str(edge.target) + " kind=" + edge.kind
-                  + " status=" + ("resolved" if edge.resolved else "unresolved"))
+                  + " status=" + ("resolved" if edge.resolved else "unresolved") + throw_site)
         for note in graph.notes:
             print("note=" + note)
         return 0

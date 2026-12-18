@@ -118,6 +118,21 @@ def decode_payload(data: list[int], offset: int, address: int, end: int, unit: i
     return Instruction(address, width, kind, "entries=" + str(count))
 
 
+def dex_can_throw(data: list[int], offset: int) -> bool:
+    opcode: int = data[offset]
+    # Integer div/rem with a register divisor may trap in either encoding.
+    if opcode in [0x93, 0x94, 0x9E, 0x9F, 0xB3, 0xB4, 0xBE, 0xBF]:
+        return True
+    if opcode == 0xD3 or opcode == 0xD4:
+        return u16(data, offset + 2) == 0
+    if opcode == 0xDB or opcode == 0xDC:
+        return data[offset + 3] == 0
+    # Only discard opcodes with no synchronous exception on valid bytecode.
+    # Pool resolution, heap, monitor, invoke, and unclassified ops stay conservative.
+    return not (opcode <= 0x19 or 0x28 <= opcode <= 0x3D
+                or 0x7B <= opcode <= 0x8F or 0x90 <= opcode <= 0xE2)
+
+
 def decode_int_binary(data: list[int], offset: int, address: int, unit: int,
                       width: int) -> Instruction:
     opcode: int = unit & 255

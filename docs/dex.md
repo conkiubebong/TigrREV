@@ -44,11 +44,16 @@ Run `tigrrev dex-cfg FILE CODE_OFF` with the decimal method offset from
 `symbols`. The CLI reports basic blocks as half-open file byte ranges and
 prints the destination and status of each branch, fallthrough, switch case,
 default, and catch edge. Typed catches retain the DEX `type_ids` index.
-The graph groups protected instructions into blocks and adds conservative
-exception edges from each covered block. It leaves per-instruction
-throwability and exception filtering to later analysis. Graph nodes cover
-decoded executable instructions. A missing target remains an unresolved edge
-or, for a missing switch payload, a diagnostic.
+The graph ends a protected block at each instruction that may throw and
+reports its byte offset as `throw_site` on the catch edge. Integer division
+and remainder with a register divisor can throw. An encoded nonzero
+divisor, moves, and other nonthrowing arithmetic add no catch edges.
+Invocations and unclassified opcodes retain conservative catch edges.
+For `monitor-exit`, the try lookup uses the following PC while
+`throw_site` still identifies the instruction itself. Handler type matching
+remains open. [Dalvik opcode semantics](https://source.android.com/docs/core/runtime/dalvik-bytecode)
+Graph nodes cover decoded executable instructions. A missing target
+remains an unresolved edge or, for a missing switch payload, a diagnostic.
 
 The desktop CFG panel draws resolved adjacency for its decoded preview.
 The CLI preserves separate edge labels even when several cases or catches
@@ -186,7 +191,8 @@ rethrowing the saved exception.
 Use `dex-cfg` to check the same switch cases and catches as graph edges.
 For `guardedDivide`, the block covering the division has a normal
 fallthrough, a typed catch edge, and a catch-all edge. The block covering
-the call in the typed handler shares the catch-all destination.
+the call in the typed handler shares the catch-all destination. Match each
+`throw_site` with the division or invocation offset shown by `dexdump`.
 
 For `invokeShapes`, compare the two `adjust` overloads, virtual call to
 `readInstance`, and native declaration for `nativeStep` against

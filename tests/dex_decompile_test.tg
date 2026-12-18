@@ -126,6 +126,11 @@ assert "\ndex_22:\n    v0 = exception;" in try_text
 assert "\ndex_24:\n    throw v0;" in try_text
 try_graph: DexGraph = fixture_graph(try_data)
 assert has_edge(try_graph, 16, 20, "fallthrough")
+assert not has_edge(try_graph, 16, 22, "catch:type@7")
+assert not has_edge(try_graph, 16, 24, "catch-all")
+assert len(try_graph.edges) == 2
+put_u16(try_data, 16, 0x0093)
+try_graph = fixture_graph(try_data)
 assert has_edge(try_graph, 16, 22, "catch:type@7")
 assert has_edge(try_graph, 16, 24, "catch-all")
 assert len(try_graph.edges) == 4
@@ -140,6 +145,41 @@ try_data[34] = 2
 assert "invalid try handler offset" in render_dex_method(try_data, 0, "inside_leb", method_names)
 try_data[26] = 1
 assert "nonzero try table padding" in render_dex_method(try_data, 0, "padding", method_names)
+
+def test_throw_sites() -> None:
+    data: list[int] = switch_method([0x0012, 0x0093, 0, 0x0090, 0, 0x00DB, 0x0700,
+                                     0x00B4, 0x000F, 0x000D, 0x000F])
+    put_u16(data, 6, 1)
+    table: list[int] = [0, 0, 0, 0, 0, 0, 8, 0, 1, 0, 1, 0, 9]
+    for byte in table:
+        data.append(byte)
+    graph: DexGraph = fixture_graph(data)
+    assert has_edge(graph, 16, 22, "fallthrough")
+    assert has_edge(graph, 22, 32, "fallthrough")
+    sites: list[int] = []
+    for edge in graph.edges:
+        if edge.kind == "catch-all":
+            assert edge.target == 34 and edge.resolved
+            sites.append(edge.throw_site)
+    expected: list[int] = [18, 30]
+    assert sites == expected
+
+
+test_throw_sites()
+
+
+def test_monitor_exit_boundary() -> None:
+    data: list[int] = switch_method([0x001E, 0x0000, 0x001E, 0x000F, 0x000D, 0x000F])
+    put_u16(data, 6, 1)
+    table: list[int] = [1, 0, 0, 0, 2, 0, 1, 0, 1, 0, 4]
+    for byte in table:
+        data.append(byte)
+    graph: DexGraph = fixture_graph(data)
+    assert has_edge(graph, 16, 24, "catch-all")
+    assert not has_edge(graph, 18, 24, "catch-all")
+
+
+test_monitor_exit_boundary()
 
 leb_data: list[int] = [0xC0, 0, 0xBF, 0x7F, 0x80, 0x80, 0x80, 0x80, 0x78,
                        0x80, 0x80, 0x80, 0x80, 0x08]
