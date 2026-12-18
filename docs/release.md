@@ -54,11 +54,27 @@ artifact can be verified after transfer without rebuilding.
 ```
 
 With `-AndroidDeviceSerial SERIAL`, the gate stages both Android CLI
-artifacts on the specified ADB device. It checks the SHA-256 there, runs
-`version` and ELF inspection, and removes the temporary files. The device
-must support both `arm64-v8a` and `armeabi-v7a`. Use `-Adb PATH` when the
-ADB executable is outside `PATH`. Without a device serial the Android
-entries have build and header verification.
+artifacts on the specified ADB device. Each CLI runs from the staging
+directory, verifies its version and ELF metadata, exercises the strings
+plugin on a synthetic byte fixture, and rejects a range outside the fixture.
+The gate verifies the staged SHA-256, removes the temporary files, and
+records each result in `android_runtime_receipts`. A receipt includes the
+tested ABI and Android API level. It omits the device serial.
+
+The full gate requires a device supporting both `arm64-v8a` and
+`armeabi-v7a`. To verify one ABI from an existing build, select it with
+`-Target` and export the receipt using `-PassThru`:
+
+```powershell
+.\scripts\test-release-android.ps1 -DeviceSerial SERIAL -ArtifactDirectory out `
+    -Target android-arm64 -PassThru |
+    ConvertTo-Json | Set-Content -Encoding UTF8 work/android-arm64-receipt.json
+.\scripts\verify-release-runtime-receipt.ps1 -ManifestPath out/release-manifest.json `
+    -ReceiptPath work/android-arm64-receipt.json
+```
+
+Use `-Adb PATH` when the ADB executable is outside `PATH`. Without a device
+serial the full gate records build and header verification for Android.
 With `-RunWasmTarget`, Node.js runs the two compiled WASM test modules and
 the manifest records the Node.js version. The check runs each module's
 `_start` and requires its test completion line. Without this switch the WASM
