@@ -36,6 +36,37 @@ def section_file_offset(info: BinaryInfo, address: int) -> int:
     return -1
 
 
+def executable_file_offset(info: BinaryInfo, address: int, size: int, image_size: int) -> int:
+    """Map the entire range into a single, unambiguous file-backed code section."""
+    if size <= 0 or size > image_size:
+        return -1
+    offset: int = -1
+    for section in info.sections:
+        delta: int = address - section.address
+        if not is_executable(section) or delta < 0 or delta > section.size - size \
+                or delta > section.file_size - size or section.file_offset < 0 \
+                or delta > image_size - size - section.file_offset:
+            continue
+        mapped: int = section.file_offset + delta
+        if offset >= 0 and offset != mapped:
+            return -1
+        offset = mapped
+    return offset
+
+
+def arm64_scalar_register_word(word: int) -> bool:
+    if word == 0xD503201F:
+        return True
+    logical: int = word & 0xFFE0FC00
+    if logical != 0x8A000000 and logical != 0xAA000000 and logical != 0xCA000000:
+        return False
+    # ORR with XZR as its first operand encodes MOV. The other operands
+    # must be scalar ABI registers or caller-saved scratch registers.
+    first: int = (word >> 5) & 31
+    return (word & 31) <= 17 and ((word >> 16) & 31) <= 17 \
+        and (first <= 17 or (logical == 0xAA000000 and first == 31))
+
+
 def lift_direct_register_leaf(data: list[int], offset: int, address: int,
                               size: int, machine: str) -> list[IrInstruction]:
     if machine == "riscv":
@@ -47,9 +78,7 @@ def lift_direct_register_leaf(data: list[int], offset: int, address: int,
     # is not represented in the lift. Link only exact unshifted X-register forms.
     for delta in range(0, size, 4):
         word: int = read_u32(data, offset + delta)
-        logical: int = word & 0xFFE0FC00
-        if word != 0xD503201F and word != 0xD65F03C0 \
-                and logical != 0x8A000000 and logical != 0xAA000000 and logical != 0xCA000000:
+        if word != 0xD65F03C0 and not arm64_scalar_register_word(word):
             return []
     decoded_arm64 = decode_arm64_block(data, offset, address, size // 4)
     return lift_arm64_block(decoded_arm64)
@@ -74,28 +103,76 @@ def link_register_leaves(data: list[int], info: BinaryInfo,
         size: int = sizes[name]
         if name in bodies or size <= 0 or size > 128 or size % 2 != 0:
             continue
-        for section in info.sections:
-            delta: int = symbol.address - section.address
-            if not is_executable(section) or delta < 0 or delta > section.size - size \
-                    or delta > section.file_size - size:
-                continue
-            offset: int = section.file_offset + delta
-            if offset < 0 or offset > len(data) - size:
-                continue
-            lifted: list[IrInstruction] = lift_direct_register_leaf(data, offset, symbol.address, size, info.machine)
-            if len(lifted) == 0:
-                break
-            last: IrInstruction = lifted[len(lifted) - 1]
-            if last.address - symbol.address + last.size == size:
-                body: str = render_register_leaf(lifted, name, symbol.abi_arity, info.machine)
-                if body != "":
-                    bodies[name] = body
-                    for instruction in lifted:
-                        for effect in instruction.effects:
-                            if effect not in linked_effects:
-                                linked_effects.append(effect)
-            break
+        offset: int = executable_file_offset(info, symbol.address, size, len(data))
+        if offset < 0:
+            continue
+        lifted: list[IrInstruction] = lift_direct_register_leaf(data, offset, symbol.address, size, info.machine)
+        if len(lifted) == 0:
+            continue
+        last: IrInstruction = lifted[len(lifted) - 1]
+        if last.address - symbol.address + last.size == size:
+            body: str = render_register_leaf(lifted, name, symbol.abi_arity, info.machine)
+            if body != "":
+                bodies[name] = body
+                for instruction in lifted:
+                    for effect in instruction.effects:
+                        if effect not in linked_effects:
+                            linked_effects.append(effect)
     return bodies
+
+
+def elide_arm64_private_frame(data: list[int], offset: int, size: int,
+                              function: SsaFunction, name: str, symbols: list[SymbolInfo],
+                              linked_bodies: dict[str, str]) -> bool:
+    if name == "" or len(linked_bodies) == 0 or len(function.blocks) != 1 \
+            or size < 16 or size > 128 or size % 4 != 0 or function.entry % 4 != 0 \
+            or offset < 0 or offset > len(data) - size:
+        return False
+    exact_symbol: bool = False
+    for symbol in symbols:
+        if symbol.defined and symbol.kind == "func" and symbol.name == name \
+                and symbol.address == function.entry:
+            if symbol.size != size:
+                return False
+            exact_symbol = True
+    if not exact_symbol:
+        return False
+    count: int = size // 4
+    block = function.blocks[0]
+    if len(block.phis) != 0 or len(block.instructions) != count \
+            or block.instructions[0].opcode != "stack.save" \
+            or block.instructions[count - 2].opcode != "stack.restore" \
+            or block.instructions[count - 1].opcode != "control.return":
+        return False
+    save: int = read_u32(data, offset)
+    restore: int = read_u32(data, offset + size - 8)
+    # Match STP x29,x30,[sp,#-N]! and LDP x29,x30,[sp],#N.
+    slots: int = (restore >> 15) & 127
+    if (save & 0xFFC07FFF) != 0xA9807BFD or (restore & 0xFFC07FFF) != 0xA8C07BFD \
+            or slots == 0 or slots >= 64 or slots % 2 != 0 \
+            or ((save >> 15) & 127) != 128 - slots \
+            or read_u32(data, offset + size - 4) != 0xD65F03C0:
+        return False
+    establishes_fp: bool = read_u32(data, offset + 4) == 0x910003FD
+    has_call: bool = False
+    for index in range(1, count - 2):
+        word: int = read_u32(data, offset + index * 4)
+        instruction = block.instructions[index]
+        if index == 1 and establishes_fp:
+            continue
+        if (word & 0xFC000000) == 0x94000000 and instruction.opcode == "control.call":
+            if "tigr_local_" + str(instruction.target) not in linked_bodies:
+                return False
+            has_call = True
+        elif not arm64_scalar_register_word(word):
+            return False
+    if not has_call:
+        return False
+    block.instructions.pop(count - 2)
+    if establishes_fp:
+        block.instructions.pop(1)
+    block.instructions.pop(0)
+    return True
 
 
 def find_range(ranges: list[FunctionRange], address: int) -> FunctionRange:
@@ -337,8 +414,15 @@ def decompile_binary(data: list[int], info: BinaryInfo, symbols: list[SymbolInfo
         linked_effects: list[str] = []
         if direct and len(call_abis) > 0:
             bodies = link_register_leaves(data, info, symbols, linked_effects)
+        elided_frame: bool = False
+        if info.machine == "arm64" and not trace_entry and len(bodies) > 0 \
+                and offset == executable_file_offset(info, function_ssa.entry, byte_size, len(data)):
+            elided_frame = elide_arm64_private_frame(data, offset, byte_size, function_ssa,
+                                                   output_symbol, symbols, bodies)
         source = render_tigr_source_named_symbols(function_ssa,
                                                   display_name, symbols, bodies, linked_effects)
+        if elided_frame:
+            source.source = "# Private AArch64 ABI frame verified from the ELF instruction range.\n" + source.source
         if trace_entry and not exact_symbol:
             boundary: str = selected.end_source
             if selected.end == next_trace_address and selected.end_source == "next-seed":

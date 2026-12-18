@@ -63,7 +63,7 @@ function Test-Arm64DirectCalls {
     if ($LASTEXITCODE -ne 0) { throw 'could not link the ARM64 APK member' }
     & wsl.exe -- aarch64-linux-gnu-ld -static -o "$WslWork/arm-direct-original" "$WslWork/arm-direct.o"
     if ($LASTEXITCODE -ne 0) { throw 'could not link the ARM64 call reference' }
-    foreach ($function in @(@('arm_scalar_call', 4), @('arm_xor', 2))) {
+    foreach ($function in @(@('arm_scalar_call', 4), @('arm_scalar_framed', 7), @('arm_xor', 2))) {
         $encodings = foreach ($image in @('libarm-call.so', 'arm-direct-original')) {
             $dump = @(& wsl.exe -- aarch64-linux-gnu-objdump "--disassemble=$($function[0])" "$WslWork/$image")
             if ($LASTEXITCODE -ne 0) { throw "could not disassemble ARM64 fixture $image" }
@@ -96,21 +96,35 @@ function Test-Arm64DirectCalls {
     }
     $digest = (Get-FileHash -LiteralPath $library -Algorithm SHA256).Hash.ToLowerInvariant()
     $contract = Join-Path $Work 'arm-direct.abi'
-    $candidate = Join-Path $Work 'arm-direct.tg'
     $header = 'TIGRSTUDIO_ELF_DIRECT_CALL_ABI/1'
     $target = $addresses['arm_xor']
     [IO.File]::WriteAllLines($contract, [string[]]@($header, $digest, "$target|arm_xor|i64|i64,i64"))
-    $report = @(& $Cli decompile-native $apk $member arm_scalar_call $candidate --call-abi $contract)
-    if ($LASTEXITCODE -ne 0 -or -not ($report -cmatch '^exported=.* complete=False warnings=')) {
-        throw 'ARM64 direct-call export did not report the unresolved frame'
+    $verifiedCallers = @(
+        @{ Name = 'arm_scalar_call'; Args = 'arg_x0, arg_x1'; Returns = @('5', '9223372036854775807', '4294967299') },
+        @{ Name = 'arm_scalar_framed'; Args = 'x0_v1, arg_x1'; Returns = @('4', '0', '4294967296') }
+    )
+    foreach ($caller in $verifiedCallers) {
+        $name = $caller.Name
+        $candidate = Join-Path $Work "$name.tg"
+        $report = @(& $Cli decompile-native $apk $member $name $candidate --call-abi $contract)
+        if ($LASTEXITCODE -ne 0 -or -not ($report -cmatch '^exported=.* complete=True warnings=0$')) {
+            throw "ARM64 private-frame export was incomplete for $name"
+        }
+        $source = Get-Content -Raw -LiteralPath $candidate
+        if ($source -cnotmatch "(?m)^def $name\(arg_x0: int, arg_x1: int\) -> int:" -or
+                $source -cnotmatch "tigr_local_${target}\($($caller.Args)\) # ELF direct call ABI contract:" -or
+                $source -cnotmatch '(?m)^    x0_v1 = arg_x0 \^ arg_x1\r?$' -or
+                $source -cnotmatch 'Private AArch64 ABI frame verified' -or
+                $source -cmatch '(?m)^    stack_(save|restore)\(') {
+            throw "ARM64 private-frame export lost ABI data or kept frame operations for $name"
+        }
     }
-    $source = Get-Content -Raw -LiteralPath $candidate
-    if ($source -cnotmatch '(?m)^def arm_scalar_call\(arg_x0: int, arg_x1: int\) -> int:' -or
-            $source -cnotmatch "tigr_local_${target}\(arg_x0, arg_x1\) # ELF direct call ABI contract:" -or
-            $source -cnotmatch '(?m)^    x0_v1 = arg_x0 \^ arg_x1\r?$' -or
-            $source -cnotmatch 'ARM64 stack frame requires a target runtime adapter' -or
-            $source -cmatch 'external call stub requires a target runtime adapter') {
-        throw 'ARM64 direct-call export lost the declared register arguments or linked leaf'
+    foreach ($name in @('arm_stack_reader', 'arm_mismatched_frame')) {
+        $incomplete = Join-Path $Work "$name.tg"
+        $report = @(& $Cli decompile-native $apk $member $name $incomplete --call-abi $contract)
+        if ($LASTEXITCODE -ne 0 -or -not ($report -cmatch '^warning=ARM64 stack frame requires a target runtime adapter$')) {
+            throw "ARM64 elided the unsupported frame in $name"
+        }
     }
     $refused = Join-Path $Work 'arm-stale-refused.tg'
     $report = @(& $Cli decompile-native $apk $member arm_stale_call $refused --call-abi $contract)
@@ -121,22 +135,27 @@ function Test-Arm64DirectCalls {
     $shifted = Join-Path $Work 'arm-shifted.tg'
     $target = $addresses['arm_shifted']
     [IO.File]::WriteAllLines($contract, [string[]]@($header, $digest, "$target|arm_shifted|i64|i64,i64"))
-    & $Cli decompile-native $apk $member arm_shifted_call $shifted --call-abi $contract | Out-Null
-    if ($LASTEXITCODE -ne 0 -or -not (Select-String -Quiet -LiteralPath $shifted -Pattern 'external call stub requires a target runtime adapter')) {
-        throw 'ARM64 linked a shifted logical instruction that was outside the supported leaf model'
+    $report = @(& $Cli decompile-native $apk $member arm_shifted_call $shifted --call-abi $contract)
+    if ($LASTEXITCODE -ne 0 -or -not ($report -ccontains 'warning=external call stub requires a target runtime adapter') -or
+            -not ($report -ccontains 'warning=ARM64 stack frame requires a target runtime adapter')) {
+        throw 'ARM64 dropped a stub or frame warning for an unsupported shifted callee'
     }
 
     & daomai build --strict --release apps/cli/main.tg --path . -o out/tigrrev.exe
     if ($LASTEXITCODE -ne 0) { throw 'could not build the native packaging CLI' }
-    & .\scripts\package-tigr-candidate.ps1 -CandidatePath $candidate `
-        -FunctionName arm_scalar_call -Arity 2 -ProjectDir "$WorkRelative/arm-project" -OutputPath "$WorkRelative/arm-direct.so"
-    if ($LASTEXITCODE -ne 0) { throw 'could not package the ARM64 scalar fixture' }
-    foreach ($case in @(@('6,3', '5'), @('-9223372036854775808,-1', '9223372036854775807'), @('4294967296,3', '4294967299'))) {
-        & wsl.exe -- python3 "$WslRepo/scripts/candidate_abi_harness.py" "$WslWork/arm-direct.so" `
-            arm_scalar_call $case[1] 'tigrrev-i64/1:arm_scalar_call:2' 2 $case[0]
-        if ($LASTEXITCODE -ne 0) { throw "ARM64 scalar fixture did not match for $($case[0])" }
+    $inputs = @('6,3', '-9223372036854775808,-1', '4294967296,3')
+    foreach ($caller in $verifiedCallers) {
+        $name = $caller.Name
+        & .\scripts\package-tigr-candidate.ps1 -CandidatePath "$Work/$name.tg" `
+            -FunctionName $name -Arity 2 -ProjectDir "$WorkRelative/$name-project" -OutputPath "$WorkRelative/$name.so"
+        if ($LASTEXITCODE -ne 0) { throw "could not package the ARM64 fixture $name" }
+        for ($i = 0; $i -lt $inputs.Count; $i++) {
+            & wsl.exe -- python3 "$WslRepo/scripts/candidate_abi_harness.py" "$WslWork/$name.so" `
+                $name $caller.Returns[$i] "tigrrev-i64/1:${name}:2" 2 $inputs[$i]
+            if ($LASTEXITCODE -ne 0) { throw "ARM64 fixture $name did not match for $($inputs[$i])" }
+        }
     }
-    Write-Host 'ARM64 APK direct call ABI: ok (linked scalar result, clobber rejection and shifted fallback)'
+    Write-Host 'ARM64 APK direct call ABI: ok (six scalar cases, verified frames and rejected gaps)'
 }
 
 Push-Location $repoRoot

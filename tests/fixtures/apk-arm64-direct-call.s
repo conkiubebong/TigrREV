@@ -13,6 +13,37 @@
 caller arm_scalar_call, arm_xor
 caller arm_shifted_call, arm_shifted
 
+.global arm_scalar_framed
+.type arm_scalar_framed, %function
+arm_scalar_framed:
+    stp x29, x30, [sp, #-32]!
+    mov x29, sp
+    orr x0, x0, x1
+    bl arm_xor
+    nop
+    ldp x29, x30, [sp], #32
+    ret
+.size arm_scalar_framed, .-arm_scalar_framed
+
+.global arm_stack_reader
+.type arm_stack_reader, %function
+arm_stack_reader:
+    stp x29, x30, [sp, #-16]!
+    ldr x0, [sp, #8]
+    bl arm_xor
+    ldp x29, x30, [sp], #16
+    ret
+.size arm_stack_reader, .-arm_stack_reader
+
+.global arm_mismatched_frame
+.type arm_mismatched_frame, %function
+arm_mismatched_frame:
+    stp x29, x30, [sp, #-16]!
+    bl arm_xor
+    ldp x29, x30, [sp], #32
+    ret
+.size arm_mismatched_frame, .-arm_mismatched_frame
+
 .global arm_stale_call
 .type arm_stale_call, %function
 arm_stale_call:
@@ -55,6 +86,21 @@ _start:
     bl arm_scalar_call
     mov x9, #0x100000000
     add x9, x9, #3
+    cmp x0, x9
+    b.ne fail
+    mov x0, #6
+    mov x1, #3
+    bl arm_scalar_framed
+    cmp x0, #4
+    b.ne fail
+    mov x0, #0x8000000000000000
+    mov x1, #-1
+    bl arm_scalar_framed
+    cbnz x0, fail
+    mov x0, #0x100000000
+    mov x1, #3
+    bl arm_scalar_framed
+    mov x9, #0x100000000
     cmp x0, x9
     b.ne fail
     mov x0, #0

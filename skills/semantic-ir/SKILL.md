@@ -12,3 +12,9 @@ phis and scalar register operations before binding a call argument. The
 [RV64 APK replay](../../docs/architecture/apk-context.md#verify-the-rv64-apk-fixture)
 checks both the accepted scalar contract and rejection of arguments
 that depend on a stale `a1`.
+
+Before omitting an AArch64 private frame from scalar source export, verify
+the complete file-backed symbol range, the balanced encoded save and
+restore, and every linked callee. Keep the frame visible when the body
+can access it or reaches an unresolved callee. See the
+[ARM64 APK replay](../../docs/architecture/apk-context.md#declare-the-abi-of-a-direct-elf-call).
