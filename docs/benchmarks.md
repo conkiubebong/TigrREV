@@ -69,6 +69,52 @@ The replay measures in-process wall-clock time after the first frame. It
 excludes OS input delivery, window presentation, dirty-region optimizations,
 and display latency.
 
+## In-process native engine timings
+
+Use `-EngineByteCount` with `-FunctionAddress` to time stages of the engine
+in a single Windows x64 process. Use the start of a native function and a
+byte count of 1–4,096 ending on an instruction boundary. The harness checks
+that the entire window maps to executable, file-backed bytes and that the
+decoded instructions cover the supplied byte count. It supports x86-64,
+AArch64 and RISC-V input.
+
+```powershell
+.\scripts\benchmark.ps1 -InputPath work/arm64-stack-signed/fixture `
+  -FunctionAddress 4194480 -EngineByteCount 20 -Iterations 20 `
+  -OutputPath work/bench-engine/arm64.csv
+```
+
+The [signed stack fixture](ssa.md) uses the `signed_byte_x` symbol. Confirm
+the decimal address and size with `symbols` after rebuilding it.
+
+| CSV command | Timed work |
+| --- | --- |
+| `engine-inspect` | Inspect headers and sections from the input bytes already in memory. |
+| `engine-decode-lift` | Decode the selected window and lift it to TigrIL. |
+| `engine-cfg` | Construct the control flow graph from those instructions. |
+| `engine-ssa` | Build SSA from the graph, using the Windows integer ABI for x86-64 PE. |
+| `engine-render` | Infer types and render pseudocode for the SSA function. |
+
+The stage rows follow one warm-up pass and exclude process startup, disk
+I/O, window preparation, symbol resolution and printing. Each row records
+the exact function address and byte count, compiler and build mode, and
+the SHA-256 digests of the input and harness executable. The regular CLI
+rows still measure end-to-end commands.
+
+The following Windows x64 means are from 20 iterations with DaoMai 0.2.29.
+The byte ranges and inputs are part of each measurement.
+
+| Input and function | Bytes | Inspect ms | Decode and lift ms | CFG ms | SSA ms | Render ms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| AArch64 ELF `signed_byte_x` | 20 | 0.014 | 0.086 | 0.005 | 0.288 | 0.073 |
+| x86-64 ELF `arithmetic` | 8 | 0.069 | 0.065 | 0.005 | 0.243 | 0.073 |
+| x86-64 PE `fixture_entry` | 15 | 0.013 | 0.039 | 0.005 | 0.258 | 0.059 |
+| RV64 ELF `arithmetic` | 10 | 0.009 | 0.017 | 0.002 | 0.085 | 0.028 |
+| Authorized AArch64 ELF `JNI_OnLoad` | 196 | 0.046 | 0.440 | 0.010 | 1.097 | 0.267 |
+
+The authorized input has SHA-256 prefix `AD10EA46930F`; its raw measurement
+CSV remains under ignored `work/bench-engine/` beside the fixture CSV files.
+
 ## Source-backed decoder, DEX and UI baseline
 
 Build the AArch64 fixture with GNU Binutils in WSL. The decimal address

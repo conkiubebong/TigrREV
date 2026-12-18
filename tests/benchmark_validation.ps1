@@ -21,4 +21,6 @@ Assert-InvalidBenchmarkOption @("-AnalysisLimit", "67108865") "AnalysisLimit mus
 Assert-InvalidBenchmarkOption @("-FunctionAddress", "-2") "FunctionAddress must be nonnegative"
 Assert-InvalidBenchmarkOption @("-DisasmOffset", "0") "DisasmOffset and DisasmCount must be paired"
 Assert-InvalidBenchmarkOption @("-DisasmOffset", "0", "-DisasmCount", "4097") "DisasmOffset and DisasmCount must be paired"
+Assert-InvalidBenchmarkOption @("-EngineByteCount", "20") "EngineByteCount requires FunctionAddress"
+Assert-InvalidBenchmarkOption @("-FunctionAddress", "0", "-EngineByteCount", "4097") "EngineByteCount requires FunctionAddress"
 Write-Host "benchmark validation tests: ok"

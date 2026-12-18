@@ -88,6 +88,10 @@ Acceptance commands:
 - A bounded ARM64 `libmediapage.so` baseline is recorded in
   `docs/benchmarks.md`, keyed by SHA-256 and including inspect, symbols,
   strings, JNI, callgraph, and analyze-section timings.
+- The [in-process engine benchmark](benchmarks.md#in-process-native-engine-timings)
+  records separate inspection, decode/lift, CFG, SSA, and rendering times
+  for exact executable byte windows, with measurements on AArch64, x86-64,
+  and RV64 fixtures and the 196-byte authorized `JNI_OnLoad` window.
 - Android shared-library emission remains an explicit toolchain gap in DaoMai;
   verified C ABI shims can be passed through
   `scripts\package-android-shim.ps1` with Android NDK/Clang.

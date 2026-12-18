@@ -1,0 +1,90 @@
+"""Time in-process engine phases for one bounded native code window."""
+
+import fs
+import sys
+from architectures.arm64 import decode_block as decode_arm64
+from architectures.riscv import decode_block as decode_riscv
+from architectures.x86_64 import decode_block as decode_x86
+from daomaiui.platform.win32 import dui_win32_ticks, dui_win32_ticks_per_second
+from engine.binary import BinaryInfo, inspect_bytes
+from engine.cfg import build_cfg
+from engine.functions import executable_file_offset
+from engine.ir import IrInstruction, lift_arm64_block, lift_block, lift_riscv_block
+from engine.memory import parse_decimal
+from engine.pseudocode import render_function_typed
+from engine.ssa import build_ssa
+
+
+def lift_window(info: BinaryInfo, code: list[int], address: int) -> list[IrInstruction]:
+    if info.machine == "arm64":
+        return lift_arm64_block(decode_arm64(code, 0, address, len(code) // 4))
+    if info.machine == "riscv":
+        return lift_riscv_block(decode_riscv(code, 0, address, len(code) // 2,
+                                             len(code), info.bits))
+    return lift_block(decode_x86(code, 0, address, len(code), len(code)))
+
+
+def measure_pass(data: list[int], code: list[int], address: int, frequency: int,
+                 report: bool) -> None:
+    start: int = dui_win32_ticks()
+    info: BinaryInfo = inspect_bytes(data)
+    inspected: int = dui_win32_ticks()
+    instructions: list[IrInstruction] = lift_window(info, code, address)
+    lifted: int = dui_win32_ticks()
+    if len(instructions) == 0:
+        print("engine benchmark: empty decoded window")
+        sys.exit(1)
+    last: IrInstruction = instructions[len(instructions) - 1]
+    if last.address - address + last.size != len(code):
+        print("engine benchmark: window must end on an instruction boundary")
+        sys.exit(1)
+    cfg_start: int = dui_win32_ticks()
+    graph = build_cfg(instructions)
+    cfg_done: int = dui_win32_ticks()
+    convention: str = "windows-x64" if info.format == "PE" and info.machine == "x86-64" else ""
+    function = build_ssa(graph, instructions, convention=convention)
+    ssa_done: int = dui_win32_ticks()
+    output: str = render_function_typed(function)
+    rendered: int = dui_win32_ticks()
+    assert len(function.blocks) > 0 and output != ""
+    if report:
+        print("inspect_us=" + str((inspected - start) * 1000000 // frequency))
+        print("decode-lift_us=" + str((lifted - inspected) * 1000000 // frequency))
+        print("cfg_us=" + str((cfg_done - cfg_start) * 1000000 // frequency))
+        print("ssa_us=" + str((ssa_done - cfg_done) * 1000000 // frequency))
+        print("render_us=" + str((rendered - ssa_done) * 1000000 // frequency))
+
+
+def main() -> None:
+    if len(sys.argv) != 5:
+        print("usage: engine_benchmark FILE ADDRESS BYTE_COUNT ITERATIONS")
+        sys.exit(2)
+    address: int = parse_decimal(sys.argv[2])
+    count: int = parse_decimal(sys.argv[3])
+    iterations: int = parse_decimal(sys.argv[4])
+    if count < 1 or count > 4096 or address < 0 or address > 9223372036854775807 - count \
+            or iterations < 1 or iterations > 100:
+        print("engine benchmark: invalid address, byte count, or iteration count")
+        sys.exit(2)
+    data: list[int] = fs.read_bytes(sys.argv[1])
+    info: BinaryInfo = inspect_bytes(data)
+    if info.machine not in ["x86-64", "arm64", "riscv"]:
+        print("engine benchmark: unsupported machine " + info.machine)
+        sys.exit(1)
+    if (info.machine == "arm64" and (address % 4 != 0 or count % 4 != 0)) \
+            or (info.machine == "riscv" and (address % 2 != 0 or count % 2 != 0)):
+        print("engine benchmark: unaligned native window")
+        sys.exit(1)
+    offset: int = executable_file_offset(info, address, count, len(data))
+    if offset < 0:
+        print("engine benchmark: window must be in file-backed executable code")
+        sys.exit(1)
+    code: list[int] = data[offset:offset + count]
+    frequency: int = dui_win32_ticks_per_second()
+    assert frequency > 0
+    measure_pass(data, code, address, frequency, False)
+    for _ in range(iterations):
+        measure_pass(data, code, address, frequency, True)
+
+
+main()
