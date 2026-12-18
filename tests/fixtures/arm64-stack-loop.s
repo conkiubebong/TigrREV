@@ -76,8 +76,50 @@ stack_loop_fp_scratch:
     ret
 .size stack_loop_fp_scratch, .-stack_loop_fp_scratch
 
+.global stack_loop_cmp_signed
+.type stack_loop_cmp_signed, %function
+stack_loop_cmp_signed:
+    sub sp, sp, #16
+    str x0, [sp]
+    eor x0, x0, x0
+.Lsigned_guard:
+    cmp w1, #0
+    b.le .Lsigned_exit
+    ldr x2, [sp]
+    add x0, x0, x2
+    sub w1, w1, #1
+    b .Lsigned_guard
+.Lsigned_exit:
+    add sp, sp, #16
+    ret
+.size stack_loop_cmp_signed, .-stack_loop_cmp_signed
+
+.global stack_loop_cmp_unsigned
+.type stack_loop_cmp_unsigned, %function
+stack_loop_cmp_unsigned:
+    sub sp, sp, #16
+    str x0, [sp]
+    str x1, [sp, #8]
+    eor x0, x0, x0
+.Lunsigned_guard:
+    ldr x2, [sp]
+    cmp x1, x2
+    ldr x2, [sp, #8]
+    b.ls .Lunsigned_exit
+    add x0, x0, x2
+    sub x1, x1, #1
+    b .Lunsigned_guard
+.Lunsigned_exit:
+    add sp, sp, #16
+    ret
+.size stack_loop_cmp_unsigned, .-stack_loop_cmp_unsigned
+
 .macro replay name, result, high=0
     ldp x0, x1, [sp]
+    .if \high == 2
+        cmp x0, #0
+        cneg w1, w1, lt
+    .endif
     .if \high
         orr x1, x1, #0x100000000
     .endif
@@ -90,11 +132,11 @@ stack_loop_fp_scratch:
 .endm
 
 // Each input contains a little-endian signed value and a nonnegative count.
-// Output contains four little-endian i64 results in declaration order.
+// Output contains six little-endian i64 results in declaration order.
 .global _start
 .type _start, %function
 _start:
-    sub sp, sp, #48
+    sub sp, sp, #64
     mov x20, sp
     mov x21, #0x5aa5
     mov x29, x21
@@ -118,20 +160,22 @@ _start:
     replay stack_loop_fp, 24, 1
     replay stack_loop_scratch, 32
     replay stack_loop_fp_scratch, 40
+    replay stack_loop_cmp_signed, 48, 2
+    replay stack_loop_cmp_unsigned, 56
 
     mov x19, #0
 .Lwrite:
     mov x0, #1
     add x1, sp, #16
     add x1, x1, x19
-    mov x2, #32
+    mov x2, #48
     sub x2, x2, x19
     mov x8, #64
     svc #0
     cmp x0, #0
     b.le .Lwrite_error
     add x19, x19, x0
-    cmp x19, #32
+    cmp x19, #48
     b.lo .Lwrite
     b .Lnext
 .Lread_error:

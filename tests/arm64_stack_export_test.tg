@@ -168,4 +168,13 @@ loop[5] = 0xF90003E2  # Overlap prevents forwarding the input spill from the pre
 check_frame(loop, True, -1, pair_signature)
 loop[5] = 0x94000010  # Unknown callee memory and register effects prohibit promotion.
 check_frame(loop, True, -1, pair_signature)
+compare_loop: list[int] = [0xD10043FF, 0xF90003E0, 0xF90007E1, 0xCA000000,
+                          0xF94003E2, 0xEB02003F, 0xF94007E2, 0x54000089,
+                          0x8B020000, 0xD1000421, 0x17FFFFFA, 0x910043FF, 0xD65F03C0]
+check_frame(compare_loop, True, 2, pair_signature, "", "", "x0_v2")
+compare_loop[7] = 0x54000086  # b.vs needs an explicit overflow model.
+check_frame(compare_loop, True, -1, pair_signature)
+compare_loop[7] = 0x54000089
+compare_loop[6] = 0xAB040063  # adds x3, x3, x4 replaces the CMP flags.
+check_frame(compare_loop, True, -1, pair_signature)
 print("ARM64 private stack export tests: ok")

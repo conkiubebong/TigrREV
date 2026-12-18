@@ -67,6 +67,10 @@ only if its range is disjoint from every store. Derive invariant registers
 from the loop's writes and carry changed registers through their phis.
 Replay empty and repeated iterations with the
 [stack loop fixture](../../docs/ssa.md#private-frames-across-loops-with-stack-stores).
+For a `CMP` and `B.cond` loop guard, evaluate the predicate inside the
+loop with the header's comparison operands. Replay a signed W counter and
+an unsigned comparison across a reload. Keep a guard with clobbered flags
+or an unsupported condition unresolved.
 
 At an opaque call, capture operand values before applying ABI clobbers.
 For the RISC-V scalar path, define the result in `a0` and invalidate the

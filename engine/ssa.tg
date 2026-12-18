@@ -139,7 +139,8 @@ class Arm64LoopFacts:
 
 
 def arm64_loop_facts(graph: ControlFlowGraph, instructions: list[IrInstruction],
-                     indices: dict[int, int], header_index: int) -> Arm64LoopFacts:
+                     indices: dict[int, int], header_index: int,
+                     cmp_conditions: list[str]) -> Arm64LoopFacts:
     facts: Arm64LoopFacts = Arm64LoopFacts()
     if header_index < 1 or header_index + 2 >= len(graph.blocks):
         return facts
@@ -163,19 +164,24 @@ def arm64_loop_facts(graph: ControlFlowGraph, instructions: list[IrInstruction],
     previous_end: str = instructions[indices[previous_tail]].opcode
     guard: IrInstruction = instructions[indices[header_tail]]
     tail: IrInstruction = instructions[indices[body_tail]]
+    compare_guard: bool = len(guard.reads) == 0 and guard.condition in cmp_conditions
     if is_branch(previous_end) or is_terminal(previous_end) or guard.target != next.start \
-            or (guard.condition != "zero" and guard.condition != "nonzero") or not is_branch(guard.opcode) \
+            or not is_branch(guard.opcode) \
+            or (guard.condition != "zero" and guard.condition != "nonzero" and not compare_guard) \
             or tail.opcode != "control.jump" or tail.target != header.start:
         return facts
     modeled: list[str] = ["nop", "reg.move", "reg.add_imm", "reg.sub_imm", "reg.add_reg", "reg.sub_reg",
                           "reg.and", "reg.orr", "reg.eor", "memory.load", "memory.store",
-                          "control.branch_zero", "control.branch_nonzero", "control.jump"]
+                          "control.branch_zero", "control.branch_nonzero", "control.branch_condition", "control.jump"]
     for index in range(header_index, header_index + 2):
         for address in graph.blocks[index].addresses:
             if address not in indices:
                 return facts
             item: IrInstruction = instructions[indices[address]]
-            if item.opcode not in modeled:
+            local_compare: bool = compare_guard and index == header_index \
+                and item.opcode == "flags.compare" and "arm64_cmp" in item.effects \
+                and "unmodeled_compare_operand" not in item.effects
+            if item.opcode not in modeled and not local_compare:
                 return facts
             if item.opcode == "memory.store" or len(item.memory_writes) > 0 or "write_memory" in item.effects:
                 key: str = ""
@@ -894,7 +900,7 @@ def build_ssa(graph: ControlFlowGraph, instructions: list[IrInstruction],
         predecessors: list[int] = predecessors_per_block[block_index_value]
         loop: Arm64LoopFacts = Arm64LoopFacts()
         if function.architecture == "arm64" and len(predecessors) == 2:
-            loop = arm64_loop_facts(graph, instructions, source_indices, block_index_value)
+            loop = arm64_loop_facts(graph, instructions, source_indices, block_index_value, arm64_cmp_conditions)
         if loop.back_index >= 0:
             has_arm64_loop = True
         state: RegisterState = incoming_state(predecessors, layout, outputs, counters, ssa_block,

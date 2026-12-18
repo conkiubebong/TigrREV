@@ -394,6 +394,13 @@ def render_structured_function_named_symbols(function: SsaFunction, name: str,
                 continue
             unique_fallthrough: bool = len(fallthrough.predecessors) == 1 \
                 and fallthrough.predecessors[0] == block.start
+            loop_compare: int = -1
+            if arm_flag_branch and target_index == index + 2 \
+                    and block.arm64_loop_back == fallthrough.start \
+                    and arm_consumes_no_flags(fallthrough) and arm_consumes_no_flags(function.blocks[target_index]):
+                loop_compare = arm64_cmp_index(block, last)
+                if loop_compare >= 0:
+                    loop_condition = arm64_cmp_condition(block.instructions[loop_compare], last.condition)
             if index > 0 and (index - 1) in visited and loop_condition != "" \
                     and falls_through(function.blocks[index - 1]):
                 preheader: int = function.blocks[index - 1].start
@@ -411,7 +418,7 @@ def render_structured_function_named_symbols(function: SsaFunction, name: str,
                         lines.append("    /* structured loop from CFG evidence */")
                         render_loop_initial_values(block, initial, lines)
                         lines.append("    while (1 == 1) {")
-                        render_body(block, lines, symbols, True, False)
+                        render_body(block, lines, symbols, True, False, "        ", loop_compare)
                         render_loop_break(loop_condition, lines)
                         render_body(fallthrough, lines, symbols, True)
                         render_loop_back_edge(block, 1 - initial, lines)

@@ -320,7 +320,8 @@ wsl.exe -- python3 tests/fixtures/verify-arm64-stack-branch.py "$dir/fixture" --
 
 ### Private frames across read-only loops
 
-For a loop with an adjacent preheader, a `CBZ` or `CBNZ` guard, one body
+For a loop with an adjacent preheader, a `CBZ`, `CBNZ`, or `CMP` and
+`B.cond` guard, one body
 block with a direct back edge, and one exit, TigrRev records the registers
 written in the loop. Unchanged registers retain their incoming SSA values.
 Loop-carried values get phis and the renderer copies the next values
@@ -329,7 +330,12 @@ before replacing the current ones.
 When the guard and body use modeled instructions and have no memory
 writes or calls, SSA can keep the stack facts from the preheader across
 the back edge. Private-frame export accepts that back edge after checking
-its encoded destination and the common frame release.
+its encoded destination and the common frame release. For `B.cond`, the
+structured condition uses the operand versions read at a recognized
+`CMP` in the header. The predicate is evaluated each iteration and the
+width and signedness follow the encoded comparison and branch. Flag
+clobbers after `CMP` and conditions that need unmodeled flags prevent
+this structured export.
 
 ### Private frames across loops with stack stores
 
@@ -341,14 +347,13 @@ if its byte range is disjoint from every loop store. An overlapping store
 can still supply a later load in the same iteration when it covers that
 load. Calls and stores with unresolved addresses leave the frame unresolved.
 
-The fixture covers an SP-relative doubleword reload, an FP-relative signed
-halfword reload, and scratch halfwords written and read in every iteration.
-The scratch tests cover SP stores and x29 stores reloaded through SP. Each
-scratch slot sits next to an invariant doubleword. The runner checks SP and
-x29 after each call and sets a high bit outside the W counter's low 32 bits.
-QEMU, Python, and the rebuilt Linux x64 shared libraries agreed on 652
-results across 163 inputs. The checked ABI callbacks matched the same
-results. GNU `objdump` matched all 48 instructions in the four functions.
+The fixture covers read-only loops, scratch stores through SP and x29, a
+signed `B.LE` after `CMP W1, #0`, and an unsigned `B.LS` with a reload of
+one compared register between `CMP` and the branch. The runner checks SP
+and x29 after each call and sets a high bit outside the W counter's low 32
+bits. QEMU, Python, and the rebuilt Linux x64 shared libraries agreed on
+978 results across 163 inputs. The checked ABI callbacks matched the same
+results. GNU `objdump` matched all 72 instructions in the six functions.
 
 ```sh
 mkdir -p work/arm64-stack-loop
@@ -359,8 +364,8 @@ aarch64-linux-gnu-ld -static work/arm64-stack-loop/fixture.o -o work/arm64-stack
 ```powershell
 $dir = 'work/arm64-stack-loop'
 .\scripts\compare-objdump.ps1 -InputPath "$dir/fixture" -FileOffset 0xb0 `
-  -Address 0x4000b0 -InstructionCount 48 -Architecture arm64 -StrictCount
-foreach ($name in 'stack_loop_sp', 'stack_loop_fp', 'stack_loop_scratch', 'stack_loop_fp_scratch') {
+  -Address 0x4000b0 -InstructionCount 72 -Architecture arm64 -StrictCount
+foreach ($name in 'stack_loop_sp', 'stack_loop_fp', 'stack_loop_scratch', 'stack_loop_fp_scratch', 'stack_loop_cmp_signed', 'stack_loop_cmp_unsigned') {
     .\out\tigrrev.exe decompile-name "$dir/fixture" $name "$dir/$name.tg"
     if ($LASTEXITCODE -ne 0) { throw "Export failed for $name" }
     .\scripts\package-tigr-candidate.ps1 -CandidatePath "$dir/$name.tg" `
