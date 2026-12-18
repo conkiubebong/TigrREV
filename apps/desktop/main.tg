@@ -167,6 +167,9 @@ def main() -> None:
             state.compare_page = 0
         if state.action == "compare-cancel":
             comparison_job.cancel()
+        if state.action == "compare-page":
+            page_view: ComparisonView = comparison_job.page(state.compare_page)
+            state.comparison = page_view
         if state.action == "memory":
             if live_pid > 0 or live_tid > 0:
                 append_live_memory(live_pid, live_tid, live_address,

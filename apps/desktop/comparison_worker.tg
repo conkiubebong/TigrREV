@@ -2,6 +2,7 @@
 
 import fs
 from apps.desktop.comparison import ComparisonInput, ComparisonView, comparison_view, read_comparison_input
+from apps.desktop.comparison_report import read_comparison_report, write_comparison_report
 from engine.memory import parse_hex
 from win32.file import remove_file
 from win32.path import file_name, join, module_path, temp_dir
@@ -12,10 +13,6 @@ from win32.text import wide
 @extern("C", dll="kernel32.dll")
 def GetTempFileNameW(directory: list[u16], prefix: list[u16], unique: u32, buffer: list[u16]) -> u32:
     pass
-
-
-def single_line(text: str) -> str:
-    return text.replace("\r", " ").replace("\n", " ")
 
 
 def worker_result_path(name: str) -> str:
@@ -35,12 +32,7 @@ def comparison_worker(args: list[str]) -> int:
     left: ComparisonInput = read_comparison_input(args[2], int(args[4]))
     right: ComparisonInput = read_comparison_input(args[3], int(args[5]))
     view: ComparisonView = comparison_view(left, right)
-    lines: list[str] = ["TigrRev comparison 1", single_line(view.left),
-                        single_line(view.right), single_line(view.status)]
-    for row in view.rows:
-        lines.append(single_line(row))
-    fs.write_text(output, "\n".join(lines))
-    return 0
+    return 0 if write_comparison_report(output, view) else 1
 
 
 class ComparisonJob:
@@ -58,6 +50,7 @@ class ComparisonJob:
     def start(self, left: str, right: str, left_slice: int, right_slice: int) -> str:
         if self.busy:
             return "A comparison is already running"
+        self.clean_result()
         directory: str = temp_dir()
         buffer: list[u16] = []
         buffer.resize(260)
@@ -97,24 +90,24 @@ class ComparisonJob:
             if code != 0:
                 view.status = "Comparison worker exited with code " + str(code)
             else:
-                lines: list[str] = fs.read_text(self.result_path).split("\n")
-                if len(lines) >= 4 and lines[0] == "TigrRev comparison 1":
-                    view.left = lines[1]
-                    view.right = lines[2]
-                    view.status = lines[3]
-                    view.rows = lines[4:len(lines)]
-                else:
-                    view.status = "Comparison worker returned an unreadable result"
-        self.clean_result()
+                view = self.page(0)
+        if view.pages <= 1:
+            self.clean_result()
         return view
 
+    def page(self, index: int) -> ComparisonView:
+        return read_comparison_report(self.result_path, index)
+
     def cancel(self) -> None:
-        if self.busy and not self.discarded:
+        if not self.busy:
+            self.clean_result()
+        elif not self.discarded:
             self.discarded = True
             self.child.kill()
 
     def close(self) -> None:
         if not self.busy:
+            self.clean_result()
             return
         self.cancel()
         if self.child.wait(1000):

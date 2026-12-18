@@ -3,7 +3,9 @@
 import fs
 import sys
 from apps.desktop.comparison import ComparisonView
-from apps.desktop.comparison_worker import ComparisonJob, comparison_worker
+from apps.desktop.comparison_report import write_comparison_report
+from apps.desktop.comparison_worker import ComparisonJob, comparison_worker, worker_result_path
+from engine.binary import read_u32
 from tests.fixtures.arm64_stack_elf import arm64_stack_elf, put_field
 from win32.clock import Sleep
 from win32.file import remove_file
@@ -30,6 +32,30 @@ def exercise_job() -> None:
     assert "Image bytes different" in view.status and len(view.rows) == 2
     assert not job.busy and not fs.exists(path)
 
+    assert job.start("large-fixture", changed, -1, -1) == ""
+    paged_path: str = job.result_path
+    assert job.child.wait(10000) and job.ready()
+    first: ComparisonView = job.finish()
+    assert first.pages == 161 and len(first.rows) == 14
+    assert first.rows[0] == "Dòng 0" and first.rows[13] == "Dòng 13"
+    assert not job.busy and fs.exists(paged_path)
+    last: ComparisonView = job.page(160)
+    assert len(last.rows) == 3 and last.rows[2] == "Dòng 2242"
+    middle: ComparisonView = job.page(73)
+    assert len(middle.rows) == 14 and middle.rows[0] == "Dòng 1022"
+    invalid: ComparisonView = job.page(161)
+    assert invalid.pages == 0 and len(invalid.rows) == 0
+    bytes: list[int] = fs.read_bytes(paged_path)
+    second_offset_field: int = 12 + read_u32(bytes, 4) + 16
+    put_field(bytes, second_offset_field, 0, 8)
+    fs.write_bytes(paged_path, bytes)
+    corrupt: ComparisonView = job.page(1)
+    assert corrupt.pages == 0 and len(corrupt.rows) == 0
+    unaffected: ComparisonView = job.page(0)
+    assert unaffected.pages == 161 and unaffected.rows[0] == "Dòng 0"
+    job.cancel()
+    assert not fs.exists(paged_path)
+
     assert job.start("delayed-fixture", changed, -1, -1) == ""
     assert not job.ready()
     cancelled_path: str = job.result_path
@@ -55,12 +81,24 @@ def exercise_job() -> None:
     print("TigrRev comparison worker lifecycle: ok")
 
 
+def write_large_fixture(path: str) -> int:
+    report: ComparisonView = ComparisonView()
+    report.left = "left"
+    report.right = "right"
+    report.status = "Large fixture"
+    for index in range(2243):
+        report.rows.append("Dòng " + str(index))
+    return 0 if write_comparison_report(path, report) else 1
+
+
 args: list[str] = sys.argv
 if len(args) == 7 and args[1] == "--comparison-worker":
     if args[2] == "delayed-fixture":
         Sleep(u32(20000))
     if args[2] == "failed-fixture":
         sys.exit(7)
+    if args[2] == "large-fixture":
+        sys.exit(write_large_fixture(worker_result_path(args[6])))
     sys.exit(comparison_worker(args))
 else:
     exercise_job()

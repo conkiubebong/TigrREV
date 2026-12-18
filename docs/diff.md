@@ -36,8 +36,10 @@ return to the active tab.
 
 Comparison runs in a hidden TigrRev process. **Cancel comparison**,
 changing either input, or returning to analysis discards the running
-request. The worker's temporary local report is removed when the
-desktop collects completion or cancels the request.
+request. The desktop opens only the displayed page of the worker's
+temporary local report. It removes the report when the comparison is
+closed or replaced. Single-page reports are removed after loading.
+The desktop shortens unusually long rows for display.
 
 For a Mach-O universal file, pick its architecture in the analysis tab
 before comparing. The comparison view shows the selected slice and its

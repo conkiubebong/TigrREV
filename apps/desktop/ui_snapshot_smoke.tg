@@ -125,10 +125,19 @@ def test_comparison_control() -> None:
     shell.comparison.right = "updated.elf"
     shell.comparison.status = "Image bytes different"
     shell.comparison.rows = ["Section · .text · changed"]
+    shell.comparison.pages = 2
     replay_frame(view, input_state, shell)
     snapshot: str = dui_debug_snapshot(view)
     assert "Section · .text · changed" in snapshot
     assert "Image bytes different" in snapshot
+    assert "Page 1 of 2" in snapshot
+    click_button(view, input_state, shell, 2)
+    assert shell.action == "compare-page" and shell.compare_page == 1
+    assert not ("Section · .text · changed" in dui_debug_snapshot(view))
+    shell.comparison.rows = ["Section · .data · changed"]
+    replay_frame(view, input_state, shell)
+    assert "Page 2 of 2" in dui_debug_snapshot(view)
+    assert "Section · .data · changed" in dui_debug_snapshot(view)
     shell.compare_busy = True
     replay_frame(view, input_state, shell)
     assert "Cancel comparison" in dui_debug_snapshot(view)

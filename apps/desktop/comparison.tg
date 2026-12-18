@@ -21,12 +21,14 @@ class ComparisonView:
     right: str
     status: str
     rows: list[str]
+    pages: int
 
     def __init__(self) -> None:
         self.left = ""
         self.right = ""
         self.status = "Choose two open tabs and run comparison"
         self.rows = []
+        self.pages = 0
 
 
 def comparison_input(path: str, data: list[int], index: int) -> ComparisonInput:

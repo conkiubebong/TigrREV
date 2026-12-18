@@ -243,8 +243,7 @@ def comparison_frame(ui: Ui, state: ShellState) -> None:
     ui.begin_row()
     if ui.button("Back to analysis"):
         state.comparing = False
-        if state.compare_busy:
-            state.action = "compare-cancel"
+        state.action = "compare-cancel"
     if state.compare_busy:
         if ui.button("Cancel comparison"):
             state.action = "compare-cancel"
@@ -263,7 +262,7 @@ def comparison_frame(ui: Ui, state: ShellState) -> None:
         state.compare_right = right
         state.compare_page = 0
         state.comparison = ComparisonView()
-        state.action = "compare-cancel" if state.compare_busy else ""
+        state.action = "compare-cancel"
     if left == right:
         ui.label("Choose two different tabs")
         return
@@ -271,20 +270,20 @@ def comparison_frame(ui: Ui, state: ShellState) -> None:
         ui.label("Left · " + state.comparison.left)
         ui.label("Right · " + state.comparison.right)
     ui.label("Comparing binaries…" if state.compare_busy else state.comparison.status)
-    count: int = len(state.comparison.rows)
-    page_size: int = 14
-    if count > page_size:
-        pages: int = (count + page_size - 1) // page_size
+    pages: int = state.comparison.pages
+    if pages > 1:
         ui.begin_row()
         if state.compare_page > 0 and ui.small_button("Previous page"):
             state.compare_page = state.compare_page - 1
+            state.action = "compare-page"
         if state.compare_page + 1 < pages and ui.small_button("Next page"):
             state.compare_page = state.compare_page + 1
+            state.action = "compare-page"
         ui.label("Page " + str(state.compare_page + 1) + " of " + str(pages))
         ui.end_row()
-    start: int = state.compare_page * page_size
-    for index in range(start, min(start + page_size, count)):
-        ui.label(state.comparison.rows[index])
+    if state.action != "compare-page":
+        for row in state.comparison.rows:
+            ui.label(row)
 
 
 def shell_frame(ui: Ui, state: ShellState) -> int:

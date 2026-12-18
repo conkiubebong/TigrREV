@@ -1,0 +1,126 @@
+"""Indexed local reports exchanged between the desktop and comparison worker."""
+
+from apps.desktop.comparison import ComparisonView
+from engine.binary import read_nonnegative_u64, read_u32
+from win32.file import File, FILE_BEGIN, create, open_read
+
+COMPARISON_PAGE_SIZE: int = 14
+HEADER_SIZE: int = 12
+DIRECTORY_ENTRY_SIZE: int = 16
+MAX_METADATA_BYTES: int = 262144
+MAX_PAGE_BYTES: int = 65536
+MAGIC: int = 0x32434454  # TDC2
+
+
+def append_number(bytes: list[int], value: int, width: int) -> None:
+    for index in range(width):
+        bytes.append((value >> (index * 8)) & 255)
+
+
+def utf8_bytes(value: str) -> list[int]:
+    encoded: list[u8] = value.encode_utf8z()
+    bytes: list[int] = []
+    for index in range(len(encoded) - 1):
+        bytes.append(int(encoded[index]))
+    return bytes
+
+
+def report_line(text: str) -> str:
+    return text.replace("\r", " ").replace("\n", " ")
+
+
+def report_lines(bytes: list[int]) -> list[str]:
+    encoded: list[u8] = []
+    for byte in bytes:
+        encoded.append(u8(byte))
+    return encoded.decode_utf8().split("\n")
+
+
+def report_page(rows: list[str], page: int) -> list[int]:
+    lines: list[str] = []
+    start: int = page * COMPARISON_PAGE_SIZE
+    for index in range(start, min(start + COMPARISON_PAGE_SIZE, len(rows))):
+        line: str = report_line(rows[index])
+        if len(line) > 1024:
+            line = line[:1024] + "…"
+        lines.append(line)
+    return utf8_bytes("\n".join(lines))
+
+
+def write_comparison_report(path: str, view: ComparisonView) -> bool:
+    fields: list[str] = [report_line(view.left), report_line(view.right), report_line(view.status)]
+    metadata: list[int] = utf8_bytes("\n".join(fields))
+    if len(metadata) > MAX_METADATA_BYTES:
+        return False
+    pages: int = (len(view.rows) + COMPARISON_PAGE_SIZE - 1) // COMPARISON_PAGE_SIZE
+    directory_size: int = pages * DIRECTORY_ENTRY_SIZE
+    offset: int = HEADER_SIZE + len(metadata) + directory_size
+    header: list[int] = []
+    append_number(header, MAGIC, 4)
+    append_number(header, len(metadata), 4)
+    append_number(header, pages, 4)
+    file: File = create(path)
+    if not file.valid:
+        return False
+    written: bool = file.write(header) and file.write(metadata) and file.seek(offset, FILE_BEGIN)
+    directory: list[int] = []
+    for page in range(pages):
+        if not written:
+            break
+        bytes: list[int] = report_page(view.rows, page)
+        append_number(directory, offset, 8)
+        append_number(directory, len(bytes), 8)
+        written = len(bytes) > 0 and len(bytes) <= MAX_PAGE_BYTES and file.write(bytes)
+        offset = offset + len(bytes)
+    if written and pages > 0:
+        written = file.seek(HEADER_SIZE + len(metadata), FILE_BEGIN) and file.write(directory)
+    file.close()
+    return written
+
+
+def read_comparison_report(path: str, page: int) -> ComparisonView:
+    view: ComparisonView = ComparisonView()
+    view.status = "Comparison worker returned an unreadable result"
+    file: File = open_read(path)
+    if not file.valid:
+        return view
+    size: int = file.size()
+    header: list[int] = file.read(HEADER_SIZE)
+    metadata_length: int = read_u32(header, 4)
+    pages: int = read_u32(header, 8)
+    directory_end: int = HEADER_SIZE + metadata_length + pages * DIRECTORY_ENTRY_SIZE
+    if read_u32(header, 0) == MAGIC and 0 < metadata_length <= MAX_METADATA_BYTES \
+            and pages >= 0 and directory_end <= size and 0 <= page < max(1, pages):
+        metadata: list[int] = file.read(metadata_length)
+        fields: list[str] = report_lines(metadata)
+        if len(metadata) == metadata_length and len(fields) == 3:
+            if pages > 0 and not read_comparison_page(file, view, directory_end, size,
+                                                      metadata_length, page):
+                file.close()
+                return view
+            view.left = fields[0]
+            view.right = fields[1]
+            view.status = fields[2]
+            view.pages = pages
+    file.close()
+    return view
+
+
+def read_comparison_page(file: File, view: ComparisonView, directory_end: int,
+                         file_size: int, metadata_length: int, page: int) -> bool:
+    if not file.seek(HEADER_SIZE + metadata_length + page * DIRECTORY_ENTRY_SIZE, FILE_BEGIN):
+        return False
+    entry: list[int] = file.read(DIRECTORY_ENTRY_SIZE)
+    offset: int = read_nonnegative_u64(entry, 0)
+    length: int = read_nonnegative_u64(entry, 8)
+    if offset < directory_end or length <= 0 or length > MAX_PAGE_BYTES \
+            or offset > file_size - length or not file.seek(offset, FILE_BEGIN):
+        return False
+    bytes: list[int] = file.read(length)
+    if len(bytes) != length:
+        return False
+    lines: list[str] = report_lines(bytes)
+    if len(lines) > COMPARISON_PAGE_SIZE:
+        return False
+    view.rows = lines
+    return True
