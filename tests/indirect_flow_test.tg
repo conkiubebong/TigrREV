@@ -114,7 +114,8 @@ def test_runtime_pointer_maps_back_to_image() -> None:
     assert evidence[0].confidence == "high"
 
 
-def computed_dispatch_target(words: list[int], flags: int = 4) -> int:
+def computed_dispatch_target(words: list[int], flags: int = 4,
+                              known_starts: dict[int, bool] = {}) -> int:
     code: list[int] = []
     for word in words:
         for offset in range(4):
@@ -123,7 +124,7 @@ def computed_dispatch_target(words: list[int], flags: int = 4) -> int:
     sections: list[SectionInfo] = [SectionInfo(".text", 0x4000, len(code), 0, len(code), flags)]
     info: BinaryInfo = BinaryInfo("ELF", 64, "arm64", 0x4000, sections)
     evidence = detect_indirect_flow(instructions)
-    annotate_arm64_computed_targets(instructions, info, len(code), evidence)
+    annotate_arm64_computed_targets(instructions, info, 0, len(code), evidence, known_starts)
     assert len(evidence) == 1
     return evidence[0].static_target
 
@@ -133,6 +134,8 @@ def test_arm64_inverse_carry_dispatch() -> None:
                         0x8B040508, 0xD61F0100, 0x91000400, 0xD65F03C0]
     assert computed_dispatch_target(words) == 0x401C
     assert computed_dispatch_target(words, 0) == -1
+    starts: dict[int, bool] = {0x400C: True}
+    assert computed_dispatch_target(words, 4, starts) == -1
     words[5] = 0x8B040908  # lsl #2 is not the carry identity.
     assert computed_dispatch_target(words) == -1
     words[5] = 0x8B040508

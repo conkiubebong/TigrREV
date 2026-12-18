@@ -5,6 +5,11 @@ description: Recover function boundaries, CFGs and call relationships with expli
 
 Check symbols, unwind evidence and decoded control flow before choosing a bounded range. Distinguish CFG predecessors from call graph edges. Preserve unknown targets and verify that a structured transform accounts for all incoming edges.
 
+Label AArch64 SSA-derived call targets as candidates and keep the original
+indirect instruction. Respect known function boundaries and prefer a
+resolved import or relocation. Offer navigation only when the candidate
+also has an executable function seed.
+
 When indexing CFG construction, preserve the first instruction and block at
 each address. Keep branches and switch edges in their original order. Verify
 that repeated cases, equal destinations, and absent targets leave the

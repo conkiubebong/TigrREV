@@ -179,6 +179,7 @@ def cfg_graph(ui: Ui, lines: list[str]) -> None:
     for index in range(len(node_ids)):
         node_x.append(origin_x + (index % 3) * 240 + 8)
         node_y.append(origin_y + (index // 3) * 52 + 8)
+    has_candidate: bool = False
     for line in lines:
         arrow = line.find(" -> ")
         if arrow < 0:
@@ -275,10 +276,16 @@ def call_graph(ui: Ui, lines: list[str], destinations: list[int], busy: bool) ->
             continue
         caller_index: int = node_ids.index(caller)
         target_index: int = node_ids.index(target)
+        candidate: bool = line.find("-ssa-candidate confidence=", target_end) >= 0
+        has_candidate = has_candidate or candidate
         ui.paint_line(node_x[caller_index] + 108,
                       node_y[caller_index] + 14,
                       node_x[target_index], node_y[target_index] + 14,
-                      1, 0, ui.style.col_accent)
+                      1, 0, ui.style.col_warn if candidate else ui.style.col_accent)
+        if candidate and caller_index != target_index:
+            ui.paint_text((node_x[caller_index] + 108 + node_x[target_index]) // 2,
+                          (node_y[caller_index] + node_y[target_index]) // 2 + 2,
+                          "SSA", ui.font, ui.style.col_warn)
     selected: int = 0
     for index in range(len(node_ids)):
         address: int = node_ids[index]
@@ -297,8 +304,10 @@ def call_graph(ui: Ui, lines: list[str], destinations: list[int], busy: bool) ->
         ui.paint_text(node_x[index] + 6, node_y[index] + 7,
                       node_label, ui.font,
                       ui.style.col_text)
-    ui.paint_text(origin_x + 8, origin_y + 205,
-                  "Legend: ? = unresolved indirect target", ui.font,
+    legend: str = "? = unresolved indirect target"
+    if has_candidate:
+        legend = legend + "   SSA = computed candidate"
+    ui.paint_text(origin_x + 8, origin_y + 205, legend, ui.font,
                   ui.style.col_text)
     return selected
 

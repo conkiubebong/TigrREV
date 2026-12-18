@@ -28,6 +28,15 @@ def test_call_graph() -> None:
     assert graph.edges[0].kind == "direct"
     assert graph.edges[1].callee == 0
     assert graph.edges[1].confidence == "unknown"
+    candidates: dict[int, int] = {0x1004: 0x1010}
+    annotated = build_call_graph(instructions, functions, [], [], sections, candidates)
+    assert len(annotated.edges) == 2
+    assert annotated.edges[1].callee == 0x1010 and annotated.edges[1].kind == "indirect-ssa-candidate"
+    assert annotated.edges[1].confidence == "medium"
+    assert instructions[1].opcode == "control.indirect_call"
+    candidates[0x1004] = 0
+    zero = build_call_graph(instructions, functions, [], [], sections, candidates)
+    assert zero.edges[1].callee == 0 and zero.edges[1].confidence == "unknown"
 
 
 def test_direct_target_outside_image_is_uncertain() -> None:
@@ -140,8 +149,9 @@ def test_relative_relocation_call_has_internal_target() -> None:
     indirect.reads.append("x8")
     relocations: list[RelocationInfo] = [RelocationInfo(0x6000, 1027, "",
                                                          0x4010, "relative")]
+    candidates: dict[int, int] = {0x5008: 0x4020}
     graph: CallGraph = build_call_graph([page, load, indirect], [function],
-                                        [], relocations)
+                                        [], relocations, [], candidates)
     assert graph.edges[0].callee == 0x4010
     assert graph.edges[0].kind == "indirect-relocation"
     assert graph.edges[0].confidence == "medium"

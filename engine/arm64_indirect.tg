@@ -5,7 +5,8 @@ from engine.cfg import build_cfg
 from engine.functions import executable_file_offset
 from engine.indirect_flow import IndirectFlowEvidence
 from engine.ir import IrInstruction
-from engine.ssa import SsaBlock, SsaInstruction, build_ssa
+from engine.ssa import SsaBlock, SsaFunction, SsaInstruction, build_ssa
+from engine.symbols import SymbolInfo
 
 
 def xor_matches_carry(xor: SsaInstruction, carry: SsaInstruction) -> bool:
@@ -95,33 +96,36 @@ def record_arm64_address_value(instruction: SsaInstruction, block: SsaBlock,
         addresses[destination] = True
 
 
-def annotate_arm64_computed_targets(instructions: list[IrInstruction], info: BinaryInfo,
-                                    file_size: int, evidence: list[IndirectFlowEvidence]) -> None:
-    if info.machine != "arm64" or len(evidence) == 0 or len(instructions) == 0 or len(instructions) > 4096:
-        return
-    sites: dict[int, int] = {}
-    for index in range(len(evidence)):
-        if evidence[index].static_target < 0 and evidence[index].table_address < 0:
-            sites[evidence[index].address] = index
-    if len(sites) == 0:
-        return
-    function = build_ssa(build_cfg(instructions), instructions)
+def is_arm64_indirect_window(instructions: list[IrInstruction], info: BinaryInfo,
+                             file_offset: int, file_size: int) -> bool:
+    count: int = len(instructions)
+    if info.machine != "arm64" or count == 0 or count > 4096 or file_offset < 0 \
+            or file_offset != executable_file_offset(info, instructions[0].address, count * 4, file_size):
+        return False
+    for instruction in instructions:
+        if instruction.opcode == "control.indirect_call" or instruction.opcode == "control.indirect_jump":
+            return True
+    return False
+
+
+def prove_arm64_indirect_targets(function: SsaFunction, info: BinaryInfo,
+                                 file_size: int, known_starts: dict[int, bool] = {}) -> dict[int, int]:
+    targets: dict[int, int] = {}
     for block in function.blocks:
         definitions: dict[str, int] = {}
         values: dict[str, int] = {"0": 0}
         addresses: dict[str, bool] = {}
         for index in range(len(block.instructions)):
             instruction = block.instructions[index]
-            if instruction.address in sites and len(instruction.reads) > 0:
+            if index > 0 and instruction.address in known_starts and known_starts[instruction.address]:
+                break
+            if (instruction.opcode == "control.indirect_call" or instruction.opcode == "control.indirect_jump") \
+                    and len(instruction.reads) > 0:
                 operand: str = instruction.reads[0]
                 if operand in addresses:
                     target: int = values[operand]
                     if target % 4 == 0 and executable_file_offset(info, target, 4, file_size) >= 0:
-                        item = evidence[sites[instruction.address]]
-                        item.static_target = target
-                        item.pattern = "ssa-computed-register"
-                        item.confidence = "medium"
-                        item.provenance = "bounded AArch64 SSA address arithmetic"
+                        targets[instruction.address] = target
             if "call" in instruction.effects or instruction.opcode == "control.call" \
                     or instruction.opcode == "control.indirect_call" \
                     or instruction.opcode == "unknown" or instruction.opcode.startswith("data."):
@@ -129,3 +133,32 @@ def annotate_arm64_computed_targets(instructions: list[IrInstruction], info: Bin
             record_arm64_address_value(instruction, block, definitions, values, addresses)
             if len(instruction.writes) == 1:
                 definitions[instruction.writes[0]] = index
+    return targets
+
+
+def arm64_window_starts(symbols: list[SymbolInfo], unwind_starts: list[int],
+                        start: int, byte_size: int) -> dict[int, bool]:
+    starts: dict[int, bool] = {}
+    for symbol in symbols:
+        if symbol.defined and symbol.kind == "func" and symbol.address >= start \
+                and symbol.address - start < byte_size:
+            starts[symbol.address] = True
+    for address in unwind_starts:
+        if address >= start and address - start < byte_size:
+            starts[address] = True
+    return starts
+
+
+def annotate_arm64_computed_targets(instructions: list[IrInstruction], info: BinaryInfo,
+                                    file_offset: int, file_size: int, evidence: list[IndirectFlowEvidence],
+                                    known_starts: dict[int, bool] = {}) -> None:
+    if not is_arm64_indirect_window(instructions, info, file_offset, file_size):
+        return
+    function: SsaFunction = build_ssa(build_cfg(instructions), instructions)
+    targets: dict[int, int] = prove_arm64_indirect_targets(function, info, file_size, known_starts)
+    for item in evidence:
+        if item.static_target < 0 and item.table_address < 0 and item.address in targets:
+            item.static_target = targets[item.address]
+            item.pattern = "ssa-computed-register"
+            item.confidence = "medium"
+            item.provenance = "bounded AArch64 SSA address arithmetic"

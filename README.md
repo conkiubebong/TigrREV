@@ -259,6 +259,8 @@ For file-backed AArch64 windows of at most 4,096 instructions,
 `dispatch` can also report a computed target from local SSA arithmetic.
 It preserves the indirect opcode and records an aligned executable target
 with medium-confidence static provenance.
+The bounded `analyze` report and desktop Call Graph display the same
+evidence as an SSA candidate edge.
 
 For an authorized runtime capture, `tigrrev dispatch-runtime IMAGE CAPTURE
 CAPTURE_ADDRESS MAPS OFFSET COUNT [ADDRESS]` joins the original image's

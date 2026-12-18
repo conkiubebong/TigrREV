@@ -110,6 +110,22 @@ def test_portable_model() -> None:
     assert not truncated.tigr_complete
 
 
+def test_computed_call_model() -> None:
+    data: list[int] = arm64_stack_elf()
+    words: list[int] = [0x10000108, 0xCB0003E2, 0xCA020003, 0x8A000044, 0x8B030108,
+                        0x8B040508, 0xD63F0100, 0xD65F03C0]
+    for index in range(len(words)):
+        put_field(data, 0x40 + 4 * index, words[index], 4)
+    put_field(data, 0x118 + 16, 32, 8)
+    put_field(data, 0x130 + 8, 0x4020, 8)
+    put_field(data, 0x130 + 16, 16, 8)
+    result: AnalysisSnapshot = snapshot_from_bytes("computed-call.elf", data, 0x4000)
+    assert len(result.call_lines) == 1 and len(result.call_targets) == 1
+    assert has_line(result.call_lines, "16384 -> 16416 (overlapping_slots) [indirect-ssa-candidate confidence=medium]")
+    assert result.call_targets[0] == 0x4020
+    assert has_line(result.pseudocode_lines, "call_indirect(")
+
+
 def test_string_hex_preview() -> None:
     data: list[int] = arm64_stack_elf()
     offset: int = len(data)
@@ -152,6 +168,7 @@ def test_comparison_model() -> None:
 
 
 test_portable_model()
+test_computed_call_model()
 test_comparison_model()
 if len(sys.argv) > 1:
     test_external_fixture(sys.argv[1])

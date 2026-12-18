@@ -17,8 +17,9 @@ state.machine = "arm64"
 state.can_navigate_back = True
 state.can_navigate_forward = True
 state.cfg_lines = ["block_4096 -> 4120"]
-state.call_lines = ["4096 -> 8192 [direct confidence=high]"]
-state.call_targets = [8192]
+state.call_lines = ["4096 -> 8192 [direct confidence=high]",
+                    "4096 -> 12288 [indirect-ssa-candidate confidence=medium]"]
+state.call_targets = [8192, 12288]
 state.memory_lines = ["Live process: not attached"]
 ui.begin_frame(inp)
 shell_frame(ui, state)
@@ -29,6 +30,8 @@ assert tree.find('"nodes"') >= 0
 assert tree.find('"name":"Function filter"') >= 0
 assert tree.find('"name":"Filter functions"') >= 0
 assert tree.find('"name":"Open callee 8192"') >= 0
+assert tree.find('"name":"Open callee 12288"') >= 0
+assert tree.find('indirect-ssa-candidate confidence=medium') >= 0
 assert tree.find('"name":"Back to function"') >= 0
 assert tree.find('"name":"Forward to function"') >= 0
 print("TigrRev DaoMaiUI accessibility smoke: ok")

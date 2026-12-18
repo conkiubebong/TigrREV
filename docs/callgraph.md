@@ -6,8 +6,8 @@ uncertainty:
 - direct `call`/`bl` edges retain their target address with high confidence
   when the target is inside an executable section; targets outside the image
   remain as `direct-outside` edges with unknown confidence;
-- `blr`/indirect calls create an edge whose callee is `0` and whose kind is
-  `indirect`, rather than inventing a target;
+- unresolved `blr`/indirect calls create an edge whose callee is `0` and
+  whose kind is `indirect`;
 - caller selection uses the nearest discovered function start at or before the
   call site within the same executable section, and respects a known function
   size;
@@ -34,6 +34,15 @@ uncertainty:
   `address.make`, register-immediate arithmetic, and a memory load. The
   slice is bounded by the current caller's instruction start; the resulting
   slot is resolved only when it matches a named defined/import symbol.
+
+In a bounded, file-backed AArch64 window, the `analyze` command and the
+desktop's selected-function call graph also report
+`indirect-ssa-candidate` or `tail-indirect-ssa-candidate` at medium confidence.
+The proof uses local SSA address arithmetic and stops at known function
+starts inside a decoded block. Import-slot and relocation evidence take
+precedence. The desktop labels these edges `SSA` and links only targets
+with a known executable function seed. This evidence leaves the lifted
+indirect instruction and exported Tigr call unchanged.
 - ELF RELA `.got`/`.rela.dyn` slots are also named as `import` symbols when
   the relocation's dynamic symbol is a function. A zero file entry remains a
   relocation-pending slot; runtime capture evidence is required for its actual

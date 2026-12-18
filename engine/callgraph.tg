@@ -253,7 +253,8 @@ def build_call_graph(instructions: list[IrInstruction],
                     functions: list[FunctionInfo],
                     symbols: list[SymbolInfo],
                     relocations: list[RelocationInfo] = [],
-                    sections: list[SectionInfo] = []) -> CallGraph:
+                    sections: list[SectionInfo] = [],
+                    computed_targets: dict[int, int] = {}) -> CallGraph:
     graph: CallGraph = CallGraph(functions)
     for index in range(len(instructions)):
         instruction: IrInstruction = instructions[index]
@@ -285,6 +286,8 @@ def build_call_graph(instructions: list[IrInstruction],
                 edge_confidence: str = "medium" \
                     if edge_kind == "indirect-relocation" else "high"
                 add_edge(graph, caller, target, edge_kind, edge_confidence)
+            elif instruction.address in computed_targets and computed_targets[instruction.address] > 0:
+                add_edge(graph, caller, computed_targets[instruction.address], "indirect-ssa-candidate", "medium")
             else:
                 add_edge(graph, caller, 0, "indirect", "unknown")
         elif instruction.opcode == "control.indirect_jump":
@@ -301,6 +304,8 @@ def build_call_graph(instructions: list[IrInstruction],
                 edge_confidence: str = "medium" \
                     if edge_kind == "tail-indirect-relocation" else "high"
                 add_edge(graph, caller, target, edge_kind, edge_confidence)
+            elif instruction.address in computed_targets and computed_targets[instruction.address] > 0:
+                add_edge(graph, caller, computed_targets[instruction.address], "tail-indirect-ssa-candidate", "medium")
             else:
                 add_edge(graph, caller, 0, "tail-indirect", "unknown")
     return graph

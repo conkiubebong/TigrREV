@@ -8,7 +8,8 @@ from engine.elf_dependencies import (ElfDependencies, ElfLinkageComparison,
                                      render_elf_linkage_comparison)
 from engine.elf_exports import (ElfExports, ElfExportComparison, elf_export_names,
                                 render_elf_export_comparison)
-from engine.arm64_indirect import annotate_arm64_computed_targets
+from engine.arm64_indirect import (annotate_arm64_computed_targets, arm64_window_starts,
+                                    is_arm64_indirect_window, prove_arm64_indirect_targets)
 from formats.macho_universal import (MachoSlice, MachoUniversal, copy_macho_slice,
                                      read_macho_universal)
 from apps.cli.decompile import (decompile_address_bytes, decompile_file, decompile_name_file, find_range,
@@ -1139,10 +1140,11 @@ def dispatch_file(path: str, offset_text: str, count_text: str,
     evidence = detect_indirect_flow(instructions)
     annotate_static_targets(data, info.sections, evidence)
     annotate_relocations(parse_elf_relocations(data), evidence)
-    annotate_slot_symbols(parse_symbols(data), evidence)
-    if info.machine == "arm64" and offset == executable_file_offset(info, address,
-            len(instructions) * 4, len(data)):
-        annotate_arm64_computed_targets(instructions, info, len(data), evidence)
+    symbols: list[SymbolInfo] = parse_symbols(data)
+    annotate_slot_symbols(symbols, evidence)
+    if is_arm64_indirect_window(instructions, info, offset, len(data)):
+        starts: dict[int, bool] = arm64_window_starts(symbols, [], address, len(instructions) * 4)
+        annotate_arm64_computed_targets(instructions, info, offset, len(data), evidence, starts)
     print(render_indirect_flow(evidence))
     return 0
 
@@ -1319,11 +1321,12 @@ def build_seed_session(instructions: list[IrInstruction], info: BinaryInfo,
                        symbols: list[SymbolInfo],
                        relocations: list[RelocationInfo],
                        unwind_starts: list[int],
-                       infer_symbol_sizes: bool) -> AnalysisSession:
+                       infer_symbol_sizes: bool,
+                       computed_targets: dict[int, int] = {}) -> AnalysisSession:
     if infer_symbol_sizes or len(instructions) == 0:
         return build_analysis_session(instructions, info, symbols, 0,
                                       relocations, unwind_starts,
-                                      infer_symbol_sizes)
+                                      infer_symbol_sizes, computed_targets)
     window_start: int = instructions[0].address
     last: IrInstruction = instructions[len(instructions) - 1]
     window_end: int = last.address + last.size
@@ -1344,7 +1347,7 @@ def build_seed_session(instructions: list[IrInstruction], info: BinaryInfo,
             bounded_unwind_starts.append(unwind_start)
     return build_analysis_session(instructions, info, bounded_symbols, 0,
                                   bounded_relocations, bounded_unwind_starts,
-                                  False)
+                                  False, computed_targets)
 
 
 def print_function_seeds(instructions: list[IrInstruction],
@@ -1352,9 +1355,10 @@ def print_function_seeds(instructions: list[IrInstruction],
                          symbols: list[SymbolInfo],
                          relocations: list[RelocationInfo] = [],
                          unwind_starts: list[int] = [],
-                         infer_symbol_sizes: bool = True) -> None:
+                         infer_symbol_sizes: bool = True,
+                         computed_targets: dict[int, int] = {}) -> None:
     session = build_seed_session(instructions, info, symbols, relocations,
-                                 unwind_starts, infer_symbol_sizes)
+                                 unwind_starts, infer_symbol_sizes, computed_targets)
     functions: list[FunctionInfo] = session.functions
     print("functions=" + str(len(functions)))
     for function in functions:
@@ -1417,8 +1421,13 @@ def analyze_bytes(data: list[int], offset: int, address: int, count: int,
     if info.machine == "arm64":
         decoded_arm64 = decode_arm64_block(data, offset, address, count)
         lifted_arm64: list[IrInstruction] = lift_arm64_block(decoded_arm64)
+        computed_targets: dict[int, int] = {}
+        if is_arm64_indirect_window(lifted_arm64, info, offset, len(data)):
+            arm64_ssa: SsaFunction = build_ssa(build_cfg(lifted_arm64), lifted_arm64)
+            starts: dict[int, bool] = arm64_window_starts(symbols, unwind_starts, address, len(lifted_arm64) * 4)
+            computed_targets = prove_arm64_indirect_targets(arm64_ssa, info, len(data), starts)
         print_function_seeds(lifted_arm64, info, symbols, relocations,
-                             unwind_starts, False)
+                             unwind_starts, False, computed_targets)
         return 0
     if info.machine == "arm":
         if thumb_mode:
