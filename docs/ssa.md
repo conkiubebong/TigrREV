@@ -29,6 +29,12 @@ loads, the renderer shifts before masking to the transfer width and
 applying the encoded sign extension. A W destination clears the upper half
 of the corresponding X register. Private-frame promotion carries the same
 shift into exported Tigr source.
+When `X29` is assigned from `SP` with an immediate displacement, SSA
+combines that displacement with each signed frame-relative offset. A
+frame-relative access can therefore alias an SP-relative access in the same
+stack version. Loop overlap checks use the same byte ranges. A changed
+frame-register value needs its own proven relationship, and opaque calls
+still invalidate memory facts.
 Disjoint immediate stack stores preserve the fact. Overlapping stores
 invalidate it. The resolver needs a single containing store and leaves
 loads that span separate stores unresolved. At a join, a contained load

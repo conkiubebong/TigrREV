@@ -27,6 +27,11 @@ destination, including a sign-extending byte or halfword load. Replay both
 boundary and random inputs against the original before claiming equivalent
 behavior on the tested cases.
 
+When an AArch64 frame pointer is bound with `add/sub x29, sp, #imm`, include
+that displacement when comparing X29-relative and SP-relative memory
+ranges. Check overlapping writes and loop back edges. A recovered local
+load before an opaque call leaves the call's memory effects unresolved.
+
 For x86-64 SysV scalar `LEA` into a dword register, render the base and
 index from SSA and reduce the result modulo 2^32. Use the ABI order even
 when only a later argument is live. Keep stack and RIP-relative addresses,

@@ -134,6 +134,19 @@ def test_decoded_arm64_stack_ranges() -> None:
     check_arm64_load([0xF90007E0, 0x94000010, 0xB9400FE0], 2, "memory_call_unknown_16388")
 
 
+def test_arm64_displaced_frame_pointer() -> None:
+    # X29 = SP + 32. [X29, #-16] aliases [SP, #16].
+    check_arm64_load([0xF9000BE0, 0x910083FD, 0xF85F03A1], 2, "arg_x0")
+    check_arm64_load([0x910083FD, 0xF81F03A1, 0xF9400BE0], 2, "arg_x1")
+    check_arm64_load([0xF9000BE0, 0x910083FD, 0xF85F83A1], 2, "undef")
+    check_arm64_load([0xF9000BE0, 0x910083FD, 0x94000010, 0xF85F03A1],
+                     3, "memory_call_unknown_16392")
+    # A new frame register value must not inherit the old mapping.
+    check_arm64_load([0xF9000BE0, 0x910083FD, 0xAA0103FD, 0xF85F03A1], 3, "undef")
+    # X29 = SP - 16. [X29, #16] aliases [SP].
+    check_arm64_load([0xF90003E0, 0xD10043FD, 0xF9400BA1], 2, "arg_x0")
+
+
 def test_arm64_stack_slice_join() -> None:
     # Both branches store a doubleword before the joined word reload.
     words: list[int] = [0xB4000061, 0xF90007E0, 0x14000002, 0xF90007E0, 0xB9400FE0, 0xD65F03C0]
@@ -243,6 +256,14 @@ def test_arm64_loop_frame_pointer_store() -> None:
     words[5] = 0x790023A1  # strh w1, [x29, #16] overlaps the doubleword spill.
     overlap: SsaFunction = arm64_memory_ssa(words)
     assert overlap.blocks[2].instructions[1].memory_values[0] != "arg_x0"
+    words[1] = 0x910023FD  # add x29, sp, #8
+    displaced_disjoint: SsaFunction = arm64_memory_ssa(words)
+    assert displaced_disjoint.blocks[1].arm64_loop_back == 0x4014
+    assert displaced_disjoint.blocks[2].instructions[1].memory_values[0] == "arg_x0"
+    words[5] = 0x790013A1  # strh w1, [x29, #8] still overlaps [sp, #16].
+    displaced_overlap: SsaFunction = arm64_memory_ssa(words)
+    assert displaced_overlap.blocks[2].instructions[1].memory_values[0] != "arg_x0"
+    words[1] = 0x910003FD
     words[5] = 0x790033A1
     words[9] = 0xAA0003FD  # mov x29, x0 changes the base for the next iteration.
     changed: SsaFunction = arm64_memory_ssa(words)
@@ -260,6 +281,7 @@ test_store_then_load()
 test_conflicting_memory_join_is_explicit()
 test_opaque_call_invalidates_memory_facts()
 test_decoded_arm64_stack_ranges()
+test_arm64_displaced_frame_pointer()
 test_arm64_stack_slice_join()
 test_arm64_pair_store()
 test_arm64_pair_load()
