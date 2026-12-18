@@ -124,6 +124,12 @@ returns an error status without publishing partial names.
 machine, type, dynamic-table presence, SONAME and the ordered dependency
 list. It returns exit code 1 when metadata differs or cannot be read.
 
+`tigrrev elf-exports FILE` lists defined, externally visible dynamic symbol
+names for little-endian ELF. `tigrrev compare-elf-exports ORIGINAL REBUILT`
+reports missing and extra names, including for sectionless objects with a
+bounded SysV or GNU hash table. The comparison checks names. Symbol
+versions, types and calling conventions require separate evidence.
+
 `tigrrev relocations FILE` prints ELF RELA evidence including slot address,
 relocation type, symbol name, addend, and relative/symbol classification. It
 also reads `PT_DYNAMIC` tables when section headers have been stripped,

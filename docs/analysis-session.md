@@ -34,6 +34,15 @@ reports `match`, `different` or `unavailable`. With
 gate. Use `compare-elf-linkage ORIGINAL REBUILT` for the static comparison
 before collecting traces.
 
+For the named dynamic interface, use `elf-exports FILE` and
+`compare-elf-exports ORIGINAL REBUILT`. These commands read visible global,
+weak and GNU-unique definitions and compare distinct names case-sensitively.
+The Linux and Android filter accepts default and protected visibility.
+An unreadable table or a scan that exceeds the symbol budget produces
+`unavailable` in the comparison. Use the linkage and runtime gates to
+verify the machine and actual calls separately.
+[ELF symbol binding and visibility](https://gabi.xinuos.com/elf/05-symtab.html)
+
 `tigrrev diff LEFT RIGHT` complements the session with section fingerprints.
 This is important for stripped ELF/PE inputs where named-symbol diff has little
 coverage. Section entries report address, mapped size, file-backed size, and a

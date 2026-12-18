@@ -10,6 +10,10 @@ load and dynamic segments, and the case-sensitive export names. Reject
 `DF_1_PIE` even when the ELF type is `ET_DYN`. Use a device call to verify
 Android loader behavior.
 
+Use `compare-elf-exports` for missing and extra dynamic export names.
+Use `compare-elf-linkage` separately for architecture, SONAME and dependency
+order. Equal names alone provide no symbol-version or call-signature evidence.
+
 When linking a recovered leaf, require an exact executable ELF symbol
 range and verify that the instruction encodings and register effects
 fit the declared scalar ABI.

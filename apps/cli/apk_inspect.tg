@@ -23,7 +23,7 @@ from engine.elf_dependencies import ElfDependencies, read_elf_dependencies
 from engine.memory import parse_decimal
 from engine.symbols import SymbolInfo, parse_symbols
 from engine.unwind import UnwindEvidence, read_unwind_evidence
-from engine.elf_jni_exports import ElfJniExports, read_elf_jni_exports
+from engine.elf_exports import ElfExports, read_elf_jni_exports
 from engine.jni_names import jni_short_name, jni_long_name
 from engine.android_manifest import ManifestMetadata, read_android_manifest
 from engine.apk_member_identity import abi_status, component_is_printable, native_abi
@@ -268,7 +268,7 @@ def analyze_member(archive: ZipFile, index: int, path: str, abi: str,
                     observation.executable = apk_jni_rva_is_executable(data, elf.bits == 64, observation.rva)
             if graph.quiet:
                 return
-            exports: ElfJniExports = read_elf_jni_exports(data, elf.bits == 64)
+            exports: ElfExports = read_elf_jni_exports(data, elf.bits == 64)
             graph.say("jni_exports path=" + path + " status=" + exports.status
                   + " source=" + exports.source
                   + " names=" + str(len(exports.names)))

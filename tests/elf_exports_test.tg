@@ -1,4 +1,4 @@
-from engine.elf_jni_exports import read_elf_jni_exports
+from engine.elf_exports import ElfExportComparison, elf_export_names, read_elf_jni_exports
 
 
 def put32(data: list[int], offset: int, value: int) -> None:
@@ -72,5 +72,43 @@ def test_sectionless_dynamic_jni_exports() -> None:
     assert len(overlong.names) == 0
 
 
+def test_generic_names_and_visibility() -> None:
+    data: list[int] = dynamic_jni_fixture(False)
+    data[316] = 0x21  # Weak object.
+    data[317] = 3     # Protected visibility.
+    name: str = "item.v1"
+    for index in range(len(name)):
+        data[353 + index] = ord(name[index])
+    data[353 + len(name)] = 0
+    original = elf_export_names(data)
+    assert original.status == "ok" and len(original.names) == 1 and original.names[0] == name
+    jni = read_elf_jni_exports(data, True)
+    assert jni.status == "ok" and len(jni.names) == 0
+
+    data[317] = 2  # Hidden definition.
+    hidden = elf_export_names(data)
+    comparison: ElfExportComparison = ElfExportComparison(original, hidden)
+    assert comparison.status == "different"
+    assert len(comparison.missing_names) == 1 and comparison.missing_names[0] == name
+    assert len(comparison.extra_names) == 0
+
+    data[317] = 3
+    form = elf_export_names(data)
+    data[353] = ord("I")
+    renamed = elf_export_names(data)
+    renamed_comparison: ElfExportComparison = ElfExportComparison(form, renamed)
+    assert renamed_comparison.status == "different"
+    assert renamed_comparison.missing_names[0] == name
+    assert renamed_comparison.extra_names[0] == "Item.v1"
+
+    put32(data, 312, 32)  # Outside DT_STRSZ.
+    malformed = elf_export_names(data)
+    assert malformed.status == "invalid_export_name"
+    available = elf_export_names(dynamic_jni_fixture(True))
+    unavailable: ElfExportComparison = ElfExportComparison(available, malformed)
+    assert unavailable.status == "unavailable" and len(unavailable.missing_names) == 0
+
+
 test_sectionless_dynamic_jni_exports()
-print("ELF sectionless JNI export tests: ok")
+test_generic_names_and_visibility()
+print("ELF sectionless dynamic export tests: ok")

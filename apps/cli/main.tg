@@ -6,6 +6,8 @@ from engine.binary import BinaryInfo, SectionInfo, inspect_bytes, read_u32
 from engine.elf_dependencies import (ElfDependencies, ElfLinkageComparison,
                                      compare_elf_linkage, read_elf_dependencies,
                                      render_elf_linkage_comparison)
+from engine.elf_exports import (ElfExports, ElfExportComparison, elf_export_names,
+                                render_elf_export_comparison)
 from formats.macho_universal import (MachoSlice, MachoUniversal, copy_macho_slice,
                                      read_macho_universal)
 from apps.cli.decompile import (decompile_address_bytes, decompile_file, decompile_name_file, find_range,
@@ -80,6 +82,8 @@ def usage() -> None:
     print("       tigrrev symbols FILE")
     print("       tigrrev elf-dependencies FILE")
     print("       tigrrev compare-elf-linkage ORIGINAL REBUILT")
+    print("       tigrrev elf-exports FILE")
+    print("       tigrrev compare-elf-exports ORIGINAL REBUILT")
     print("       tigrrev function-starts FILE [--page OFFSET COUNT]")
     print("       tigrrev wasm-functions FILE")
     print("       tigrrev relocations FILE")
@@ -284,6 +288,27 @@ def compare_elf_linkage_files(original_path: str, rebuilt_path: str) -> int:
     rebuilt_data: list[int] = fs.read_bytes(rebuilt_path)
     comparison: ElfLinkageComparison = compare_elf_linkage(original_data, rebuilt_data)
     print(render_elf_linkage_comparison(comparison))
+    return 0 if comparison.status == "match" else 1
+
+
+def elf_exports_file(path: str) -> int:
+    data: list[int] = fs.read_bytes(path)
+    exports: ElfExports = elf_export_names(data)
+    print("status=" + exports.status + " source=" + exports.source)
+    if exports.status != "ok":
+        return 1
+    for name in exports.names:
+        print("export=" + name)
+    return 0
+
+
+def compare_elf_exports_files(original_path: str, rebuilt_path: str) -> int:
+    original_data: list[int] = fs.read_bytes(original_path)
+    rebuilt_data: list[int] = fs.read_bytes(rebuilt_path)
+    original: ElfExports = elf_export_names(original_data)
+    rebuilt: ElfExports = elf_export_names(rebuilt_data)
+    comparison: ElfExportComparison = ElfExportComparison(original, rebuilt)
+    print(render_elf_export_comparison(comparison))
     return 0 if comparison.status == "match" else 1
 
 
@@ -1980,6 +2005,7 @@ def main() -> None:
     base: int = 1
     if len(args) > 0 and (args[0] == "--slice" or args[0] == "inspect" or args[0] == "macho-extract"
             or args[0] == "symbols" or args[0] == "elf-dependencies" or args[0] == "compare-elf-linkage"
+            or args[0] == "elf-exports" or args[0] == "compare-elf-exports"
             or args[0] == "function-starts" or args[0] == "wasm-functions"
             or args[0] == "relocations"
             or args[0] == "jni" or args[0] == "dex-native" or args[0] == "dex-cfg" or args[0] == "dex-calls"
@@ -2045,6 +2071,10 @@ def main() -> None:
         sys.exit(elf_dependencies_file(args[base + 1]))
     if count == 3 and args[base] == "compare-elf-linkage":
         sys.exit(compare_elf_linkage_files(args[base + 1], args[base + 2]))
+    if count == 2 and args[base] == "elf-exports":
+        sys.exit(elf_exports_file(args[base + 1]))
+    if count == 3 and args[base] == "compare-elf-exports":
+        sys.exit(compare_elf_exports_files(args[base + 1], args[base + 2]))
     if count >= 2 and args[base] == "function-starts":
         sys.exit(function_starts_file(args, base, slice_text))
     if count == 2 and args[base] == "wasm-functions":
