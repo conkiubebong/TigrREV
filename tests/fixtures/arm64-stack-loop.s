@@ -55,6 +55,27 @@ stack_loop_scratch:
     ret
 .size stack_loop_scratch, .-stack_loop_scratch
 
+.global stack_loop_fp_scratch
+.type stack_loop_fp_scratch, %function
+stack_loop_fp_scratch:
+    stp x29, x30, [sp, #-32]!
+    mov x29, sp
+    str x0, [sp, #16]
+    eor x0, x0, x0
+.Lfp_scratch_guard:
+    cbz x1, .Lfp_scratch_exit
+    strh w1, [x29, #24]
+    ldr x2, [sp, #16]
+    ldrh w3, [sp, #24]
+    add x0, x0, x2
+    sub x0, x0, x3
+    sub x1, x1, #1
+    b .Lfp_scratch_guard
+.Lfp_scratch_exit:
+    ldp x29, x30, [sp], #32
+    ret
+.size stack_loop_fp_scratch, .-stack_loop_fp_scratch
+
 .macro replay name, result, high=0
     ldp x0, x1, [sp]
     .if \high
@@ -63,16 +84,20 @@ stack_loop_scratch:
     bl \name
     cmp sp, x20
     b.ne .Lerror
+    cmp x29, x21
+    b.ne .Lerror
     str x0, [sp, #\result]
 .endm
 
 // Each input contains a little-endian signed value and a nonnegative count.
-// Output contains three little-endian i64 results in declaration order.
+// Output contains four little-endian i64 results in declaration order.
 .global _start
 .type _start, %function
 _start:
     sub sp, sp, #48
     mov x20, sp
+    mov x21, #0x5aa5
+    mov x29, x21
 .Lnext:
     mov x19, #0
 .Lread:
@@ -92,20 +117,21 @@ _start:
     replay stack_loop_sp, 16
     replay stack_loop_fp, 24, 1
     replay stack_loop_scratch, 32
+    replay stack_loop_fp_scratch, 40
 
     mov x19, #0
 .Lwrite:
     mov x0, #1
     add x1, sp, #16
     add x1, x1, x19
-    mov x2, #24
+    mov x2, #32
     sub x2, x2, x19
     mov x8, #64
     svc #0
     cmp x0, #0
     b.le .Lwrite_error
     add x19, x19, x0
-    cmp x19, #24
+    cmp x19, #32
     b.lo .Lwrite
     b .Lnext
 .Lread_error:

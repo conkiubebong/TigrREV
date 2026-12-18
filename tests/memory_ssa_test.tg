@@ -219,6 +219,30 @@ def test_arm64_loop_stack_invariant() -> None:
     assert aliased.blocks[2].instructions[0].memory_values[0].startswith("memory_phi_")
 
 
+def test_arm64_loop_frame_pointer_store() -> None:
+    words: list[int] = [0xA9BE7BFD, 0x910003FD, 0xF9000BE0, 0xCA000000, 0xB4000101,
+                        0x790033A1, 0xF9400BE2, 0x794033E3, 0x8B020000, 0xCB030000,
+                        0xD1000421, 0x17FFFFF9, 0xA8C27BFD, 0xD65F03C0]
+    disjoint: SsaFunction = arm64_memory_ssa(words)
+    assert disjoint.blocks[1].arm64_loop_back == 0x4014
+    assert disjoint.blocks[2].instructions[1].memory_values[0] == "arg_x0"
+    assert disjoint.blocks[2].instructions[2].memory_values[0].startswith("x1#")
+    words[5] = 0x790023A1  # strh w1, [x29, #16] overlaps the doubleword spill.
+    overlap: SsaFunction = arm64_memory_ssa(words)
+    assert overlap.blocks[2].instructions[1].memory_values[0] != "arg_x0"
+    words[5] = 0x790033A1
+    words[9] = 0xAA0003FD  # mov x29, x0 changes the base for the next iteration.
+    changed: SsaFunction = arm64_memory_ssa(words)
+    assert changed.blocks[1].arm64_loop_back == -1
+    assert changed.blocks[2].instructions[1].memory_values[0] != "arg_x0"
+    words[9] = 0xCB030000
+    words[0] = 0x910003FD  # x29 captures SP before the allocation.
+    words[1] = 0xA9BE7BFD
+    stale: SsaFunction = arm64_memory_ssa(words)
+    assert stale.blocks[1].arm64_loop_back == -1
+    assert stale.blocks[2].instructions[1].memory_values[0] != "arg_x0"
+
+
 test_store_then_load()
 test_conflicting_memory_join_is_explicit()
 test_opaque_call_invalidates_memory_facts()
@@ -229,4 +253,5 @@ test_arm64_pair_load()
 test_arm64_pair_writeback()
 test_arm64_frame_pointer_alias()
 test_arm64_loop_stack_invariant()
+test_arm64_loop_frame_pointer_store()
 print("memory SSA tests: ok")

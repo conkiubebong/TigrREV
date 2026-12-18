@@ -128,12 +128,14 @@ class Arm64LoopFacts:
     writes: dict[str, bool]
     memory_known: bool
     stack_writes: list[str]
+    uses_frame_pointer: bool
 
     def __init__(self) -> None:
         self.back_index = -1
         self.writes = {}
         self.memory_known = True
         self.stack_writes = []
+        self.uses_frame_pointer = False
 
 
 def arm64_loop_facts(graph: ControlFlowGraph, instructions: list[IrInstruction],
@@ -178,16 +180,20 @@ def arm64_loop_facts(graph: ControlFlowGraph, instructions: list[IrInstruction],
             if item.opcode == "memory.store" or len(item.memory_writes) > 0 or "write_memory" in item.effects:
                 key: str = ""
                 if item.opcode == "memory.store" and len(item.memory_writes) == 1 and len(item.writes) == 0:
-                    key = arm64_stack_key(item.memory_writes[0], "loop_sp", item.effects)
+                    key = arm64_stack_key(item.memory_writes[0], "loop_sp", item.effects, "loop_fp")
                 if key == "":
                     facts.memory_known = False
                 else:
                     facts.stack_writes.append(key)
+                    if key.startswith("loop_fp/"):
+                        facts.uses_frame_pointer = True
             for register in item.writes:
                 name: str = "sp" if register == "wsp" else "x" + register[1:] if register.startswith("w") else register
                 facts.writes[name] = True
     facts.back_index = header_index + 1
     if len(facts.stack_writes) > 0 and "sp" in facts.writes:
+        facts.memory_known = False
+    if facts.uses_frame_pointer and "x29" in facts.writes:
         facts.memory_known = False
     return facts
 
@@ -891,13 +897,17 @@ def build_ssa(graph: ControlFlowGraph, instructions: list[IrInstruction],
             loop = arm64_loop_facts(graph, instructions, source_indices, block_index_value)
         if loop.back_index >= 0:
             has_arm64_loop = True
-            if loop.memory_known:
-                ssa_block.arm64_loop_back = graph.blocks[loop.back_index].start
         state: RegisterState = incoming_state(predecessors, layout, outputs, counters, ssa_block,
                                               block_index_value, provisional_registers, loop)
         if dex_register_count < 0 and block.start == graph.entry and len(block.predecessors) == 0:
             seed_entry_arguments(layout, state, function.architecture, convention)
         loop_sp: str = value_of(layout, state, "sp") if len(loop.stack_writes) > 0 else "undef"
+        if loop.uses_frame_pointer and loop.memory_known:
+            loop_fp: str = value_of(layout, state, "x29")
+            loop.memory_known = loop_sp != "undef" and loop_fp in arm64_frame_bases \
+                and arm64_frame_bases[loop_fp] == loop_sp
+        if loop.back_index >= 0 and loop.memory_known:
+            ssa_block.arm64_loop_back = graph.blocks[loop.back_index].start
         memory_state: MemoryState = incoming_memory(predecessors, memory_outputs, loop, loop_sp)
         local_arm64_cmp: int = -1
         for address in block.addresses:

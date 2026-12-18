@@ -9,9 +9,9 @@ import struct
 import subprocess
 
 
-SYMBOLS = ("stack_loop_sp", "stack_loop_fp", "stack_loop_scratch")
+SYMBOLS = ("stack_loop_sp", "stack_loop_fp", "stack_loop_scratch", "stack_loop_fp_scratch")
 INPUT = struct.Struct("<qq")
-OUTPUT = struct.Struct("<qqq")
+OUTPUT = struct.Struct("<qqqq")
 
 
 def cases() -> list[tuple[int, int]]:
@@ -26,10 +26,17 @@ def signed_i64(value: int) -> int:
     return ((value + (1 << 63)) % (1 << 64)) - (1 << 63)
 
 
-def expected(value: int, count: int) -> tuple[int, int, int]:
+def candidate_arguments(case: tuple[int, int], symbol: str) -> tuple[int, int]:
+    value, count = case
+    # The fixture sets a high bit before invoking the W-counter leaf.
+    return value, count | (1 << 32) if symbol == "stack_loop_fp" else count
+
+
+def expected(value: int, count: int) -> tuple[int, int, int, int]:
     total = value * count
     half = struct.unpack_from("<h", struct.pack("<q", value), 4)[0]
-    return signed_i64(total), half * count, signed_i64(total + count * (count + 1) // 2)
+    scratch = count * (count + 1) // 2
+    return signed_i64(total), half * count, signed_i64(total + scratch), signed_i64(total - scratch)
 
 
 def verify(original: Path, candidates_dir: Path | None) -> None:
@@ -55,9 +62,8 @@ def verify(original: Path, candidates_dir: Path | None) -> None:
         if actual != model:
             raise SystemExit(f"{case}: QEMU={actual}, expected={model}")
         if candidates:
-            value, count = case
-            # The fixture sets a high bit before invoking the W-counter leaf.
-            rebuilt = candidates[0](value, count), candidates[1](value, count | (1 << 32)), candidates[2](value, count)
+            rebuilt = tuple(function(*candidate_arguments(case, symbol))
+                            for symbol, function in zip(SYMBOLS, candidates))
             if rebuilt != actual:
                 raise SystemExit(f"{case}: Tigr candidates={rebuilt}, QEMU={actual}")
     compared = "QEMU, Python and candidates" if candidates else "QEMU and Python"
