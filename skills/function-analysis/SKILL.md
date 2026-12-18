@@ -7,8 +7,10 @@ Check symbols, unwind evidence and decoded control flow before choosing a bounde
 
 Label AArch64 SSA-derived call targets as candidates and keep the original
 indirect instruction. Respect known function boundaries and prefer a
-resolved import or relocation. Offer navigation only when the candidate
-also has an executable function seed.
+resolved import or relocation. Use a known executable seed for normal
+navigation. At an unsized target, offer a bounded prologue preview only
+when the encoded frame record is consistent and the target is outside
+sized functions. Keep the extent unverified and the candidate incomplete.
 
 When indexing CFG construction, preserve the first instruction and block at
 each address. Keep branches and switch edges in their original order. Verify

@@ -4,7 +4,7 @@ import sys
 
 from apps.desktop.model import AnalysisSnapshot, explorer_filter_address, snapshot_from_bytes, snapshot_from_file
 from apps.desktop.comparison import ComparisonInput, ComparisonView, comparison_input, comparison_view
-from tests.fixtures.arm64_stack_elf import arm64_stack_elf, put_field
+from tests.fixtures.arm64_stack_elf import arm64_computed_dispatch_elf, arm64_stack_elf, put_field
 
 
 def has_line(lines: list[str], needle: str) -> bool:
@@ -111,19 +111,30 @@ def test_portable_model() -> None:
 
 
 def test_computed_call_model() -> None:
-    data: list[int] = arm64_stack_elf()
-    words: list[int] = [0x10000108, 0xCB0003E2, 0xCA020003, 0x8A000044, 0x8B030108,
-                        0x8B040508, 0xD63F0100, 0xD65F03C0]
-    for index in range(len(words)):
-        put_field(data, 0x40 + 4 * index, words[index], 4)
-    put_field(data, 0x118 + 16, 32, 8)
-    put_field(data, 0x130 + 8, 0x4020, 8)
-    put_field(data, 0x130 + 16, 16, 8)
+    data: list[int] = arm64_computed_dispatch_elf()
     result: AnalysisSnapshot = snapshot_from_bytes("computed-call.elf", data, 0x4000)
     assert len(result.call_lines) == 1 and len(result.call_targets) == 1
     assert has_line(result.call_lines, "16384 -> 16416 (overlapping_slots) [indirect-ssa-candidate confidence=medium]")
     assert result.call_targets[0] == 0x4020
     assert has_line(result.pseudocode_lines, "call_indirect(")
+
+    data = arm64_computed_dispatch_elf(True)
+    prologue: AnalysisSnapshot = snapshot_from_bytes("computed-call.elf", data, 0x4000)
+    assert prologue.call_targets[0] == 0x4020
+    assert has_line(prologue.call_lines, "preview=frame-prologue")
+    preview: AnalysisSnapshot = snapshot_from_bytes("computed-call.elf", data, prologue.call_targets[0])
+    assert has_line(preview.pseudocode_lines, "AArch64 prologue preview · 16416")
+    assert len(preview.assembly_lines) == 6
+    assert not preview.tigr_complete and "Function extent is unverified" in preview.tigr_source
+    put_field(data, 0x68, 0x910023FD, 4)  # X29 now points at a different slot.
+    mismatched: AnalysisSnapshot = snapshot_from_bytes("computed-call.elf", data, 0x4000)
+    assert mismatched.call_targets[0] == 0
+    assert lacks_line(mismatched.call_lines, "preview=frame-prologue")
+    put_field(data, 0x68, 0x910043FD, 4)
+    put_field(data, 0x118 + 16, 40, 8)  # The candidate is inside a known-sized symbol.
+    interior: AnalysisSnapshot = snapshot_from_bytes("computed-call.elf", data, 0x4000)
+    assert interior.call_targets[0] == 0
+    assert lacks_line(interior.call_lines, "preview=frame-prologue")
 
 
 def test_string_hex_preview() -> None:

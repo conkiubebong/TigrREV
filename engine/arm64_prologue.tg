@@ -1,0 +1,45 @@
+"""Recognize a bounded AArch64 frame-record prologue without inferring an end."""
+
+from engine.binary import BinaryInfo, read_u32
+from engine.functions import executable_file_offset
+
+
+def arm64_frame_prologue_size(data: list[int], info: BinaryInfo, address: int) -> int:
+    if info.machine != "arm64" or address <= 0 or address % 4 != 0:
+        return 0
+    offset: int = executable_file_offset(info, address, 12, len(data))
+    if offset < 0:
+        return 0
+    allocation: int = read_u32(data, offset)
+    if (allocation & 0xFFC003FF) != 0xD10003FF:
+        return 0
+    frame_size: int = (allocation >> 10) & 4095
+    save: int = read_u32(data, offset + 4)
+    saved_units: int = (save >> 15) & 127
+    saved_offset: int = saved_units * 8
+    if frame_size == 0 or frame_size % 16 != 0 or (save & 0xFFC07FFF) != 0xA9007BFD \
+            or saved_units >= 64 or saved_offset > frame_size - 16:
+        return 0
+    bind: int = 0x910003FD | (saved_offset << 10)
+    next_offset: int = saved_offset + 16
+    saved_registers: int = 0
+    for index in range(2, 8):
+        length: int = (index + 1) * 4
+        if executable_file_offset(info, address, length, len(data)) != offset:
+            return 0
+        word: int = read_u32(data, offset + index * 4)
+        if word == bind:
+            return length
+        first: int = word & 31
+        second: int = (word >> 10) & 31
+        if (word & 0xFFC003E0) != 0xA90003E0 or first < 19 or first > 28 \
+                or second < 19 or second > 28 or first == second \
+                or next_offset > frame_size - 16 or ((word >> 15) & 127) * 8 != next_offset \
+                or next_offset >= 512:
+            return 0
+        pair: int = (1 << first) | (1 << second)
+        if (saved_registers & pair) != 0:
+            return 0
+        saved_registers = saved_registers | pair
+        next_offset = next_offset + 16
+    return 0

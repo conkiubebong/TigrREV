@@ -8,7 +8,7 @@ from apps.desktop.navigation import DesktopNavigation, FunctionLocation
 from apps.desktop.shell import ShellState, shell_frame
 from daomaiui.core.context import Ui
 from daomaiui.core.types import DUI_BTN_PRIMARY, DUI_KEY_ENTER, UiInput
-from tests.fixtures.arm64_stack_elf import arm64_stack_elf, put_field
+from tests.fixtures.arm64_stack_elf import arm64_computed_dispatch_elf, arm64_stack_elf, put_field
 from tests.fixtures.macho_fixture import macho_function_gallery
 from win32.clock import Sleep
 from win32.file import remove_file
@@ -261,6 +261,33 @@ def exercise_call_navigation() -> None:
     print("TigrRev call and cross-reference navigation with history: ok")
 
 
+def exercise_prologue_navigation() -> None:
+    path: str = join(temp_dir(), "tigrrev-prologue-navigation-" + str(process_id()) + ".elf")
+    image: list[int] = arm64_computed_dispatch_elf(True)
+    fs.write_bytes(path, image)
+    job: AnalysisJob = AnalysisJob()
+    job.submit(path, 0x4000, "", 0, "", "", -1)
+    caller: AnalysisSnapshot = await_snapshot(job)
+    assert caller.call_targets[0] == 0x4020 and "preview=frame-prologue" in caller.call_lines[0]
+    state: ShellState = ShellState()
+    state.tab_paths = [path]
+    state.apply_snapshot(caller)
+    ui: Ui = Ui()
+    input_state: UiInput = UiInput()
+    input_state.screen_w = 1280
+    input_state.screen_h = 800
+    frame(ui, input_state, state)
+    selected: int = click(ui, input_state, state, "Open callee 16416")
+    assert selected == 0x4020
+    job.submit(path, selected, "", 0, "", "", -1)
+    preview: AnalysisSnapshot = await_snapshot(job)
+    assert preview.pseudocode_lines[0] == "AArch64 prologue preview · 16416"
+    assert len(preview.assembly_lines) == 6 and not preview.tigr_complete
+    job.close()
+    remove_file(path)
+    print("TigrRev SSA candidate prologue navigation: ok")
+
+
 args: list[str] = sys.argv
 if len(args) > 1 and args[1] == "--analysis-worker":
     if args[2] == "delayed-fixture":
@@ -272,3 +299,4 @@ else:
     exercise_job()
     exercise_function_pages()
     exercise_call_navigation()
+    exercise_prologue_navigation()

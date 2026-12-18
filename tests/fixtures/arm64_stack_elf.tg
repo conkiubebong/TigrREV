@@ -59,3 +59,24 @@ def arm64_stack_elf() -> list[int]:
     put_field(data, 0x268, 2, 4)
     put_field(data, 0x278, 24, 8)
     return data
+
+
+def arm64_computed_dispatch_elf(prologue: bool = False) -> list[int]:
+    data: list[int] = arm64_stack_elf()
+    words: list[int] = [0x10000108, 0xCB0003E2, 0xCA020003, 0x8A000044, 0x8B030108,
+                        0x8B040508, 0xD63F0100, 0xD65F03C0]
+    for index in range(len(words)):
+        put_field(data, 0x40 + 4 * index, words[index], 4)
+    put_field(data, 0x118 + 16, 32, 8)
+    if prologue:
+        put_field(data, 0x130 + 8, 0x4038, 8)
+        put_field(data, 0x130 + 16, 8, 8)
+        put_field(data, 0x1E0, 64, 8)
+        frame: list[int] = [0xD10083FF, 0xA9017BFD, 0x910043FD,
+                            0xA9417BFD, 0x910083FF, 0xD65F03C0]
+        for index in range(len(frame)):
+            put_field(data, 0x60 + 4 * index, frame[index], 4)
+    else:
+        put_field(data, 0x130 + 8, 0x4020, 8)
+        put_field(data, 0x130 + 16, 16, 8)
+    return data

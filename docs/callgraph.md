@@ -40,9 +40,15 @@ desktop's selected-function call graph also report
 `indirect-ssa-candidate` or `tail-indirect-ssa-candidate` at medium confidence.
 The proof uses local SSA address arithmetic and stops at known function
 starts inside a decoded block. Import-slot and relocation evidence take
-precedence. The desktop labels these edges `SSA` and links only targets
-with a known executable function seed. This evidence leaves the lifted
-indirect instruction and exported Tigr call unchanged.
+precedence. The desktop labels these edges `SSA` and links targets with
+a known executable function seed. For an unsized target, a file-backed
+frame-record prologue can also open a read-only preview of at most
+128 bytes. The preview stops at the next known start, checks that X29
+points to the saved X29/X30 pair, and rejects starts inside a sized
+function. The UI labels this path `preview=frame-prologue` and the Tigr
+candidate remains incomplete with the extent unverified. The original
+indirect instruction and call remain in the export.
+
 - ELF RELA `.got`/`.rela.dyn` slots are also named as `import` symbols when
   the relocation's dynamic symbol is a function. A zero file entry remains a
   relocation-pending slot; runtime capture evidence is required for its actual

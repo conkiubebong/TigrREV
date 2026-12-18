@@ -5,6 +5,7 @@ from engine.binary import BinaryInfo, SectionInfo, inspect_bytes
 from formats.macho_universal import MachoSlice, MachoUniversal, copy_macho_slice, read_macho_universal
 from engine.callgraph import callee_label
 from engine.arm64_indirect import is_arm64_indirect_window, prove_arm64_indirect_targets
+from engine.arm64_prologue import arm64_frame_prologue_size
 from engine.cfg import build_cfg
 from engine.ir import (IrInstruction, lift_arm32_block, lift_arm64_block,
                        lift_block, lift_riscv_block)
@@ -308,6 +309,32 @@ def unwind_preview_window(info: BinaryInfo, starts: list[int], requested: int,
     return []
 
 
+def arm64_prologue_preview_size(data: list[int], info: BinaryInfo, address: int,
+                                symbols: list[SymbolInfo], seeds: dict[int, bool],
+                                section_name: str = "") -> int:
+    prefix: int = arm64_frame_prologue_size(data, info, address)
+    if prefix == 0:
+        return 0
+    for symbol in symbols:
+        if symbol.defined and symbol.kind == "func" and symbol.size > 0 \
+                and symbol.address < address and address - symbol.address < symbol.size:
+            return 0
+    available: int = 0
+    for section in info.sections:
+        delta: int = address - section.address
+        if is_executable(section) and (section_name == "" or section.name == section_name) \
+                and delta >= 0 and delta < min(section.file_size, section.size):
+            available = max(available, min(section.file_size, section.size) - delta)
+    limit: int = min(available, 128)
+    for start in seeds:
+        if seeds[start] and start > address:
+            limit = min(limit, start - address)
+    for size in range(limit - limit % 4, prefix - 1, -4):
+        if executable_file_offset(info, address, size, len(data)) >= 0:
+            return size
+    return 0
+
+
 def snapshot_from_file(path: str, requested_address: int = 0,
                        requested_section: str = "",
                        analysis_limit: int = 0,
@@ -458,6 +485,7 @@ def snapshot_from_image(path: str, data: list[int], requested_address: int,
     selected_size: int = 0
     selected_name: str = ""
     unwind_preview: bool = False
+    prologue_preview: bool = False
     fde_preview_offset: int = -1
     fde_preview_end: int = 0
     function_seeds: dict[int, bool] = {}
@@ -598,6 +626,14 @@ def snapshot_from_image(path: str, data: list[int], requested_address: int,
                 if fde_preview_offset >= 0:
                     fde_preview_end = fde_end
                     selected_size = fde_size
+    if selected_address == 0 and requested_address > 0 and info.machine == "arm64":
+        prefix_preview: int = arm64_prologue_preview_size(data, info, requested_address,
+                                                        symbols, function_seeds, requested_section)
+        if prefix_preview > 0:
+            selected_address = requested_address
+            selected_size = prefix_preview
+            selected_name = "prologue_" + str(selected_address)
+            prologue_preview = True
     if selected_address == 0:
         # Stripped/shared objects may have no usable function symbols. Keep a
         # bounded entry candidate so the UI can still expose evidence without
@@ -687,6 +723,9 @@ def snapshot_from_image(path: str, data: list[int], requested_address: int,
                 readable_size = min(available - delta, len(data) - file_offset)
     if fde_preview_offset >= 0:
         file_offset = fde_preview_offset
+        readable_size = selected_size
+    if prologue_preview:
+        file_offset = executable_file_offset(info, decode_address, selected_size, len(data))
         readable_size = selected_size
     selected_size = min(selected_size, readable_size)
     if file_offset >= 0 and selected_size > 0 \
@@ -807,13 +846,18 @@ def snapshot_from_image(path: str, data: list[int], requested_address: int,
             callee: str = "unknown" if edge.callee == 0 else str(edge.callee) \
                 + " (" + callee_label(session.call_graph.functions,
                                       edge.callee, symbols) + ")"
-            result.call_lines.append(str(edge.caller) + " -> " + callee
-                                     + " [" + edge.kind + " confidence="
-                                     + edge.confidence + "]")
-            navigable_kind: bool = edge.kind == "direct" or edge.kind == "indirect-ssa-candidate" \
-                or edge.kind == "tail-indirect-ssa-candidate"
+            ssa_candidate: bool = edge.kind == "indirect-ssa-candidate" or edge.kind == "tail-indirect-ssa-candidate"
+            navigable_kind: bool = edge.kind == "direct" or ssa_candidate
             target: int = navigation_target(info, len(data), function_seeds, edge.callee) \
                 if navigable_kind and edge.callee not in import_addresses else 0
+            edge_evidence: str = ""
+            if ssa_candidate and target == 0 and edge.callee not in import_addresses \
+                    and arm64_prologue_preview_size(data, info, edge.callee, symbols, function_seeds) > 0:
+                target = edge.callee
+                edge_evidence = " preview=frame-prologue"
+            result.call_lines.append(str(edge.caller) + " -> " + callee
+                                     + " [" + edge.kind + " confidence="
+                                     + edge.confidence + edge_evidence + "]")
             result.call_targets.append(target)
         rendered: str = render_function_typed_named_symbols(function_ssa,
                                                              selected_name,
@@ -833,7 +877,12 @@ def snapshot_from_image(path: str, data: list[int], requested_address: int,
                     + "\n# Unwind metadata identifies the start. The end is inferred for this preview.\n"
         result.tigr_source = tigr_result.source
         result.tigr_complete = tigr_result.complete
-        result.pseudocode_lines.append("Function: " + selected_name)
+        if prologue_preview:
+            result.tigr_complete = False
+            result.tigr_source = "# AArch64 prologue preview. Function extent is unverified.\n" + result.tigr_source
+            result.pseudocode_lines.append("AArch64 prologue preview · " + str(selected_address))
+        else:
+            result.pseudocode_lines.append("Function: " + selected_name)
         if fde_preview_end > 0:
             coverage: str = "PE exception coverage" if info.format == "PE" else "FDE PC coverage"
             result.pseudocode_lines.append(coverage + " ends at " + str(fde_preview_end))
@@ -851,5 +900,6 @@ def snapshot_from_image(path: str, data: list[int], requested_address: int,
             result.pseudocode_lines = result.pseudocode_lines[:48]
         if len(result.cfg_lines) > 40:
             result.cfg_lines = result.cfg_lines[:40]
-    result.status = "Loaded " + info.format + " / " + info.machine
+    result.status = "AArch64 prologue preview · function extent unverified" if prologue_preview \
+        else "Loaded " + info.format + " / " + info.machine
     return result
