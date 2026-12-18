@@ -43,6 +43,13 @@ def call_return_register(architecture: str) -> str:
     return "rax"
 
 
+def riscv_call_clobbers() -> list[str]:
+    """Integer psABI registers with no modeled value after an opaque call."""
+    # The scalar call model defines a0 separately as the call result.
+    return ["x1", "x5", "x6", "x7", "x11", "x12", "x13", "x14", "x15",
+            "x16", "x17", "x28", "x29", "x30", "x31"]
+
+
 def infer_architecture(instructions: list[IrInstruction]) -> str:
     """Prefer the lifter's ISA tag, then infer from unambiguous legacy inputs."""
     for instruction in instructions:

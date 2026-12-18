@@ -285,6 +285,13 @@ the declared argument list and a stub named for the bound target.
 The declaration supplies a register contract. The stub still needs the
 implementation, and unresolved memory effects keep the export incomplete.
 
+For RISC-V scalar calls, SSA evaluates the arguments before the call,
+records its scalar result in `a0` and invalidates the other caller-saved
+integer registers. A call argument with an undefined incoming SSA edge
+is unresolved. In the loop fixture, a declaration that also requires
+`a1` fails because the previous iteration's call can overwrite it.
+See the [RISC-V integer register convention](https://riscv-non-isa.github.io/riscv-elf-psabi-doc/#_integer_register_convention).
+
 The APK inventory gate can build the Clang fixture with
 `scripts\test-apk-inventory.ps1 -WslRv64Clang PATH`. It checks that
 `sum_calls` passes its loaded `a0` value to the declared `mix` target,

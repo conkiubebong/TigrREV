@@ -209,7 +209,8 @@ try {
         foreach ($invalid in @(
                 @{ Digest = ('0' * 64); Row = "$target|mix|i64|i64"; Error = 'does not match the member SHA-256' },
                 @{ Digest = $digest; Row = "$($target + 2)|mix|i64|i64"; Error = 'no direct call matches target' },
-                @{ Digest = $digest; Row = "$target|sum_calls|i64|i64"; Error = 'no direct call matches target' })) {
+                @{ Digest = $digest; Row = "$target|sum_calls|i64|i64"; Error = 'no direct call matches target' },
+                @{ Digest = $digest; Row = "$target|mix|i64|i64,i64"; Error = 'unresolved call register 1' })) {
             [IO.File]::WriteAllLines($contractPath, [string[]]@($header, $invalid.Digest, $invalid.Row))
             $report = @(& $cli decompile-native $apk $member sum_calls $refused --call-abi $contractPath)
             if ($LASTEXITCODE -ne 1 -or -not ($report -cmatch $invalid.Error) -or

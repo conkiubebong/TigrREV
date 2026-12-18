@@ -1,4 +1,4 @@
-"""SSA tests for register versions and join phis."""
+"""SSA tests for register versions, join phis, and call boundaries."""
 
 from architectures.x86_64 import decode_block
 from engine.cfg import ControlFlowGraph, build_cfg
@@ -61,7 +61,84 @@ def test_x86_register_alias_for_return() -> None:
     assert function.blocks[0].instructions[1].reads[0] == "eax#1"
 
 
+def test_riscv_opaque_call_registers(call_opcode: str) -> None:
+    arguments: list[int] = [10, 11, 12, 13, 14, 15, 16, 17]
+    clobbered: list[int] = [5, 1, 6, 7, 11, 12, 13, 14, 15, 16, 17, 28, 29, 30, 31]
+    preserved: list[int] = [2, 8, 9, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27]
+    registers: list[int] = [10]
+    for register in clobbered:
+        registers.append(register)
+    for register in preserved:
+        registers.append(register)
+    instructions: list[IrInstruction] = []
+    for register in registers:
+        seed: IrInstruction = IrInstruction(0x4000 + 4 * len(instructions), 4, "reg.add_imm")
+        seed.architecture = "riscv"
+        seed.reads.append("x2" if register == 2 else "x0")
+        seed.writes.append("x" + str(register))
+        seed.immediate = -16 if register == 2 else register * 16
+        instructions.append(seed)
+
+    call_index: int = len(instructions)
+    call: IrInstruction = IrInstruction(0x4000 + 4 * call_index, 4, call_opcode)
+    if call_opcode == "control.indirect_call":
+        call.reads.append("x5")
+    else:
+        call.target = 0x5000
+    instructions.append(call)
+
+    # Read x5 first so the probes can use it as scratch without masking a stale value.
+    for index in range(1, len(registers)):
+        probe: IrInstruction = IrInstruction(0x4000 + 4 * len(instructions), 4, "reg.add_imm")
+        probe.reads.append("x" + str(registers[index]))
+        probe.writes.append("x5")
+        instructions.append(probe)
+
+    redefine_index: int = len(instructions)
+    redefine_address: int = 0x4000 + 4 * redefine_index
+    redefine: IrInstruction = IrInstruction(redefine_address, 4, "reg.add_imm")
+    redefine.reads.append("x0")
+    redefine.writes.append("x11")
+    instructions.append(redefine)
+    next_call: IrInstruction = IrInstruction(redefine_address + 4, 4, "control.call")
+    next_call.target = 0x6000
+    instructions.append(next_call)
+
+    function: SsaFunction = build_ssa(build_cfg(instructions), instructions)
+    rows = function.blocks[0].instructions
+    before_call: dict[int, str] = {}
+    for index in range(len(registers)):
+        before_call[registers[index]] = rows[index].writes[0]
+
+    first_call = rows[call_index]
+    assert len(first_call.call_arguments) == len(arguments)
+    for index in range(len(arguments)):
+        assert first_call.call_arguments[index] == before_call[arguments[index]]
+    if call_opcode == "control.indirect_call":
+        assert first_call.reads[0] == before_call[5]
+
+    for index in range(len(clobbered)):
+        assert rows[call_index + 1 + index].reads[0] == "undef"
+    for index in range(len(preserved)):
+        assert rows[call_index + 1 + len(clobbered) + index].reads[0] == before_call[preserved[index]]
+
+    result: str = first_call.writes[0]
+    assert result.startswith("x10#") and result != before_call[10]
+    assert rows[redefine_index].reads[0] == "0"
+
+    # Only a0 (the result) and a1 (explicitly redefined) are available to the next call.
+    redefined: str = rows[redefine_index].writes[0]
+    assert redefined.startswith("x11#") and redefined != before_call[11]
+    next_arguments: list[str] = rows[redefine_index + 1].call_arguments
+    assert next_arguments == [result, redefined,
+                              "undef", "undef", "undef", "undef", "undef", "undef"]
+    # The implicit a0 argument is the only use of the first call's result.
+    assert first_call.call_result_used
+
+
 test_versions_and_phi()
 test_loop_phi_refresh()
 test_x86_register_alias_for_return()
+test_riscv_opaque_call_registers("control.call")
+test_riscv_opaque_call_registers("control.indirect_call")
 print("SSA tests: ok")
