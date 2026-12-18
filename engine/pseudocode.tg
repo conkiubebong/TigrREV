@@ -336,28 +336,33 @@ def indirect_memory_target(slot: str) -> int:
     return int(slot[len(marker):end])
 
 
+def render_pointer_auth(instruction: SsaInstruction) -> str:
+    operation: str = ""
+    prefix: str = "pointer_auth_operation="
+    for effect in instruction.effects:
+        if effect.startswith(prefix):
+            operation = effect[len(prefix):]
+            break
+    returns: bool = instruction.opcode == "control.return"
+    link_index: int = 1 if returns else 0
+    if len(instruction.reads) < link_index + 2:
+        return "/* incomplete AArch64 pointer authentication operands */"
+    call: str = "arm64_pointer_auth(\"" + operation + "\", " + instruction.reads[link_index]
+    value: str = instruction.reads[0] if returns else "0"
+    call = call + ", " + instruction.reads[link_index + 1] + ", " + value + ")"
+    return "return " + call + ";" if returns else first(instruction.writes, "unknown") + " = " + call + ";"
+
+
 def render_instruction_with_symbols(instruction: SsaInstruction,
                                     symbols: list[SymbolInfo]) -> str:
+    if "pointer_auth" in instruction.effects:
+        return render_pointer_auth(instruction)
     destination: str = first(instruction.writes, "unknown")
     source: str = first(instruction.reads, "unknown")
     memory_read: str = first(instruction.memory_reads, "memory")
     memory_write: str = first(instruction.memory_writes, "memory")
     resolved_memory: str = first(instruction.memory_values, "undef")
     memory_name: str = memory_access_name(instruction)
-    if "pointer_auth" in instruction.effects:
-        operation: str = ""
-        for effect in instruction.effects:
-            prefix: str = "pointer_auth_operation="
-            if effect.startswith(prefix):
-                operation = effect[len(prefix):]
-                break
-        returns: bool = instruction.opcode == "control.return"
-        link_index: int = 1 if returns else 0
-        if len(instruction.reads) < link_index + 2:
-            return "/* incomplete AArch64 pointer authentication operands */"
-        call: str = "arm64_pointer_auth(\"" + operation + "\", " + instruction.reads[link_index]
-        call = call + ", " + instruction.reads[link_index + 1] + ", " + (source if returns else "0") + ")"
-        return "return " + call + ";" if returns else destination + " = " + call + ";"
     if instruction.opcode == "reg.move":
         if len(instruction.reads) == 0:
             source = scalar_literal(instruction.immediate)
