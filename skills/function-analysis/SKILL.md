@@ -4,3 +4,9 @@ description: Recover function boundaries, CFGs and call relationships with expli
 ---
 
 Check symbols, unwind evidence and decoded control flow before choosing a bounded range. Distinguish CFG predecessors from call graph edges. Preserve unknown targets and verify that a structured transform accounts for all incoming edges.
+
+For Dalvik, split blocks at protected-range boundaries and decoded handler
+targets. Preserve catch edges as conservative possibilities from covered
+blocks. Use `tigrrev dex-cfg FILE CODE_OFF` and the [D8 fixture
+workflow](../../docs/dex.md#compare-with-android-build-tools) to check branch,
+switch, and catch destinations.

@@ -30,6 +30,7 @@ from engine.runtime_graph import (join_runtime_calls,
 from engine.memory import parse_maps
 from engine.functions import (FunctionInfo, add_symbol_functions,
                               add_unwind_functions, macho_start_index)
+from engine.dex_cfg import DexGraph, build_dex_cfg, dex_cfg_preview
 from engine.dex_decompiler import decode_dex_method, render_dex_body
 from formats.dex_code import DexCodeItem, read_dex_code_item
 from architectures.x86_64 import Instruction, decode_block
@@ -507,8 +508,11 @@ def snapshot_from_image(path: str, data: list[int], requested_address: int,
                 text = text + " " + instruction.operands
             result.assembly_lines.append(text)
         method_names: list[str] = parse_dex_method_names(data)
+        tail_limit: int = dex_exception_limit(data, selected_address, symbols)
         dex_text: str = render_dex_body(data, dex_item, dex_instructions, selected_name, method_names,
-                                        dex_exception_limit(data, selected_address, symbols))
+                                        tail_limit)
+        dex_graph: DexGraph = build_dex_cfg(data, dex_item, dex_instructions, tail_limit)
+        result.cfg_lines = dex_cfg_preview(dex_graph)
         result.pseudocode_lines.append("Function: " + selected_name)
         dex_lines: list[str] = dex_text.split("\n")
         for line in dex_lines:

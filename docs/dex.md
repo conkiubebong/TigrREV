@@ -38,6 +38,22 @@ select a desktop method when the boundary should be the individual body.
 See [Android's DEX format](https://source.android.com/docs/core/runtime/dex-format#code-item)
 and [Dalvik opcode formats](https://source.android.com/docs/core/runtime/dalvik-bytecode).
 
+## Control-flow graph
+
+Run `tigrrev dex-cfg FILE CODE_OFF` with the decimal method offset from
+`symbols`. The CLI reports basic blocks as half-open file byte ranges and
+prints the destination and status of each branch, fallthrough, switch case,
+default, and catch edge. Typed catches retain the DEX `type_ids` index.
+The graph groups protected instructions into blocks and adds conservative
+exception edges from each covered block. It leaves per-instruction
+throwability and exception filtering to later analysis. Graph nodes cover
+decoded executable instructions. A missing target remains an unresolved edge
+or, for a missing switch payload, a diagnostic.
+
+The desktop CFG panel draws resolved adjacency for its decoded preview.
+The CLI preserves separate edge labels even when several cases or catches
+reach the same block.
+
 ## Compare with Android build tools
 
 From the repository root with a JDK and Android build tools available:
@@ -70,3 +86,8 @@ offset to a file byte offset using `code_off + 16 + 2 * offset`. The fixture
 has a typed `ArithmeticException` handler and a catch-all shared by two
 protected ranges. The catch-all begins with `move-exception` and ends by
 rethrowing the saved exception.
+
+Use `dex-cfg` to check the same switch cases and catches as graph edges.
+For `guardedDivide`, the block covering the division has a normal
+fallthrough, a typed catch edge, and a catch-all edge. The block covering
+the call in the typed handler shares the catch-all destination.

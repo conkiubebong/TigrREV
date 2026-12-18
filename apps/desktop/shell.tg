@@ -108,6 +108,8 @@ def cfg_graph(ui: Ui, lines: list[str]) -> None:
         if arrow < 0:
             continue
         source: int = cfg_number(line[:arrow])
+        if not cfg_has(node_ids, source):
+            continue
         source_index: int = node_ids.index(source)
         successors: str = line[arrow + 4:]
         successor_values: list[str] = successors.split(", ")

@@ -1,6 +1,6 @@
 """Bounded baseline pseudocode rendering for Dalvik code items."""
 
-from architectures.dex import Instruction, branch_target, decode_block, signed32, u16
+from architectures.dex import Instruction, SwitchCase, decode_block, read_switch_cases, u16
 from engine.binary import inspect_dex, read_u32
 from engine.pseudocode import safe_function_name
 from engine.symbols import dex_type_descriptor
@@ -75,25 +75,6 @@ def decode_dex_method(data: list[int], item: DexCodeItem, max_instructions: int)
     return decode_block(data, item.insns_offset, item.insns_offset, count, item.units * 2)
 
 
-def switch_keys(data: list[int], payload: int, count: int, packed: bool) -> list[int]:
-    keys: list[int] = []
-    if packed:
-        first_key: int = signed32(data, payload + 4)
-        if first_key + count - 1 > 2147483647:
-            return []
-        for index in range(count):
-            keys.append(first_key + index)
-    else:
-        previous: int = -2147483649
-        for index in range(count):
-            key: int = signed32(data, payload + 4 + index * 4)
-            if key <= previous:
-                return []
-            keys.append(key)
-            previous = key
-    return keys
-
-
 def render_switch_edge(label: str, target: int, valid_targets: dict[int, bool],
                        used_targets: dict[int, bool]) -> str:
     if target in valid_targets:
@@ -105,14 +86,12 @@ def render_switch_edge(label: str, target: int, valid_targets: dict[int, bool],
 def render_switch(data: list[int], instruction: Instruction, selector: str, payload: int,
                   count: int, valid_targets: dict[int, bool], used_targets: dict[int, bool]) -> str:
     packed: bool = instruction.mnemonic == "packed-switch"
-    keys: list[int] = switch_keys(data, payload, count, packed)
-    if len(keys) != count:
+    cases: list[SwitchCase] = read_switch_cases(data, instruction.address, payload, count, packed)
+    if len(cases) != count:
         return "    /* invalid " + instruction.mnemonic + " keys at " + str(payload) + " */"
-    targets_offset: int = payload + (8 if packed else 4 + count * 4)
     lines: list[str] = ["    switch (" + selector + ") {"]
-    for index in range(count):
-        target: int = branch_target(instruction.address, signed32(data, targets_offset + index * 4))
-        lines.append(render_switch_edge("case " + str(keys[index]), target, valid_targets, used_targets))
+    for case in cases:
+        lines.append(render_switch_edge("case " + str(case.key), case.target, valid_targets, used_targets))
     lines.append(render_switch_edge("default", instruction.address + instruction.size,
                                     valid_targets, used_targets))
     lines.append("    }")

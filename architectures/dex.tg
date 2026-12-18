@@ -38,6 +38,32 @@ def signed32(data: list[int], offset: int) -> int:
     return signed(u16(data, offset) + u16(data, offset + 2) * 65536, 32)
 
 
+class SwitchCase:
+    key: int
+    target: int
+
+    def __init__(self, key: int, target: int) -> None:
+        self.key = key
+        self.target = target
+
+
+def read_switch_cases(data: list[int], address: int, payload: int,
+                      count: int, packed: bool) -> list[SwitchCase]:
+    """Read cases from an already checked switch payload."""
+    cases: list[SwitchCase] = []
+    first_key: int = signed32(data, payload + 4) if packed else 0
+    targets_offset: int = payload + (8 if packed else 4 + count * 4)
+    previous: int = -2147483649
+    for index in range(count):
+        key: int = first_key + index if packed else signed32(data, payload + 4 + index * 4)
+        if key <= previous or key > 2147483647:
+            return []
+        previous = key
+        target: int = branch_target(address, signed32(data, targets_offset + index * 4))
+        cases.append(SwitchCase(key, target))
+    return cases
+
+
 def instruction_bytes(opcode: int) -> int:
     if opcode == 0x18:
         return 10

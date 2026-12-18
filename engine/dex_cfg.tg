@@ -1,0 +1,181 @@
+"""Bounded Dalvik control flow over decoded executable byte offsets."""
+
+from architectures.dex import Instruction, SwitchCase, read_switch_cases, u16
+from engine.binary import inspect_dex, read_u32
+from formats.dex_code import DexCodeItem, DexExceptionTable, read_dex_exceptions
+
+
+class DexBlock:
+    start: int
+    end: int
+    last: int
+
+    def __init__(self, start: int, end: int, last: int) -> None:
+        self.start = start
+        self.end = end
+        self.last = last
+
+
+class DexEdge:
+    source: int
+    target: int
+    kind: str
+    resolved: bool
+
+    def __init__(self, source: int, target: int, kind: str, resolved: bool) -> None:
+        self.source = source
+        self.target = target
+        self.kind = kind
+        self.resolved = resolved
+
+
+class DexGraph:
+    blocks: list[DexBlock]
+    edges: list[DexEdge]
+    notes: list[str]
+
+    def __init__(self) -> None:
+        self.blocks = []
+        self.edges = []
+        self.notes = []
+
+
+def build_dex_cfg(data: list[int], item: DexCodeItem, instructions: list[Instruction],
+                  exception_limit: int) -> DexGraph:
+    graph: DexGraph = DexGraph()
+    valid: dict[int, bool] = {}
+    payloads: dict[int, str] = {}
+    leaders: dict[int, bool] = {}
+    terminals: dict[int, bool] = {}
+    explicit: list[DexEdge] = []
+    decoded_end: int = item.insns_offset
+    for instruction in instructions:
+        decoded_end = instruction.address + instruction.size
+        if instruction.mnemonic.endswith("-payload"):
+            payloads[instruction.address] = instruction.mnemonic
+        else:
+            valid[instruction.address] = True
+    if decoded_end != item.insns_offset + item.units * 2:
+        graph.notes.append("incomplete DEX decode")
+
+    remaining_cases: int = 4096
+    for instruction in instructions:
+        address: int = instruction.address
+        if address not in valid:
+            continue
+        mnemonic: str = instruction.mnemonic
+        after: int = address + instruction.size
+        if mnemonic.startswith("return") or mnemonic == "throw":
+            terminals[address] = True
+        elif mnemonic.startswith("goto") or mnemonic.startswith("if-"):
+            operands: list[str] = instruction.operands.split(", ")
+            target: int = int(operands[len(operands) - 1])
+            explicit.append(DexEdge(address, target, "branch", target in valid))
+            leaders[target] = True
+            if mnemonic.startswith("goto"):
+                terminals[address] = True
+            leaders[after] = True
+        elif mnemonic == "packed-switch" or mnemonic == "sparse-switch":
+            terminals[address] = True
+            leaders[after] = True
+            explicit.append(DexEdge(address, after, "default", after in valid))
+            switch_operands: list[str] = instruction.operands.split(", ")
+            payload: int = int(switch_operands[1])
+            if payload not in payloads or payloads[payload] != mnemonic + "-payload":
+                graph.notes.append("unresolved switch payload at " + str(payload) + " from " + str(address))
+                continue
+            count: int = u16(data, payload + 2)
+            if count > remaining_cases:
+                graph.notes.append("switch case limit reached at " + str(address))
+                continue
+            remaining_cases = remaining_cases - count
+            cases: list[SwitchCase] = read_switch_cases(data, address, payload, count, mnemonic == "packed-switch")
+            if len(cases) != count:
+                graph.notes.append("invalid switch keys at " + str(payload))
+                continue
+            for case in cases:
+                explicit.append(DexEdge(address, case.target, "case:" + str(case.key), case.target in valid))
+                leaders[case.target] = True
+        if address in terminals:
+            leaders[after] = True
+
+    type_count: int = -1
+    if item.tries > 0:
+        info = inspect_dex(data)
+        if info.format == "DEX":
+            type_count = read_u32(data, 64)
+    table: DexExceptionTable = read_dex_exceptions(data, item, exception_limit, type_count)
+    if table.error != "":
+        graph.notes.append("DEX exception table: " + table.error)
+    accepted: dict[int, bool] = {}
+    for region in table.regions:
+        if region.start not in valid or (region.end not in valid and region.end not in payloads
+                                        and region.end != decoded_end):
+            graph.notes.append("unresolved try boundary at " + str(region.start) + ".." + str(region.end))
+            continue
+        accepted[region.start] = True
+        leaders[region.start] = True
+        leaders[region.end] = True
+        for handler in region.handlers:
+            leaders[handler.target] = True
+
+    block_at: dict[int, int] = {}
+    current: int = -1
+    previous_end: int = -1
+    for instruction in instructions:
+        start: int = instruction.address
+        if start not in valid:
+            continue
+        end: int = start + instruction.size
+        if start != previous_end or start in leaders:
+            graph.blocks.append(DexBlock(start, end, start))
+            current = len(graph.blocks) - 1
+        graph.blocks[current].end = end
+        graph.blocks[current].last = start
+        block_at[start] = graph.blocks[current].start
+        previous_end = end
+    for edge in explicit:
+        graph.edges.append(DexEdge(block_at[edge.source], edge.target, edge.kind, edge.resolved))
+
+    region_index: int = 0
+    remaining_exceptions: int = 4096
+    for block in graph.blocks:
+        if block.last not in terminals and block.end <= item.insns_offset + item.units * 2:
+            graph.edges.append(DexEdge(block.start, block.end, "fallthrough", block.end in valid))
+        while region_index < len(table.regions) and table.regions[region_index].end <= block.start:
+            region_index = region_index + 1
+        if region_index >= len(table.regions) or remaining_exceptions < 0:
+            continue
+        region_start: int = table.regions[region_index].start
+        if region_start not in accepted or block.start < region_start \
+                or block.end > table.regions[region_index].end:
+            continue
+        handler_count: int = len(table.regions[region_index].handlers)
+        if handler_count > remaining_exceptions:
+            graph.notes.append("exception edge limit reached")
+            remaining_exceptions = -1
+            continue
+        remaining_exceptions = remaining_exceptions - handler_count
+        for handler in table.regions[region_index].handlers:
+            label: str = "catch-all" if handler.type_index < 0 else "catch:type@" + str(handler.type_index)
+            graph.edges.append(DexEdge(block.start, handler.target, label, handler.target in valid))
+    return graph
+
+
+def dex_cfg_preview(graph: DexGraph) -> list[str]:
+    targets: dict[int, str] = {}
+    seen: dict[str, bool] = {}
+    for edge in graph.edges:
+        key: str = str(edge.source) + ":" + str(edge.target)
+        if not edge.resolved or key in seen:
+            continue
+        seen[key] = True
+        if edge.source in targets:
+            targets[edge.source] = targets[edge.source] + ", " + str(edge.target)
+        else:
+            targets[edge.source] = str(edge.target)
+    lines: list[str] = []
+    for block in graph.blocks:
+        destination: str = targets[block.start] if block.start in targets else "(no resolved edge)"
+        lines.append("block_" + str(block.start) + " -> " + destination)
+    return lines

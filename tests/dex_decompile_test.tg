@@ -1,7 +1,8 @@
 """DEX code-item pseudocode rendering tests."""
 
-from engine.dex_decompiler import render_dex_method
-from formats.dex_code import DexCursor
+from engine.dex_cfg import DexGraph, build_dex_cfg, dex_cfg_preview
+from engine.dex_decompiler import decode_dex_method, render_dex_method
+from formats.dex_code import DexCodeItem, DexCursor, read_dex_code_item
 
 
 def put_u16(data: list[int], offset: int, value: int) -> None:
@@ -59,6 +60,19 @@ def switch_method(words: list[int]) -> list[int]:
     return bytes
 
 
+def fixture_graph(bytes: list[int], count: int = 64) -> DexGraph:
+    item: DexCodeItem = read_dex_code_item(bytes, 0, len(bytes))
+    instructions = decode_dex_method(bytes, item, count)
+    return build_dex_cfg(bytes, item, instructions, len(bytes))
+
+
+def has_edge(graph: DexGraph, source: int, target: int, kind: str, resolved: bool = True) -> bool:
+    for edge in graph.edges:
+        if edge.source == source and edge.target == target and edge.kind == kind and edge.resolved == resolved:
+            return True
+    return False
+
+
 packed: list[int] = switch_method([0x002B, 6, 0, 0x000E, 0x000E, 0,
                                    0x0100, 2, 0xFFFE, 0xFFFF, 4, 0, 3, 0])
 packed_text: str = render_dex_method(packed, 0, "packed", method_names)
@@ -67,6 +81,18 @@ assert "case -2: goto dex_24;" in packed_text
 assert "case -1: goto dex_22;" in packed_text
 assert "default: goto dex_22;" in packed_text
 assert "\ndex_24:\n" in packed_text and "\ndex_22:\n" in packed_text
+packed_graph: DexGraph = fixture_graph(packed)
+assert len(packed_graph.blocks) == 4
+assert has_edge(packed_graph, 16, 24, "case:-2")
+assert has_edge(packed_graph, 16, 22, "case:-1")
+assert has_edge(packed_graph, 16, 22, "default")
+assert has_edge(packed_graph, 26, 28, "fallthrough", False)
+preview: list[str] = dex_cfg_preview(packed_graph)
+assert "block_16 -> 22, 24" in preview
+short_graph: DexGraph = fixture_graph(packed, 1)
+assert "incomplete DEX decode" in short_graph.notes
+assert has_edge(short_graph, 16, 22, "default", False)
+assert len(short_graph.edges) == 1
 
 sparse: list[int] = switch_method([0x000E, 0x002C, 5, 0, 0x000E, 0x000E,
                                    0x0200, 2, 0, 0x8000, 300, 0, 0xFFFF, 0xFFFF, 4, 0])
@@ -98,9 +124,16 @@ assert "try [16, 20) catch type@7 -> dex_22" in try_text
 assert "try [16, 20) catch-all -> dex_24" in try_text
 assert "\ndex_22:\n    v0 = exception;" in try_text
 assert "\ndex_24:\n    throw v0;" in try_text
+try_graph: DexGraph = fixture_graph(try_data)
+assert has_edge(try_graph, 16, 20, "fallthrough")
+assert has_edge(try_graph, 16, 22, "catch:type@7")
+assert has_edge(try_graph, 16, 24, "catch-all")
+assert len(try_graph.edges) == 4
 assert "invalid catch-all handler" in render_dex_method(try_data, 0, "truncated", method_names, 26, 40)
 try_data[39] = 1
 assert "unresolved handler target 18" in render_dex_method(try_data, 0, "mid_instruction", method_names)
+bad_try_graph: DexGraph = fixture_graph(try_data)
+assert has_edge(bad_try_graph, 16, 18, "catch:type@7", False)
 try_data[32] = 1
 assert "unresolved instruction boundary" in render_dex_method(try_data, 0, "mid_try", method_names)
 try_data[34] = 2
