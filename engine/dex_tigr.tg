@@ -1,7 +1,7 @@
 """Emit Tigr for the scalar Dalvik SSA subset with an exact method prototype."""
 
 from engine.binary import read_u16
-from engine.dex_ir import DexScalarAnalysis, analyze_dex_scalar, dex_static_i32_arity
+from engine.dex_ir import DexScalarAnalysis, analyze_dex_scalar, dex_static_integral_prototype
 from engine.dex_native import DexTables, dex_method_identity
 from engine.pseudocode import safe_function_name
 from engine.ssa import SsaBlock, SsaInstruction
@@ -47,12 +47,110 @@ def emit_dex_transfer(lines: list[str], indent: str, source: int, target: SsaBlo
     lines.append(indent + "block = " + str(target.start))
 
 
-def render_dex_tigr_body(analysis: DexScalarAnalysis, identity: str, item: DexCodeItem,
-                          symbol: SymbolInfo, callees: dict[int, str]) -> TigrSourceResult:
+def join_dex_words(reads: list[str], index: int, helpers: dict[str, bool]) -> str:
+    helpers["join"] = True
+    return "dex_join64(" + normalize_value(reads[index]) + ", " + normalize_value(reads[index + 1]) + ")"
+
+
+def dex_wide_expression(instruction: SsaInstruction, helpers: dict[str, bool]) -> str:
+    operation: str = instruction.opcode[9:]
+    if operation == "const":
+        return "(-9223372036854775807 - 1)" if instruction.immediate == (-9223372036854775807 - 1) \
+            else str(instruction.immediate)
+    if operation == "extend" or operation == "narrow":
+        return normalize_value(instruction.reads[0])
+    left: str = join_dex_words(instruction.reads, 0, helpers)
+    if operation == "move":
+        return left
+    if operation == "not":
+        return "~" + left
+    if operation == "neg":
+        helpers["sub"] = True
+        return "dex_sub64(0, " + left + ")"
+    if operation == "shl" or operation == "shr" or operation == "ushr":
+        count: str = "(" + normalize_value(instruction.reads[2]) + " & 63)"
+        if operation == "shr":
+            return left + " >> " + count
+        helpers[operation] = True
+        return "dex_" + operation + "64(" + left + ", " + count + ")"
+    right: str = join_dex_words(instruction.reads, 2, helpers)
+    if operation == "and" or operation == "or" or operation == "xor":
+        return left + (" & " if operation == "and" else " | " if operation == "or" else " ^ ") + right
+    helpers[operation] = True
+    return "dex_" + operation + "64(" + left + ", " + right + ")"
+
+
+def emit_dex_wide_helpers(lines: list[str], helpers: dict[str, bool]) -> None:
+    if "join" in helpers:
+        lines.append("def dex_join64(low: int, high: int) -> int:")
+        lines.append("    sign: int = (-9223372036854775807 - 1) if (high & 2147483648) != 0 else 0")
+        lines.append("    return ((high & 2147483647) << 32) | sign | (low & 4294967295)")
+        lines.append("")
+    if "add" in helpers:
+        lines.append("def dex_add64(left: int, right: int) -> int:")
+        lines.append("    low: int = (left & 4294967295) + (right & 4294967295)")
+        lines.append("    high: int = (left >> 32) + (right >> 32) + (low >> 32)")
+        lines.append("    return dex_join64(low, high)")
+        lines.append("")
+    if "sub" in helpers:
+        lines.append("def dex_sub64(left: int, right: int) -> int:")
+        lines.append("    low: int = (left & 4294967295) - (right & 4294967295)")
+        lines.append("    high: int = (left >> 32) - (right >> 32) + (low >> 32)")
+        lines.append("    return dex_join64(low, high)")
+        lines.append("")
+    if "mul" in helpers:
+        lines.append("def dex_mul64(left: int, right: int) -> int:")
+        lines.append("    low: int = 0")
+        lines.append("    high: int = 0")
+        lines.append("    carry: int = 0")
+        lines.append("    for lane in range(4):")
+        lines.append("        total: int = carry")
+        lines.append("        for index in range(lane + 1):")
+        lines.append("            a: int = (left >> (16 * index)) & 65535")
+        lines.append("            b: int = (right >> (16 * (lane - index))) & 65535")
+        lines.append("            total = total + a * b")
+        lines.append("        if lane < 2:")
+        lines.append("            low = low | ((total & 65535) << (16 * lane))")
+        lines.append("        else:")
+        lines.append("            high = high | ((total & 65535) << (16 * (lane - 2)))")
+        lines.append("        carry = total >> 16")
+        lines.append("    return dex_join64(low, high)")
+        lines.append("")
+    if "shl" in helpers:
+        lines.append("def dex_shl64(value: int, shift: int) -> int:")
+        lines.append("    if shift == 0:")
+        lines.append("        return value")
+        lines.append("    remaining: int = 63 - shift")
+        lines.append("    low: int = (value & ((1 << remaining) - 1)) << shift")
+        lines.append("    sign: int = (-9223372036854775807 - 1) if ((value >> remaining) & 1) != 0 else 0")
+        lines.append("    return low | sign")
+        lines.append("")
+    if "ushr" in helpers:
+        lines.append("def dex_ushr64(value: int, shift: int) -> int:")
+        lines.append("    if shift == 0:")
+        lines.append("        return value")
+        lines.append("    low: int = (value & 9223372036854775807) >> shift")
+        lines.append("    sign: int = (1 << (63 - shift)) if value < 0 else 0")
+        lines.append("    return low | sign")
+        lines.append("")
+    if "cmp" in helpers:
+        lines.append("def dex_cmp64(left: int, right: int) -> int:")
+        lines.append("    if left < right:")
+        lines.append("        return -1")
+        lines.append("    return 1 if left > right else 0")
+        lines.append("")
+
+
+def render_dex_tigr_body(analysis: DexScalarAnalysis, identity: str,
+                          symbol: SymbolInfo, prototype: str, callees: dict[int, str],
+                          helpers: dict[str, bool]) -> TigrSourceResult:
     result: TigrSourceResult = TigrSourceResult()
     locals: list[str] = []
     indices: dict[int, int] = {}
     phi_count: int = 0
+    parameters: str = prototype[1:-2]
+    return_words: int = 2 if prototype.endswith(")J") else 1
+    wide_temporary: bool = False
     for index in range(len(analysis.ssa.blocks)):
         block: SsaBlock = analysis.ssa.blocks[index]
         indices[block.start] = index
@@ -65,16 +163,19 @@ def render_dex_tigr_body(analysis: DexScalarAnalysis, identity: str, item: DexCo
                 return result
             locals.append(normalize_value(phi.result))
         for instruction in block.instructions:
-            if "undef" in instruction.reads or (instruction.opcode == "control.return" and len(instruction.reads) != 1):
+            if "undef" in instruction.reads \
+                    or (instruction.opcode == "control.return" and len(instruction.reads) != return_words):
                 result.complete = False
                 result.warnings.append("undefined Dalvik register or inconsistent return at " + str(instruction.address))
                 return result
+            if instruction.opcode.startswith("reg.wide_") and len(instruction.writes) == 2:
+                wide_temporary = True
             for value in instruction.writes:
                 locals.append(normalize_value(value))
 
     lines: list[str] = ["# Dalvik method " + identity + " at code_off " + str(symbol.address)]
     arguments: list[str] = []
-    for index in range(item.incoming):
+    for index in range(len(parameters)):
         arguments.append("arg" + str(index) + ": int")
     name: str = dex_tigr_function_name(symbol)
     lines.append("def " + name + "(" + ", ".join(arguments) + ") -> int:")
@@ -82,6 +183,8 @@ def render_dex_tigr_body(analysis: DexScalarAnalysis, identity: str, item: DexCo
         lines.append("    " + value + ": int = 0")
     for index in range(phi_count):
         lines.append("    phi_tmp_" + str(index) + ": int = 0")
+    if wide_temporary:
+        lines.append("    wide_value: int = 0")
     multiple: bool = len(analysis.ssa.blocks) > 1
     if multiple:
         lines.append("    block: int = " + str(analysis.ssa.entry))
@@ -95,9 +198,15 @@ def render_dex_tigr_body(analysis: DexScalarAnalysis, identity: str, item: DexCo
         terminal: bool = False
         for instruction in block.instructions:
             if instruction.opcode == "reg.input":
-                for argument in range(len(instruction.writes)):
-                    lines.append(indent + normalize_value(instruction.writes[argument])
+                word: int = 0
+                for argument in range(len(parameters)):
+                    lines.append(indent + normalize_value(instruction.writes[word])
                                  + " = dex_i32(arg" + str(argument) + ")")
+                    word = word + 1
+                    if parameters[argument] == "J":
+                        lines.append(indent + normalize_value(instruction.writes[word])
+                                     + " = dex_i32(arg" + str(argument) + " >> 32)")
+                        word = word + 1
             elif instruction.opcode == "control.dex_call":
                 values: list[str] = []
                 for operand in instruction.reads:
@@ -107,7 +216,10 @@ def render_dex_tigr_body(analysis: DexScalarAnalysis, identity: str, item: DexCo
                     expression = normalize_value(instruction.writes[0]) + " = " + expression
                 lines.append(indent + expression)
             elif instruction.opcode == "control.return":
-                lines.append(indent + "return " + normalize_value(instruction.reads[0]))
+                value_returned: str = normalize_value(instruction.reads[0])
+                if return_words == 2:
+                    value_returned = join_dex_words(instruction.reads, 0, helpers)
+                lines.append(indent + "return " + value_returned)
                 terminal = True
             elif instruction.opcode == "control.jump":
                 emit_dex_transfer(lines, indent, block.start, analysis.ssa.blocks[indices[instruction.target]])
@@ -130,6 +242,15 @@ def render_dex_tigr_body(analysis: DexScalarAnalysis, identity: str, item: DexCo
                     lines.append(indent + "    continue")
                 emit_dex_transfer(lines, indent, block.start, analysis.ssa.blocks[indices[instruction.target]])
                 terminal = True
+            elif instruction.opcode.startswith("reg.wide_"):
+                calculated: str = dex_wide_expression(instruction, helpers)
+                destination: str = normalize_value(instruction.writes[0])
+                if len(instruction.writes) == 2:
+                    lines.append(indent + "wide_value = " + calculated)
+                    lines.append(indent + destination + " = dex_i32(wide_value)")
+                    lines.append(indent + normalize_value(instruction.writes[1]) + " = dex_i32(wide_value >> 32)")
+                else:
+                    lines.append(indent + destination + " = " + calculated)
             elif instruction.opcode != "nop":
                 lines.append(indent + normalize_value(instruction.writes[0]) + " = " + dex_tigr_expression(instruction))
         if not terminal:
@@ -143,16 +264,19 @@ def render_dex_tigr_body(analysis: DexScalarAnalysis, identity: str, item: DexCo
 
 def collect_dex_tigr(data: list[int], item: DexCodeItem, symbol: SymbolInfo,
                      symbols: list[SymbolInfo], methods: dict[int, int],
-                     states: dict[int, int], lines: list[str], depth: int) -> str:
+                     states: dict[int, int], lines: list[str], helpers: dict[str, bool], depth: int) -> str:
     method: int = symbol.dex_method_index
     if method in states:
         return "recursive Dalvik call chain at " + symbol.name if states[method] == 1 else ""
     if len(states) >= 64 or depth >= 16:
         return "Dalvik export call graph budget exceeded"
     tables: DexTables = DexTables(data)
-    arity: int = dex_static_i32_arity(data, tables, symbol)
-    if item.units <= 0 or arity < 0 or arity != item.incoming:
-        return "Dalvik export requires an exact static (int...) -> int prototype with a bounded code item"
+    prototype: str = dex_static_integral_prototype(data, tables, symbol)
+    words: int = 0
+    for parameter in prototype[1:-2]:
+        words = words + (2 if parameter == "J" else 1)
+    if item.units <= 0 or prototype == "" or words != item.incoming:
+        return "Dalvik export requires an exact static int/long prototype with a bounded code item"
     states[method] = 1
     caller_type: int = read_u16(data, tables.methods + method * 8)
     analysis: DexScalarAnalysis = analyze_dex_scalar(data, item, caller_type, symbols, methods)
@@ -168,11 +292,11 @@ def collect_dex_tigr(data: list[int], item: DexCodeItem, symbol: SymbolInfo,
     for callee_id in callee_ids:
         callee: SymbolInfo = symbols[methods[callee_id]]
         callee_item: DexCodeItem = read_dex_code_item(data, callee.address, callee.address + callee.size)
-        error: str = collect_dex_tigr(data, callee_item, callee, symbols, methods, states, lines, depth + 1)
+        error: str = collect_dex_tigr(data, callee_item, callee, symbols, methods, states, lines, helpers, depth + 1)
         if error != "":
             return "callee " + callee.name + ": " + error
     identity: str = dex_method_identity(data, tables, method)
-    body: TigrSourceResult = render_dex_tigr_body(analysis, identity, item, symbol, callees)
+    body: TigrSourceResult = render_dex_tigr_body(analysis, identity, symbol, prototype, callees, helpers)
     if not body.complete:
         return body.warnings[0]
     lines.append(body.source)
@@ -194,10 +318,14 @@ def render_dex_tigr(data: list[int], item: DexCodeItem, symbol: SymbolInfo,
         "",
     ]
     states: dict[int, int] = {}
-    error: str = collect_dex_tigr(data, item, symbol, symbols, methods, states, lines, 0)
+    helpers: dict[str, bool] = {}
+    bodies: list[str] = []
+    error: str = collect_dex_tigr(data, item, symbol, symbols, methods, states, bodies, helpers, 0)
     if error != "":
         result.complete = False
         result.warnings.append(error)
         return result
+    emit_dex_wide_helpers(lines, helpers)
+    lines.extend(bodies)
     result.source = "\n".join(lines)
     return result

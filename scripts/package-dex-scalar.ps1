@@ -68,6 +68,14 @@ try {
     if ([int64]$Matches[3] -ne $CodeOffset -or $arity -gt 4) {
         throw "The Linux candidate ABI accepts zero to four arguments at the requested DEX code offset"
     }
+    $prototypeRow = @($report -cmatch '^dex_prototype=\([IJ]*\)[IJ]$')
+    if ($prototypeRow.Count -ne 1) {
+        throw "Expected an exact Dalvik int/long prototype"
+    }
+    $prototype = $prototypeRow[0].Substring("dex_prototype=".Length)
+    if ($prototype.Length - 3 -ne $arity) {
+        throw "The exported Dalvik prototype does not match the C ABI arity"
+    }
     $memberDigest = $inputDigest
     if ($DexMember -ne "") {
         $header = @($report -cmatch '^apk_member=[^ ]+ member_sha256=[a-f0-9]{64}$')
@@ -102,6 +110,7 @@ try {
         "code_off=$CodeOffset",
         "function=$functionName",
         "arity=$arity",
+        "dex_prototype=$prototype",
         "contract=tigrrev-i64/1:$($functionName):$arity",
         "target=linux-x64",
         "candidate_sha256=$candidateDigest",

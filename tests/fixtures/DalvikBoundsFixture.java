@@ -127,4 +127,30 @@ public final class DalvikBoundsFixture {
         }
         return base;
     }
+
+    public static long wideMix(long left, long right, int shift) {
+        long sum = left + right;
+        long product = left * right;
+        long rotated = (sum << shift) ^ (product >>> shift);
+        return ((rotated & ~right) | (left >> shift)) - (-right);
+    }
+
+    public static long wideLoop(long left, long right, int limit) {
+        while (limit > 0) {
+            long previous = left;
+            left = right;
+            right = previous;
+            limit--;
+        }
+        return left + right * 31L;
+    }
+
+    public static long wideSelect(long left, long right) {
+        return left < right ? Long.MIN_VALUE : 0x0123456789abcdefL;
+    }
+
+    public static int wideNarrow(long left, int right) {
+        long sum = left + right;
+        return (int) (sum ^ (sum >>> 32));
+    }
 }

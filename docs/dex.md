@@ -79,14 +79,17 @@ Unreadable identities and out-of-range method IDs remain explicit.
 
 Run `tigrrev dex-ir FILE CODE_OFF` on a bounded method, or
 `tigrrev-apk dex-ir APK MEMBER CODE_OFF` for a packaged DEX. TigrIL lines
-carry file byte addresses and explicit 32-bit arithmetic semantics. SSA
-lines show register versions. Phi operands include the predecessor block
-offset that supplies each value.
+carry file byte addresses and explicit 32-bit or 64-bit arithmetic
+semantics. Dalvik wide values use adjacent SSA register words in
+low-to-high order. Phi operands record which predecessor supplies each
+word.
 
 The pass supports 32-bit moves, constants, integer arithmetic with wrap
 semantics, bitwise operations, masked shifts, comparisons, branches,
-packed and sparse switches, and returns. The synthetic `reg.input`
-record has size zero at `code_off`.
+packed and sparse switches, and returns. The pass also handles `long`
+moves, constants, add, subtract, multiply, bitwise operations, masked
+shifts, signed comparison, and conversions between `int` and `long`.
+The synthetic `reg.input` record has size zero at `code_off`.
 It defines the incoming words in register order so a back edge to the
 first decoded instruction can merge with the actual entry path.
 
@@ -104,14 +107,15 @@ leaves managed types, calls, memory, and exception states open.
 daomai build --strict work\scalar.tg -o work\scalar.exe
 ```
 
-Export requires a defined static method whose exact DEX prototype takes
-zero or more `int` arguments and returns `int`. It validates the bounded
+Export requires a defined static method whose exact DEX prototype uses
+`int` or `long` arguments and return values. It validates the bounded
 SSA body and rejects undefined values or operations outside the scalar
 subset before writing the file. The exported function name combines
 the sanitized class and method with the decimal `code_off`.
 
 The exporter also bundles an acyclic chain of `invoke-static` and
-`invoke-static/range` targets with the same scalar prototype constraints.
+`invoke-static/range` targets with `int` arguments and returns. Wide
+invocation arguments and `move-result-wide` remain open.
 Each target must have a bounded body in the same class and DEX member.
 Arguments follow the encoded register-word order, and `move-result`
 copies the return word. The same-class boundary keeps class initialization
@@ -119,8 +123,11 @@ outside the exported call chain. The bundle limit is 64 methods and 16
 levels including the root. Unresolved, cross-class, recursive, and
 non-scalar calls produce diagnostics before a source file is written.
 
-Generated Tigr uses signed 32-bit results inside the Tigr `int` type and
-masks shift counts to five bits. Multi-block methods use a dispatcher.
+Generated Tigr uses signed 32-bit or 64-bit results inside the Tigr `int`
+type and masks shift counts to five or six bits for the corresponding
+operation. Wide operations read both SSA words before splitting the
+result, so overlapping register pairs preserve their original values.
+Multi-block methods use a dispatcher.
 Each edge copies its phi inputs through temporaries before updating
 destination variables, including on loop back edges. Compile the result
 with a caller to exercise the reconstructed function.
@@ -189,3 +196,7 @@ and arithmetic, signed and unsigned shifts, and simultaneous loop
 assignments. Use the Java fixture as the reference for the exported
 functions. Export `scalarCalls` to replay those helpers and a
 six-word `invoke-static/range` call as a single Tigr source file.
+
+Export `wideMix`, `wideLoop`, `wideNarrow`, and `wideSelect` to check
+64-bit overflow, signed and unsigned shifts, overlapping register pairs,
+wide phis, and conversion to and from 32-bit values.

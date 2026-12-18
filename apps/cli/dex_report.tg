@@ -103,7 +103,8 @@ def report_scalar_dex(data: list[int], item: DexCodeItem, name: str, address: in
     print("function=" + name + " code_off=" + str(address) + " architecture=dex")
     for ir in analysis.instructions:
         values: str = " reads=[" + ", ".join(ir.reads) + "] writes=[" + ", ".join(ir.writes) + "]"
-        if ir.opcode.endswith("_imm") or (ir.opcode == "reg.move" and len(ir.reads) == 0):
+        if ir.opcode.endswith("_imm") or ir.opcode == "reg.wide_const" \
+                or (ir.opcode == "reg.move" and len(ir.reads) == 0):
             values = values + " immediate=" + str(ir.immediate)
         if ir.opcode == "control.branch_condition" or ir.opcode == "control.jump":
             values = values + " target=" + str(ir.target)

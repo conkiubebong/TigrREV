@@ -75,6 +75,17 @@ assert wide.instructions[1].immediate == -2147483648
 assert wide.instructions[2].immediate == -65536
 assert wide.instructions[3].opcode == "reg.lsr_imm" and "shift_count_mask=31" in wide.instructions[3].effects
 
+wide_pair_words: list[int] = [0x0018, 0, 0, 0, 0x8000, 0x0104, 0x0110]
+wide_pair: DexScalarAnalysis = analyze_words(wide_pair_words, 3)
+assert wide_pair.error == ""
+assert wide_pair.instructions[1].immediate == (-9223372036854775807 - 1)
+assert wide_pair.instructions[2].reads[0] == "v0" and wide_pair.instructions[2].reads[1] == "v1"
+assert wide_pair.ssa.blocks[0].instructions[2].writes[0] == "v1#2"
+assert wide_pair.ssa.blocks[0].instructions[2].reads[1] == "v1#1"
+assert wide_pair.ssa.blocks[0].instructions[3].reads[1] == "v2#1"
+wide_oob: DexScalarAnalysis = analyze_words(wide_pair_words, 2)
+assert wide_oob.error == "invalid Dalvik register at 26"
+
 bad_reg: DexScalarAnalysis = analyze_words([0x020F], 2)
 assert bad_reg.error == "invalid Dalvik register at 16"
 bad_edge: DexScalarAnalysis = analyze_words([0x0328, 0x000E], 1)

@@ -34,6 +34,56 @@ def dex_int_ir(mnemonic: str, parts: list[str], ir: IrInstruction) -> None:
         ir.effects.append("shift_count_mask=31")
 
 
+def dex_register_pair(values: list[str], low: str) -> None:
+    values.append(low)
+    values.append("v" + str(parse_ir_number(low[1:]) + 1))
+
+
+def dex_wide_ir(instruction: Instruction, parts: list[str], ir: IrInstruction) -> None:
+    mnemonic: str = instruction.mnemonic
+    if mnemonic.startswith("const-wide"):
+        ir.opcode = "reg.wide_const"
+        ir.immediate = instruction.literal
+    elif mnemonic.startswith("move-wide"):
+        ir.opcode = "reg.wide_move"
+        dex_register_pair(ir.reads, parts[1])
+    elif mnemonic == "int-to-long":
+        ir.opcode = "reg.wide_extend"
+        ir.reads.append(parts[1])
+    elif mnemonic == "long-to-int":
+        ir.opcode = "reg.wide_narrow"
+        dex_register_pair(ir.reads, parts[1])
+    elif mnemonic == "cmp-long":
+        ir.opcode = "reg.wide_cmp"
+        dex_register_pair(ir.reads, parts[1])
+        dex_register_pair(ir.reads, parts[2])
+    elif mnemonic == "neg-long" or mnemonic == "not-long":
+        ir.opcode = "reg.wide_neg" if mnemonic == "neg-long" else "reg.wide_not"
+        dex_register_pair(ir.reads, parts[1])
+        if mnemonic == "neg-long":
+            ir.effects.append("wrap_i64")
+    else:
+        operation: str = mnemonic[:mnemonic.find("-")]
+        supported: list[str] = ["add", "sub", "mul", "and", "or", "xor", "shl", "shr", "ushr"]
+        if operation not in supported:
+            return
+        ir.opcode = "reg.wide_" + operation
+        dex_register_pair(ir.reads, parts[0] if mnemonic.endswith("/2addr") else parts[1])
+        right: str = parts[len(parts) - 1]
+        if operation == "shl" or operation == "shr" or operation == "ushr":
+            ir.reads.append(right)
+            ir.effects.append("shift_count_mask=63")
+        else:
+            dex_register_pair(ir.reads, right)
+            if operation == "add" or operation == "sub" or operation == "mul":
+                ir.effects.append("wrap_i64")
+    if mnemonic == "cmp-long" or mnemonic == "long-to-int":
+        ir.writes.append(parts[0])
+    else:
+        dex_register_pair(ir.writes, parts[0])
+    ir.effects.append("width=64")
+
+
 def lift_dex_instruction(instruction: Instruction) -> IrInstruction:
     ir: IrInstruction = IrInstruction(instruction.address, instruction.size, "unsupported")
     ir.architecture = "dex"
@@ -41,11 +91,14 @@ def lift_dex_instruction(instruction: Instruction) -> IrInstruction:
     parts: list[str] = instruction.operands.split(", ")
     if mnemonic == "nop":
         ir.opcode = "nop"
-    elif mnemonic == "return" or mnemonic == "return-void":
+    elif mnemonic == "return" or mnemonic == "return-wide" or mnemonic == "return-void":
         ir.opcode = "control.return"
         if mnemonic == "return":
             ir.reads.append(parts[0])
             ir.effects.append("width=32")
+        elif mnemonic == "return-wide":
+            dex_register_pair(ir.reads, parts[0])
+            ir.effects.append("width=64")
     elif mnemonic == "move" or mnemonic.startswith("move/"):
         ir.opcode = "reg.move"
         ir.writes.append(parts[0])
@@ -80,6 +133,8 @@ def lift_dex_instruction(instruction: Instruction) -> IrInstruction:
         ir.effects.append("compare_width=32")
         if ir.condition != "eq" and ir.condition != "ne":
             ir.effects.append("signed_compare")
+    elif "-wide" in mnemonic or "-long" in mnemonic or mnemonic == "long-to-int":
+        dex_wide_ir(instruction, parts, ir)
     elif "-int" in mnemonic:
         dex_int_ir(mnemonic, parts, ir)
     return ir
@@ -130,13 +185,18 @@ def reachable_dex_blocks(flow: DexGraph, entry: int) -> dict[int, bool]:
     return visited
 
 
-def dex_static_i32_arity(data: list[int], tables: DexTables, symbol: SymbolInfo) -> int:
+def dex_static_integral_prototype(data: list[int], tables: DexTables, symbol: SymbolInfo) -> str:
     identity: str = dex_method_identity(data, tables, symbol.dex_method_index)
     prototype: int = identity.find("(")
-    if symbol.dex_flags & 8 == 0 or prototype < 0 or not identity.endswith(")I"):
-        return -1
+    if symbol.dex_flags & 8 == 0 or prototype < 0 or (not identity.endswith(")I") and not identity.endswith(")J")):
+        return ""
     parameters: str = identity[prototype + 1:-2]
-    return len(parameters) if parameters.replace("I", "") == "" else -1
+    return identity[prototype:] if parameters.replace("I", "").replace("J", "") == "" else ""
+
+
+def dex_static_i32_arity(data: list[int], tables: DexTables, symbol: SymbolInfo) -> int:
+    prototype: str = dex_static_integral_prototype(data, tables, symbol)
+    return len(prototype) - 3 if prototype.endswith(")I") and "J" not in prototype else -1
 
 
 def analyze_dex_scalar(data: list[int], item: DexCodeItem, caller_type: int = -1,

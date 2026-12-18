@@ -13,8 +13,9 @@ prototype, and packages it with the Linux x86-64 library builder.
 [Dalvik export subset](dex.md#export-a-scalar-method-to-tigr)
 
 The C-facing contract is `tigrrev-i64/1`, with zero to four `int64_t`
-arguments and one `int64_t` result. The generated function takes the low
-32 bits of each input and sign-extends the Dalvik integer result. The
+arguments and one `int64_t` result. A Dalvik `int` argument uses the low
+32 bits and an `int` result is sign-extended. A Dalvik `long` uses all
+64 bits. The origin manifest also records the exact DEX prototype. The
 artifact includes the function symbol, `tigr_i64_contract`, and
 `tigr_i64_call_0`. The `.dex-origin.txt` sidecar records the input and
 DEX member digests, method offset, source hash and library hash. The

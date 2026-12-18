@@ -676,6 +676,7 @@ try {
         $manifest = Get-Content -LiteralPath "$libraryOutput.dex-origin.txt"
         $originDigest = (Get-FileHash -LiteralPath $bundleDex).Hash.ToLowerInvariant()
         if ($manifest -cnotcontains "dex_sha256=$originDigest" -or
+                $manifest -cnotcontains "dex_prototype=(I)I" -or
                 $manifest -cnotcontains "contract=tigrrev-i64/1:LExample___work_436:1") {
             throw "packaged library lost its DEX member or signature identity"
         }

@@ -4,6 +4,8 @@ import fs
 from engine.binary import BinaryInfo, inspect_bytes, read_u32
 from engine.cfg import build_cfg
 from engine.dex_decompiler import render_dex_method
+from engine.dex_ir import dex_static_integral_prototype
+from engine.dex_native import DexTables
 from engine.dex_tigr import dex_tigr_function_name, render_dex_tigr
 from formats.dex_code import DexCodeItem, read_dex_code_item
 from engine.export_policy import is_export_path_allowed
@@ -278,9 +280,12 @@ def decompile_binary(data: list[int], info: BinaryInfo, symbols: list[SymbolInfo
                             print("error=" + warning_dex)
                         return 1
                     fs.write_text(output_path, source_dex.source)
+                    tables: DexTables = DexTables(data)
+                    prototype: str = dex_static_integral_prototype(data, tables, symbol)
                     print("exported=" + output_path + " complete=True warnings=0")
                     print("dex_export function=" + dex_tigr_function_name(symbol) + " arity="
-                          + str(item.incoming) + " code_off=" + str(address))
+                          + str(len(prototype) - 3) + " code_off=" + str(address))
+                    print("dex_prototype=" + prototype)
                     return 0
                 rendered_dex: str = render_dex_method(data, address,
                                                        symbol.name,

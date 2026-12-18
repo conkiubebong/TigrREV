@@ -63,3 +63,8 @@ For Dalvik switches, reuse the decoder's signed case keys and validated
 instruction targets. Keep payload bytes outside SSA, and remove
 unreachable alignment blocks before the phi pass. Multiple case keys
 from the same block to the same target share one phi predecessor.
+
+For wide Dalvik operations, record both physical register words in
+low-to-high order and read both before writing either destination word.
+Cover overlapping pairs, signed 64-bit overflow, conversions, and masked
+shift counts with Java replay.

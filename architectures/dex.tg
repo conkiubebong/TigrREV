@@ -8,6 +8,7 @@ class Instruction:
     operands: str
     method_index: int
     argument_words: list[str]
+    literal: int
 
     def __init__(self, address: int, size: int, mnemonic: str,
                  operands: str, method_index: int = -1) -> None:
@@ -17,6 +18,7 @@ class Instruction:
         self.operands = operands
         self.method_index = method_index
         self.argument_words = []
+        self.literal = 0
 
 
 def u16(data: list[int], offset: int) -> int:
@@ -175,6 +177,14 @@ def decode_one(data: list[int], offset: int, address: int, limit: int = -1) -> I
         move_source: int = u16(data, offset + width - 2)
         return Instruction(address, width, "move/from16" if opcode == 0x02 else "move/16",
                            register(move_destination) + ", " + register(move_source))
+    if opcode >= 0x04 and opcode <= 0x06:
+        wide_moves: list[str] = ["move-wide", "move-wide/from16", "move-wide/16"]
+        wide_destination: int = (unit >> 8) & 15 if opcode == 0x04 else unit >> 8
+        wide_source: int = unit >> 12 if opcode == 0x04 else u16(data, offset + width - 2)
+        if opcode == 0x06:
+            wide_destination = u16(data, offset + 2)
+        return Instruction(address, width, wide_moves[opcode - 0x04],
+                           register(wide_destination) + ", " + register(wide_source))
     if opcode == 0x12:
         destination_4: int = (unit >> 8) & 0xF
         literal_4: int = signed((unit >> 12) & 0xF, 4)
@@ -192,6 +202,23 @@ def decode_one(data: list[int], offset: int, address: int, limit: int = -1) -> I
         literal: int = signed32(data, offset + 2) if opcode == 0x14 else signed(u16(data, offset + 2), 16) * 65536
         return Instruction(address, width, "const" if opcode == 0x14 else "const/high16",
                            register(unit >> 8) + ", #" + str(literal))
+    if opcode >= 0x16 and opcode <= 0x19:
+        wide_constants: list[str] = ["const-wide/16", "const-wide/32", "const-wide", "const-wide/high16"]
+        wide_literal: int = 0
+        if opcode == 0x16:
+            wide_literal = signed(u16(data, offset + 2), 16)
+        elif opcode == 0x17:
+            wide_literal = signed32(data, offset + 2)
+        elif opcode == 0x18:
+            high: int = signed32(data, offset + 6)
+            low: int = signed32(data, offset + 2) & 4294967295
+            wide_literal = (high << 32) | low
+        else:
+            wide_literal = signed(u16(data, offset + 2), 16) << 48
+        constant: Instruction = Instruction(address, width, wide_constants[opcode - 0x16],
+                                            register(unit >> 8) + ", #" + str(wide_literal))
+        constant.literal = wide_literal
+        return constant
     if opcode == 0x1A:
         string_index: int = u16(data, offset + 2)
         if string_index < 0:
@@ -223,12 +250,33 @@ def decode_one(data: list[int], offset: int, address: int, limit: int = -1) -> I
             text = text + register((unit >> 12) & 0xF) + ", "
         target_if: int = branch_target(address, signed(next_unit_if, 16))
         return Instruction(address, 4, names[opcode - 0x32], text + str(target_if))
+    if opcode == 0x31:
+        compare: int = u16(data, offset + 2)
+        return Instruction(address, width, "cmp-long", register(unit >> 8) + ", "
+                           + register(compare & 255) + ", " + register(compare >> 8))
     if opcode == 0x7B or opcode == 0x7C:
         return Instruction(address, 2, "neg-int" if opcode == 0x7B else "not-int",
                            register((unit >> 8) & 15) + ", " + register(unit >> 12))
     if (opcode >= 0x90 and opcode <= 0x9A) or (opcode >= 0xB0 and opcode <= 0xBA) \
             or (opcode >= 0xD0 and opcode <= 0xE2):
         return decode_int_binary(data, offset, address, unit, width)
+    if opcode == 0x7D or opcode == 0x7E or opcode == 0x81 or opcode == 0x84:
+        wide_unary: str = "neg-long"
+        if opcode == 0x7E:
+            wide_unary = "not-long"
+        elif opcode == 0x81:
+            wide_unary = "int-to-long"
+        elif opcode == 0x84:
+            wide_unary = "long-to-int"
+        return Instruction(address, width, wide_unary, register((unit >> 8) & 15) + ", " + register(unit >> 12))
+    if (opcode >= 0x9B and opcode <= 0xA5) or (opcode >= 0xBB and opcode <= 0xC5):
+        wide_ops: list[str] = ["add", "sub", "mul", "div", "rem", "and", "or", "xor", "shl", "shr", "ushr"]
+        if opcode >= 0xBB:
+            return Instruction(address, width, wide_ops[opcode - 0xBB] + "-long/2addr",
+                               register((unit >> 8) & 15) + ", " + register(unit >> 12))
+        sources: int = u16(data, offset + 2)
+        return Instruction(address, width, wide_ops[opcode - 0x9B] + "-long",
+                           register(unit >> 8) + ", " + register(sources & 255) + ", " + register(sources >> 8))
     if (opcode >= 0x6E and opcode <= 0x72) or (opcode >= 0x74 and opcode <= 0x78):
         second_invoke: int = u16(data, offset + 2)
         third_invoke: int = u16(data, offset + 4)
