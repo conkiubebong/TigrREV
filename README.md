@@ -41,7 +41,8 @@ input. The core inspection logic is separate from the CLI in
 The bounded loader also recognizes little-endian thin Mach-O 32/64, WASM
 version 1 modules, and DEX 035-style headers/tables. Mach-O inspection reports
 sections such as `__TEXT,__text`, zero-fill ranges, and the virtual entry
-address from a validated `LC_MAIN`. For Mach-O universal files, `inspect`
+address from a validated `LC_MAIN` or a supported 64-bit `LC_UNIXTHREAD`.
+For Mach-O universal files, `inspect`
 lists the architecture slices and `macho-extract` saves a selected slice
 for the ordinary symbols, disassembly, and decompile commands.
 `function-starts` reports metadata-backed starts in Mach-O, ELF, and
@@ -57,13 +58,13 @@ The ARM64 decoder also recognizes common W-register forms (`ldr/str`,
 `add/sub`, `mov`, and `lsr`) used by optimized Android libraries; unknown
 encodings remain explicit `word` records.
 
-The RISC-V baseline covers RV32/RV64 base arithmetic, loads/stores, branches,
-jumps, and calls. Compressed `c.nop`, `c.li`, `c.addi`, `c.mv`, `c.add`,
-and `c.jr ra` also lift to TigrIL. Other compressed encodings remain explicit
-halfword records.
+The RISC-V baseline covers RV32/RV64 integer arithmetic, loads/stores,
+branches, jumps, and calls. Supported compressed forms include `c.lui`,
+`c.addi`, `c.lw`, and conditional branches. Unsupported compressed encodings
+remain explicit halfword records. [RISC-V acceptance and replay](docs/objdump-comparison.md#risc-v-reconstruction)
 
 The WASM baseline decodes common control, local, constant, call, arithmetic,
-and i32 memory instructions from bounded module byte ranges. The command
+and integer `memory32` instructions from bounded module byte ranges. The command
 `tigrrev decompile FILE OFFSET` also provides a bounded stack-aware C-like
 rendering for this subset; unresolved stack effects remain explicit.
 
@@ -415,6 +416,8 @@ Repeatable external-input baselines are available through
 
 The documented release target matrix is checked by
 `scripts\release-check.ps1`; all binaries remain local under ignored `out\`.
+See [milestone coverage](docs/roadmap.md#milestone-coverage) for the code,
+tests, and documentation behind the framework scope.
 
 The project uses standalone Tigr source entrypoints; the CLI entrypoint is
 `apps/cli/main.tg`. A package manifest is not required. `tigr.modules.lock`

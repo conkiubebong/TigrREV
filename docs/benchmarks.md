@@ -210,6 +210,21 @@ The byte ranges and inputs are part of each measurement.
 The authorized input has SHA-256 prefix `AD10EA46930F`; its raw measurement
 CSV remains under ignored `work/bench-engine/` beside the fixture CSV files.
 
+### Framework milestone check
+
+On Windows x64 with DaoMai 0.2.29, the 8-byte RV64 `rv_lui_negative`
+function at address `65768` was measured over 20 iterations. The input
+SHA-256 starts with `BC754222B658`. The end-to-end `inspect` and `decompile`
+means were 10.37 ms and 10.53 ms. In-process decode and lift, SSA, and
+pseudocode rendering averaged about 0.01 ms, 0.05 ms, and 0.01 ms.
+
+Five worker replays on the source-backed ARM64 Mach-O inspection fixture
+(SHA-256 prefix `673F5E133B8A`) averaged 86.93 ms from click to result.
+The first pending frame averaged 12.71 ms and the result frame averaged
+3.77 ms. These are local fixture measurements. Full input and executable
+digests and the measurement rows are under ignored `work/benchmarks/` in
+`milestone-rv64-engine.csv` and `milestone-desktop.csv`.
+
 ### SSA lookup comparison
 
 Both Windows x64 harnesses were built in release mode with DaoMai 0.2.29.

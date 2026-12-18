@@ -21,6 +21,22 @@ work products under ignored paths; they are never milestone fixtures.
 - Desktop native file open, analysis refresh, live-memory refresh, and Tigr
   source export actions.
 
+## Milestone coverage
+
+| Scope | Implementation and documentation | Verification |
+| --- | --- | --- |
+| Repository and architecture | [Tigr engine, CLI, and desktop layout](../README.md), [research architecture](architecture/semantic-research.md), [MIT](../LICENSE-MIT) and [Apache-2.0](../LICENSE-APACHE) | [Repository hygiene](../scripts/verify-repository-hygiene.ps1) |
+| PE/ELF loader and `inspect` | [Binary loader](../engine/binary.tg), [inspection contract](V0.1.md) | [Malformed binary fixtures](../tests/binary_test.tg), [ELF header fixtures](../tests/elf_program_headers_test.tg), portable CLI smoke |
+| x86-64 decoder | [Decoder](../architectures/x86_64.tg), [objdump comparison](objdump-comparison.md) | [x86-64 tests](../tests/x86_64_test.tg) and strict instruction-window comparison |
+| TigrIL, CFG, SSA, and function analysis | [TigrIL](tigril.md), [CFG](cfg.md), [SSA](ssa.md), [function boundaries](functions.md) | [IR](../tests/ir_test.tg), [CFG](../tests/cfg_test.tg), [SSA](../tests/ssa_test.tg), [function discovery](../tests/functions_test.tg) |
+| Decompiler | [Pseudocode](../engine/pseudocode.tg), [Tigr export](../engine/tigr_source.tg), [decompiler CLI](decompile-cli.md) | [Pseudocode](../tests/pseudocode_test.tg), [Tigr source](../tests/tigr_source_test.tg), [bounded behavioral replay](objdump-comparison.md#risc-v-reconstruction) |
+| DaoMaiUI and Plugin SDK | [Desktop shell](../apps/desktop/shell.tg), [MCP and UI replay](daomaiui-mcp-workflow.md), [Plugin SDK](plugins.md) | [Native UI replay](../scripts/test-daomaiui-debug.ps1), [plugin tests](../tests/plugin_test.tg) |
+| ARM64/RISC-V, Mach-O/DEX/WASM, and binary diff | [ARM64](arm64-acceptance.md), [RISC-V](objdump-comparison.md#risc-v-reconstruction), [Mach-O](macho.md), [DEX](dex.md), [WASM](wasm-desktop.md), [TigrDiff](diff.md) | Architecture and format fixture tests plus [binary diff tests](../tests/diff_test.tg) in the portable suite |
+
+The [release gate](release.md) builds the CLI and Windows desktop from the
+same checkout and fingerprints each artifact. Runtime receipts and
+cross-build validation are recorded separately in the local manifest.
+
 ## Current milestone: V1.0 release hardening
 
 The V0.8/V0.9 implementation work is present; release hardening now requires
