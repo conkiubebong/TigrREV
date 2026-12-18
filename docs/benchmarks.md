@@ -92,6 +92,39 @@ produced the following wall-clock averages:
 | DEX | Desktop snapshot | 34.828 | 16.784–76.467 |
 | Embedded UI data | Headless frame | 61.911 | 15.143–234.824 |
 
+## Matched decoder windows with Rizin
+
+Use the same file offset, virtual address, and instruction count for both
+tools. The script checks instruction starts and mnemonics, then compares
+the byte sequence returned by Rizin with the input at the requested file
+offset. A mismatch stops the timing run. The script saves both disassembly
+reports and a CSV with target, tool versions, and executable and input
+SHA-256 digests under ignored `work\rizin-comparison\`.
+
+```powershell
+.\scripts\compare-rizin.ps1 -Rizin PATH_TO_RIZIN_EXE `
+  -InputPath work/benchmark-v1/branch.elf -FileOffset 120 -Address 4194424 `
+  -InstructionCount 6 -Iterations 9
+```
+
+The reference runs `pdj` with user scripts and plugins disabled. The
+comparison requires the same mnemonic spelling and does not compare
+operand semantics. The timing includes process startup, file loading,
+and formatting of each tool's output. [Rizin disassembly commands](https://book.rizin.re/src/disassembling/intro.html)
+and [CLI options](https://book.rizin.re/src/first_steps/commandline_options.html).
+
+| Source-backed window | Instructions | TigrRev mean ms | Rizin 0.9.1 mean ms |
+| --- | ---: | ---: | ---: |
+| x86-64 `arithmetic`, GCC `-O2 -fPIC -shared` | 4 | 10.692 | 133.030 |
+| AArch64 `arm64_difference`, GNU Binutils 2.44 | 6 | 12.841 | 132.566 |
+
+Both nine-iteration Windows runs also passed strict GNU `objdump`
+comparison for the same windows. Build the x86-64 fixture from
+`tests/fixtures/acceptance-compiler.c` and locate `arithmetic` with
+`symbols` and `inspect`. The measured build used offset/address `4368`.
+For this shared library Rizin warned that it had no executable entry
+point. The comparison used the explicitly requested symbol address.
+
 ## Verified callgraph sample
 
 On the current Windows native build, two iterations with

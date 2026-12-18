@@ -41,7 +41,7 @@ def arithmetic_operand(instruction: SsaInstruction, operand: str) -> str:
     # while computing a result that small-width machine arithmetic truncates.
     if "sign_extend_i32_result" in instruction.effects:
         return "sign_extend_i32(" + operand + ")"
-    if "arm64_word_operands" in instruction.effects:
+    if "arm64_word_operands" in instruction.effects or "x86_dword_arithmetic" in instruction.effects:
         return "(" + operand + " & 4294967295)"
     return operand
 
@@ -741,7 +741,7 @@ def render_instruction_with_symbols(instruction: SsaInstruction,
     if instruction.opcode == "address.make":
         for effect_address in instruction.effects:
             if effect_address.startswith("address_of="):
-                return destination + " = &" + effect_address[11:] + ";"
+                return destination + " = " + result_expression(instruction, "&" + effect_address[11:]) + ";"
         return destination + " = address(" + str(instruction.immediate) + ");"
     if instruction.opcode == "reg.add_imm":
         if "wrap_add_i64" in instruction.effects:

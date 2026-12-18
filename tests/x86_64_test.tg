@@ -230,6 +230,27 @@ def test_control_and_rip32_forms() -> None:
     assert lea32.operands == "edx, [rip+156160]"
 
 
+def test_indexed_lea_and_dword_arithmetic() -> None:
+    sequence: list[int] = [0x8D, 0x04, 0x37, 0x29, 0xF7, 0x31, 0xF8, 0xC3]
+    decoded = decode_block(sequence, 0, 0x1110, 4)
+    assert len(decoded) == 4
+    assert decoded[0].mnemonic == "lea" and decoded[0].size == 3
+    assert decoded[0].operands == "eax, [rdi+rsi*1]" and decoded[0].operand_bits == 32
+    assert decoded[1].mnemonic == "sub" and decoded[1].operands == "edi, esi"
+    assert decoded[2].mnemonic == "xor" and decoded[2].operands == "eax, edi"
+    assert decoded[3].mnemonic == "ret" and decoded[3].address == 0x1117
+    indexed = decode_one([0x4B, 0x8D, 0x44, 0xA5, 0xF0], 0, 0)
+    assert indexed.operands == "rax, [r13+r12*4-16]" and indexed.operand_bits == 64
+    no_base = decode_one([0x8D, 0x04, 0xF5, 0xD0, 0xFF, 0xFF, 0xFF], 0, 0)
+    assert no_base.operands == "eax, [rsi*8-48]" and no_base.size == 7
+    assert decode_one([0x8D, 0x44], 0, 0).size == 0
+    reverse = decode_one([0x45, 0x33, 0xC8], 0, 0)
+    assert reverse.operands == "r9d, r8d" and reverse.operand_bits == 32
+
+
+test_indexed_lea_and_dword_arithmetic()
+
+
 def test_rex_stack_register_store() -> None:
     decoded = decode_one([0x4C, 0x89, 0x4C, 0x24, 0x48], 0, 0x1000)
     assert decoded.mnemonic == "mov"

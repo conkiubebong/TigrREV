@@ -31,6 +31,19 @@ def test_lea_address_semantics() -> None:
     lifted = lift_block(decode_block(code, 0, 0x2000, 1))
     assert lifted[0].opcode == "address.make"
     assert "address_of=stack-8" in lifted[0].effects
+    assert lifted[0].reads[0] == "rbp"
+    indexed: list[IrInstruction] = lift_block(
+        decode_block([0x8D, 0x04, 0x37, 0x29, 0xF7, 0x31, 0xF8], 0, 0x1110, 3))
+    assert indexed[0].writes[0] == "rax" and len(indexed[0].memory_reads) == 0
+    assert indexed[0].reads[0] == "rdi" and indexed[0].reads[1] == "rsi"
+    assert "wrap_u32" in indexed[0].effects
+    assert indexed[1].opcode == "reg.sub_reg" and indexed[1].writes[0] == "rdi"
+    assert "x86_dword_arithmetic" in indexed[1].effects
+    assert indexed[2].opcode == "reg.eor" and len(indexed[2].writes) == 1
+    assert indexed[2].writes[0] == "rax" and "wrap_u32" in indexed[2].effects
+    cleared: list[IrInstruction] = lift_block(decode_block([0x31, 0xC0], 0, 0, 1))
+    assert cleared[0].opcode == "reg.move" and cleared[0].immediate == 0
+    assert len(cleared[0].reads) == 0 and cleared[0].writes[0] == "rax"
 
 
 def test_unknown_raw_word_operand_is_nonfatal() -> None:

@@ -21,3 +21,9 @@ wraparound and unsigned 32-bit zero-extension cases in the native replay.
 For extended operands, check narrowing and signedness before the
 encoded left shift. Include a high-bit result that distinguishes an X
 operation from a W operation.
+
+For x86-64 `LEA`, use the ModR/M and SIB address decoder for both 32-bit
+and 64-bit destinations. Keep the base and scaled index as register
+dependencies and leave memory reads empty. A 32-bit destination writes
+the full register with the computed address truncated to its low word.
+Check a no-base SIB and a REX-extended index as well as a compiler fixture.

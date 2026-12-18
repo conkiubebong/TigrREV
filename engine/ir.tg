@@ -256,15 +256,20 @@ def lift_instruction(instruction: Instruction) -> IrInstruction:
         ir.opcode = "address.make"
         if len(parts) == 2:
             if is_register(parts[0]):
-                ir.writes.append(parts[0])
+                ir.writes.append(full_register_for_dword(parts[0]) if instruction.operand_bits == 32 else parts[0])
+                if instruction.operand_bits == 32:
+                    ir.effects.append("width=32")
+                    ir.effects.append("wrap_u32")
             if "[" in parts[1]:
-                ir.effects.append("address_of=" + memory_slot(parts[1]))
+                ir.effects.append("address_of=" + ("memory" + parts[1] if "*" in parts[1] else memory_slot(parts[1])))
+                add_x86_address_registers(ir, parts[1])
     elif instruction.mnemonic == "add" or instruction.mnemonic == "sub" \
             or instruction.mnemonic == "adds" or instruction.mnemonic == "subs":
         ir.opcode = "reg.add_imm" if instruction.mnemonic == "add" else "reg.sub_imm"
         if len(parts) >= 1 and is_register(parts[0]):
-            ir.reads.append(parts[0])
-            ir.writes.append(parts[0])
+            destination: str = full_register_for_dword(parts[0]) if instruction.operand_bits == 32 else parts[0]
+            ir.reads.append(destination)
+            ir.writes.append(destination)
         if len(parts) >= 2:
             if "[" in parts[1]:
                 # A memory arithmetic form is not an immediate operation.
@@ -276,17 +281,34 @@ def lift_instruction(instruction: Instruction) -> IrInstruction:
             elif is_register(parts[1]):
                 ir.opcode = "reg.add_reg" if instruction.mnemonic == "add" \
                     else "reg.sub_reg"
-                ir.reads.append(parts[1])
+                ir.reads.append(full_register_for_dword(parts[1]) if instruction.operand_bits == 32 else parts[1])
+                if instruction.operand_bits == 32:
+                    ir.effects.append("width=32")
+                    ir.effects.append("wrap_u32")
+                    ir.effects.append("x86_dword_arithmetic")
+                    ir.effects.append("sets_flags")
                 if instruction.mnemonic == "sub" and instruction.operand_bits == 64:
                     ir.effects.append("wrap_sub_i64")
             else:
                 ir.immediate = int(parts[1])
     elif instruction.mnemonic == "xor":
         ir.opcode = "reg.xor"
-        for part in parts:
-            if is_register(part):
-                ir.reads.append(part)
-                ir.writes.append(part)
+        if instruction.operand_bits == 32 and len(parts) == 2:
+            ir.writes.append(full_register_for_dword(parts[0]))
+            ir.effects.append("width=32")
+            ir.effects.append("wrap_u32")
+            ir.effects.append("sets_flags")
+            if parts[0] == parts[1]:
+                ir.opcode = "reg.move"
+            else:
+                ir.opcode = "reg.eor"
+                ir.reads.append(full_register_for_dword(parts[0]))
+                ir.reads.append(full_register_for_dword(parts[1]))
+        else:
+            for part in parts:
+                if is_register(part):
+                    ir.reads.append(part)
+                    ir.writes.append(part)
     elif instruction.mnemonic == "call":
         ir.opcode = "control.call"
         ir.effects.append("call")
