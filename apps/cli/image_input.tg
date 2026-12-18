@@ -1,0 +1,61 @@
+"""Select one binary image for a CLI operation."""
+
+import fs
+from engine.memory import parse_decimal
+from formats.macho_universal import (MachoSlice, MachoUniversal, copy_macho_slice,
+                                     read_macho_universal)
+
+
+class CliImage:
+    data: list[int]
+    provenance: str
+    ok: bool
+
+    def __init__(self) -> None:
+        self.data = []
+        self.provenance = ""
+        self.ok = False
+
+
+def macho_slice_line(index: int, selected: MachoSlice) -> str:
+    endian: str = "little" if selected.little_endian else "big"
+    return "slice=" + str(index) + " machine=" + selected.machine + " bits=" + str(selected.bits) \
+        + " endian=" + endian + " cpu=" + str(selected.cpu) + " subtype=" + str(selected.subtype) \
+        + " offset=" + str(selected.offset) + " size=" + str(selected.size) \
+        + " align_power=" + str(selected.alignment)
+
+
+def macho_slice_index(inventory: MachoUniversal, value: str) -> int:
+    if inventory.error != "":
+        print("error=" + inventory.error)
+        return -1
+    if inventory.table_bits == 0:
+        print("error=not a Mach-O universal file")
+        return -1
+    index: int = parse_decimal(value) if len(value) <= 18 else -1
+    if index < 0 or index >= len(inventory.slices):
+        print("error=invalid Mach-O slice index")
+        return -1
+    return index
+
+
+def read_cli_image(path: str, slice_text: str = "") -> CliImage:
+    result: CliImage = CliImage()
+    data: list[int] = fs.read_bytes(path)
+    if slice_text == "":
+        result.data = data
+        result.ok = True
+        return result
+    inventory: MachoUniversal = read_macho_universal(data)
+    index: int = macho_slice_index(inventory, slice_text)
+    if index < 0:
+        return result
+    selected: MachoSlice = inventory.slices[index]
+    if not selected.little_endian:
+        print("error=analysis requires a little-endian Mach-O slice")
+        return result
+    result.data = copy_macho_slice(data, selected)
+    result.provenance = macho_slice_line(index, selected)
+    result.ok = True
+    print(result.provenance)
+    return result

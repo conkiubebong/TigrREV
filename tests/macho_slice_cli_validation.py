@@ -1,0 +1,116 @@
+"""Compare direct universal analysis with the corresponding thin images."""
+
+import argparse
+import re
+import subprocess
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from fixtures.macho_universal_fixture import pack_fixture
+
+
+def check(cli: Path, inputs: Path, artifacts: Path, stripped: bool) -> None:
+    def run(*args: object, error: str = "") -> list[str]:
+        command = [str(cli), *(str(arg) for arg in args)]
+        result = subprocess.run(command, capture_output=True, text=True, check=False)
+        if error:
+            assert result.returncode != 0 and error in result.stdout, (command, result)
+        else:
+            assert result.returncode == 0, (command, result)
+        return result.stdout.splitlines()
+
+    def compare_export(thin: Path, scoped: Path, provenance: str) -> None:
+        thin_lines = thin.read_text(encoding="utf-8").splitlines()
+        scoped_lines = scoped.read_text(encoding="utf-8").splitlines()
+        assert scoped_lines == ["# " + provenance, *thin_lines], scoped
+
+    slices = [inputs / "x86_64.macho", inputs / "arm64.macho"]
+    images = [path.read_bytes() for path in slices]
+    for wide in (False, True):
+        table_bits = 64 if wide else 32
+        universal = artifacts / f"universal{table_bits}.macho"
+        packed = pack_fixture(images, wide)
+        universal.write_bytes(packed)
+        inventory = run("inspect", universal)
+        assert f"table_bits={table_bits}" in inventory
+        for index, (thin, machine) in enumerate(zip(slices, ("x86-64", "arm64"))):
+            prefix = ("--slice", index)
+            stem = f"fat{table_bits}-{index}"
+            info = run("inspect", thin)
+            entry = next(line.split("=")[1] for line in info if line.startswith("entry="))
+            section = next(line for line in info if line.startswith("section=__TEXT,__text "))
+            address, offset = re.search(r"address=(\d+).*file=(\d+) ", section).groups()
+            provenance = next(line for line in inventory if line.startswith(f"slice={index} "))
+            assert f"machine={machine} " in provenance
+            assert f"offset={packed.index(images[index])} " in provenance
+            assert f"size={thin.stat().st_size} " in provenance
+            commands = [
+                ("inspect", ()),
+                ("symbols", ()),
+                ("function-starts", ()),
+                ("disasm", (offset, 3, address)),
+                ("analyze", (offset, 3, address)),
+                ("analyze-section", ("__TEXT,__text",)),
+                ("callgraph", ()),
+                ("decompile", (entry,)),
+            ]
+            if not stripped:
+                commands.append(("decompile-name", ("_main",)))
+            for command, args in commands:
+                assert run(*prefix, command, universal, *args) == [
+                    provenance, *run(command, thin, *args)
+                ], (stem, command)
+
+            thin_source = artifacts / f"{stem}-thin.tg"
+            scoped_source = artifacts / f"{stem}-scoped.tg"
+            run("export-tigr", thin, entry, thin_source)
+            run(*prefix, "export-tigr", universal, entry, scoped_source)
+            compare_export(thin_source, scoped_source, provenance)
+
+            thin_index = artifacts / f"{stem}-thin.txt"
+            scoped_index = artifacts / f"{stem}-scoped.txt"
+            run("export-tigr-index", thin, thin_index, 3)
+            run(*prefix, "export-tigr-index", universal, scoped_index, 3)
+            thin_manifest = thin_index.read_text(encoding="utf-8")
+            if stripped:
+                assert len(re.findall(r"^function=.* source=macho-function-start ", thin_manifest,
+                                      flags=re.MULTILINE)) == 3, thin_manifest
+            expected = thin_manifest.replace(
+                str(thin_index), str(scoped_index)
+            ).replace(f"input={thin}\n", f"input={universal}\n{provenance}\n")
+            assert scoped_index.read_text(encoding="utf-8") == expected, scoped_index
+            candidates = list(artifacts.glob(f"{thin_index.name}.*.tg"))
+            assert candidates, thin_index
+            for candidate in candidates:
+                suffix = candidate.name[len(thin_index.name):]
+                compare_export(candidate, Path(f"{scoped_index}{suffix}"), provenance)
+            run(*prefix, "disasm", universal, thin.stat().st_size, 1,
+                error="outside selected Mach-O slice")
+            run(*prefix, "analyze", universal, thin.stat().st_size, 1,
+                error="outside selected Mach-O slice")
+
+        run("--slice", 2, "symbols", universal, error="invalid Mach-O slice index")
+        run("--slice", -1, "symbols", universal, error="invalid Mach-O slice index")
+        run("--slice", 0, "inspect", universal, 1, error="either --slice or a positional")
+        run("--slice", 0, "version", universal, error="does not support --slice")
+        truncated = artifacts / f"truncated{table_bits}.macho"
+        truncated.write_bytes(packed[:-1])
+        # Even a valid first slice must not be accepted when the sibling's range is invalid.
+        run("--slice", 0, "symbols", truncated, error="error=")
+
+    run("--slice", 0, "symbols", slices[0], error="not a Mach-O universal file")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("cli", type=Path)
+    parser.add_argument("thin_fixture_dir", type=Path)
+    parser.add_argument("--stripped", action="store_true",
+                        help="expect three linker function starts in each stripped slice")
+    args = parser.parse_args()
+    work = Path("work")
+    work.mkdir(exist_ok=True)
+    with TemporaryDirectory(prefix="macho-slice-validation-", dir=work) as directory:
+        check(args.cli.resolve(), args.thin_fixture_dir.resolve(),
+              Path(directory).resolve(), args.stripped)
+    print("Mach-O slice CLI validation passed for FAT32/FAT64, x86-64 and ARM64")

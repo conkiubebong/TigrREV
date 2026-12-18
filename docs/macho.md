@@ -89,16 +89,25 @@ fresh output path. For example, with files and outputs under `work/`:
 
 ```text
 tigrrev inspect work/example.universal
-tigrrev inspect work/example.universal 1
+tigrrev --slice 1 inspect work/example.universal
+tigrrev --slice 1 symbols work/example.universal
+tigrrev --slice 1 analyze-section work/example.universal __TEXT,__text
+tigrrev --slice 1 export-tigr-index work/example.universal work/example-index.txt 3
 tigrrev macho-extract work/example.universal 1 work/example-arm64.macho
-tigrrev symbols work/example-arm64.macho
-tigrrev analyze-section work/example-arm64.macho __TEXT,__text
 ```
 
 Use the index shown by inventory for the architecture you want. Extraction
 preserves the original slice bytes, including a big-endian thin slice when
 one is present. The thin loader checks load commands within the selected
 slice's byte range.
+
+The `--slice INDEX` prefix also supports `function-starts`, `disasm`,
+`analyze`, `callgraph`, `decompile`, `decompile-name`, and `export-tigr`.
+These operations use a little-endian slice directly from the container.
+Pass slice-relative file offsets to `disasm` and `analyze`. Addresses are
+virtual addresses from the selected image. CLI reports, exported Tigr
+source, and the batch export index identify the slice by index, machine,
+and container range.
 
 On Windows, open the universal file in the DaoMaiUI desktop and choose an
 entry in **Architecture slice**. The desktop analyzes that slice in memory
@@ -143,6 +152,7 @@ To check both universal table layouts with those same compiled slices:
 
 ```bash
 python3 tests/fixtures/macho_universal_fixture.py work/macho-sections
+python3 -B tests/macho_slice_cli_validation.py out/tigrrev-linux work/macho-sections
 for table in 32 64; do
     file="work/macho-sections/universal$table.macho"
     llvm-objdump --macho --universal-headers "$file"
@@ -152,3 +162,8 @@ for table in 32 64; do
     cmp "work/macho-sections/extracted$table.macho" work/macho-sections/arm64.macho
 done
 ```
+
+The CLI validation compares both slices' scoped output and exports with
+their thin counterparts. For the stripped function-start fixtures above,
+place copies named `x86_64.macho` and `arm64.macho` in a separate local
+fixture directory and pass that directory with `--stripped`.

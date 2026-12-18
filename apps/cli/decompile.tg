@@ -1,6 +1,7 @@
 """Shared CLI decompilation for binaries from files and archive members."""
 
 import fs
+from apps.cli.image_input import CliImage, read_cli_image
 from engine.arm64_frame import arm64_scalar_register_word, exact_named_function
 from engine.binary import BinaryInfo, inspect_bytes, read_u32
 from engine.cfg import build_cfg
@@ -202,7 +203,7 @@ def decompile_binary(data: list[int], info: BinaryInfo, symbols: list[SymbolInfo
                      analysis_limit: int = 0, reject_oversize: bool = False,
                      output_symbol: str = "", trace_entry: bool = False,
                      next_trace_address: int = 0, call_abis: list[CallAbiEntry] = [],
-                     range_report: list[FunctionRange] = []) -> int:
+                     range_report: list[FunctionRange] = [], provenance: str = "") -> int:
     if thumb_mode and (address & 1) != 0:
         address = address - 1
     if info.format == "unknown":
@@ -480,6 +481,8 @@ def decompile_binary(data: list[int], info: BinaryInfo, symbols: list[SymbolInfo
             source.source = source.source + "\n# " + warning + "\n"
             source.complete = False
             source.warnings.append(warning)
+        if provenance != "":
+            source.source = "# " + provenance + "\n" + source.source
         fs.write_text(output_path, source.source)
         print("exported=" + output_path + " complete="
               + str(source.complete) + " warnings="
@@ -507,20 +510,33 @@ def decompile_trace_entry(data: list[int], info: BinaryInfo, address: int,
 
 def decompile_file(path: str, address_text: str,
                    output_path: str = "", thumb_mode: bool = False,
-                   analysis_limit: int = 0, range_report: list[FunctionRange] = []) -> int:
+                   analysis_limit: int = 0, range_report: list[FunctionRange] = [],
+                   slice_text: str = "") -> int:
     address: int = int(address_text)
     if not decompile_output_allowed(output_path):
         return 2
-    data: list[int] = fs.read_bytes(path)
+    image: CliImage = read_cli_image(path, slice_text)
+    if not image.ok:
+        return 1
+    return decompile_address_bytes(image.data, address, output_path, thumb_mode,
+                                   analysis_limit, range_report, image.provenance)
+
+
+def decompile_address_bytes(data: list[int], address: int, output_path: str,
+                            thumb_mode: bool, analysis_limit: int = 0,
+                            range_report: list[FunctionRange] = [], provenance: str = "") -> int:
+    if not decompile_output_allowed(output_path):
+        return 2
     info: BinaryInfo = inspect_bytes(data)
     symbols: list[SymbolInfo] = parse_symbols(data)
     return decompile_binary(data, info, symbols, address, output_path, thumb_mode,
-                            analysis_limit, False, "", False, 0, [], range_report)
+                            analysis_limit, False, "", False, 0, [], range_report, provenance)
 
 
 def decompile_named_bytes(data: list[int], info: BinaryInfo, name: str,
                           output_path: str = "", analysis_limit: int = 0,
-                          require_unique: bool = False, call_abis: list[CallAbiEntry] = []) -> int:
+                          require_unique: bool = False, call_abis: list[CallAbiEntry] = [],
+                          provenance: str = "") -> int:
     if info.format == "unknown":
         print("format=unknown")
         return 1
@@ -555,10 +571,15 @@ def decompile_named_bytes(data: list[int], info: BinaryInfo, name: str,
         return 1
     output_symbol: str = name if require_unique else ""
     return decompile_binary(data, info, symbols, selected_address, output_path, thumb_mode,
-                            analysis_limit, analysis_limit > 0, output_symbol, False, 0, call_abis)
+                            analysis_limit, analysis_limit > 0, output_symbol, False, 0, call_abis,
+                            provenance=provenance)
 
 
-def decompile_name_file(path: str, name: str, output_path: str = "") -> int:
-    data: list[int] = fs.read_bytes(path)
-    info: BinaryInfo = inspect_bytes(data)
-    return decompile_named_bytes(data, info, name, output_path)
+def decompile_name_file(path: str, name: str, output_path: str = "", slice_text: str = "") -> int:
+    if not decompile_output_allowed(output_path):
+        return 2
+    image: CliImage = read_cli_image(path, slice_text)
+    if not image.ok:
+        return 1
+    info: BinaryInfo = inspect_bytes(image.data)
+    return decompile_named_bytes(image.data, info, name, output_path, provenance=image.provenance)

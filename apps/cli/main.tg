@@ -5,8 +5,9 @@ import fs
 from engine.binary import BinaryInfo, SectionInfo, inspect_bytes, read_u32
 from formats.macho_universal import (MachoSlice, MachoUniversal, copy_macho_slice,
                                      read_macho_universal)
-from apps.cli.decompile import (decompile_file, decompile_name_file, find_range,
+from apps.cli.decompile import (decompile_address_bytes, decompile_file, decompile_name_file, find_range,
                                 merge_function_seeds, normalize_thumb_addresses)
+from apps.cli.image_input import CliImage, macho_slice_index, macho_slice_line, read_cli_image
 from engine.callgraph import callee_label, indirect_slot_target
 from engine.diff import BinaryDiff, diff_bytes
 from engine.export_policy import is_export_path_allowed
@@ -71,6 +72,7 @@ from architectures.wasm import decode_block as decode_wasm_block
 def usage() -> None:
     print("usage: tigrrev inspect FILE [MACHO_SLICE_INDEX]")
     print("       tigrrev macho-extract FILE SLICE_INDEX OUTPUT")
+    print("       tigrrev --slice INDEX COMMAND UNIVERSAL_FILE [ARGS]")
     print("       tigrrev symbols FILE")
     print("       tigrrev function-starts MACHO_FILE")
     print("       tigrrev wasm-functions FILE")
@@ -420,28 +422,6 @@ def print_binary_info(data: list[int]) -> int:
     return 0
 
 
-def print_macho_slice(index: int, selected: MachoSlice) -> None:
-    endian: str = "little" if selected.little_endian else "big"
-    print("slice=" + str(index) + " machine=" + selected.machine + " bits=" + str(selected.bits)
-          + " endian=" + endian + " cpu=" + str(selected.cpu) + " subtype=" + str(selected.subtype)
-          + " offset=" + str(selected.offset) + " size=" + str(selected.size)
-          + " align_power=" + str(selected.alignment))
-
-
-def macho_slice_index(inventory: MachoUniversal, value: str) -> int:
-    if inventory.error != "":
-        print("error=" + inventory.error)
-        return -1
-    if inventory.table_bits == 0:
-        print("error=not a Mach-O universal file")
-        return -1
-    index: int = parse_decimal(value) if len(value) <= 18 else -1
-    if index < 0 or index >= len(inventory.slices):
-        print("error=invalid Mach-O slice index")
-        return -1
-    return index
-
-
 def inspect_file(path: str, slice_text: str = "") -> int:
     data: list[int] = fs.read_bytes(path)
     inventory: MachoUniversal = read_macho_universal(data)
@@ -450,7 +430,7 @@ def inspect_file(path: str, slice_text: str = "") -> int:
         if index < 0:
             return 1
         selected: MachoSlice = inventory.slices[index]
-        print_macho_slice(index, selected)
+        print(macho_slice_line(index, selected))
         bytes: list[int] = copy_macho_slice(data, selected)
         return print_binary_info(bytes)
     if inventory.table_bits == 0:
@@ -463,7 +443,7 @@ def inspect_file(path: str, slice_text: str = "") -> int:
     print("table_bits=" + str(inventory.table_bits))
     print("slices=" + str(len(inventory.slices)))
     for index in range(len(inventory.slices)):
-        print_macho_slice(index, inventory.slices[index])
+        print(macho_slice_line(index, inventory.slices[index]))
     print("size=" + str(len(data)))
     return 0
 
@@ -480,18 +460,20 @@ def macho_extract_file(path: str, slice_text: str, output: str) -> int:
     selected: MachoSlice = inventory.slices[index]
     bytes: list[int] = copy_macho_slice(data, selected)
     fs.write_bytes(output, bytes)
-    print_macho_slice(index, selected)
+    print(macho_slice_line(index, selected))
     print("extracted=" + output)
     return 0
 
 
-def symbols_file(path: str) -> int:
-    data: list[int] = fs.read_bytes(path)
-    info: BinaryInfo = inspect_bytes(data)
-    symbols: list[SymbolInfo] = parse_symbols(data)
+def symbols_file(path: str, slice_text: str = "") -> int:
+    image: CliImage = read_cli_image(path, slice_text)
+    if not image.ok:
+        return 1
+    info: BinaryInfo = inspect_bytes(image.data)
     if info.format == "unknown":
         print("format=unknown")
         return 1
+    symbols: list[SymbolInfo] = parse_symbols(image.data)
     print("symbols=" + str(len(symbols)))
     for symbol in symbols:
         link: str = " link_slot=" + str(symbol.link_slot) if symbol.link_slot >= 0 else ""
@@ -502,9 +484,11 @@ def symbols_file(path: str) -> int:
     return 0
 
 
-def function_starts_file(path: str) -> int:
-    data: list[int] = fs.read_bytes(path)
-    info: BinaryInfo = inspect_bytes(data)
+def function_starts_file(path: str, slice_text: str = "") -> int:
+    image: CliImage = read_cli_image(path, slice_text)
+    if not image.ok:
+        return 1
+    info: BinaryInfo = inspect_bytes(image.data)
     if info.format != "Mach-O":
         print("error=function-starts requires a thin Mach-O image")
         return 1
@@ -623,14 +607,23 @@ def strings_file(path: str, minimum_text: str = "4") -> int:
 
 
 def disasm_file(path: str, offset_text: str, count_text: str,
-                address_text: str) -> int:
+                address_text: str, slice_text: str = "") -> int:
     offset: int = int(offset_text)
     count: int = int(count_text)
     address: int = offset if address_text == "" else int(address_text)
     if offset < 0 or count < 0:
         print("offset and count must be non-negative")
         return 2
-    data: list[int] = fs.read_bytes(path)
+    image: CliImage = read_cli_image(path, slice_text)
+    if not image.ok:
+        return 1
+    if slice_text != "" and count > 0 and offset >= len(image.data):
+        print("error=offset outside selected Mach-O slice")
+        return 1
+    return disasm_bytes(image.data, offset, address, count)
+
+
+def disasm_bytes(data: list[int], offset: int, address: int, count: int) -> int:
     info: BinaryInfo = inspect_bytes(data)
     if info.machine == "arm64":
         arm64_instructions = decode_arm64_block(data, offset, address, count)
@@ -1171,7 +1164,7 @@ def print_function_seeds(instructions: list[IrInstruction],
 
 
 def analyze_file(path: str, offset_text: str, count_text: str,
-                 address_text: str, thumb_mode: bool = False) -> int:
+                 address_text: str, thumb_mode: bool = False, slice_text: str = "") -> int:
     offset: int = int(offset_text)
     count: int = int(count_text)
     address: int = offset if address_text == "" else int(address_text)
@@ -1180,7 +1173,17 @@ def analyze_file(path: str, offset_text: str, count_text: str,
     if offset < 0 or count < 0:
         print("offset and count must be non-negative")
         return 2
-    data: list[int] = fs.read_bytes(path)
+    image: CliImage = read_cli_image(path, slice_text)
+    if not image.ok:
+        return 1
+    if slice_text != "" and count > 0 and offset >= len(image.data):
+        print("error=offset outside selected Mach-O slice")
+        return 1
+    return analyze_bytes(image.data, offset, address, count, thumb_mode)
+
+
+def analyze_bytes(data: list[int], offset: int, address: int, count: int,
+                  thumb_mode: bool = False, byte_limit: int = -1) -> int:
     info: BinaryInfo = inspect_bytes(data)
     symbols: list[SymbolInfo] = parse_symbols(data)
     relocations = parse_elf_relocations(data)
@@ -1214,14 +1217,13 @@ def analyze_file(path: str, offset_text: str, count_text: str,
                              unwind_starts, False)
         return 0
     if info.machine == "riscv":
-        decoded_riscv = decode_riscv_block(data, offset, address, count, -1, info.bits)
+        decoded_riscv = decode_riscv_block(data, offset, address, count, byte_limit, info.bits)
         lifted_riscv: list[IrInstruction] = lift_riscv_block(decoded_riscv)
         print_function_seeds(lifted_riscv, info, symbols, relocations,
                              unwind_starts, False)
         return 0
     if info.machine == "x86-64":
-        decoded_x86: list[Instruction] = decode_block(data, offset, address,
-                                                       count)
+        decoded_x86: list[Instruction] = decode_block(data, offset, address, count, byte_limit)
         lifted_x86: list[IrInstruction] = lift_block(decoded_x86)
         print_function_seeds(lifted_x86, info, symbols, relocations,
                              unwind_starts, False)
@@ -1301,13 +1303,18 @@ def syscalls_raw_file(architecture: str, path: str, address_text: str,
 
 
 def analyze_section_file(path: str, section_name: str,
-                         max_bytes_text: str = "") -> int:
-    data: list[int] = fs.read_bytes(path)
-    info: BinaryInfo = inspect_bytes(data)
+                         max_bytes_text: str = "", slice_text: str = "") -> int:
+    image: CliImage = read_cli_image(path, slice_text)
+    if not image.ok:
+        return 1
+    info: BinaryInfo = inspect_bytes(image.data)
     selected_section: SectionInfo = SectionInfo("", 0, 0, 0, 0, 0)
     found: bool = False
     for section in info.sections:
         if section.name == section_name:
+            if found:
+                print("section name is ambiguous=" + section_name)
+                return 1
             selected_section = SectionInfo(section.name, section.address,
                                            section.size, section.file_offset,
                                            section.file_size, section.flags)
@@ -1328,6 +1335,9 @@ def analyze_section_file(path: str, section_name: str,
         selected_size: int = max_bytes
     else:
         selected_size = selected_section.file_size
+    if selected_section.file_offset < 0 or selected_section.file_offset > len(image.data) - selected_size:
+        print("section window is outside the image=" + section_name)
+        return 1
     unit: int = 1
     if info.machine == "arm64" or info.machine == "arm":
         unit = 4
@@ -1340,14 +1350,20 @@ def analyze_section_file(path: str, section_name: str,
     print("section=" + section_name + " file_offset="
           + str(selected_section.file_offset) + " address="
           + str(selected_section.address) + " bytes=" + str(count * unit))
-    return analyze_file(path, str(selected_section.file_offset), str(count),
-                        str(selected_section.address))
+    return analyze_bytes(image.data, selected_section.file_offset, selected_section.address,
+                         count, False, count * unit)
 
 
 def callgraph_file(path: str, max_bytes_text: str = "",
-                   mode_text: str = "") -> int:
+                   mode_text: str = "", slice_text: str = "") -> int:
     """Build a bounded whole-file native call graph from executable sections."""
-    data: list[int] = fs.read_bytes(path)
+    image: CliImage = read_cli_image(path, slice_text)
+    if not image.ok:
+        return 1
+    return callgraph_bytes(image.data, max_bytes_text, mode_text)
+
+
+def callgraph_bytes(data: list[int], max_bytes_text: str, mode_text: str) -> int:
     info: BinaryInfo = inspect_bytes(data)
     if info.format == "unknown":
         print("format=unknown")
@@ -1482,7 +1498,7 @@ def callgraph_file(path: str, max_bytes_text: str = "",
 
 def export_tigr_index_file(path: str, output_index: str,
                            max_functions_text: str = "",
-                           max_bytes_text: str = "") -> int:
+                           max_bytes_text: str = "", slice_text: str = "") -> int:
     """Export bounded native candidates and a provenance text index.
 
     Each candidate is written beside the requested index as
@@ -1511,7 +1527,14 @@ def export_tigr_index_file(path: str, output_index: str,
     if max_bytes > 64 * 1024 * 1024:
         print("max bytes exceeds 64 MiB safety limit")
         return 2
-    data: list[int] = fs.read_bytes(path)
+    image: CliImage = read_cli_image(path, slice_text)
+    if not image.ok:
+        return 1
+    return write_tigr_index(image.data, path, output_index, max_functions, max_bytes, image.provenance)
+
+
+def write_tigr_index(data: list[int], path: str, output_index: str,
+                     max_functions: int, max_bytes: int, provenance: str) -> int:
     info: BinaryInfo = inspect_bytes(data)
     if info.format == "unknown":
         print("format=unknown")
@@ -1666,6 +1689,8 @@ def export_tigr_index_file(path: str, output_index: str,
         boundary_ranges = infer_ranges(boundary_functions, info.sections, info.function_starts)
     manifest: str = "TigrRev export index v1\n"
     manifest = manifest + "input=" + path + "\n"
+    if provenance != "":
+        manifest = manifest + provenance + "\n"
     manifest = manifest + "format=" + info.format + "\n"
     manifest = manifest + "machine=" + info.machine + "\n"
     manifest = manifest + "requested=" + str(len(candidates)) + "\n"
@@ -1682,8 +1707,8 @@ def export_tigr_index_file(path: str, output_index: str,
         candidate_limit: int = max_bytes \
             if candidate_sources[index] == "callgraph-seed" else 0
         range_report: list[FunctionRange] = []
-        result: int = decompile_file(path, str(symbol.address), output_path,
-                                     thumb_mode, candidate_limit, range_report)
+        result: int = decompile_address_bytes(data, symbol.address, output_path,
+                                              thumb_mode, candidate_limit, range_report, provenance)
         status: str = "ok" if result == 0 else "failed"
         if result != 0:
             failures = failures + 1
@@ -1767,7 +1792,7 @@ def main() -> None:
         normalized_args.append(normalize_cli_argument(argument))
     args = normalized_args
     base: int = 1
-    if len(args) > 0 and (args[0] == "inspect" or args[0] == "macho-extract"
+    if len(args) > 0 and (args[0] == "--slice" or args[0] == "inspect" or args[0] == "macho-extract"
             or args[0] == "symbols" or args[0] == "function-starts" or args[0] == "wasm-functions"
             or args[0] == "relocations"
             or args[0] == "jni" or args[0] == "dex-native" or args[0] == "dex-cfg" or args[0] == "dex-calls"
@@ -1802,16 +1827,35 @@ def main() -> None:
             or args[0] == "runtime-join" or args[0] == "callgraph"):
         base = 0
     count: int = len(args) - base
+    slice_text: str = ""
+    if count > 0 and args[base] == "--slice":
+        if count < 4:
+            usage()
+            sys.exit(2)
+        slice_text = args[base + 1]
+        if len(slice_text) > 18 or parse_decimal(slice_text) < 0:
+            print("error=invalid Mach-O slice index")
+            sys.exit(2)
+        base = base + 2
+        count = count - 2
+        if args[base] not in ["inspect", "symbols", "function-starts", "disasm", "analyze",
+                              "analyze-section", "callgraph", "decompile", "decompile-name",
+                              "export-tigr", "export-tigr-index"]:
+            print("error=command does not support --slice: " + args[base])
+            sys.exit(2)
+        if args[base] == "inspect" and count != 2:
+            print("error=use either --slice or a positional inspect slice index")
+            sys.exit(2)
     if count == 2 and args[base] == "inspect":
-        sys.exit(inspect_file(args[base + 1]))
+        sys.exit(inspect_file(args[base + 1], slice_text))
     if count == 3 and args[base] == "inspect":
         sys.exit(inspect_file(args[base + 1], args[base + 2]))
     if count == 4 and args[base] == "macho-extract":
         sys.exit(macho_extract_file(args[base + 1], args[base + 2], args[base + 3]))
     if count == 2 and args[base] == "symbols":
-        sys.exit(symbols_file(args[base + 1]))
+        sys.exit(symbols_file(args[base + 1], slice_text))
     if count == 2 and args[base] == "function-starts":
-        sys.exit(function_starts_file(args[base + 1]))
+        sys.exit(function_starts_file(args[base + 1], slice_text))
     if count == 2 and args[base] == "wasm-functions":
         sys.exit(wasm_functions_file(args[base + 1]))
     if count == 2 and args[base] == "relocations":
@@ -1831,9 +1875,9 @@ def main() -> None:
     if count == 3 and args[base] == "strings":
         sys.exit(strings_file(args[base + 1], args[base + 2]))
     if count == 4 and args[base] == "disasm":
-        sys.exit(disasm_file(args[base + 1], args[base + 2], args[base + 3], ""))
+        sys.exit(disasm_file(args[base + 1], args[base + 2], args[base + 3], "", slice_text))
     if count == 5 and args[base] == "disasm":
-        sys.exit(disasm_file(args[base + 1], args[base + 2], args[base + 3], args[base + 4]))
+        sys.exit(disasm_file(args[base + 1], args[base + 2], args[base + 3], args[base + 4], slice_text))
     if count == 5 and args[base] == "disasm-raw":
         sys.exit(disasm_raw_file(args[base + 1], args[base + 2],
                                  args[base + 3], args[base + 4]))
@@ -1889,47 +1933,47 @@ def main() -> None:
     if count == 5 and args[base] == "disasm-thumb":
         sys.exit(disasm_thumb_file(args[base + 1], args[base + 2], args[base + 3], args[base + 4]))
     if count == 4 and args[base] == "analyze":
-        sys.exit(analyze_file(args[base + 1], args[base + 2], args[base + 3], ""))
+        sys.exit(analyze_file(args[base + 1], args[base + 2], args[base + 3], "", False, slice_text))
     if count == 5 and args[base] == "analyze":
-        sys.exit(analyze_file(args[base + 1], args[base + 2], args[base + 3], args[base + 4]))
+        sys.exit(analyze_file(args[base + 1], args[base + 2], args[base + 3], args[base + 4], False, slice_text))
     if count == 4 and args[base] == "analyze-thumb":
         sys.exit(analyze_file(args[base + 1], args[base + 2], args[base + 3], "", True))
     if count == 5 and args[base] == "analyze-thumb":
         sys.exit(analyze_file(args[base + 1], args[base + 2], args[base + 3], args[base + 4], True))
     if count == 3 and args[base] == "analyze-section":
-        sys.exit(analyze_section_file(args[base + 1], args[base + 2]))
+        sys.exit(analyze_section_file(args[base + 1], args[base + 2], "", slice_text))
     if count == 4 and args[base] == "analyze-section":
         sys.exit(analyze_section_file(args[base + 1], args[base + 2],
-                                      args[base + 3]))
+                                      args[base + 3], slice_text))
     if count == 2 and args[base] == "callgraph":
-        sys.exit(callgraph_file(args[base + 1]))
+        sys.exit(callgraph_file(args[base + 1], "", "", slice_text))
     if count == 3 and args[base] == "callgraph":
-        sys.exit(callgraph_file(args[base + 1], args[base + 2]))
+        sys.exit(callgraph_file(args[base + 1], args[base + 2], "", slice_text))
     if count == 4 and args[base] == "callgraph":
-        sys.exit(callgraph_file(args[base + 1], args[base + 2], args[base + 3]))
+        sys.exit(callgraph_file(args[base + 1], args[base + 2], args[base + 3], slice_text))
     if count == 3 and args[base] == "decompile":
-        sys.exit(decompile_file(args[base + 1], args[base + 2]))
+        sys.exit(decompile_file(args[base + 1], args[base + 2], slice_text=slice_text))
     if count == 4 and args[base] == "export-tigr":
         sys.exit(decompile_file(args[base + 1], args[base + 2],
-                                args[base + 3]))
+                                args[base + 3], slice_text=slice_text))
     if count == 3 and args[base] == "decompile-thumb":
         sys.exit(decompile_file(args[base + 1], args[base + 2], "", True))
     if count == 4 and args[base] == "decompile-thumb":
         sys.exit(decompile_file(args[base + 1], args[base + 2],
                                 args[base + 3], True))
     if count == 3 and args[base] == "decompile-name":
-        sys.exit(decompile_name_file(args[base + 1], args[base + 2]))
+        sys.exit(decompile_name_file(args[base + 1], args[base + 2], "", slice_text))
     if count == 4 and args[base] == "decompile-name":
         sys.exit(decompile_name_file(args[base + 1], args[base + 2],
-                                     args[base + 3]))
+                                     args[base + 3], slice_text))
     if count == 3 and args[base] == "export-tigr-index":
-        sys.exit(export_tigr_index_file(args[base + 1], args[base + 2]))
+        sys.exit(export_tigr_index_file(args[base + 1], args[base + 2], "", "", slice_text))
     if count == 4 and args[base] == "export-tigr-index":
         sys.exit(export_tigr_index_file(args[base + 1], args[base + 2],
-                                        args[base + 3]))
+                                        args[base + 3], "", slice_text))
     if count == 5 and args[base] == "export-tigr-index":
         sys.exit(export_tigr_index_file(args[base + 1], args[base + 2],
-                                        args[base + 3], args[base + 4]))
+                                        args[base + 3], args[base + 4], slice_text))
     if count == 3 and args[base] == "diff":
         sys.exit(diff_file(args[base + 1], args[base + 2]))
     if count == 4 and args[base] == "diff" and args[base + 3] == "--match-functions":

@@ -5,6 +5,11 @@ description: Establish executable format, machine, file bounds and virtual-addre
 
 Use the format loader and verify file-backed byte bounds separately from virtual ranges. Record the mapping used for each decoded window. Reject truncated or ambiguous mappings. Add malformed fixtures where a loader rule changes.
 
+For Mach-O universal analysis, validate the entire slice table, then use a
+bounded view of the selected image for every analysis step. Keep file
+offsets relative to that image and record the slice index, architecture and
+container byte range alongside any exported evidence.
+
 For Android inputs, start with the [APK inventory](../../docs/architecture/apk-context.md). A packaged library path establishes membership and a declared ABI. Record ELF and JNI evidence separately.
 
 Use the DEX native inventory for class, method and prototype evidence. A declaration leaves the implementing library and runtime registration unresolved.
