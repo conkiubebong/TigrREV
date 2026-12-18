@@ -436,6 +436,16 @@ def diff_files(args: list[str], base: int) -> int:
               + str(section.right_size) + " left_hash="
               + str(section.left_hash) + " right_hash="
               + str(section.right_hash) + " content=" + section.content)
+    if len(diff.linker_entries) > 0:
+        print("linker_entries=" + str(len(diff.linker_entries)))
+        for linker in diff.linker_entries:
+            comparison = linker.comparison
+            print("linker_entry=" + comparison.content + " section=" + comparison.name
+                  + " section_offset=" + str(linker.section_offset)
+                  + " left_address=" + str(comparison.left_address) + " right_address=" + str(comparison.right_address)
+                  + " left_size=" + str(comparison.left_size) + " right_size=" + str(comparison.right_size)
+                  + " left_hash=" + str(comparison.left_hash) + " right_hash=" + str(comparison.right_hash)
+                  + diff_size_sources(comparison.left_size_source, comparison.right_size_source))
     print("file_content=" + diff.file_content)
     if match_functions:
         print("function_matches=" + str(len(diff.function_matches)))

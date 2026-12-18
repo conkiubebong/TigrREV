@@ -64,6 +64,14 @@ instruction, excluding trailing alignment. Symbol and match rows record
 `left_size_source=reachable-return` or `right_size_source=reachable-return`
 for inferred sizes.
 
+For matching Mach-O architectures and bitness, `linker_entry` rows
+compare anonymous starts at the same byte offset in a uniquely named
+executable section. Both images must supply a validated linker start
+at that position. Entries can report `equal`, `different`, or
+`unavailable`, along with each virtual address and recovered size.
+These rows also appear when only one of the two inputs retains names.
+They compare positions and do not claim a relocated function was matched.
+
 The extra `function_match=identical-bytes` rows record names, addresses, and
 size. The original added and removed rows are preserved. An exact byte
 match is evidence for investigating a rename. Calling convention, relocations,
@@ -85,7 +93,8 @@ tigrrev diff work/function-diff/left.so work/function-diff/right.so --match-func
 
 The [Mach-O range fixtures](macho.md#function-starts-in-stripped-images)
 exercise both reachable return paths and an unresolved indirect jump.
-Build the unstripped assembly fixtures as `x86_64-paths.macho` and
-`arm64-paths.macho` and pass their directory to
+Build the assembly fixtures as `x86_64-paths.macho` and
+`arm64-paths.macho`, keep the corresponding `-stripped.macho` variants,
+and pass their directory to
 `tests/macho_slice_cli_validation.py --range-fixtures DIRECTORY` with
 the CLI and thin fixture directory described in the Mach-O guide.

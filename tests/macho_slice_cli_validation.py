@@ -4,6 +4,7 @@ import argparse
 import re
 import subprocess
 from pathlib import Path
+from struct import pack_into, unpack_from
 from tempfile import TemporaryDirectory
 
 from fixtures.macho_universal_fixture import pack_fixture
@@ -174,6 +175,48 @@ def check(cli: Path, inputs: Path, artifacts: Path, stripped: bool,
         assert "left_name=_fixture_branch right_name=_renamed_branch " in match
         assert match.endswith(f"size={size} left_size_source=reachable-return right_size_source=reachable-return")
 
+        stripped_image = range_fixtures / f"{arch}-paths-stripped.macho"
+        stripped_info = run("inspect", stripped_image)
+        stripped_section = next(line for line in stripped_info if line.startswith("section=__TEXT,__text "))
+        stripped_offset = int(re.search(r" file=(\d+) ", stripped_section).group(1))
+        branch_offset = branch_address - address
+        stripped_bytes = bytearray(stripped_image.read_bytes())
+        stripped_bytes[stripped_offset + branch_offset + immediate_offset] ^= immediate_mask
+        stripped_changed = artifacts / f"{arch}-stripped-changed.macho"
+        stripped_changed.write_bytes(stripped_bytes)
+        anonymous = run("diff", stripped_image, stripped_changed, "--match-functions")
+        assert "entries=0" in anonymous and "linker_entries=3" in anonymous
+        assert "function_matches=0" in anonymous
+        changed_entry = next(line for line in anonymous if line.startswith("linker_entry=different "))
+        assert f"section=__TEXT,__text section_offset={branch_offset} " in changed_entry
+        assert f"left_size={size} right_size={size} " in changed_entry
+        assert changed_entry.endswith("left_size_source=reachable-return right_size_source=reachable-return")
+        assert sum(line.startswith("linker_entry=equal ") for line in anonymous) == 1
+        unresolved = next(line for line in anonymous if line.startswith("linker_entry=unavailable "))
+        assert "left_size=0 right_size=0 " in unresolved
+        mixed = run("diff", original, stripped_image)
+        assert "linker_entries=3" in mixed
+        assert sum(line.startswith("linker_entry=equal ") for line in mixed) == 2
+        assert not any(line.startswith("linker_entry=") for line in changes)
+
+        # Remove the right-hand linker evidence while retaining its section bytes.
+        without_starts = artifacts / f"{arch}-no-starts.macho"
+        image = bytearray(stripped_image.read_bytes())
+        command = 32  # mach_header_64
+        command_count, = unpack_from("<I", image, 16)
+        for _ in range(command_count):
+            kind, command_size = unpack_from("<II", image, command)
+            if kind == 0x26:  # LC_FUNCTION_STARTS
+                pack_into("<I", image, command, 0x7FFFFFFF)
+                break
+            command += command_size
+        else:
+            raise AssertionError("range fixture is missing LC_FUNCTION_STARTS")
+        without_starts.write_bytes(image)
+        unavailable_starts = run("diff", stripped_image, without_starts)
+        assert "file_content=different" in unavailable_starts
+        assert not any(line.startswith("linker_") for line in unavailable_starts)
+
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
@@ -182,7 +225,7 @@ if __name__ == "__main__":
     parser.add_argument("--stripped", action="store_true",
                         help="expect three linker function starts in each stripped slice")
     parser.add_argument("--range-fixtures", type=Path,
-                        help="also compare x86_64-paths.macho and arm64-paths.macho")
+                        help="also compare both named and stripped Mach-O range fixtures")
     args = parser.parse_args()
     work = Path("work")
     work.mkdir(exist_ok=True)

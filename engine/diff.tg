@@ -1,8 +1,8 @@
 """Deterministic symbol-level binary diff for authorized analysis."""
 
 from engine.binary import BinaryInfo, SectionInfo, inspect_bytes
-from engine.functions import is_executable
-from engine.macho_ranges import recover_macho_body_sizes
+from engine.functions import executable_file_offset, is_executable, macho_start_index
+from engine.macho_ranges import macho_body_size, recover_macho_body_sizes, supports_macho_body_recovery
 from engine.symbols import SymbolInfo, parse_symbols
 
 
@@ -57,12 +57,22 @@ class FunctionMatch:
         self.right_size_source = ""
 
 
+class LinkerEntry:
+    section_offset: int
+    comparison: DiffEntry
+
+    def __init__(self, section_offset: int, comparison: DiffEntry) -> None:
+        self.section_offset = section_offset
+        self.comparison = comparison
+
+
 class BinaryDiff:
     left: BinaryInfo
     right: BinaryInfo
     file_content: str
     entries: list[DiffEntry]
     section_entries: list[DiffEntry]
+    linker_entries: list[LinkerEntry]
     function_matches: list[FunctionMatch]
 
     def __init__(self, left: BinaryInfo, right: BinaryInfo) -> None:
@@ -71,6 +81,7 @@ class BinaryDiff:
         self.file_content = "unavailable"
         self.entries = []
         self.section_entries = []
+        self.linker_entries = []
         self.function_matches = []
 
 
@@ -265,6 +276,56 @@ def recovered_size_source(symbol: SymbolInfo, recovered: dict[int, int]) -> str:
     return ""
 
 
+def append_linker_entries(result: BinaryDiff, left_data: list[int], right_data: list[int],
+                          left_named: dict[int, bool], right_named: dict[int, bool],
+                          left_recovered: dict[int, int], right_recovered: dict[int, int]) -> None:
+    if not supports_macho_body_recovery(result.left) or not supports_macho_body_recovery(result.right) \
+            or result.left.machine != result.right.machine or result.left.bits != result.right.bits \
+            or len(result.left.function_starts) == 0 or len(result.right.function_starts) == 0:
+        return
+    names: list[str] = []
+    left_indices: dict[str, int] = {}
+    right_indices: dict[str, int] = {}
+    for index in range(len(result.left.sections)):
+        record_index(names, left_indices, right_indices, result.left.sections[index].name, index)
+    for index in range(len(result.right.sections)):
+        record_index(names, right_indices, left_indices, result.right.sections[index].name, index)
+    for section_name in names:
+        if section_name not in left_indices or left_indices[section_name] < 0 \
+                or section_name not in right_indices or right_indices[section_name] < 0:
+            continue
+        left: SectionInfo = result.left.sections[left_indices[section_name]]
+        right: SectionInfo = result.right.sections[right_indices[section_name]]
+        if not is_executable(left) or not is_executable(right):
+            continue
+        limit: int = min(min(left.size, left.file_size), min(right.size, right.file_size))
+        start_index: int = macho_start_index(result.left.function_starts, left.address)
+        for index in range(start_index, len(result.left.function_starts)):
+            left_address: int = result.left.function_starts[index]
+            offset: int = left_address - left.address
+            if offset >= limit:
+                break
+            right_address: int = right.address + offset
+            right_index: int = macho_start_index(result.right.function_starts, right_address)
+            if right_index >= len(result.right.function_starts) \
+                    or result.right.function_starts[right_index] != right_address \
+                    or (left_address in left_named and right_address in right_named):
+                continue
+            left_size: int = left_recovered[left_address] if left_address in left_recovered \
+                else macho_body_size(left_data, result.left, left_address)
+            right_size: int = right_recovered[right_address] if right_address in right_recovered \
+                else macho_body_size(right_data, result.right, right_address)
+            comparison: DiffEntry = DiffEntry(section_name, right_address, left_size, right_size,
+                                               "", left_address=left_address, right_address=right_address)
+            compare_content(comparison, left_data,
+                            executable_file_offset(result.left, left_address, left_size, len(left_data)), left_size,
+                            right_data,
+                            executable_file_offset(result.right, right_address, right_size, len(right_data)), right_size)
+            comparison.left_size_source = "reachable-return" if left_size > 0 else ""
+            comparison.right_size_source = "reachable-return" if right_size > 0 else ""
+            result.linker_entries.append(LinkerEntry(offset, comparison))
+
+
 def diff_bytes(left_data: list[int], right_data: list[int],
                match_functions: bool = False) -> BinaryDiff:
     left_info: BinaryInfo = inspect_bytes(left_data)
@@ -282,14 +343,20 @@ def diff_bytes(left_data: list[int], right_data: list[int],
     names: list[str] = []
     left_indices: dict[str, int] = {}
     right_indices: dict[str, int] = {}
+    left_named: dict[int, bool] = {}
+    right_named: dict[int, bool] = {}
     for index in range(len(left_symbols)):
         symbol: SymbolInfo = left_symbols[index]
         if symbol.defined and symbol.name != "":
             record_index(names, left_indices, right_indices, symbol.name, index)
+            if result.left.format == "Mach-O" and symbol.kind == "func":
+                left_named[symbol.address] = True
     for index in range(len(right_symbols)):
         symbol = right_symbols[index]
         if symbol.defined and symbol.name != "":
             record_index(names, right_indices, left_indices, symbol.name, index)
+            if result.right.format == "Mach-O" and symbol.kind == "func":
+                right_named[symbol.address] = True
     for name in names:
         left_index: int = left_indices[name] if name in left_indices else -1
         right_index: int = right_indices[name] if name in right_indices else -1
@@ -306,6 +373,8 @@ def diff_bytes(left_data: list[int], right_data: list[int],
             entry.status = "changed"
         result.entries.append(entry)
     append_section_diffs(result, left_data, right_data)
+    append_linker_entries(result, left_data, right_data, left_named, right_named,
+                          left_recovered, right_recovered)
     if match_functions:
         append_function_matches(result, left_data, right_data, left_symbols, right_symbols,
                                 left_indices, right_indices, left_recovered, right_recovered)

@@ -23,6 +23,9 @@ start and require a closed, bounded decoded region with a reachable
 return. Record the inferred byte extent separately from a declared
 symbol size. Keep unresolved indirect flow out of byte-based function
 matches.
+For anonymous starts, a shared section-relative offset provides a
+positional comparison only. Require a unique section name and a
+validated linker start in both images.
 
 For Dalvik, split blocks at protected-range boundaries, decoded handler
 targets, and after each protected instruction that can throw. Record the

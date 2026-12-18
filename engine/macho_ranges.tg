@@ -34,10 +34,14 @@ def macho_body_size(data: list[int], info: BinaryInfo, address: int) -> int:
     return end - address if end > address else 0
 
 
+def supports_macho_body_recovery(info: BinaryInfo) -> bool:
+    return info.format == "Mach-O" and (info.machine == "arm64" or info.machine == "x86-64")
+
+
 def recover_macho_body_sizes(data: list[int], info: BinaryInfo,
                             symbols: list[SymbolInfo]) -> dict[int, int]:
     sizes: dict[int, int] = {}
-    if info.format != "Mach-O" or (info.machine != "arm64" and info.machine != "x86-64"):
+    if not supports_macho_body_recovery(info):
         return sizes
     for index in range(len(symbols)):
         symbol: SymbolInfo = symbols[index]
