@@ -31,7 +31,9 @@ an exact symbol size where available, and preserve uncertainty about
 function extent when exporting from an FDE-bounded preview.
 For byte comparisons, report verified FDE spans as unwind coverage. Use
 exact byte equality and unique candidates to match coverage at changed
-addresses. Preserve unavailable coverage separately from changed bytes.
+addresses. Exclude overlapping spans on both sides of the overlap, including
+all starts covered by an outer span. Preserve unavailable coverage separately
+from changed bytes.
 
 For x64 PE, anchor unwind coverage to the exception directory's
 `RUNTIME_FUNCTION` records. Require a uniquely mapped span and bounded

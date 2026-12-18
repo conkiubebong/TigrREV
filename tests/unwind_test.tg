@@ -3,7 +3,7 @@
 from apps.desktop.model import AnalysisSnapshot, snapshot_from_bytes
 from apps.desktop.comparison import ComparisonInput, ComparisonView, comparison_input, comparison_view
 from engine.binary import BinaryInfo, SectionInfo, inspect_bytes
-from engine.diff import BinaryDiff, diff_bytes
+from engine.diff import BinaryDiff, diff_bytes, unwind_diff_sizes
 from engine.unwind import UnwindEvidence, decode_pointer, parse_eh_frame_hdr, read_unwind_evidence
 from sdk.plugin import PluginOutput, function_starts_report, run_plugin
 
@@ -171,7 +171,10 @@ def test_verified_fde_ranges() -> None:
     put_field(overlapping, 0x160, 4, 20)
     comparison = diff_bytes(data, overlapping, True, True)
     assert comparison.unwind_entries[0].content == "unavailable"
-    assert comparison.unwind_entries[1].content == "equal"
+    assert comparison.unwind_entries[1].content == "unavailable"
+    assert comparison.unwind_entries[1].right_size == 0
+    comparison = diff_bytes(moved, overlapping, True, True)
+    assert len(comparison.unwind_matches) == 0
     preview: AnalysisSnapshot = snapshot_from_bytes("sectionless-fde.elf", data, 0x1180)
     assert len(preview.assembly_lines) == 2 and not preview.tigr_complete
     assert "FDE bounds unwind coverage" in preview.tigr_source
@@ -199,6 +202,23 @@ def test_verified_fde_ranges() -> None:
     assert page.lines[2] == "address=4480 source=elf-eh-frame-hdr"
 
 
+def test_adjacent_and_overlapping_diff_spans() -> None:
+    evidence = UnwindEvidence()
+    evidence.starts = [0x100, 0x110, 0x120, 0x130, 0x140]
+    # Two spans are inside the first. The last two only touch earlier ends.
+    evidence.pc_ends = {0x100: 0x130, 0x110: 0x114, 0x120: 0x124, 0x130: 0x140, 0x140: 0x148}
+    sizes: dict[int, int] = unwind_diff_sizes(evidence)
+    assert len(sizes) == 2 and sizes[0x130] == 16 and sizes[0x140] == 8
+    # A rejected span can extend the overlap past the original outer span.
+    evidence.pc_ends[0x120] = 0x138
+    sizes = unwind_diff_sizes(evidence)
+    assert len(sizes) == 1 and sizes[0x140] == 8
+    # A bare start inside coverage still prevents comparing the earlier span.
+    evidence.starts = [0x100, 0x108, 0x140]
+    sizes = unwind_diff_sizes(evidence)
+    assert len(sizes) == 1 and sizes[0x140] == 8
+
+
 def test_indirect_and_bounded_uleb() -> None:
     bytes: list[int] = [0x80, 0x01, 0, 0]
     _value, consumed = decode_pointer(bytes, 0, 1, 0, 0, 64, 1)
@@ -211,5 +231,6 @@ test_absolute_table_encoding()
 test_sectionless_header_and_preview()
 test_sectionless_elf32()
 test_verified_fde_ranges()
+test_adjacent_and_overlapping_diff_spans()
 test_indirect_and_bounded_uleb()
 print("unwind tests: ok")

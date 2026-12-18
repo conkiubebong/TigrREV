@@ -212,8 +212,11 @@ and external state still matter for behavioral equivalence.
 Use `--unwind-ranges` to compare validated FDE PC spans with the same ELF
 virtual start address. This also works on sectionless ELF through
 `PT_GNU_EH_FRAME`. Comparison requires ordered starts and disjoint spans.
-When a start has no comparable span on either side, the row reports
-`unavailable`. [Linux Standard Base exception frames](https://refspecs.linuxfoundation.org/LSB_4.1.0/LSB-Core-generic/LSB-Core-generic/ehframechpt.html)
+Overlapping spans on either side are excluded from byte comparison and
+exact matching, including spans contained within another span. Adjacent
+spans may share an endpoint. Starts without comparable spans still get
+an `unavailable` row when both inputs report that start.
+[Linux Standard Base exception frames](https://refspecs.linuxfoundation.org/LSB_4.1.0/LSB-Core-generic/LSB-Core-generic/ehframechpt.html)
 
 With `--match-functions`, the CLI also pairs unique
 identical FDE byte ranges at different virtual addresses. The

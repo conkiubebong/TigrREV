@@ -443,6 +443,7 @@ def append_linker_matches(result: BinaryDiff, left_data: list[int], right_data: 
 
 def unwind_diff_sizes(evidence: UnwindEvidence) -> dict[int, int]:
     sizes: dict[int, int] = {}
+    earlier_end: int = -1
     for index in range(len(evidence.starts)):
         start: int = evidence.starts[index]
         if index + 1 < len(evidence.starts) and evidence.starts[index + 1] <= start:
@@ -450,9 +451,12 @@ def unwind_diff_sizes(evidence: UnwindEvidence) -> dict[int, int]:
         if start not in evidence.pc_ends:
             continue
         end: int = evidence.pc_ends[start]
-        # Withhold overlapping spans so each side hashes disjoint code ranges.
-        if index + 1 == len(evidence.starts) or end <= evidence.starts[index + 1]:
+        if end <= start:
+            continue
+        if start >= earlier_end and (index + 1 == len(evidence.starts) or end <= evidence.starts[index + 1]):
             sizes[start] = end - start
+        # A rejected outer span can still cover multiple later starts.
+        earlier_end = max(earlier_end, end)
     return sizes
 
 
