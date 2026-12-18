@@ -12,9 +12,10 @@ import subprocess
 SYMBOLS = (
     "stack_loop_sp", "stack_loop_fp", "stack_loop_scratch", "stack_loop_fp_scratch",
     "stack_loop_cmp_signed", "stack_loop_cmp_unsigned",
+    "stack_loop_tail_cbnz", "stack_loop_tail_cmp",
 )
 INPUT = struct.Struct("<qq")
-OUTPUT = struct.Struct("<qqqqqq")
+OUTPUT = struct.Struct("<qqqqqqqq")
 
 
 def cases() -> list[tuple[int, int]]:
@@ -36,17 +37,20 @@ def candidate_arguments(case: tuple[int, int], symbol: str) -> tuple[int, int]:
         count = -count & 0xFFFFFFFF
     if symbol in ("stack_loop_fp", "stack_loop_cmp_signed"):
         count |= 1 << 32
+    if symbol == "stack_loop_tail_cbnz":
+        count += 1
     return value, count
 
 
-def expected(value: int, count: int) -> tuple[int, int, int, int, int, int]:
+def expected(value: int, count: int) -> tuple[int, ...]:
     total = value * count
     half = struct.unpack_from("<h", struct.pack("<q", value), 4)[0]
     scratch = count * (count + 1) // 2
     signed = 0 if value < 0 else signed_i64(total)
     unsigned_iterations = max(0, count - (value & ((1 << 64) - 1)))
     return (signed_i64(total), half * count, signed_i64(total + scratch),
-            signed_i64(total - scratch), signed, count * unsigned_iterations)
+            signed_i64(total - scratch), signed, count * unsigned_iterations,
+            signed_i64(total + value), signed_i64(value * max(1, count) + scratch))
 
 
 def verify(original: Path, candidates_dir: Path | None) -> None:

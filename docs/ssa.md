@@ -337,6 +337,12 @@ width and signedness follow the encoded comparison and branch. Flag
 clobbers after `CMP` and conditions that need unmodeled flags prevent
 this structured export.
 
+The condition can also be at the end of a single loop block. TigrRev
+checks that the encoded backward branch targets the start of that block
+and that the other edge falls through toward frame release. The body runs
+before the first test. Values feeding the next iteration are copied only
+after the test takes the back edge. The same stack range checks apply.
+
 ### Private frames across loops with stack stores
 
 SSA also handles fixed-offset stores of known width and no writeback.
@@ -347,13 +353,14 @@ if its byte range is disjoint from every loop store. An overlapping store
 can still supply a later load in the same iteration when it covers that
 load. Calls and stores with unresolved addresses leave the frame unresolved.
 
-The fixture covers read-only loops, scratch stores through SP and x29, a
-signed `B.LE` after `CMP W1, #0`, and an unsigned `B.LS` with a reload of
-one compared register between `CMP` and the branch. The runner checks SP
-and x29 after each call and sets a high bit outside the W counter's low 32
-bits. QEMU, Python, and the rebuilt Linux x64 shared libraries agreed on
-978 results across 163 inputs. The checked ABI callbacks matched the same
-results. GNU `objdump` matched all 72 instructions in the six functions.
+The fixture covers read-only loops, scratch stores through SP and x29,
+signed and unsigned header comparisons, and loops with `CBNZ` or `B.GT`
+at the end. The unsigned test reloads a compared register between `CMP`
+and the branch. The runner checks SP and x29 after each call and sets a
+high bit outside the W counter's low 32 bits. QEMU, Python, and the rebuilt
+Linux x64 shared libraries agreed on 1,304 results across 163 inputs. The
+checked ABI callbacks matched the same results. GNU `objdump` matched all
+94 instructions in the eight functions.
 
 ```sh
 mkdir -p work/arm64-stack-loop
@@ -364,8 +371,9 @@ aarch64-linux-gnu-ld -static work/arm64-stack-loop/fixture.o -o work/arm64-stack
 ```powershell
 $dir = 'work/arm64-stack-loop'
 .\scripts\compare-objdump.ps1 -InputPath "$dir/fixture" -FileOffset 0xb0 `
-  -Address 0x4000b0 -InstructionCount 72 -Architecture arm64 -StrictCount
-foreach ($name in 'stack_loop_sp', 'stack_loop_fp', 'stack_loop_scratch', 'stack_loop_fp_scratch', 'stack_loop_cmp_signed', 'stack_loop_cmp_unsigned') {
+  -Address 0x4000b0 -InstructionCount 94 -Architecture arm64 -StrictCount
+foreach ($name in 'stack_loop_sp', 'stack_loop_fp', 'stack_loop_scratch', 'stack_loop_fp_scratch',
+                  'stack_loop_cmp_signed', 'stack_loop_cmp_unsigned', 'stack_loop_tail_cbnz', 'stack_loop_tail_cmp') {
     .\out\tigrrev.exe decompile-name "$dir/fixture" $name "$dir/$name.tg"
     if ($LASTEXITCODE -ne 0) { throw "Export failed for $name" }
     .\scripts\package-tigr-candidate.ps1 -CandidatePath "$dir/$name.tg" `

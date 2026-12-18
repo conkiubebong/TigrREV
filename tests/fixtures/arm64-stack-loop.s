@@ -114,8 +114,45 @@ stack_loop_cmp_unsigned:
     ret
 .size stack_loop_cmp_unsigned, .-stack_loop_cmp_unsigned
 
-.macro replay name, result, high=0
+.global stack_loop_tail_cbnz
+.type stack_loop_tail_cbnz, %function
+stack_loop_tail_cbnz:
+    sub sp, sp, #16
+    str x0, [sp]
+    eor x0, x0, x0
+.Ltail_cbnz:
+    ldr x2, [sp]
+    add x0, x0, x2
+    sub x1, x1, #1
+    cbnz x1, .Ltail_cbnz
+    add sp, sp, #16
+    ret
+.size stack_loop_tail_cbnz, .-stack_loop_tail_cbnz
+
+.global stack_loop_tail_cmp
+.type stack_loop_tail_cmp, %function
+stack_loop_tail_cmp:
+    sub sp, sp, #16
+    str x0, [sp]
+    eor x0, x0, x0
+.Ltail_cmp:
+    strh w1, [sp, #8]
+    ldr x2, [sp]
+    ldrh w3, [sp, #8]
+    add x0, x0, x2
+    add x0, x0, x3
+    sub x1, x1, #1
+    cmp x1, #0
+    b.gt .Ltail_cmp
+    add sp, sp, #16
+    ret
+.size stack_loop_tail_cmp, .-stack_loop_tail_cmp
+
+.macro replay name, result, high=0, bias=0
     ldp x0, x1, [sp]
+    .if \bias
+        add x1, x1, #\bias
+    .endif
     .if \high == 2
         cmp x0, #0
         cneg w1, w1, lt
@@ -132,11 +169,11 @@ stack_loop_cmp_unsigned:
 .endm
 
 // Each input contains a little-endian signed value and a nonnegative count.
-// Output contains six little-endian i64 results in declaration order.
+// Output contains eight little-endian i64 results in declaration order.
 .global _start
 .type _start, %function
 _start:
-    sub sp, sp, #64
+    sub sp, sp, #80
     mov x20, sp
     mov x21, #0x5aa5
     mov x29, x21
@@ -162,20 +199,22 @@ _start:
     replay stack_loop_fp_scratch, 40
     replay stack_loop_cmp_signed, 48, 2
     replay stack_loop_cmp_unsigned, 56
+    replay stack_loop_tail_cbnz, 64, 0, 1
+    replay stack_loop_tail_cmp, 72
 
     mov x19, #0
 .Lwrite:
     mov x0, #1
     add x1, sp, #16
     add x1, x1, x19
-    mov x2, #48
+    mov x2, #64
     sub x2, x2, x19
     mov x8, #64
     svc #0
     cmp x0, #0
     b.le .Lwrite_error
     add x19, x19, x0
-    cmp x19, #48
+    cmp x19, #64
     b.lo .Lwrite
     b .Lnext
 .Lread_error:
@@ -193,7 +232,7 @@ _start:
 .Lerror:
     mov x0, #1
 .Lexit:
-    add sp, x20, #48
+    add sp, x20, #80
     mov x8, #93
     svc #0
 .size _start, .-_start

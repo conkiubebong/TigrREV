@@ -71,6 +71,10 @@ For a `CMP` and `B.cond` loop guard, evaluate the predicate inside the
 loop with the header's comparison operands. Replay a signed W counter and
 an unsigned comparison across a reload. Keep a guard with clobbered flags
 or an unsupported condition unresolved.
+For an end-tested loop, verify the signed branch displacement and single
+block self-edge. Keep the first body execution unconditional. Test the
+latch against the values produced in that iteration before copying the
+next phi inputs, and replay both the first exit and repeated iterations.
 
 At an opaque call, capture operand values before applying ABI clobbers.
 For the RISC-V scalar path, define the result in `a0` and invalidate the

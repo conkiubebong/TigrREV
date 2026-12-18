@@ -138,23 +138,41 @@ class Arm64LoopFacts:
         self.uses_frame_pointer = False
 
 
+def arm64_loop_latch(graph: ControlFlowGraph, header_index: int) -> int:
+    if header_index < 1 or header_index + 1 >= len(graph.blocks):
+        return -1
+    header: BasicBlock = graph.blocks[header_index]
+    previous: BasicBlock = graph.blocks[header_index - 1]
+    if len(header.predecessors) != 2 or previous.start not in header.predecessors \
+            or len(header.successors) != 2:
+        return -1
+    latch: int = header_index if header.start in header.predecessors else header_index + 1
+    if latch + 1 >= len(graph.blocks):
+        return -1
+    exit_block: BasicBlock = graph.blocks[latch + 1]
+    if exit_block.start not in header.successors or len(exit_block.predecessors) != 1 \
+            or exit_block.predecessors[0] != header.start:
+        return -1
+    if latch != header_index:
+        body: BasicBlock = graph.blocks[latch]
+        if body.start not in header.predecessors or body.start not in header.successors \
+                or len(body.predecessors) != 1 or body.predecessors[0] != header.start \
+                or len(body.successors) != 1 or body.successors[0] != header.start:
+            return -1
+    return latch
+
+
 def arm64_loop_facts(graph: ControlFlowGraph, instructions: list[IrInstruction],
                      indices: dict[int, int], header_index: int,
                      cmp_conditions: list[str]) -> Arm64LoopFacts:
     facts: Arm64LoopFacts = Arm64LoopFacts()
-    if header_index < 1 or header_index + 2 >= len(graph.blocks):
+    latch: int = arm64_loop_latch(graph, header_index)
+    if latch < 0:
         return facts
     header: BasicBlock = graph.blocks[header_index]
-    body: BasicBlock = graph.blocks[header_index + 1]
     previous: BasicBlock = graph.blocks[header_index - 1]
-    next: BasicBlock = graph.blocks[header_index + 2]
-    if len(header.predecessors) != 2 or previous.start not in header.predecessors \
-            or body.start not in header.predecessors or len(header.successors) != 2 \
-            or next.start not in header.successors or len(next.predecessors) != 1 \
-            or next.predecessors[0] != header.start \
-            or len(body.predecessors) != 1 or body.predecessors[0] != header.start \
-            or len(body.successors) != 1 or body.successors[0] != header.start \
-            or len(previous.addresses) == 0 or len(header.addresses) == 0 or len(body.addresses) == 0:
+    body: BasicBlock = graph.blocks[latch]
+    if len(previous.addresses) == 0 or len(header.addresses) == 0 or len(body.addresses) == 0:
         return facts
     previous_tail: int = previous.addresses[len(previous.addresses) - 1]
     header_tail: int = header.addresses[len(header.addresses) - 1]
@@ -165,15 +183,16 @@ def arm64_loop_facts(graph: ControlFlowGraph, instructions: list[IrInstruction],
     guard: IrInstruction = instructions[indices[header_tail]]
     tail: IrInstruction = instructions[indices[body_tail]]
     compare_guard: bool = len(guard.reads) == 0 and guard.condition in cmp_conditions
-    if is_branch(previous_end) or is_terminal(previous_end) or guard.target != next.start \
+    guard_target: int = header.start if latch == header_index else graph.blocks[latch + 1].start
+    if is_branch(previous_end) or is_terminal(previous_end) or guard.target != guard_target \
             or not is_branch(guard.opcode) \
             or (guard.condition != "zero" and guard.condition != "nonzero" and not compare_guard) \
-            or tail.opcode != "control.jump" or tail.target != header.start:
+            or (latch != header_index and (tail.opcode != "control.jump" or tail.target != header.start)):
         return facts
     modeled: list[str] = ["nop", "reg.move", "reg.add_imm", "reg.sub_imm", "reg.add_reg", "reg.sub_reg",
                           "reg.and", "reg.orr", "reg.eor", "memory.load", "memory.store",
                           "control.branch_zero", "control.branch_nonzero", "control.branch_condition", "control.jump"]
-    for index in range(header_index, header_index + 2):
+    for index in range(header_index, latch + 1):
         for address in graph.blocks[index].addresses:
             if address not in indices:
                 return facts
@@ -196,7 +215,7 @@ def arm64_loop_facts(graph: ControlFlowGraph, instructions: list[IrInstruction],
             for register in item.writes:
                 name: str = "sp" if register == "wsp" else "x" + register[1:] if register.startswith("w") else register
                 facts.writes[name] = True
-    facts.back_index = header_index + 1
+    facts.back_index = latch
     if len(facts.stack_writes) > 0 and "sp" in facts.writes:
         facts.memory_known = False
     if facts.uses_frame_pointer and "x29" in facts.writes:

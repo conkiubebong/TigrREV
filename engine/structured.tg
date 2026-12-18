@@ -222,12 +222,12 @@ def render_loop_break(condition: str, lines: list[str], indent: str = "        "
 
 def render_trailing_loop(header: SsaBlock, initial: int, condition: str,
                          lines: list[str], symbols: list[SymbolInfo],
-                         indent: str = "    ") -> None:
+                         indent: str = "    ", omit_instruction: int = -1) -> None:
     lines.append(indent + "/* structured loop from CFG evidence */")
     render_loop_initial_values(header, initial, lines, indent)
     lines.append(indent + "while (1 == 1) {")
     body_indent: str = indent + "    "
-    render_body(header, lines, symbols, True, False, body_indent)
+    render_body(header, lines, symbols, True, False, body_indent, omit_instruction)
     render_loop_break(negate_condition(condition), lines, body_indent)
     render_loop_back_edge(header, 1 - initial, lines, body_indent)
     lines.append(indent + "}")
@@ -395,9 +395,12 @@ def render_structured_function_named_symbols(function: SsaFunction, name: str,
             unique_fallthrough: bool = len(fallthrough.predecessors) == 1 \
                 and fallthrough.predecessors[0] == block.start
             loop_compare: int = -1
-            if arm_flag_branch and target_index == index + 2 \
+            trailing_arm_loop: bool = target_index == index and block.arm64_loop_back == block.start \
+                and arm_consumes_no_flags(fallthrough)
+            leading_arm_loop: bool = target_index == index + 2 \
                     and block.arm64_loop_back == fallthrough.start \
-                    and arm_consumes_no_flags(fallthrough) and arm_consumes_no_flags(function.blocks[target_index]):
+                    and arm_consumes_no_flags(fallthrough) and arm_consumes_no_flags(function.blocks[target_index])
+            if arm_flag_branch and (trailing_arm_loop or leading_arm_loop):
                 loop_compare = arm64_cmp_index(block, last)
                 if loop_compare >= 0:
                     loop_condition = arm64_cmp_condition(block.instructions[loop_compare], last.condition)
@@ -407,7 +410,7 @@ def render_structured_function_named_symbols(function: SsaFunction, name: str,
                 if target_index == index and unique_fallthrough:
                     initial: int = loop_initial_edge(block, preheader, block.start)
                     if initial >= 0:
-                        render_trailing_loop(block, initial, loop_condition, lines, symbols)
+                        render_trailing_loop(block, initial, loop_condition, lines, symbols, "    ", loop_compare)
                         visited.append(index)
                         index = index + 1
                         continue

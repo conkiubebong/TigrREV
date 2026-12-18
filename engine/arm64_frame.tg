@@ -170,7 +170,7 @@ def arm64_frame_edge(function: SsaFunction, indices: dict[int, int], counts: lis
     if target not in indices:
         return False
     target_index: int = indices[target]
-    if target_index <= source and (target_index != source - 1 \
+    if target_index <= source and (target_index < source - 1 \
             or function.blocks[target_index].arm64_loop_back != function.blocks[source].start):
         return False
     if function.blocks[source].start not in function.blocks[target_index].predecessors:
@@ -249,7 +249,11 @@ def arm64_private_frame_branch(word: int, block: SsaBlock, item: SsaInstruction,
             delta = delta - 0x04000000
         return (word & 0xFC000000) == 0x14000000 \
             and item.target - item.address == delta * 4
-    if item.target <= item.address or item.target - item.address != ((word >> 5) & 0x7FFFF) * 4:
+    displacement: int = (word >> 5) & 0x7FFFF
+    if displacement >= 0x40000:
+        displacement = displacement - 0x80000
+    if item.target - item.address != displacement * 4 \
+            or (item.target <= item.address and (item.target != block.start or block.arm64_loop_back != block.start)):
         return False
     if (word & 0xFF000010) == 0x54000000:
         conditions: list[str] = ["eq", "ne", "cs", "cc", "mi", "pl", "vs", "vc",

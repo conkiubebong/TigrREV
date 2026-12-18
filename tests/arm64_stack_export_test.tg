@@ -177,4 +177,15 @@ check_frame(compare_loop, True, -1, pair_signature)
 compare_loop[7] = 0x54000089
 compare_loop[6] = 0xAB040063  # adds x3, x3, x4 replaces the CMP flags.
 check_frame(compare_loop, True, -1, pair_signature)
+trailing_loop: list[int] = [0xD10043FF, 0xF90003E0, 0xCA000000, 0x790013E1,
+                           0xF94003E2, 0x794013E3, 0x8B020000, 0x8B030000, 0xD1000421,
+                           0xF100003F, 0x54FFFF2C, 0x910043FF, 0xD65F03C0]
+check_frame(trailing_loop, True, 1, pair_signature, "", "", "x0_v4")
+trailing_loop[10] = 0x54FFFECC  # b.gt would execute the allocation again.
+check_frame(trailing_loop, True, -1, pair_signature)
+trailing_loop[10] = 0x54FFFF26  # b.vs requires a separate overflow model.
+check_frame(trailing_loop, True, -1, pair_signature)
+trailing_loop[10] = 0x54FFFF2C
+trailing_loop[3] = 0x790007E1  # strh w1, [sp, #2] overlaps the doubleword spill.
+check_frame(trailing_loop, True, -1, pair_signature)
 print("ARM64 private stack export tests: ok")
