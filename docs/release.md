@@ -36,9 +36,17 @@ To verify the Windows CLI from an existing release directory, run:
     -ReceiptPath work/windows-x64-receipt.json
 ```
 
-The Windows release gate builds and inspects the two Mach-O files. To gather
-runtime evidence, copy the artifact and `scripts/test-release-posix.sh` to a
-matching macOS environment, then run the appropriate command:
+The Windows release gate checks the macOS load commands and recomputes every
+SHA-256 page hash in the ad-hoc CodeDirectory of both Mach-O files. Each
+artifact record includes `macho_code_directory` with the page size, slot
+count and signed byte count. This check covers the embedded integrity
+metadata emitted by DaoMai. Publisher identity, notarization and execution
+on macOS require separate evidence.
+[Apple XNU CodeDirectory format](https://github.com/apple-oss-distributions/xnu/blob/main/osfmk/kern/cs_blobs.h)
+
+To gather runtime evidence, copy the artifact and
+`scripts/test-release-posix.sh` to a matching macOS environment, then run
+the appropriate command:
 
 ```sh
 sh scripts/test-release-posix.sh out macos-arm64 > macos-arm64-receipt.json

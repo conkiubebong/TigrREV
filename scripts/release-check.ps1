@@ -56,6 +56,9 @@ try {
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
     $artifacts = @(& (Join-Path $PSScriptRoot "verify-release-artifacts.ps1") -ArtifactDirectory out)
+    if (-not $SkipTests) {
+        & (Join-Path $repoRoot "tests\macos_code_directory_validation.ps1") -ArtifactDirectory out
+    }
     $windowsReceipt = & (Join-Path $PSScriptRoot "test-release-windows.ps1") -ArtifactDirectory out
     Assert-RuntimeReceiptArtifact $windowsReceipt $artifacts
     Write-Host "Windows portable release smoke: ok"

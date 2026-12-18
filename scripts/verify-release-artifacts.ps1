@@ -39,7 +39,7 @@ foreach ($target in $targets) {
         throw "Missing executable entry point in $($target.File)"
     }
 
-    [pscustomobject][ordered]@{
+    $record = [ordered]@{
         file = $target.File
         target = $target.Target
         role = $target.Role
@@ -49,4 +49,8 @@ foreach ($target in $targets) {
         bytes = $size
         sha256 = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant()
     }
+    if ($target.Format -eq "Mach-O") {
+        $record["macho_code_directory"] = & (Join-Path $PSScriptRoot "verify-macos-code-directory.ps1") -ArtifactPath $path
+    }
+    [pscustomobject]$record
 }
