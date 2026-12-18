@@ -36,6 +36,18 @@ def test_arm64_memory_writeback() -> None:
     assert "x1" in pre.writes
     assert "writeback=pre" in pre.effects
 
+    pair: IrInstruction = lift_arm64_instruction(
+        Instruction(0x2000, 4, "stp", "w4, wzr, [sp, #-4]"))
+    assert "arm64_stack_pair" in pair.effects and "width=32" in pair.effects
+    assert pair.memory_writes == ["stack-4", "stack"]
+    assert pair.reads == ["w4", "zero", "sp"]
+    pair_writeback: IrInstruction = lift_arm64_instruction(
+        Instruction(0x2000, 4, "stp", "x0, x1, [sp], #16"))
+    assert "arm64_stack_pair" not in pair_writeback.effects and "writeback=16" in pair_writeback.effects
+    vector_pair: IrInstruction = lift_arm64_instruction(
+        Instruction(0x2000, 4, "stp", "q0, q1, [sp]"))
+    assert "arm64_stack_pair" not in vector_pair.effects
+
     post: IrInstruction = lift_arm64_instruction(
         Instruction(0x2004, 4, "str", "w2, [sp], #4"))
     assert post.opcode == "memory.store"

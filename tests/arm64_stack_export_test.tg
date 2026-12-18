@@ -91,4 +91,14 @@ check_frame([0xD10083FF, 0x390023E0, 0x798013E0, 0x910083FF, 0xD65F03C0],
             True, -1, signature)
 check_frame([0xD10083FF, 0xB9000BE0, 0x390027E1, 0xB9400BE0, 0x910083FF, 0xD65F03C0],
             True, -1, signature)
+pair_signature: str = "def candidate(arg_x0: int, arg_x1: int) -> int:"
+check_frame([0xD10043FF, 0xA90007E0, 0xF94007E0, 0x910043FF, 0xD65F03C0],
+            True, 2, pair_signature, "arg_x1")
+check_frame([0xD10043FF, 0x290007E0, 0xB94007E0, 0x910043FF, 0xD65F03C0],
+            True, 2, pair_signature, "arg_x1 & 4294967295")
+check_frame([0xD10043FF, 0xA9007FE0, 0xF94007E0, 0x910043FF, 0xD65F03C0],
+            True, 1, signature, "0")
+# The second lane falls outside the declared frame even if only the first is read.
+check_frame([0xD10043FF, 0xA90087E0, 0xF94007E0, 0x910043FF, 0xD65F03C0],
+            True, -1, pair_signature)
 print("ARM64 private stack export tests: ok")

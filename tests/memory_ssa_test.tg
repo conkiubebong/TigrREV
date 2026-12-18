@@ -148,9 +148,27 @@ def test_arm64_stack_slice_join() -> None:
     assert "uncertain memory join" in render_function(disagreed)
 
 
+def test_arm64_pair_store() -> None:
+    check_arm64_load([0xA90007E0, 0xF94003E0], 1, "arg_x0")
+    check_arm64_load([0xA90007E0, 0xF94007E0], 1, "arg_x1")
+    check_arm64_load([0xA9007FE0, 0xF94007E0], 1, "0")
+    check_arm64_load([0x290007E0, 0xB94007E0], 1, "arg_x1")
+    check_arm64_load([0xA90007E0, 0x79801BE0], 1, "arg_x1", 32)
+    # The pair leaves a disjoint scalar spill alone.
+    check_arm64_load([0xF9000BE2, 0xA90007E0, 0xF9400BE0], 2, "arg_x2")
+    # The halfword overwrite affects only the second W lane.
+    check_arm64_load([0x290007E0, 0x79000FE2, 0xB94003E0], 2, "arg_x0")
+    check_arm64_load([0x290007E0, 0x79000FE2, 0xB94007E0], 2, "undef")
+    # A 64-bit load requires more than either W lane can prove.
+    check_arm64_load([0x290007E0, 0xF94003E0], 1, "undef")
+    # A store through a non-SP base still invalidates the evidence.
+    check_arm64_load([0xF90007E2, 0xA9000420, 0xF94007E0], 2, "undef")
+
+
 test_store_then_load()
 test_conflicting_memory_join_is_explicit()
 test_opaque_call_invalidates_memory_facts()
 test_decoded_arm64_stack_ranges()
 test_arm64_stack_slice_join()
+test_arm64_pair_store()
 print("memory SSA tests: ok")

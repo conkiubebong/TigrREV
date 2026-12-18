@@ -114,6 +114,45 @@ foreach ($name in 'slice_byte', 'slice_half', 'slice_word') {
 wsl.exe -- python3 tests/fixtures/verify-arm64-stack-slice.py "$dir/fixture" --candidate-dir $dir
 ```
 
+### Scalar pair stores in private AArch64 frames
+
+An offset-only `STP` of two W or two X registers relative to `SP` records
+two consecutive stack ranges. Each range keeps its own source value, and
+a later scalar load can read one lane or a contained slice of that lane.
+A disjoint pair store preserves earlier spill facts. An overlapping write
+invalidates the affected fact. Tigr export can eliminate the store when
+the raw encoding proves that both lanes fit in an isolated, balanced
+private frame. Pairs that update `SP`, vector pairs, and loads that would
+combine two independent facts remain conservative.
+[Arm STP instruction reference](https://support.arm.com/documentation/100076/0100/A64-Instruction-Set-Reference/A64-Data-Transfer-Instructions/STP)
+
+The source-backed fixture reloads each X lane, each W lane, and a signed
+halfword inside the second W lane. QEMU AArch64, a Python model and the
+generated Linux x64 shared libraries agreed on 2,725 results over 545
+operand pairs. The checked ABI callbacks agreed on the same cases. SSA
+and export tests also cover a disjoint spill, a write overlapping just
+one lane, and a pair whose second lane extends past the frame.
+
+```sh
+mkdir -p work/arm64-stack-pair
+aarch64-linux-gnu-as tests/fixtures/arm64-stack-pair.s -o work/arm64-stack-pair/fixture.o
+aarch64-linux-gnu-ld -static work/arm64-stack-pair/fixture.o -o work/arm64-stack-pair/fixture
+```
+
+```powershell
+$dir = 'work/arm64-stack-pair'
+.\scripts\compare-objdump.ps1 -InputPath "$dir/fixture" -FileOffset 0xb0 `
+  -Address 0x4000b0 -InstructionCount 25 -Architecture arm64 -StrictCount
+foreach ($name in 'pair_x_first', 'pair_x_second', 'pair_w_first', 'pair_w_second', 'pair_w_second_signed_half') {
+    .\out\tigrrev.exe decompile-name "$dir/fixture" $name "$dir/$name.tg"
+    if ($LASTEXITCODE -ne 0) { throw "Export failed for $name" }
+    .\scripts\package-tigr-candidate.ps1 -CandidatePath "$dir/$name.tg" `
+      -FunctionName $name -Arity 2 -ProjectDir "$dir/$name-project" -OutputPath "$dir/$name.so"
+    if ($LASTEXITCODE -ne 0) { throw "Packaging failed for $name" }
+}
+wsl.exe -- python3 tests/fixtures/verify-arm64-stack-pair.py "$dir/fixture" --candidate-dir $dir
+```
+
 ### Register joins and analysis limits
 
 Register phi inputs from completed

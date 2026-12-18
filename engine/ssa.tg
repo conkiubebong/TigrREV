@@ -250,6 +250,24 @@ def narrow_transfer_mask(effects: list[str]) -> int:
     return 0
 
 
+def record_arm64_store(state: MemoryState, instruction: IrInstruction,
+                       item: SsaInstruction, incoming_sp: str) -> None:
+    if (instruction.opcode == "memory.store" and len(instruction.memory_writes) == 1) \
+            or ("arm64_stack_pair" in instruction.effects and len(instruction.memory_writes) == 2):
+        for lane in range(len(instruction.memory_writes)):
+            key: str = arm64_stack_key(instruction.memory_writes[lane], incoming_sp, instruction.effects)
+            invalidate_arm64_store(state, key)
+            if key == "" or lane >= len(instruction.reads):
+                continue
+            register: str = instruction.reads[lane]
+            if register == "zero" or (register.startswith("x") and "width=64" in instruction.effects) \
+                    or (register.startswith("w") and narrow_transfer_mask(instruction.effects) != 0):
+                set_memory_value(state, key, item.reads[lane])
+    elif len(instruction.memory_writes) > 0 or "write_memory" in instruction.effects \
+            or instruction.opcode == "unknown" or instruction.opcode == "data.word":
+        invalidate_arm64_store(state, "")
+
+
 def contains_text(values: list[str], value: str) -> bool:
     for item in values:
         if item == value:
@@ -656,7 +674,7 @@ def apply_stack_local_promotion(block: SsaBlock) -> None:
             if word_load:
                 item.effects.append("arm64_w_load")
         elif ssa_index == 0 or ssa_index == count - 2 \
-                or item.opcode == "memory.store":
+                or item.opcode == "memory.store" or "arm64_stack_pair" in item.effects:
             item.opcode = "nop"
             item.reads = []
             item.writes = []
@@ -743,7 +761,7 @@ def build_ssa(graph: ControlFlowGraph, instructions: list[IrInstruction],
                     ssa_instruction.reads.append("0")
                 elif function.architecture == "arm64" and register.startswith("w") \
                         and ("test_width=32" in instruction.effects \
-                             or instruction.opcode == "memory.store"):
+                             or instruction.opcode == "memory.store" or "arm64_stack_pair" in instruction.effects):
                     ssa_instruction.reads.append(value_of(layout, state, "x" + register[1:]))
                 else:
                     ssa_instruction.reads.append(value_of(layout, state, register))
@@ -785,19 +803,7 @@ def build_ssa(graph: ControlFlowGraph, instructions: list[IrInstruction],
                         stored_value = ssa_instruction.reads[0]
                     set_memory_value(memory_state, memory_write, stored_value)
             if function.architecture == "arm64":
-                if instruction.opcode == "memory.store" and len(instruction.memory_writes) == 1:
-                    write_key: str = arm64_stack_key(instruction.memory_writes[0], incoming_sp,
-                                                     instruction.effects)
-                    invalidate_arm64_store(memory_state, write_key)
-                    if write_key != "" and len(instruction.reads) > 0:
-                        stored_register: str = instruction.reads[0]
-                        if stored_register == "zero" \
-                                or (stored_register.startswith("x") and "width=64" in instruction.effects) \
-                                or (stored_register.startswith("w") and narrow_transfer_mask(instruction.effects) != 0):
-                            set_memory_value(memory_state, write_key, ssa_instruction.reads[0])
-                elif len(instruction.memory_writes) > 0 or "write_memory" in instruction.effects \
-                        or instruction.opcode == "unknown" or instruction.opcode == "data.word":
-                    invalidate_arm64_store(memory_state, "")
+                record_arm64_store(memory_state, instruction, ssa_instruction, incoming_sp)
             ssa_instruction.condition = instruction.condition
             ssa_instruction.immediate = instruction.immediate
             ssa_instruction.target = instruction.target

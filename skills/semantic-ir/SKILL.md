@@ -19,6 +19,13 @@ Apply pre- and post-index writeback after capturing the address base. Treat
 unmodeled stores and unknown encodings conservatively. Replay the source-backed
 [stack fixture](../../docs/ssa.md#reloads-inside-a-wider-store) to exercise these cases.
 
+For an offset-only AArch64 `STP` relative to SP, retain the two scalar
+register values in consecutive ranges of the encoded lane width. Before
+eliminating the store from Tigr source, verify that both lanes fit inside
+the same private frame. Check both lanes, a disjoint spill and a store that
+extends past the frame in the
+[pair-store fixture](../../docs/ssa.md#scalar-pair-stores-in-private-aarch64-frames).
+
 At an opaque call, capture operand values before applying ABI clobbers.
 For the RISC-V scalar path, define the result in `a0` and invalidate the
 other caller-saved integer registers. Track undefined inputs through

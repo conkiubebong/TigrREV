@@ -1,6 +1,7 @@
 """Verify the encoded AArch64 instructions used in scalar reconstruction."""
 
 from engine.binary import read_u32
+from engine.ir import arm64_stack_slot
 from engine.ssa import SsaFunction, SsaInstruction, apply_stack_local_promotion
 from engine.symbols import SymbolInfo
 
@@ -59,7 +60,7 @@ def arm64_private_stack_access(word: int, frame_size: int, item: SsaInstruction)
     if (word & 31) > 17 or offset % width != 0 or offset > frame_size - width \
             or "width=" + str(width * 8) not in item.effects:
         return False
-    slot: str = "stack" if offset == 0 else "stack+" + str(offset)
+    slot: str = arm64_stack_slot(offset)
     operation: int = (word >> 22) & 3
     if operation == 0 and item.opcode == "memory.store":
         return len(item.memory_writes) == 1 and item.memory_writes[0] == slot
@@ -72,6 +73,30 @@ def arm64_private_stack_access(word: int, frame_size: int, item: SsaInstruction)
         return False
     value: str = item.memory_values[0]
     return value != "undef" and not value.startswith("memory_")
+
+
+def arm64_private_stack_pair(word: int, frame_size: int, item: SsaInstruction) -> bool:
+    # Require offset-only STP with SP as the base and two scalar lanes.
+    encoding: int = word & 0xFFC003E0
+    if encoding != 0xA90003E0 and encoding != 0x290003E0:
+        return False
+    if "arm64_stack_pair" not in item.effects or len(item.memory_writes) != 2:
+        return False
+    first: int = word & 31
+    second: int = (word >> 10) & 31
+    if (first > 17 and first != 31) or (second > 17 and second != 31):
+        return False
+    width: int = 8 if encoding == 0xA90003E0 else 4
+    offset: int = ((word >> 15) & 127) * width
+    if offset >= 64 * width or offset > frame_size - 2 * width:
+        return False
+    return "width=" + str(width * 8) in item.effects \
+        and item.memory_writes[0] == arm64_stack_slot(offset) \
+        and item.memory_writes[1] == arm64_stack_slot(offset + width)
+
+
+def count_arm64_store_argument(register: int, written: int, observed: int) -> int:
+    return max(observed, register + 1) if register < 8 and written & (1 << register) == 0 else observed
 
 
 def promote_arm64_private_stack(data: list[int], offset: int, size: int,
@@ -96,6 +121,12 @@ def promote_arm64_private_stack(data: list[int], offset: int, size: int,
     for index in range(1, count - 2):
         word: int = read_u32(data, offset + index * 4)
         item: SsaInstruction = block.instructions[index]
+        if item.opcode == "stack.save":
+            if not arm64_private_stack_pair(word, frame_size, item):
+                return -1
+            preserved_arguments = count_arm64_store_argument(word & 31, written_registers, preserved_arguments)
+            preserved_arguments = count_arm64_store_argument((word >> 10) & 31, written_registers, preserved_arguments)
+            continue
         if item.opcode == "memory.store" or item.opcode == "memory.load":
             if not arm64_private_stack_access(word, frame_size, item):
                 return -1
@@ -104,8 +135,7 @@ def promote_arm64_private_stack(data: list[int], offset: int, size: int,
             return -1
         register: int = word & 31
         if item.opcode == "memory.store":
-            if register < 8 and written_registers & (1 << register) == 0:
-                preserved_arguments = max(preserved_arguments, register + 1)
+            preserved_arguments = count_arm64_store_argument(register, written_registers, preserved_arguments)
         elif word != 0xD503201F:
             written_registers = written_registers | (1 << register)
     if not has_load:
