@@ -22,7 +22,7 @@ def check_private_frame(halfword_store: int, use_frame_address: bool,
 
 
 def check_frame(words: list[int], declared: bool, expected: int, signature: str,
-                expression: str = "", load_operands: str = "") -> None:
+                expression: str = "", load_operands: str = "", returned: str = "x0_v1") -> None:
     data: list[int] = []
     for word in words:
         for shift in range(4):
@@ -45,11 +45,12 @@ def check_frame(words: list[int], declared: bool, expected: int, signature: str,
     assert source.complete == (expected >= 0)
     if expected >= 0:
         assert signature in source.source
-        assert "return x0_v1" in source.source
+        assert "return " + returned in source.source
         if expression != "":
             assert "x0_v1 = " + expression in source.source
     else:
-        assert "memory operations require a target runtime adapter" in source.warnings
+        assert "memory operations require a target runtime adapter" in source.warnings \
+            or "ARM64 stack frame requires a target runtime adapter" in source.warnings
 
 
 # Valid disjoint store, overlapping store, out-of-frame store, frame address
@@ -107,4 +108,14 @@ check_frame([0xD10043FF, 0xF90007E0, 0x294103E1, 0x910043FF, 0xD65F03C0],
             True, 1, signature)
 check_frame([0xD10043FF, 0xF90003E0, 0xA94007E0, 0x910043FF, 0xD65F03C0],
             True, -1, signature)
+check_frame([0xA9BF07E0, 0xA8C103E1, 0xD65F03C0], True, 2, pair_signature)
+check_frame([0x29BE07E0, 0x28C203E1, 0xD65F03C0], True, 2, pair_signature)
+check_frame([0xA9BF07E0, 0xA8C103E1, 0xCB010000, 0xD65F03C0],
+            True, 2, pair_signature, "", "", "x0_v2")
+check_frame([0xA9BF07E0, 0xA8C103E1, 0xF94003E0, 0xD65F03C0], True, -1, pair_signature)
+check_frame([0xA9BF07E0, 0xF94007E0, 0x910043FF, 0xD65F03C0], True, 2, pair_signature)
+check_frame([0xD10043FF, 0xA90007E0, 0xA8C103E1, 0xD65F03C0], True, 2, pair_signature)
+check_frame([0xA9BF07E0, 0xA8C203E1, 0xD65F03C0], True, -1, pair_signature)
+check_frame([0xD10043FF, 0xA9BF07E0, 0xF94007E0, 0x910043FF, 0xD65F03C0],
+            True, -1, pair_signature)
 print("ARM64 private stack export tests: ok")

@@ -180,6 +180,16 @@ def test_arm64_pair_load() -> None:
     assert "unresolved pair" in render_function(missing)
 
 
+def test_arm64_pair_writeback() -> None:
+    check_arm64_load([0xA9BF07E0, 0xF94007E0], 1, "arg_x1")
+    check_arm64_load([0xA88107E0, 0xF94003E0], 1, "undef")
+    pair: SsaFunction = arm64_memory_ssa([0xA9BF07E0, 0xA8C103E1, 0xD65F03C0])
+    assert pair.blocks[0].instructions[0].memory_writes == ["stack-16", "stack-8"]
+    assert pair.blocks[0].instructions[1].memory_reads == ["stack", "stack+8"]
+    assert pair.blocks[0].instructions[1].memory_values == ["arg_x0", "arg_x1"]
+    assert pair.blocks[0].instructions[1].writes == ["x1#1", "x0#1", "sp#2"]
+
+
 test_store_then_load()
 test_conflicting_memory_join_is_explicit()
 test_opaque_call_invalidates_memory_facts()
@@ -187,4 +197,5 @@ test_decoded_arm64_stack_ranges()
 test_arm64_stack_slice_join()
 test_arm64_pair_store()
 test_arm64_pair_load()
+test_arm64_pair_writeback()
 print("memory SSA tests: ok")

@@ -75,29 +75,49 @@ def arm64_private_stack_access(word: int, frame_size: int, item: SsaInstruction)
     return value != "undef" and not value.startswith("memory_")
 
 
-def arm64_private_stack_pair(word: int, frame_size: int, item: SsaInstruction) -> bool:
-    # Require offset-only LDP or STP with SP as the base and two scalar lanes.
+def arm64_stack_pair_width(word: int) -> int:
+    encoding: int = word & 0xFE0003E0
+    if encoding == 0xA80003E0:
+        return 8
+    return 4 if encoding == 0x280003E0 else 0
+
+
+def arm64_stack_pair_delta(word: int, width: int) -> int:
+    immediate: int = (word >> 15) & 127
+    return (immediate - 128 if immediate >= 64 else immediate) * width
+
+
+def arm64_private_stack_pair(word: int, frame_size: int, item: SsaInstruction, mode: int) -> bool:
+    # Writeback is accepted only for the verified frame endpoints.
     load: bool = item.opcode == "stack.restore"
-    if load != ((word & 0x00400000) != 0):
-        return False
-    encoding: int = word & 0xFF8003E0
-    if encoding != 0xA90003E0 and encoding != 0x290003E0:
+    width: int = arm64_stack_pair_width(word)
+    if width == 0 or load != ((word & 0x00400000) != 0) or ((word >> 23) & 3) != mode:
         return False
     first: int = word & 31
     second: int = (word >> 10) & 31
     if (first > 17 and first != 31) or (second > 17 and second != 31):
         return False
-    width: int = 8 if encoding == 0xA90003E0 else 4
-    offset: int = ((word >> 15) & 127) * width
-    if offset >= 64 * width or offset > frame_size - 2 * width:
+    delta: int = arm64_stack_pair_delta(word, width)
+    offset: int = delta
+    if mode == 3:
+        if load or delta != -frame_size or "writeback=pre" not in item.effects:
+            return False
+        offset = 0
+    elif mode == 1:
+        if not load or delta != frame_size or "writeback=" + str(delta) not in item.effects:
+            return False
+        offset = 0
+    if offset < 0 or offset > frame_size - 2 * width:
         return False
     if "width=" + str(width * 8) not in item.effects:
         return False
-    first_slot: str = arm64_stack_slot(offset)
-    second_slot: str = arm64_stack_slot(offset + width)
+    encoded_offset: int = delta if mode == 3 else offset
+    first_slot: str = arm64_stack_slot(encoded_offset)
+    second_slot: str = arm64_stack_slot(encoded_offset + width)
     if load:
         if first == second or first == 31 or second == 31 or "arm64_stack_pair_load" not in item.effects \
-                or len(item.memory_values) != 2 or len(item.memory_lane_shifts) != 2 or len(item.writes) != 2 \
+                or len(item.memory_values) != 2 or len(item.memory_lane_shifts) != 2 \
+                or len(item.writes) != (3 if mode == 1 else 2) \
                 or (width == 4) != ("arm64_w_load" in item.effects):
             return False
         for value in item.memory_values:
@@ -112,10 +132,22 @@ def count_arm64_store_argument(register: int, written: int, observed: int) -> in
     return max(observed, register + 1) if register < 8 and written & (1 << register) == 0 else observed
 
 
+def arm64_frame_release_index(data: list[int], offset: int, count: int, frame_size: int) -> int:
+    # A register-only suffix may follow SP restoration, such as arithmetic on the restored pair.
+    for index in range(count - 2, 0, -1):
+        word: int = read_u32(data, offset + index * 4)
+        if word == (0x910003FF | (frame_size << 10)) or (arm64_stack_pair_width(word) > 0 \
+                and ((word >> 23) & 3) == 1 and (word & 0x00400000) != 0):
+            return index
+        if not arm64_scalar_register_word(word):
+            return -1
+    return -1
+
+
 def promote_arm64_private_stack(data: list[int], offset: int, size: int,
                                 function: SsaFunction, name: str, symbols: list[SymbolInfo]) -> int:
     """Promote a proven frame and return its observed incoming store-argument count."""
-    if size < 20 or size % 4 != 0 or function.entry % 4 != 0 \
+    if size < 12 or size % 4 != 0 or function.entry % 4 != 0 \
             or len(function.blocks) != 1 or not exact_named_function(symbols, name, function.entry, size):
         return -1
     count: int = size // 4
@@ -123,19 +155,29 @@ def promote_arm64_private_stack(data: list[int], offset: int, size: int,
     if len(block.instructions) != count or len(block.phis) != 0:
         return -1
     allocate: int = read_u32(data, offset)
+    allocate_pair: bool = (allocate & 0xFFC003FF) != 0xD10003FF
     frame_size: int = (allocate >> 10) & 4095
-    if (allocate & 0xFFC003FF) != 0xD10003FF or frame_size == 0 or frame_size % 16 != 0 \
-            or read_u32(data, offset + size - 8) != (0x910003FF | (frame_size << 10)) \
+    if allocate_pair:
+        frame_size = -arm64_stack_pair_delta(allocate, arm64_stack_pair_width(allocate))
+    if frame_size <= 0 or frame_size % 16 != 0 \
             or read_u32(data, offset + size - 4) != 0xD65F03C0:
+        return -1
+    release_index: int = arm64_frame_release_index(data, offset, count, frame_size)
+    if release_index < 0:
+        return -1
+    release_pair: bool = read_u32(data, offset + release_index * 4) != (0x910003FF | (frame_size << 10))
+    if (allocate_pair and block.instructions[0].opcode != "stack.save") \
+            or (release_pair and block.instructions[release_index].opcode != "stack.restore"):
         return -1
     has_load: bool = False
     written_registers: int = 0
     preserved_arguments: int = 0
-    for index in range(1, count - 2):
+    for index in range(0 if allocate_pair else 1, release_index + 1 if release_pair else release_index):
         word: int = read_u32(data, offset + index * 4)
         item: SsaInstruction = block.instructions[index]
         if item.opcode == "stack.save" or item.opcode == "stack.restore":
-            if not arm64_private_stack_pair(word, frame_size, item):
+            mode: int = 3 if index == 0 else 1 if index == release_index else 2
+            if not arm64_private_stack_pair(word, frame_size, item, mode):
                 return -1
             first: int = word & 31
             second: int = (word >> 10) & 31
@@ -159,5 +201,5 @@ def promote_arm64_private_stack(data: list[int], offset: int, size: int,
             written_registers = written_registers | (1 << register)
     if not has_load:
         return -1
-    apply_stack_local_promotion(block)
+    apply_stack_local_promotion(block, release_index)
     return preserved_arguments

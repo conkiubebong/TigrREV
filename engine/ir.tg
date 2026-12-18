@@ -433,7 +433,7 @@ def attach_arm64_arithmetic_modifier(ir: IrInstruction, operand: str) -> bool:
 
 
 def attach_arm64_stack_pair(ir: IrInstruction, parts: list[str], slot: str, load: bool) -> None:
-    if len(parts) != 3 or not parts[2].endswith("]") or not slot.startswith("stack"):
+    if not slot.startswith("stack") or not (parts[2].endswith("]") or parts[2].endswith("]!")):
         return
     if not is_register(parts[0]) or not is_register(parts[1]):
         return

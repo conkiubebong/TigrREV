@@ -33,6 +33,13 @@ inside the private frame. Replay exchanged destinations and an X spill
 read as two W lanes with the
 [pair-load fixture](../../docs/ssa.md#scalar-pair-loads-in-private-aarch64-frames).
 
+For pair writeback at frame boundaries, key a pre-index store by the
+updated SP and resolve a post-index load before updating SP. Check the
+encoded allocation and release sizes and preserve register-only work
+after the release. Replay the balanced frame and verify SP at the call
+boundary with the
+[writeback fixture](../../docs/ssa.md#pair-writeback-at-private-frame-boundaries).
+
 At an opaque call, capture operand values before applying ABI clobbers.
 For the RISC-V scalar path, define the result in `a0` and invalidate the
 other caller-saved integer registers. Track undefined inputs through

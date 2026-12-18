@@ -263,11 +263,15 @@ def narrow_transfer_mask(effects: list[str]) -> int:
 
 
 def record_arm64_store(state: MemoryState, instruction: IrInstruction,
-                       item: SsaInstruction, incoming_sp: str) -> None:
-    if (instruction.opcode == "memory.store" and len(instruction.memory_writes) == 1) \
-            or ("arm64_stack_pair" in instruction.effects and len(instruction.memory_writes) == 2):
+                       item: SsaInstruction, base_sp: str) -> None:
+    pair: bool = "arm64_stack_pair" in instruction.effects and len(instruction.memory_writes) == 2
+    if (instruction.opcode == "memory.store" and len(instruction.memory_writes) == 1) or pair:
         for lane in range(len(instruction.memory_writes)):
-            key: str = arm64_stack_key(instruction.memory_writes[lane], incoming_sp, instruction.effects)
+            slot: str = instruction.memory_writes[lane]
+            if pair and "writeback=pre" in instruction.effects:
+                # The caller supplies the new SP after an indexed pair store.
+                slot = "stack" if lane == 0 else "stack+8" if "width=64" in instruction.effects else "stack+4"
+            key: str = arm64_stack_key(slot, base_sp, instruction.effects)
             invalidate_arm64_store(state, key)
             if key == "" or lane >= len(instruction.reads):
                 continue
@@ -685,9 +689,10 @@ def promote_arm64_pair_load(item: SsaInstruction) -> SsaInstruction:
     return second
 
 
-def apply_stack_local_promotion(block: SsaBlock) -> None:
+def apply_stack_local_promotion(block: SsaBlock, release_index: int = -1) -> None:
     """Rewrite a proven private frame after every memory access is checked."""
     count: int = len(block.instructions)
+    release: int = count - 2 if release_index < 0 else release_index
     for ssa_index in range(count - 2, -1, -1):
         item: SsaInstruction = block.instructions[ssa_index]
         if "arm64_stack_pair_load" in item.effects:
@@ -709,7 +714,7 @@ def apply_stack_local_promotion(block: SsaBlock) -> None:
                 item.effects.append("sign_extend")
             if word_load:
                 item.effects.append("arm64_w_load")
-        elif ssa_index == 0 or ssa_index == count - 2 \
+        elif ssa_index == 0 or ssa_index == release \
                 or item.opcode == "memory.store" or "arm64_stack_pair" in item.effects:
             item.opcode = "nop"
             item.reads = []
@@ -837,7 +842,9 @@ def build_ssa(graph: ControlFlowGraph, instructions: list[IrInstruction],
                         stored_value = ssa_instruction.reads[0]
                     set_memory_value(memory_state, memory_write, stored_value)
             if function.architecture == "arm64":
-                record_arm64_store(memory_state, instruction, ssa_instruction, incoming_sp)
+                store_sp: str = value_of(layout, state, "sp") \
+                    if "arm64_stack_pair" in instruction.effects and "writeback=pre" in instruction.effects else incoming_sp
+                record_arm64_store(memory_state, instruction, ssa_instruction, store_sp)
             ssa_instruction.condition = instruction.condition
             ssa_instruction.immediate = instruction.immediate
             ssa_instruction.target = instruction.target

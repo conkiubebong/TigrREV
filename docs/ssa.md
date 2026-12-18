@@ -36,9 +36,9 @@ can reuse the fact when all predecessors carry the same covering value.
 Conflicting covering values keep the memory-join warning.
 A store through an unmodeled address, an opaque call, or an unknown encoding
 can invalidate prior memory evidence. Pair loads and stores preserve their
-pre- or post-index writeback in TigrIL, so an identical displacement after
-writeback refers to a different stack version. The pair forwarding below
-uses the fixed-offset encodings.
+pre- or post-index writeback in TigrIL. A pre-index pair store can establish
+its two facts relative to the new SP, while a post-index pair load reads
+its two facts relative to the incoming SP before the update.
 
 Regression cases cover a disjoint halfword store, an overlapping halfword
 store, and stack changes by arithmetic and by `ldp` writeback. The
@@ -123,8 +123,8 @@ a later scalar load can read one lane or a contained slice of that lane.
 A disjoint pair store preserves earlier spill facts. An overlapping write
 invalidates the affected fact. Tigr export can eliminate the store when
 the raw encoding proves that both lanes fit in an isolated, balanced
-private frame. Pairs that update `SP`, vector pairs, and loads that would
-combine two independent facts remain conservative.
+private frame. Vector pairs and loads that would combine two independent
+facts remain conservative.
 [Arm STP instruction reference](https://support.arm.com/documentation/100076/0100/A64-Instruction-Set-Reference/A64-Data-Transfer-Instructions/STP)
 
 The source-backed fixture reloads each X lane, each W lane, and a signed
@@ -162,9 +162,9 @@ load. For W destinations each result is masked to 32 bits, clearing the
 upper half of the corresponding X register. If the two W lanes read the
 low and high halves of one X spill, each carries its own bit shift.
 Promotion requires two distinct destinations, two known source values,
-and both lane ranges wholly inside the private frame. Writeback forms,
-vector pairs and pairs with a zero or repeated destination remain explicit
-in the analysis.
+and both lane ranges wholly inside the private frame. Vector pairs and
+pairs with a zero or repeated destination remain explicit in the analysis.
+The writeback case below also checks the frame endpoints.
 [Arm LDP instruction reference](https://documentation-service.arm.com/static/6245c734b059dc5ff9a8bdab#page=911)
 
 The fixture covers both X lanes, reversed destination order, and low and
@@ -192,6 +192,42 @@ foreach ($name in 'pair_load_x_first', 'pair_load_x_second', 'pair_load_x_cross'
     if ($LASTEXITCODE -ne 0) { throw "Packaging failed for $name" }
 }
 wsl.exe -- python3 tests/fixtures/verify-arm64-stack-pair-load.py "$dir/fixture" --candidate-dir $dir
+```
+
+### Pair writeback at private frame boundaries
+
+A pre-index `STP` can allocate the private frame and a post-index `LDP`
+can release it. Either endpoint can instead use the corresponding immediate
+`SUB SP` or `ADD SP`. The exporter checks the actual encoded frame size,
+16-byte alignment, both lane ranges, and matching allocation and release.
+Only register-only instructions can follow the release before `RET`.
+Writeback in the body or an unbalanced release keeps the frame warning.
+
+The W and X fixture leaves cover crossed destinations, mixed allocation
+and release forms, and arithmetic after the frame is released. The QEMU
+runner also checks that each call restores SP. The generated Linux x64
+libraries and their checked ABI callbacks matched 1,600 results over
+400 operand pairs. GNU `objdump`
+agreed across all 18 instructions in the four leaves.
+
+```sh
+mkdir -p work/arm64-stack-pair-writeback
+aarch64-linux-gnu-as tests/fixtures/arm64-stack-pair-writeback.s -o work/arm64-stack-pair-writeback/fixture.o
+aarch64-linux-gnu-ld -static work/arm64-stack-pair-writeback/fixture.o -o work/arm64-stack-pair-writeback/fixture
+```
+
+```powershell
+$dir = 'work/arm64-stack-pair-writeback'
+.\scripts\compare-objdump.ps1 -InputPath "$dir/fixture" -FileOffset 0xb0 `
+  -Address 0x4000b0 -InstructionCount 18 -Architecture arm64 -StrictCount
+foreach ($name in 'pair_wb_cross', 'pair_wb_pre', 'pair_wb_post', 'pair_wb_word') {
+    .\out\tigrrev.exe decompile-name "$dir/fixture" $name "$dir/$name.tg"
+    if ($LASTEXITCODE -ne 0) { throw "Export failed for $name" }
+    .\scripts\package-tigr-candidate.ps1 -CandidatePath "$dir/$name.tg" `
+      -FunctionName $name -Arity 2 -ProjectDir "$dir/$name-project" -OutputPath "$dir/$name.so"
+    if ($LASTEXITCODE -ne 0) { throw "Packaging failed for $name" }
+}
+wsl.exe -- python3 tests/fixtures/verify-arm64-stack-pair-writeback.py "$dir/fixture" --candidate-dir $dir
 ```
 
 ### Register joins and analysis limits
