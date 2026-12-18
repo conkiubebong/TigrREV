@@ -10,8 +10,8 @@ from apps.cli.decompile import (decompile_file, decompile_name_file, find_range,
 from engine.callgraph import callee_label, indirect_slot_target
 from engine.diff import BinaryDiff, diff_bytes
 from engine.export_policy import is_export_path_allowed
-from sdk.plugin import (PLUGIN_SDK_VERSION, PluginOutput, plugin_descriptors,
-                        run_plugin)
+from sdk.plugin import (PLUGIN_SDK_VERSION, PluginDescriptor, PluginOutput,
+                        builtin_plugins, plugin_descriptors, plugin_has_capability)
 from sdk.version import compatibility_summary
 from engine.project import ProjectState, parse_project, serialize_project
 from engine.cache import CacheIndex, build_cache_index, parse_cache, serialize_cache
@@ -106,7 +106,7 @@ def usage() -> None:
     print("       tigrrev export-tigr-index FILE OUTPUT_INDEX [MAX_FUNCTIONS] [MAX_BYTES]")
     print("       tigrrev diff LEFT RIGHT [--match-functions]")
     print("       tigrrev plugins")
-    print("       tigrrev plugin FILE NAME")
+    print("       tigrrev plugin FILE NAME [--range OFFSET COUNT | --section SECTION]")
     print("       tigrrev project-save FILE PROJECT ADDRESS NAME [SECTION] [MAX_BYTES] [SHA256]")
     print("       tigrrev project-show PROJECT")
     print("       tigrrev cache-build FILE CACHE [SHA256]")
@@ -306,13 +306,52 @@ def runtime_join_file(image_path: str, trace_path: str,
     return 0
 
 
-def run_plugin_file(path: str, name: str) -> int:
+def run_plugin_file(path: str, name: str, scope: str = "",
+                    selection: str = "", count_text: str = "") -> int:
+    registry = builtin_plugins()
+    descriptor: PluginDescriptor = registry.find(name)
+    if descriptor.name == "":
+        print("error=plugin not found: " + name)
+        return 1
+    if scope != "" and not plugin_has_capability(descriptor, "bytes.window"):
+        print("error=plugin requires whole-file input: " + name)
+        return 1
+    offset: int = 0
+    count: int = 0
+    if scope == "--range":
+        offset = parse_decimal(selection) if len(selection) <= 18 else -1
+        count = parse_decimal(count_text) if len(count_text) <= 18 else -1
+        if offset < 0 or count <= 0:
+            print("error=expected a decimal byte offset and a positive byte count")
+            return 2
+    if not fs.exists(path):
+        print("error=input file not found: " + path)
+        return 1
     data: list[int] = fs.read_bytes(path)
-    output: PluginOutput = run_plugin(name, data)
+    if scope == "--section":
+        info: BinaryInfo = inspect_bytes(data)
+        matches: int = 0
+        for section in info.sections:
+            if section.name == selection:
+                offset = section.file_offset
+                count = section.file_size
+                matches = matches + 1
+        if matches != 1:
+            print("error=section name must match exactly one section: " + selection)
+            return 1
+        if count <= 0:
+            print("error=section has no file contents: " + selection)
+            return 1
+    output: PluginOutput = PluginOutput()
+    if scope == "":
+        output = registry.run(name, data)
+    else:
+        output = registry.run_region(name, data, offset, count)
     if not output.ok:
         print("error=" + output.error)
         return 1
-    print("plugin=" + name + " lines=" + str(len(output.lines)))
+    window: str = "" if scope == "" else " file_offset=" + str(offset) + " byte_count=" + str(count)
+    print("plugin=" + name + " lines=" + str(len(output.lines)) + window)
     for line in output.lines:
         print(line)
     return 0
@@ -1893,6 +1932,11 @@ def main() -> None:
         sys.exit(list_plugins())
     if count == 3 and args[base] == "plugin":
         sys.exit(run_plugin_file(args[base + 1], args[base + 2]))
+    if count == 5 and args[base] == "plugin" and args[base + 3] == "--section":
+        sys.exit(run_plugin_file(args[base + 1], args[base + 2], "--section", args[base + 4]))
+    if count == 6 and args[base] == "plugin" and args[base + 3] == "--range":
+        sys.exit(run_plugin_file(args[base + 1], args[base + 2], "--range",
+                                 args[base + 4], args[base + 5]))
     if count == 5 and args[base] == "project-save":
         sys.exit(project_save(args[base + 1], args[base + 2],
                               args[base + 3], args[base + 4]))

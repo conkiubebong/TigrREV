@@ -293,8 +293,8 @@ def inspect_elf(data: list[int]) -> BinaryInfo:
                                      section_name_offset)
         if name == "":
             name = "section#" + str(i)
-        sections.append(SectionInfo(name, address, size,
-            file_offset, size, flags))
+        file_size: int = 0 if read_u32(data, header + 4) == 8 else size  # SHT_NOBITS
+        sections.append(SectionInfo(name, address, size, file_offset, file_size, flags))
     return BinaryInfo("ELF", bits, machine, entry, sections)
 
 

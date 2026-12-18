@@ -88,6 +88,11 @@ def test_elf64_symbols() -> None:
     sections = elf_sections(image, info)
     parse_symbol_section(image, info, sections, 2, indexed, True)
     assert len(indexed) == 4 and indexed[2].name == "foo" and indexed[3].name == "bar"
+    # The size of a NOBITS section belongs to the virtual image only.
+    put_u32(image, 256 + 64 + 4, 8)
+    nobits: BinaryInfo = inspect_bytes(image)
+    assert nobits.sections[1].size == 9
+    assert nobits.sections[1].file_size == 0
 
 
 def test_truncated_symbols() -> None:

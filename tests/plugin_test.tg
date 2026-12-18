@@ -8,7 +8,7 @@ from sdk.plugin import (PLUGIN_SDK_VERSION, PluginDescriptor, PluginOutput,
 
 descriptors = plugin_descriptors()
 assert len(descriptors) >= 3
-assert PLUGIN_SDK_VERSION == "1.1"
+assert PLUGIN_SDK_VERSION == "1.2"
 
 
 def test_descriptors() -> None:
@@ -21,6 +21,7 @@ def test_descriptors() -> None:
 
 test_descriptors()
 assert plugin_has_capability(find_plugin("strings"), "bytes.scan")
+assert plugin_has_capability(find_plugin("strings"), "bytes.window")
 assert not plugin_has_capability(find_plugin("strings"), "memory.write")
 strings: PluginOutput = run_plugin("strings",
                                   [0, 65, 66, 67, 68, 0, 88, 89, 90, 0])
@@ -74,7 +75,7 @@ def test_registry() -> None:
     writable.capabilities.append("read_only")
     writable.read_only = False
     assert registry.register(writable, fixture_plugin) == "plugin must declare read_only: writable"
-    future: PluginDescriptor = PluginDescriptor("newer", "0.1", "", ["read_only"], "1.2")
+    future: PluginDescriptor = PluginDescriptor("newer", "0.1", "", ["read_only"], "1.3")
     assert registry.register(future, fixture_plugin) == "plugin SDK incompatible: newer"
     future.sdk_version = "2.0"
     assert not plugin_sdk_compatible(future)
@@ -90,5 +91,31 @@ def test_registry() -> None:
     assert rejected.error == "plugin output exceeds 4096 lines: large"
 
 
+def test_plugin_regions() -> None:
+    registry: PluginRegistry = builtin_plugins()
+    window_plugin: PluginDescriptor = PluginDescriptor(
+        "window", "0.1", "Record the first byte", ["read_only", "bytes.window"])
+    assert registry.register(window_plugin, fixture_plugin) == ""
+    data: list[int] = [0, 65, 66, 67, 68, 0, 70, 71, 72, 73]
+    scoped: PluginOutput = registry.run_region("strings", data, 6, 4)
+    assert scoped.ok and len(scoped.lines) == 1 and scoped.lines[0] == "FGHI"
+    scoped = registry.run_region("window", data, 1, 1)
+    assert scoped.ok and len(scoped.lines) == 1 and scoped.lines[0] == "first=65"
+    assert data[1] == 65
+    scoped = registry.run_region("symbols", data, 0, 1)
+    assert scoped.error.find("requires whole-file") >= 0
+    scoped = registry.run_region("missing", data, 0, 1)
+    assert scoped.error.find("not found") >= 0
+    assert not registry.run_region("window", data, 0, 0).ok
+    assert not registry.run_region("window", data, -1, 1).ok
+    assert not registry.run_region("window", data, len(data), 1).ok
+    assert not registry.run_region("window", data, 1, 9223372036854775807).ok
+    large: PluginDescriptor = PluginDescriptor("large-window", "0.1", "", ["read_only", "bytes.window"])
+    assert registry.register(large, oversized_plugin) == ""
+    scoped = registry.run_region("large-window", data, 0, 1)
+    assert scoped.error.find("exceeds 4096 lines") >= 0
+
+
 test_registry()
+test_plugin_regions()
 print("plugin tests: ok")

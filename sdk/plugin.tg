@@ -101,6 +101,12 @@ class PluginRegistration:
         self.handler = handler
 
 
+def plugin_error(message: str) -> PluginOutput:
+    output: PluginOutput = PluginOutput()
+    output.error = message
+    return output
+
+
 class PluginRegistry:
     entries: list[PluginRegistration]
 
@@ -144,17 +150,26 @@ class PluginRegistry:
     def run(self, name: str, data: list[int]) -> PluginOutput:
         index: int = self.index_of(name)
         if index < 0:
-            missing: PluginOutput = PluginOutput()
-            missing.error = "plugin not found: " + name
-            return missing
+            return plugin_error("plugin not found: " + name)
+        return self._run_window(index, data, 0, len(data))
+
+    def run_region(self, name: str, data: list[int], offset: int, count: int) -> PluginOutput:
+        index: int = self.index_of(name)
+        if index < 0:
+            return plugin_error("plugin not found: " + name)
+        if not plugin_has_capability(self.entries[index].descriptor, "bytes.window"):
+            return plugin_error("plugin requires whole-file input: " + name)
+        if offset < 0 or count <= 0 or offset > len(data) or count > len(data) - offset:
+            return plugin_error("plugin byte range is outside the input: " + name)
+        return self._run_window(index, data, offset, count)
+
+    def _run_window(self, index: int, data: list[int], offset: int, count: int) -> PluginOutput:
         entry: PluginRegistration = self.entries[index]
         handler: Callable[[list[int]], PluginOutput] = entry.handler
-        input_bytes: list[int] = data[:len(data)]
+        input_bytes: list[int] = data[offset:offset + count]
         output: PluginOutput = handler(input_bytes)
         if len(output.lines) > 4096:
-            rejected: PluginOutput = PluginOutput()
-            rejected.error = "plugin output exceeds 4096 lines: " + name
-            return rejected
+            return plugin_error("plugin output exceeds 4096 lines: " + entry.descriptor.name)
         return output
 
 
@@ -186,7 +201,7 @@ def run_symbols(data: list[int]) -> PluginOutput:
 def builtin_plugins() -> PluginRegistry:
     registry: PluginRegistry = PluginRegistry()
     strings: PluginDescriptor = PluginDescriptor("strings", "0.1", "Extract printable byte strings",
-                                                ["bytes.scan", "read_only"])
+                                                ["bytes.scan", "bytes.window", "read_only"])
     sections: PluginDescriptor = PluginDescriptor("sections", "0.1", "Report bounded binary sections",
                                                  ["binary.inspect", "read_only"])
     symbols: PluginDescriptor = PluginDescriptor("symbols", "0.1", "Report bounded symbol metadata",
