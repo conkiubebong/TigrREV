@@ -3,7 +3,8 @@ param(
     [string]$InputPath,
     [int]$Iterations = 3,
     [string]$OutputPath = "",
-    [switch]$IncludeAnalyzeReplay
+    [switch]$IncludeAnalyzeReplay,
+    [switch]$IncludeWorkerReplay
 )
 
 $ErrorActionPreference = "Stop"
@@ -18,7 +19,8 @@ if ($LASTEXITCODE -ne 0 -or $compilerVersion -eq "") { throw "Could not identify
 $rows = @()
 
 function New-BenchmarkRow([string]$label, [string]$inputSha256,
-                          [string]$executableSha256, [double[]]$samples) {
+                          [string]$executableSha256, [double[]]$samples,
+                          [int[]]$pendingFrames = @()) {
     return [pscustomobject]@{
         Command = $label
         Iterations = $samples.Count
@@ -31,6 +33,8 @@ function New-BenchmarkRow([string]$label, [string]$inputSha256,
         MaxMs = [math]::Round((($samples | Measure-Object -Maximum).Maximum), 3)
         Compiler = $compilerVersion
         BuildMode = "release"
+        MinPendingFrames = $(if ($pendingFrames.Count) { ($pendingFrames | Measure-Object -Minimum).Minimum })
+        MaxPendingFrames = $(if ($pendingFrames.Count) { ($pendingFrames | Measure-Object -Maximum).Maximum })
     }
 }
 
@@ -54,22 +58,44 @@ function Measure-Executable([string]$label, [string]$program,
     New-BenchmarkRow $label $inputSha256 $executableSha256 $samples
 }
 
-function Measure-AnalyzeReplay([string]$program) {
+function Measure-AnalyzeReplay([string]$program, [bool]$worker) {
     $executableSha256 = (Get-FileHash -LiteralPath $program -Algorithm SHA256).Hash
     $samples = [ordered]@{ click = @(); model = @(); frame = @() }
+    $replayArgs = @($resolvedInput)
+    $prefix = "ui-analyze"
+    if ($worker) {
+        $samples = [ordered]@{ click = @(); 'first-frame' = @(); 'longest-pending-frame' = @(); 'result-frame' = @() }
+        $replayArgs += '--worker'
+        $prefix = "ui-worker"
+    }
+    $pendingFrames = @()
     for ($iteration = 0; $iteration -lt $Iterations; $iteration++) {
-        $output = & $program $resolvedInput
+        $output = & $program @replayArgs
         if ($LASTEXITCODE -ne 0) { throw "Analyze replay failed: $output" }
         $timings = @{}
+        $frames = 0
         foreach ($line in $output) {
-            if ($line -cnotmatch '^(click|model|frame)_us=([0-9]+)$' -or
-                    $timings.ContainsKey($Matches[1])) {
+            if ($worker -and $frames -eq 0 -and $line -cmatch '^pending_frames=([1-9][0-9]*)$') {
+                $frames = [int]$Matches[1]
+                continue
+            }
+            if ($line -cnotmatch '^([a-z-]+)_us=([0-9]+)$' -or
+                    -not $samples.Contains($Matches[1]) -or $timings.ContainsKey($Matches[1])) {
                 throw "Invalid Analyze replay measurement: $line"
             }
             $timings[$Matches[1]] = [long]$Matches[2]
         }
-        if ($timings.Count -ne $samples.Count -or $timings.model + $timings.frame -gt $timings.click) {
+        if ($timings.Count -ne $samples.Count) {
             throw "Analyze replay timing phases are incomplete or inconsistent"
+        }
+        if ($worker) {
+            if ($frames -eq 0 -or $timings['first-frame'] + $timings['result-frame'] -gt $timings.click -or
+                    $timings['longest-pending-frame'] + $timings['result-frame'] -gt $timings.click) {
+                throw "Invalid background Analyze replay timings"
+            }
+            $pendingFrames += $frames
+        } elseif ($timings.model + $timings.frame -gt $timings.click) {
+            throw "Analyze replay timing phases are inconsistent"
         }
         foreach ($phase in $timings.Keys) {
             $samples[$phase] += $timings[$phase] / 1000.0
@@ -79,7 +105,7 @@ function Measure-AnalyzeReplay([string]$program) {
         throw "The UI benchmark executable changed during the Analyze replay"
     }
     foreach ($phase in $samples.Keys) {
-        New-BenchmarkRow "ui-analyze-$phase" $hash $executableSha256 $samples[$phase]
+        New-BenchmarkRow "$prefix-$phase" $hash $executableSha256 $samples[$phase] $pendingFrames
     }
 }
 
@@ -97,11 +123,12 @@ try {
     if ($LASTEXITCODE -ne 0) { throw "desktop model build failed" }
     $rows += Measure-Executable "ui-smoke" $uiExecutable @() ""
     $rows += Measure-Executable "desktop-model" $modelExecutable @($resolvedInput) $hash
-    if ($IncludeAnalyzeReplay) {
+    if ($IncludeAnalyzeReplay -or $IncludeWorkerReplay) {
         $replayExecutable = Join-Path $benchmarkRoot "ui-replay-benchmark.exe"
         & daomai build --strict --release apps\desktop\ui_replay_benchmark.tg --path . -o $replayExecutable
         if ($LASTEXITCODE -ne 0) { throw "Analyze replay build failed" }
-        $rows += Measure-AnalyzeReplay $replayExecutable
+        if ($IncludeAnalyzeReplay) { $rows += Measure-AnalyzeReplay $replayExecutable $false }
+        if ($IncludeWorkerReplay) { $rows += Measure-AnalyzeReplay $replayExecutable $true }
     }
 }
 finally {
@@ -123,6 +150,6 @@ if ($parent -ne "") { New-Item -ItemType Directory -Force -Path $parent | Out-Nu
 $rows | Export-Csv -LiteralPath $OutputPath
 Write-Host ("input=" + $resolvedInput)
 Write-Host ("sha256=" + $hash)
-$rows | Format-Table -AutoSize | Out-String | Write-Host
+$rows | Format-Table Command, Iterations, MinMs, AvgMs, MaxMs, MinPendingFrames, MaxPendingFrames -AutoSize | Out-String | Write-Host
 Write-Host ("results=" + $OutputPath)
 Write-Host "UI benchmark artifacts are local and ignored by Git"

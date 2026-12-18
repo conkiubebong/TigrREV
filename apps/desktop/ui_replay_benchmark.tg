@@ -1,12 +1,14 @@
 """Measure a native Analyze click through model refresh and software drawing."""
 
 import sys
+from apps.desktop.analysis_worker import AnalysisJob, analysis_worker
 from apps.desktop.model import AnalysisSnapshot, snapshot_from_file
 from apps.desktop.shell import ShellState, shell_frame
 from daomaiui.core.context import Ui
 from daomaiui.core.types import DUI_BTN_PRIMARY, UiInput
 from daomaiui.platform.win32 import dui_win32_ticks, dui_win32_ticks_per_second
 from daomaiui.render.raster import UiFramebuffer, dui_render
+from win32.clock import Sleep
 
 
 def draw_frame(ui: Ui, input_state: UiInput, state: ShellState,
@@ -18,11 +20,55 @@ def draw_frame(ui: Ui, input_state: UiInput, state: ShellState,
     dui_render(framebuffer, ui.draw)
 
 
-def main() -> None:
-    if len(sys.argv) != 2:
-        print("usage: ui_replay_benchmark FILE")
+def measure_worker(path: str, original: AnalysisSnapshot, state: ShellState,
+                   ui: Ui, input_state: UiInput, framebuffer: UiFramebuffer,
+                   start: int, frequency: int) -> None:
+    job: AnalysisJob = AnalysisJob()
+    state.status = "Analyzing file…"
+    state.analysis_busy = True
+    submitted: int = dui_win32_ticks()
+    job.submit(path, 0, "", 0, "", "", -1)
+    pending_frames: int = 0
+    first_frame: int = 0
+    longest_pending_frame: int = 0
+    while dui_win32_ticks() - submitted < 60 * frequency:
+        step_start: int = dui_win32_ticks()
+        refreshed = job.poll()
+        if refreshed is not None:
+            state.apply_snapshot(refreshed)
+        state.analysis_busy = job.working()
+        draw_frame(ui, input_state, state, framebuffer)
+        step_end: int = dui_win32_ticks()
+        if refreshed is not None:
+            job.close()
+            assert pending_frames > 0 and not state.analysis_busy
+            assert refreshed.file_name == original.file_name and refreshed.status == original.status
+            assert refreshed.format == original.format and refreshed.machine == original.machine
+            assert refreshed.pseudocode_lines == original.pseudocode_lines
+            assert refreshed.tigr_source == original.tigr_source
+            assert state.action == "" and len(ui.draw.cmds) > 0
+            print("click_us=" + str((step_end - start) * 1000000 // frequency))
+            print("first-frame_us=" + str(first_frame * 1000000 // frequency))
+            print("longest-pending-frame_us=" + str(longest_pending_frame * 1000000 // frequency))
+            print("result-frame_us=" + str((step_end - step_start) * 1000000 // frequency))
+            print("pending_frames=" + str(pending_frames))
+            return
+        if pending_frames == 0:
+            first_frame = step_end - submitted
+        pending_frames += 1
+        longest_pending_frame = max(longest_pending_frame, step_end - step_start)
+        Sleep(u32(16))
+    job.close()
+    print("Analyze replay worker timed out")
+    sys.exit(1)
+
+
+def main(args: list[str]) -> None:
+    worker: bool = len(args) == 3 and args[2] == "--worker"
+    if len(args) != 2 and not worker:
+        print("usage: ui_replay_benchmark FILE [--worker]")
         sys.exit(2)
-    path: str = sys.argv[1]
+    path: str = args[1]
     original: AnalysisSnapshot = snapshot_from_file(path)
     if original.format == "unknown":
         print("unsupported or malformed input")
@@ -54,6 +100,9 @@ def main() -> None:
     input_state.pointer_button(DUI_BTN_PRIMARY, False)
     draw_frame(ui, input_state, state, framebuffer)
     assert state.action == "analyze", "Analyze did not run on release"
+    if worker:
+        measure_worker(path, original, state, ui, input_state, framebuffer, start, frequency)
+        return
     model_start: int = dui_win32_ticks()
     refreshed: AnalysisSnapshot = snapshot_from_file(path)
     assert refreshed.format == original.format and refreshed.machine == original.machine
@@ -69,4 +118,8 @@ def main() -> None:
     print("frame_us=" + str((finish - frame_start) * 1000000 // frequency))
 
 
-main()
+args: list[str] = sys.argv
+if len(args) > 1 and args[1] == "--analysis-worker":
+    sys.exit(analysis_worker(args))
+else:
+    main(args)

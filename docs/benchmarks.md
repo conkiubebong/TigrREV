@@ -69,6 +69,47 @@ The replay measures direct model work in-process after the first frame. It
 excludes production analysis worker launch and snapshot transport, OS input
 delivery, window presentation, dirty-region optimizations, and display latency.
 
+### Background Analyze replay
+
+Pass `-IncludeWorkerReplay` to measure the same click using the Windows
+desktop's `AnalysisJob` and snapshot transport. The headless shell draws
+while polling the worker, with a requested 16 ms pause between pending
+frames. The run checks that the returned pseudocode and Tigr source match
+the initial snapshot of the same input.
+
+```powershell
+.\scripts\benchmark-ui.ps1 -InputPath work/arm64-stack-signed/fixture `
+  -Iterations 7 -IncludeAnalyzeReplay -IncludeWorkerReplay `
+  -OutputPath work/desktop-worker-bench/arm64-fixture.csv
+```
+
+| Command | Measured interval |
+| --- | --- |
+| `ui-worker-click` | Pointer press through the rasterized result frame, including polling pauses. |
+| `ui-worker-first-frame` | Request submission through the first pending frame, including worker launch. |
+| `ui-worker-longest-pending-frame` | Longest poll-and-draw step before result arrival, excluding the pause between frames. |
+| `ui-worker-result-frame` | Poll, read the snapshot report, apply it, and draw the result frame. |
+
+`MinPendingFrames` and `MaxPendingFrames` show how many pending frames were
+drawn per click across the iterations. A pending frame still consumes UI
+processing time. OS input delivery, window presentation, and display
+latency are outside the harness.
+
+The following Windows x64 runs used DaoMai 0.2.29 and seven iterations per
+mode. The direct replay ran before the background replay for each input.
+
+| Input | Direct click mean ms | Worker click mean ms | Slowest pending worker frame ms | Slowest result frame ms | Pending frames |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| AArch64 signed-stack fixture | 8.389 | 80.119 | 15.180 | 10.007 | 2 |
+| DEX rethrow fixture | 12.085 | 96.852 | 24.932 | 17.552 | 2–3 |
+| Authorized `libnzxkjmfw.so` | 102.974 | 203.535 | 21.925 | 28.041 | 4–5 |
+| Authorized `libmediapage.so` | 262.562 | 360.937 | 27.373 | 43.007 | 8–10 |
+
+The worker's process startup and report handoff add latency to the result.
+The pending-frame measurements show how long the shell spends on individual
+updates while it waits. The CSV files with input and executable digests
+remain under ignored `work/desktop-worker-bench/`.
+
 ## In-process native engine timings
 
 Use `-EngineByteCount` with `-FunctionAddress` to time stages of the engine
