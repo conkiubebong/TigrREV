@@ -33,6 +33,7 @@ def last_instruction(block: SsaBlock) -> SsaInstruction:
         result.memory_writes.append(value)
     for value in source.memory_values:
         result.memory_values.append(value)
+    result.memory_shift = source.memory_shift
     result.condition = source.condition
     result.immediate = source.immediate
     result.target = source.target

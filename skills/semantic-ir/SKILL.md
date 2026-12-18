@@ -11,11 +11,13 @@ register aliases and Dalvik numeric slots on their existing paths. Compare
 complete IR and pseudocode reports before and after changing lookup code.
 
 For an AArch64 stack spill, key the byte range by the incoming `SP` version.
-Forward a 64-bit integer store only to a matching 64-bit load. Invalidate an
-overlapping store even when it is narrower or has a different displacement.
+Limit forwarding to an exact or entirely contained load from a single
+known integer store. For a little-endian contained load, shift by the byte
+displacement before masking or sign extension. Invalidate an overlapping
+store even when it is narrower or has a different displacement.
 Apply pre- and post-index writeback after capturing the address base. Treat
 unmodeled stores and unknown encodings conservatively. Replay the source-backed
-[stack fixture](../../docs/ssa.md) to exercise these cases.
+[stack fixture](../../docs/ssa.md#reloads-inside-a-wider-store) to exercise these cases.
 
 At an opaque call, capture operand values before applying ABI clobbers.
 For the RISC-V scalar path, define the result in `a0` and invalidate the

@@ -371,8 +371,9 @@ def render_pointer_auth(instruction: SsaInstruction) -> str:
     return "return " + call + ";" if returns else first(instruction.writes, "unknown") + " = " + call + ";"
 
 
-def extended_load_value(source: str, mask: int, effects: list[str]) -> str:
-    value: str = source + " & " + str(mask)
+def extended_load_value(source: str, mask: int, effects: list[str], shift: int) -> str:
+    extracted: str = "(" + source + " >> " + str(shift) + ")" if shift > 0 else source
+    value: str = extracted + " & " + str(mask)
     if "sign_extend" in effects:
         sign: str = str((mask >> 1) + 1)
         value = "((" + value + ") ^ " + sign + ") - " + sign
@@ -411,7 +412,8 @@ def render_memory_load(instruction: SsaInstruction, destination: str, source: st
     if resolved_memory != "undef":
         mask: int = narrow_transfer_mask(instruction.effects)
         if "arm64_w_load" in instruction.effects or "arm64_signed_load" in instruction.effects:
-            return destination + " = " + extended_load_value(resolved_memory, mask, instruction.effects) \
+            return destination + " = " + extended_load_value(
+                resolved_memory, mask, instruction.effects, instruction.memory_shift) \
                 + "; /* " + memory_read + " */"
         if memory_name == "memory":
             return destination + " = " + resolved_memory + "; /* " \
@@ -443,7 +445,8 @@ def render_instruction_with_symbols(instruction: SsaInstruction,
     if instruction.opcode == "reg.move":
         return render_move(instruction, destination, source)
     if instruction.opcode == "reg.extend_load":
-        return destination + " = " + extended_load_value(source, instruction.immediate, instruction.effects) + ";"
+        return destination + " = " + extended_load_value(
+            source, instruction.immediate, instruction.effects, instruction.memory_shift) + ";"
     if instruction.opcode == "reg.mvn":
         return destination + " = " + result_expression(
             instruction, "~(" + register_operand(instruction, source) + ")") + ";"

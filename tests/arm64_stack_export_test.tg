@@ -78,7 +78,13 @@ check_frame([0xD10083FF, 0x780083E0, 0x78C083E0, 0x910083FF, 0xD65F03C0],
             True, 1, signature, "(((arg_x0 & 65535) ^ 32768) - 32768) & 4294967295", "w0, [sp, #8]")
 check_frame([0xD10083FF, 0xB9000BE0, 0xB9800BE0, 0x910083FF, 0xD65F03C0],
             True, 1, signature, "((arg_x0 & 4294967295) ^ 2147483648) - 2147483648", "x0, [sp, #8]")
-# A mismatched width or overlapping store leaves the reload unresolved.
+check_frame([0xD10083FF, 0xF90007E0, 0xB9400FE0, 0x910083FF, 0xD65F03C0],
+            True, 1, signature, "(arg_x0 >> 32) & 4294967295", "w0, [sp, #12]")
+check_frame([0xD10083FF, 0xF90007E0, 0x39403FE0, 0x910083FF, 0xD65F03C0],
+            True, 1, signature, "(arg_x0 >> 56) & 255", "w0, [sp, #15]")
+check_frame([0xD10083FF, 0xF90007E0, 0x79801FE0, 0x910083FF, 0xD65F03C0],
+            True, 1, signature, "(((arg_x0 >> 48) & 65535) ^ 32768) - 32768", "x0, [sp, #14]")
+# Incomplete containment or an overlapping store leaves the reload unresolved.
 check_frame([0xD10083FF, 0xB9000BE0, 0xF94007E0, 0x910083FF, 0xD65F03C0],
             True, -1, signature)
 check_frame([0xD10083FF, 0x390023E0, 0x798013E0, 0x910083FF, 0xD65F03C0],

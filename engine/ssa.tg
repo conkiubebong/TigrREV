@@ -27,6 +27,7 @@ class SsaInstruction:
     memory_reads: list[str]
     memory_writes: list[str]
     memory_values: list[str]
+    memory_shift: int
     condition: str
     immediate: int
     target: int
@@ -44,6 +45,7 @@ class SsaInstruction:
         self.memory_reads = []
         self.memory_writes = []
         self.memory_values = []
+        self.memory_shift = 0
         self.condition = ""
         self.immediate = 0
         self.target = 0
@@ -215,6 +217,27 @@ def invalidate_arm64_store(state: MemoryState, key: str) -> None:
         if previous[0] != written[0] or (start < previous_start + int(previous[2])
                                         and previous_start < end):
             state.values[index] = "undef"
+
+
+def resolve_arm64_stack_load(state: MemoryState, key: str, load: SsaInstruction) -> str:
+    exact: str = memory_value(state, key)
+    if exact != "undef" or key == "":
+        return exact
+    requested: list[str] = key.split("/")
+    start: int = int(requested[1])
+    end: int = start + int(requested[2])
+    for index in range(len(state.slots)):
+        value: str = state.values[index]
+        if value == "undef":
+            continue
+        stored: list[str] = state.slots[index].split("/")
+        stored_start: int = int(stored[1])
+        if stored[0] == requested[0] and stored_start <= start and end <= stored_start + int(stored[2]):
+            # The byte displacement is measured from the little-endian store.
+            if not value.startswith("memory_"):
+                load.memory_shift = (start - stored_start) * 8
+            return value
+    return "undef"
 
 
 def narrow_transfer_mask(effects: list[str]) -> int:
@@ -751,7 +774,9 @@ def build_ssa(graph: ControlFlowGraph, instructions: list[IrInstruction],
                                 and len(instruction.writes) > 0 and instruction.writes[0].startswith("x") \
                                 and "width=64" in instruction.effects):
                             read_key = arm64_stack_key(memory_read, incoming_sp, instruction.effects)
-                    ssa_instruction.memory_values.append(memory_value(memory_state, read_key))
+                        ssa_instruction.memory_values.append(resolve_arm64_stack_load(memory_state, read_key, ssa_instruction))
+                    else:
+                        ssa_instruction.memory_values.append(memory_value(memory_state, read_key))
             for memory_write in instruction.memory_writes:
                 ssa_instruction.memory_writes.append(memory_write)
                 if function.architecture != "arm64":

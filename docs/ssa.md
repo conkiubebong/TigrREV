@@ -21,13 +21,19 @@ into an explicit uncertain-memory read, and Tigr source export reports a
 semantic-gap warning instead of emitting the slot expression as if it were a
 known value.
 
-For AArch64 scalar stack spills, an integer store can supply a later
-load when the incoming `SP` version, displacement, and width agree. For
-8-, 16-, and 32-bit loads, the renderer masks the value to the transfer
-width and applies the encoded sign extension. A W destination clears the
-upper half of the corresponding X register.
+For little-endian AArch64 scalar stack spills, an integer store can supply
+a later load when both use the same incoming `SP` version and the store
+contains the entire load range. SSA retains the stored value and the
+load's bit shift from the start of the store. For 8-, 16-, and 32-bit
+loads, the renderer shifts before masking to the transfer width and
+applying the encoded sign extension. A W destination clears the upper half
+of the corresponding X register. Private-frame promotion carries the same
+shift into exported Tigr source.
 Disjoint immediate stack stores preserve the fact. Overlapping stores
-invalidate it, and loads of a different width require their own evidence.
+invalidate it. The resolver needs a single containing store and leaves
+loads that span separate stores unresolved. At a join, a contained load
+can reuse the fact when all predecessors carry the same covering value.
+Conflicting covering values keep the memory-join warning.
 A store through an unmodeled address, an opaque call, or an unknown encoding
 can invalidate prior memory evidence. Pair loads and stores preserve their
 pre- or post-index writeback in TigrIL, so an identical displacement after
@@ -78,6 +84,37 @@ with TigrRev on the instruction boundaries and all five signed-load
 operands. Each generated Linux x86-64 export and checked ABI callback
 matched QEMU on 4,137 inputs per function. The inputs include sign-bit
 boundaries for all three transfer widths.
+
+### Reloads inside a wider store
+
+The slice fixture stores a doubleword and reloads an unsigned byte, a
+signed halfword, or an unsigned word at offsets 1, 2, and 4 inside it.
+QEMU AArch64, the Python byte model and the three generated Linux x64
+shared libraries agreed on 822 results from 274 inputs. Regression tests
+also cover a load that crosses the store boundary, an intervening
+overwrite, an opaque call and a join with conflicting incoming values.
+
+```sh
+mkdir -p work/arm64-stack-slice
+aarch64-linux-gnu-as tests/fixtures/arm64-stack-slice.s -o work/arm64-stack-slice/fixture.o
+aarch64-linux-gnu-ld -static work/arm64-stack-slice/fixture.o -o work/arm64-stack-slice/fixture
+```
+
+```powershell
+$dir = 'work/arm64-stack-slice'
+.\scripts\compare-objdump.ps1 -InputPath "$dir/fixture" -FileOffset 0xb0 `
+  -Address 0x4000b0 -InstructionCount 15 -Architecture arm64 -StrictCount
+foreach ($name in 'slice_byte', 'slice_half', 'slice_word') {
+    .\out\tigrrev.exe decompile-name "$dir/fixture" $name "$dir/$name.tg"
+    if ($LASTEXITCODE -ne 0) { throw "Export failed for $name" }
+    .\scripts\package-tigr-candidate.ps1 -CandidatePath "$dir/$name.tg" `
+      -FunctionName $name -Arity 1 -ProjectDir "$dir/$name-project" -OutputPath "$dir/$name.so"
+    if ($LASTEXITCODE -ne 0) { throw "Packaging failed for $name" }
+}
+wsl.exe -- python3 tests/fixtures/verify-arm64-stack-slice.py "$dir/fixture" --candidate-dir $dir
+```
+
+### Register joins and analysis limits
 
 Register phi inputs from completed
 back-edges are refreshed after the forward pass, so loop-carried values are

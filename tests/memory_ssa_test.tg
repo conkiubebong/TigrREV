@@ -97,15 +97,20 @@ def test_opaque_call_invalidates_memory_facts() -> None:
     assert source.source.find("memory effects after an opaque call") >= 0
 
 
-def check_arm64_load(words: list[int], load_index: int, expected: str) -> None:
+def arm64_memory_ssa(words: list[int]) -> SsaFunction:
     data: list[int] = []
     for word in words:
         for shift in range(4):
             data.append((word >> (shift * 8)) & 255)
     decoded = decode_block(data, 0, 0x4000, len(words))
     instructions = lift_arm64_block(decoded)
-    function = build_ssa(build_cfg(instructions), instructions)
+    return build_ssa(build_cfg(instructions), instructions)
+
+
+def check_arm64_load(words: list[int], load_index: int, expected: str, expected_shift: int = 0) -> None:
+    function: SsaFunction = arm64_memory_ssa(words)
     assert function.blocks[0].instructions[load_index].memory_values[0] == expected
+    assert function.blocks[0].instructions[load_index].memory_shift == expected_shift
 
 
 def test_decoded_arm64_stack_ranges() -> None:
@@ -118,12 +123,34 @@ def test_decoded_arm64_stack_ranges() -> None:
     # A register-based store and an unknown word each invalidate the slot.
     check_arm64_load([0xF90007E0, 0xF9000041, 0xF94007E0], 2, "undef")
     check_arm64_load([0xF90007E0, 0xFFFFFFFF, 0xF94007E0], 2, "undef")
-    # A 32-bit load must not consume the untruncated 64-bit value.
-    check_arm64_load([0xF90007E0, 0xB9400BE0], 1, "undef")
+    # A narrow read can use a single containing store, with its own width and byte offset.
+    check_arm64_load([0xF90007E0, 0xB9400BE0], 1, "arg_x0")
+    check_arm64_load([0xF90007E0, 0xB9400FE0], 1, "arg_x0", 32)
+    check_arm64_load([0xF90007E0, 0x39403FE0], 1, "arg_x0", 56)
+    check_arm64_load([0xF90007E0, 0x79801FE0], 1, "arg_x0", 48)
+    # A crossing load and an overlapping overwrite cannot reuse the wide store.
+    check_arm64_load([0xF90007E0, 0x7840F3E0], 1, "undef")
+    check_arm64_load([0xF90007E0, 0x39003FE1, 0x79801FE0], 2, "undef")
+    check_arm64_load([0xF90007E0, 0x94000010, 0xB9400FE0], 2, "memory_call_unknown_16388")
+
+
+def test_arm64_stack_slice_join() -> None:
+    # Both branches store a doubleword before the joined word reload.
+    words: list[int] = [0xB4000061, 0xF90007E0, 0x14000002, 0xF90007E0, 0xB9400FE0, 0xD65F03C0]
+    agreed: SsaFunction = arm64_memory_ssa(words)
+    assert agreed.blocks[3].start == 0x4010
+    assert agreed.blocks[3].instructions[0].memory_values[0] == "arg_x0"
+    assert agreed.blocks[3].instructions[0].memory_shift == 32
+    words[3] = 0xF90007E2
+    disagreed: SsaFunction = arm64_memory_ssa(words)
+    assert disagreed.blocks[3].instructions[0].memory_values[0].startswith("memory_phi_")
+    assert disagreed.blocks[3].instructions[0].memory_shift == 0
+    assert "uncertain memory join" in render_function(disagreed)
 
 
 test_store_then_load()
 test_conflicting_memory_join_is_explicit()
 test_opaque_call_invalidates_memory_facts()
 test_decoded_arm64_stack_ranges()
+test_arm64_stack_slice_join()
 print("memory SSA tests: ok")
