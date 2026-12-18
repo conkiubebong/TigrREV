@@ -18,6 +18,10 @@ caller arm_add_call, arm_add
 caller arm_arithmetic_call, arm_arithmetic
 caller arm_word_call, arm_word_mix
 caller arm_extended_call, arm_extended
+caller arm_narrow_extensions_call, arm_narrow_extensions
+caller arm_full_extensions_call, arm_full_extensions
+caller arm_word_extensions_call, arm_word_extensions
+caller arm_extended_flags_call, arm_extended_flags
 
 .global arm_scalar_framed
 .type arm_scalar_framed, %function
@@ -70,6 +74,16 @@ arm_extended_argument:
     ldp x29, x30, [sp], #16
     ret
 .size arm_extended_argument, .-arm_extended_argument
+
+.global arm_extended_stack
+.type arm_extended_stack, %function
+arm_extended_stack:
+    stp x29, x30, [sp, #-16]!
+    add x0, sp, w1, sxtw #2
+    bl arm_xor
+    ldp x29, x30, [sp], #16
+    ret
+.size arm_extended_stack, .-arm_extended_stack
 
 .type arm_xor, %function
 arm_xor:
@@ -125,6 +139,36 @@ arm_extended:
     add x0, x0, w1, sxtw #2
     ret
 .size arm_extended, .-arm_extended
+
+.type arm_narrow_extensions, %function
+arm_narrow_extensions:
+    add x2, x0, w1, uxtb #1
+    sub x2, x2, w1, sxtb #2
+    add x2, x2, w1, uxth #3
+    sub x0, x2, w1, sxth #4
+    ret
+.size arm_narrow_extensions, .-arm_narrow_extensions
+
+.type arm_full_extensions, %function
+arm_full_extensions:
+    add x2, x0, w1, uxtw #4
+    sub x2, x2, x1, uxtx #1
+    add x0, x2, x1, sxtx #2
+    ret
+.size arm_full_extensions, .-arm_full_extensions
+
+.type arm_word_extensions, %function
+arm_word_extensions:
+    add w2, w0, w1, sxtb #4
+    sub w0, w2, w1, uxtx #1
+    ret
+.size arm_word_extensions, .-arm_word_extensions
+
+.type arm_extended_flags, %function
+arm_extended_flags:
+    adds x0, x0, w1, sxtw #2
+    ret
+.size arm_extended_flags, .-arm_extended_flags
 
 .macro check_call target, left, right, expected
     ldr x0, =\left
@@ -219,6 +263,31 @@ _start:
     check_call arm_word_call, 0, 0, 4294967295
     check_call arm_word_call, 0, 2147483648, 4294967295
     check_call arm_word_call, 2147483648, 0, 2147483647
+    check_call arm_extended_call, 6, 3, 18
+    check_call arm_extended_call, -9223372036854775808, -1, 9223372036854775804
+    check_call arm_extended_call, 0, 4294967296, 0
+    check_call arm_extended_call, 11, 4294934657, -130545
+    check_call arm_extended_call, 9223372036854775807, 2147483648, 9223372028264841215
+    check_call arm_extended_argument, 6, 3, 17
+    check_call arm_extended_argument, -9223372036854775808, -1, -9223372036854775805
+    check_call arm_extended_argument, 0, 4294967296, 4294967296
+    check_call arm_extended_argument, 11, 4294934657, -4294868338
+    check_call arm_extended_argument, 9223372036854775807, 2147483648, 9223372026117357567
+    check_call arm_narrow_extensions_call, 6, 3, -24
+    check_call arm_narrow_extensions_call, -9223372036854775808, -1, -9223372036854250998
+    check_call arm_narrow_extensions_call, 0, 4294967296, 0
+    check_call arm_narrow_extensions_call, 11, 4294934657, 786177
+    check_call arm_narrow_extensions_call, 9223372036854775807, 2147483648, 9223372036854775807
+    check_call arm_full_extensions_call, 6, 3, 60
+    check_call arm_full_extensions_call, -9223372036854775808, -1, -9223371968135299090
+    check_call arm_full_extensions_call, 0, 4294967296, 8589934592
+    check_call arm_full_extensions_call, 11, 4294934657, 77308823837
+    check_call arm_full_extensions_call, 9223372036854775807, 2147483648, -9223371998200070145
+    check_call arm_word_extensions_call, 6, 3, 48
+    check_call arm_word_extensions_call, -9223372036854775808, -1, 4294967282
+    check_call arm_word_extensions_call, 0, 4294967296, 0
+    check_call arm_word_extensions_call, 11, 4294934657, 63257
+    check_call arm_word_extensions_call, 9223372036854775807, 2147483648, 4294967295
     mov x0, #0
     mov x1, #0x100000000
     bl arm_scalar_framed

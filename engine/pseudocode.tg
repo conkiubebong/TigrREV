@@ -73,12 +73,35 @@ def integer_shift_expression(operation: str, source: str, amount: int, wide: boo
     return result
 
 
-def logical_operand(instruction: SsaInstruction, source: str) -> str:
+def extended_register_operand(source: str, mode: str, amount: int, wide: bool) -> str:
+    widths: dict[str, int] = {"b": 8, "h": 16, "w": 32, "x": 64}
+    if len(mode) != 4 or mode[3:] not in widths or amount < 0 or amount > 4:
+        return "undef"
+    width: int = 64 if wide else 32
+    bits: int = widths[mode[3:]]
+    operand: str = source
+    # Extending to the same width preserves its bits. The shift below
+    # truncates at the destination width, including UXTX/SXTX on W forms.
+    if bits < width:
+        sign_bit: int = 1 << (bits - 1)
+        if mode.startswith("sxt"):
+            operand = "((" + source + " & " + str(sign_bit - 1) + ") - (" \
+                + source + " & " + str(sign_bit) + "))"
+        else:
+            operand = "(" + source + " & " + str((1 << bits) - 1) + ")"
+    if amount > 0:
+        return "(" + integer_shift_expression("lsl", operand, amount, wide) + ")"
+    return operand
+
+
+def register_operand(instruction: SsaInstruction, source: str) -> str:
     wide: bool = "wrap_u32" not in instruction.effects
     width: int = 64 if wide else 32
     for effect in instruction.effects:
         if effect.startswith("immediate="):
             return "#" + effect[10:]
+        if effect.startswith("arm64_extend="):
+            return extended_register_operand(source, effect[13:], instruction.immediate, wide)
         if effect.startswith("logical_") or effect.startswith("rotate="):
             rotate: bool = effect.startswith("rotate=")
             amount: int = parse_ir_number(effect[7:] if rotate else effect[12:])
@@ -264,7 +287,7 @@ def render_instruction_with_symbols(instruction: SsaInstruction,
         return destination + " = " + result_expression(instruction, source) + ";"
     if instruction.opcode == "reg.mvn":
         return destination + " = " + result_expression(
-            instruction, "~(" + logical_operand(instruction, source) + ")") + ";"
+            instruction, "~(" + register_operand(instruction, source) + ")") + ";"
     if instruction.opcode == "reg.fmove":
         return destination + " = float_bits_move(" + source + ");"
     if instruction.opcode == "fp.add" or instruction.opcode == "fp.sub" \
@@ -476,7 +499,7 @@ def render_instruction_with_symbols(instruction: SsaInstruction,
                 return destination + " = (" + source + " & " + lane_effect[14:] \
                     + ") | " + scalar_literal(instruction.immediate) + ";"
     if instruction.opcode == "reg.neg":
-        shifted_source: str = logical_operand(instruction, source)
+        shifted_source: str = register_operand(instruction, source)
         if "wrap_sub_i64" in instruction.effects:
             return destination + " = wrap_sub_i64(0, " + shifted_source + ");"
         return destination + " = " + result_expression(
@@ -629,7 +652,7 @@ def render_instruction_with_symbols(instruction: SsaInstruction,
         operation: str = "+" if instruction.opcode == "reg.add_reg" else "-"
         if "unmodeled_arithmetic_operand" in instruction.effects:
             return destination + " = undef;"
-        right: str = logical_operand(instruction, second(instruction.reads, "unknown"))
+        right: str = register_operand(instruction, second(instruction.reads, "unknown"))
         if "wrap_add_i64" in instruction.effects:
             return destination + " = wrap_add_i64(" + source + ", " + right + ");"
         if "wrap_sub_i64" in instruction.effects:
@@ -651,13 +674,13 @@ def render_instruction_with_symbols(instruction: SsaInstruction,
             operation_logic = "|"
         elif instruction.opcode == "reg.eor" or instruction.opcode == "reg.eon":
             operation_logic = "^"
-        right_logic: str = logical_operand(instruction, second(instruction.reads, "unknown"))
+        right_logic: str = register_operand(instruction, second(instruction.reads, "unknown"))
         if invert_logic or "invert_right" in instruction.effects:
             right_logic = "~(" + right_logic + ")"
         return destination + " = " + result_expression(
             instruction, source + " " + operation_logic + " " + right_logic) + ";"
     if instruction.opcode == "reg.tst":
-        return "test(" + source + ", " + logical_operand(instruction,
+        return "test(" + source + ", " + register_operand(instruction,
             second(instruction.reads, "unknown")) + ");"
     if instruction.opcode == "address.make":
         for effect_address in instruction.effects:

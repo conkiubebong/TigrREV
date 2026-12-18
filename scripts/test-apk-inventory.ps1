@@ -66,7 +66,10 @@ function Test-Arm64DirectCalls {
     foreach ($function in @(@('arm_scalar_call', 4), @('arm_scalar_framed', 7), @('arm_xor', 2),
             @('arm_shifted_call', 4), @('arm_shifted', 2), @('arm_shift_suite_call', 4), @('arm_shift_suite', 5),
             @('arm_add_call', 4), @('arm_add', 2), @('arm_arithmetic_call', 4), @('arm_arithmetic', 5),
-            @('arm_word_call', 4), @('arm_word_mix', 3))) {
+            @('arm_word_call', 4), @('arm_word_mix', 3), @('arm_extended_call', 4), @('arm_extended', 2),
+            @('arm_extended_argument', 5), @('arm_narrow_extensions_call', 4), @('arm_narrow_extensions', 5),
+            @('arm_full_extensions_call', 4), @('arm_full_extensions', 4),
+            @('arm_word_extensions_call', 4), @('arm_word_extensions', 3))) {
         $encodings = foreach ($image in @('libarm-call.so', 'arm-direct-original')) {
             $dump = @(& wsl.exe -- aarch64-linux-gnu-objdump "--disassemble=$($function[0])" "$WslWork/$image")
             if ($LASTEXITCODE -ne 0) { throw "could not disassemble ARM64 fixture $image" }
@@ -84,11 +87,11 @@ function Test-Arm64DirectCalls {
     $symbols = @(& wsl.exe -- aarch64-linux-gnu-nm --defined-only "$WslWork/libarm-call.so")
     if ($LASTEXITCODE -ne 0) { throw 'could not read the ARM64 symbols' }
     foreach ($line in $symbols) {
-        if ($line -cmatch '^([0-9a-f]+) t (arm_xor|arm_shifted|arm_shift_suite|arm_flagged|arm_add|arm_arithmetic|arm_word_mix|arm_extended)$') {
+        if ($line -cmatch '^([0-9a-f]+) t (arm_\w+)$') {
             $addresses[$Matches[2]] = [Convert]::ToInt64($Matches[1], 16)
         }
     }
-    if ($addresses.Count -ne 8) { throw 'expected eight local ARM64 target symbols' }
+    if ($addresses.Count -ne 12) { throw 'expected twelve local ARM64 target symbols' }
     $archive = [IO.Compression.ZipFile]::Open($apk, 'Create')
     try {
         $null = [IO.Compression.ZipFileExtensions]::CreateEntryFromFile(
@@ -100,6 +103,7 @@ function Test-Arm64DirectCalls {
     $digest = (Get-FileHash -LiteralPath $library -Algorithm SHA256).Hash.ToLowerInvariant()
     $contract = Join-Path $Work 'arm-direct.abi'
     $header = 'TIGRSTUDIO_ELF_DIRECT_CALL_ABI/1'
+    $extensionInputs = @('6,3', '-9223372036854775808,-1', '0,4294967296', '11,4294934657', '9223372036854775807,2147483648')
     $verifiedCallers = @(
         @{ Name = 'arm_scalar_call'; Target = 'arm_xor'; Args = 'arg_x0, arg_x1'; Code = 'x0_v1 = arg_x0 \^ arg_x1'; Returns = @('5', '9223372036854775807', '4294967299', '4294967296') },
         @{ Name = 'arm_scalar_framed'; Target = 'arm_xor'; Args = 'x0_v1, arg_x1'; Code = 'x0_v1 = arg_x0 \^ arg_x1'; Returns = @('4', '0', '4294967296', '0') },
@@ -114,6 +118,21 @@ function Test-Arm64DirectCalls {
         @{ Name = 'arm_word_call'; Target = 'arm_word_mix'; Args = 'arg_x0, arg_x1'; Code = 'x0_v1 = .* - 1.*& 4294967295';
            Inputs = @('4294967295,1', '0,0', '0,2147483648', '2147483648,0');
            Returns = @('0', '4294967295', '4294967295', '2147483647') }
+        @{ Name = 'arm_extended_call'; Target = 'arm_extended'; Args = 'arg_x0, arg_x1';
+           Code = 'x0_v1 = wrap_add_i64\(arg_x0, .*2147483648'; Inputs = $extensionInputs;
+           Returns = @('18', '9223372036854775804', '0', '-130545', '9223372028264841215') }
+        @{ Name = 'arm_extended_argument'; Target = 'arm_xor'; Args = 'x0_v1, arg_x1';
+           Code = 'x0_v1 = wrap_add_i64\(arg_x0, .*2147483648'; Inputs = $extensionInputs;
+           Returns = @('17', '-9223372036854775805', '4294967296', '-4294868338', '9223372026117357567') }
+        @{ Name = 'arm_narrow_extensions_call'; Target = 'arm_narrow_extensions'; Args = 'arg_x0, arg_x1';
+           Code = 'x0_v1 = wrap_sub_i64\(x2_v3, .*32768'; Inputs = $extensionInputs;
+           Returns = @('-24', '-9223372036854250998', '0', '786177', '9223372036854775807') }
+        @{ Name = 'arm_full_extensions_call'; Target = 'arm_full_extensions'; Args = 'arg_x0, arg_x1';
+           Code = 'x0_v1 = wrap_add_i64\(x2_v2, .*<< 2'; Inputs = $extensionInputs;
+           Returns = @('60', '-9223371968135299090', '8589934592', '77308823837', '-9223371998200070145') }
+        @{ Name = 'arm_word_extensions_call'; Target = 'arm_word_extensions'; Args = 'arg_x0, arg_x1';
+           Code = 'x0_v1 = .* - .*& 4294967295'; Inputs = $extensionInputs;
+           Returns = @('48', '4294967282', '0', '63257', '4294967295') }
     )
     foreach ($caller in $verifiedCallers) {
         $name = $caller.Name
@@ -135,22 +154,20 @@ function Test-Arm64DirectCalls {
     }
     $target = $addresses['arm_xor']
     [IO.File]::WriteAllLines($contract, [string[]]@($header, $digest, "$target|arm_xor|i64|i64,i64"))
-    foreach ($name in @('arm_stack_reader', 'arm_mismatched_frame')) {
+    foreach ($name in @('arm_stack_reader', 'arm_mismatched_frame', 'arm_extended_stack')) {
         $incomplete = Join-Path $Work "$name.tg"
         $report = @(& $Cli decompile-native $apk $member $name $incomplete --call-abi $contract)
         if ($LASTEXITCODE -ne 0 -or -not ($report -cmatch '^warning=ARM64 stack frame requires a target runtime adapter$')) {
             throw "ARM64 elided the unsupported frame in $name"
         }
     }
-    foreach ($name in @('arm_stale_call', 'arm_extended_argument')) {
-        $refused = Join-Path $Work "$name-refused.tg"
-        $report = @(& $Cli decompile-native $apk $member $name $refused --call-abi $contract)
-        if ($LASTEXITCODE -ne 1 -or -not ($report -cmatch 'unresolved call register 0') -or
-                (Test-Path -LiteralPath $refused)) {
-            throw "ARM64 accepted an unresolved call argument in $name"
-        }
+    $refused = Join-Path $Work 'arm_stale_call-refused.tg'
+    $report = @(& $Cli decompile-native $apk $member arm_stale_call $refused --call-abi $contract)
+    if ($LASTEXITCODE -ne 1 -or -not ($report -cmatch 'unresolved call register 0') -or
+            (Test-Path -LiteralPath $refused)) {
+        throw 'ARM64 accepted a stale call argument'
     }
-    foreach ($unsupported in @('arm_flagged', 'arm_extended')) {
+    foreach ($unsupported in @('arm_flagged', 'arm_extended_flags')) {
         $candidate = Join-Path $Work "$unsupported.tg"
         $target = $addresses[$unsupported]
         [IO.File]::WriteAllLines($contract, [string[]]@($header, $digest, "$target|$unsupported|i64|i64,i64"))
@@ -176,7 +193,7 @@ function Test-Arm64DirectCalls {
             if ($LASTEXITCODE -ne 0) { throw "ARM64 fixture $name did not match for $($inputs[$i])" }
         }
     }
-    Write-Host 'ARM64 APK direct call ABI: ok (26 scalar cases, arithmetic, logical shifts and verified frames)'
+    Write-Host 'ARM64 APK direct call ABI: ok (51 scalar cases, arithmetic, extensions and verified frames)'
 }
 
 Push-Location $repoRoot

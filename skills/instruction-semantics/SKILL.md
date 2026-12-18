@@ -18,3 +18,6 @@ errors. See the [ARM64 APK replay](../../docs/architecture/apk-context.md#declar
 For AArch64 ADD and SUB, distinguish the immediate, shifted-register and
 extended-register encodings before lowering. Include signed 64-bit
 wraparound and unsigned 32-bit zero-extension cases in the native replay.
+For extended operands, check narrowing and signedness before the
+encoded left shift. Include a high-bit result that distinguishes an X
+operation from a W operation.

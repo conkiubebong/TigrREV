@@ -139,20 +139,23 @@ def test_wrapping_arithmetic_decode_and_lift() -> None:
         0xE0, 0x07, 0x41, 0x4B,  # neg w0, w1, lsr #1
         0x00, 0xC8, 0x21, 0x8B,  # add x0, x0, w1, sxtw #2
         0x00, 0x80, 0x01, 0x0B,  # reserved W-register shift of 32
+        0x00, 0xD4, 0x21, 0x8B,  # reserved extension shift of 5
     ]
-    decoded = decode_block(code, 0, 0, 6)
+    decoded = decode_block(code, 0, 0, 7)
     assert decoded[0].mnemonic == "add" and decoded[0].operands == "x0, xzr, x1"
     assert decoded[1].mnemonic == "adds"
     assert decoded[2].operands == "x2, x0, x1, lsr #63"
     assert decoded[3].mnemonic == "neg" and decoded[3].operands == "w0, w1, lsr #1"
     assert decoded[4].operands == "x0, x0, w1, sxtw #2"
     assert decoded[5].mnemonic == "word"
+    assert decoded[6].mnemonic == "word"
     lifted = lift_arm64_block(decoded)
     assert "wrap_add_i64" in lifted[0].effects
     assert lifted[1].opcode == "reg.add_reg" and "sets_flags" in lifted[1].effects
     assert "logical_lsr=63" in lifted[2].effects
     assert "wrap_u32" in lifted[3].effects and lifted[3].writes[0] == "x0"
-    assert "unmodeled_arithmetic_operand" in lifted[4].effects
+    assert "arm64_extend=sxtw" in lifted[4].effects
+    assert lifted[4].immediate == 2 and lifted[4].reads[1] == "x1"
 
 
 test_prologue_and_memory()

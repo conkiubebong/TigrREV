@@ -60,6 +60,11 @@ def arm64_scalar_register_word(word: int) -> bool:
     if (word & 0x3F800000) == 0x11000000:
         # Register 31 in the immediate form denotes SP, not the zero register.
         return (word & 31) <= 17 and ((word >> 5) & 31) <= 17
+    if (word & 0x3FE00000) == 0x0B200000:
+        # Rn and Rd may encode SP in this form, while Rm may encode ZR.
+        extended_source: int = (word >> 16) & 31
+        return (word & 31) <= 17 and ((word >> 5) & 31) <= 17 \
+            and (extended_source <= 17 or extended_source == 31) and ((word >> 10) & 7) <= 4
     shifted_arithmetic: bool = (word & 0x3F200000) == 0x0B000000
     logical: int = word & 0x7F000000
     if not shifted_arithmetic and logical != 0x0A000000 and logical != 0x2A000000 and logical != 0x4A000000:
