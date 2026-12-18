@@ -3,6 +3,7 @@
 from apps.desktop.model import macho_preview_window
 from engine.binary import BinaryInfo, inspect_bytes
 from engine.functions import FunctionInfo, add_macho_functions
+from engine.macho_ranges import macho_body_size
 from engine.ranges import FunctionRange, infer_ranges
 from tests.fixtures.macho_fixture import macho64_fixture, put_name, put_word
 
@@ -70,4 +71,13 @@ assert info.function_starts_error == "missing function-start terminator"
 put_word(image, 400, 4, 0x200)
 info = inspect_bytes(image)
 assert info.function_starts_error == "function-start table is outside __LINKEDIT or has no __TEXT base"
+
+auth_image: list[int] = image_with_starts()
+put_word(auth_image, 4, 4, 0x0100000C)
+put_word(auth_image, 0x200, 4, 0xD65F0BFF)
+put_word(auth_image, 0x204, 4, 0xD65F0FFF)
+auth_info: BinaryInfo = inspect_bytes(auth_image)
+assert auth_info.machine == "arm64" and len(auth_info.function_starts) == 2
+assert macho_body_size(auth_image, auth_info, first) == 4
+assert macho_body_size(auth_image, auth_info, second) == 4
 print("Mach-O function-start tests: ok")

@@ -5,6 +5,7 @@ from engine.cfg import build_cfg
 from engine.ir import IrInstruction, lift_arm64_block
 from engine.pseudocode import render_function
 from engine.ssa import build_ssa
+from engine.tigr_source import TigrSourceResult, render_register_leaf, render_tigr_source
 
 
 def test_control_lift() -> None:
@@ -40,6 +41,38 @@ def test_bit_branch_lift() -> None:
     assert "1 << 0" in rendered
 
 
+def test_authenticated_return() -> None:
+    code: list[int] = [
+        0x3F, 0x23, 0x03, 0xD5,  # paciasp
+        0xBF, 0x23, 0x03, 0xD5,  # autiasp
+        0x7F, 0x23, 0x03, 0xD5,  # pacibsp
+        0xFF, 0x23, 0x03, 0xD5,  # autibsp
+        0xFF, 0x0B, 0x5F, 0xD6,  # retaa
+        0xFF, 0x0F, 0x5F, 0xD6,  # retab
+        0xFE, 0x0B, 0x5F, 0xD6,  # adjacent unallocated encoding
+    ]
+    decoded = decode_block(code, 0, 0x4000, 7)
+    assert decoded[0].mnemonic == "paciasp" and decoded[1].mnemonic == "autiasp"
+    assert decoded[2].mnemonic == "pacibsp" and decoded[3].mnemonic == "autibsp"
+    assert decoded[4].mnemonic == "retaa" and decoded[5].mnemonic == "retab"
+    assert decoded[6].mnemonic == "word"
+    lifted: list[IrInstruction] = lift_arm64_block(decode_block(code, 0, 0x4000, 5))
+    assert lifted[0].opcode == "reg.pointer_auth"
+    assert lifted[0].reads[0] == "x30" and lifted[0].reads[1] == "sp" and lifted[0].writes[0] == "x30"
+    assert lifted[4].opcode == "control.return" and len(lifted[4].writes) == 0
+    assert lifted[4].reads[0] == "x0" and lifted[4].reads[1] == "x30" and lifted[4].reads[2] == "sp"
+    function = build_ssa(build_cfg(lifted), lifted)
+    rendered: str = render_function(function)
+    assert rendered.find('arm64_pointer_auth("paciasp",') >= 0
+    assert rendered.find('return arm64_pointer_auth("retaa",') >= 0
+    source: TigrSourceResult = render_tigr_source(function)
+    assert not source.complete and "AArch64 pointer authentication requires a target runtime adapter" in source.warnings
+    assert source.source.find("raise RuntimeError") >= 0
+    leaf: list[IrInstruction] = lift_arm64_block(decode_block(code, 20, 0x5000, 1))
+    assert render_register_leaf(leaf, "auth_return", 1, "arm64") == ""
+
+
 test_control_lift()
 test_bit_branch_lift()
+test_authenticated_return()
 print("arm64 control IR tests: ok")

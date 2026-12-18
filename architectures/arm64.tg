@@ -252,6 +252,14 @@ def decode_common(word: int, address: int) -> Instruction | None:
         return Instruction(address, 4, "paciasp", "")
     if word == 0xD50323BF:
         return Instruction(address, 4, "autiasp", "")
+    if word == 0xD503237F:
+        return Instruction(address, 4, "pacibsp", "")
+    if word == 0xD50323FF:
+        return Instruction(address, 4, "autibsp", "")
+    if word == 0xD65F0BFF:
+        return Instruction(address, 4, "retaa", "")
+    if word == 0xD65F0FFF:
+        return Instruction(address, 4, "retab", "")
 
     # BR/BLR/RET register-indirect control flow.
     indirect_class: int = word & 0xFFFFFC1F

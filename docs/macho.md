@@ -68,6 +68,30 @@ return paths followed by alignment padding. The second has a return path
 and an unresolved indirect jump. `export-tigr-index FILE OUTPUT_INDEX 3`
 records the ends selected for both functions.
 
+### ARM64 authenticated returns
+
+`RETAA` and `RETAB` authenticate the link register using the stack pointer
+and the instruction's key selection before transferring control. TigrRev
+keeps the authentication operation and return edge in the pseudocode and
+uses the edge when bounding a body from `LC_FUNCTION_STARTS`. Generated Tigr
+reports that authentication needs a target runtime adapter. Its placeholder
+raises an exception if called. [Arm instruction reference](https://support.arm.com/documentation/100076/0100/A64-Instruction-Set-Reference/A64-General-Instructions/RETAA--RETAB?lang=en)
+
+```bash
+mkdir -p work/macho-auth-return
+llvm-mc -triple=arm64-apple-macos11.0 -mattr=+v8.3a -filetype=obj \
+    tests/fixtures/macho-arm64-auth-return.S -o work/macho-auth-return/fixture.o
+ld64.lld -arch arm64 -platform_version macos 11.0 11.0 -e _main \
+    -o work/macho-auth-return/fixture.macho work/macho-auth-return/fixture.o
+llvm-objdump --macho --function-starts --disassemble --mattr=+v8.3a \
+    work/macho-auth-return/fixture.macho
+tigrrev analyze-section work/macho-auth-return/fixture.macho __TEXT,__text
+```
+
+Both authenticated fixtures should have eight-byte bodies. The LLVM output
+also shows alignment NOPs before the following linker starts. TigrDiff
+reports `reachable-return` as the size source.
+
 ## Universal containers
 
 `tigrrev inspect FILE` lists a universal container's zero-based slice

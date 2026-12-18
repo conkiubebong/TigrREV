@@ -1295,12 +1295,17 @@ def lift_arm64_instruction(instruction: Arm64Instruction) -> IrInstruction:
                 ir.target = int(parts[2])
         elif len(parts) == 1:
             ir.target = int(parts[0])
-    elif instruction.mnemonic == "ret":
+    elif instruction.mnemonic == "ret" or instruction.mnemonic == "retaa" or instruction.mnemonic == "retab":
         ir.opcode = "control.return"
         ir.effects.append("return")
         # AArch64 RET x30 uses x30 as the return address; x0 carries the
         # function result under AAPCS64.
         ir.reads.append("x0")
+        if instruction.mnemonic != "ret":
+            ir.reads.append("x30")
+            ir.reads.append("sp")
+            ir.effects.append("pointer_auth")
+            ir.effects.append("pointer_auth_operation=" + instruction.mnemonic)
     elif instruction.mnemonic == "svc":
         ir.opcode = "system.call"
         ir.effects.append("call")
@@ -1309,9 +1314,16 @@ def lift_arm64_instruction(instruction: Arm64Instruction) -> IrInstruction:
         ir.reads.append("x8")
     elif instruction.mnemonic == "nop":
         ir.opcode = "nop"
-    elif instruction.mnemonic == "bti" or instruction.mnemonic == "paciasp" \
-            or instruction.mnemonic == "autiasp":
+    elif instruction.mnemonic == "bti":
         ir.opcode = "hint"
+    elif instruction.mnemonic == "paciasp" or instruction.mnemonic == "pacibsp" \
+            or instruction.mnemonic == "autiasp" or instruction.mnemonic == "autibsp":
+        ir.opcode = "reg.pointer_auth"
+        ir.reads.append("x30")
+        ir.reads.append("sp")
+        ir.writes.append("x30")
+        ir.effects.append("pointer_auth")
+        ir.effects.append("pointer_auth_operation=" + instruction.mnemonic)
     elif instruction.mnemonic == "mrs":
         ir.opcode = "system.read"
         if len(parts) >= 1 and is_register(parts[0]):

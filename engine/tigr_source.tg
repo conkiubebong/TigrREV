@@ -367,7 +367,7 @@ def render_register_leaf(instructions: list[IrInstruction], name: str, arity: in
         arguments.append(argument_value(register) + ": int")
     for index in range(len(instructions)):
         instruction: IrInstruction = instructions[index]
-        if instruction.architecture != architecture:
+        if instruction.architecture != architecture or "pointer_auth" in instruction.effects:
             return ""
         if index == len(instructions) - 1:
             if instruction.opcode != "control.return":
@@ -429,6 +429,7 @@ def render_tigr_source_named_symbols(function: SsaFunction, name: str,
     has_x86_dword_memory: bool = False
     has_x86_dword_value: bool = False
     has_word_load_at: bool = False
+    has_pointer_auth: bool = False
     for block_return in function.blocks:
         for instruction_return in block_return.instructions:
             if instruction_return.opcode == "control.return" \
@@ -449,6 +450,8 @@ def render_tigr_source_named_symbols(function: SsaFunction, name: str,
                 has_sign_extension = True
             if "word_load_at" in instruction_return.effects:
                 has_word_load_at = True
+            if "pointer_auth" in instruction_return.effects:
+                has_pointer_auth = True
     arguments: list[str] = known_abi_arguments(name, function.convention)
     if minimum_argument_slots > len(arguments):
         registers: list[str] = call_argument_registers(function.architecture, function.convention)
@@ -472,6 +475,11 @@ def render_tigr_source_named_symbols(function: SsaFunction, name: str,
         lines.append("# ABI contract: JNI_OnLoad(JavaVM*, void*) -> jint")
     if name == "JNI_OnUnload":
         lines.append("# ABI contract: JNI_OnUnload(JavaVM*, void*) -> void")
+    if has_pointer_auth:
+        lines.append("")
+        lines.append("def arm64_pointer_auth(op: str, link: int, sp: int, value: int) -> int:")
+        lines.append("    raise RuntimeError(\"AArch64 pointer authentication needs a target runtime adapter\")")
+        add_warning(result, "AArch64 pointer authentication requires a target runtime adapter")
     if has_wrapped_addition:
         lines.append("")
         lines.append("def wrap_add_i64(left: int, right: int) -> int:")
