@@ -272,6 +272,51 @@ overflow. The bound adapter also rejected a read past its buffer.
 
 ## RISC-V reconstruction
 
+### Integer division and remainder
+
+TigrRev preserves signedness, operand width and both register inputs for
+`DIV`, `DIVU`, `REM`, `REMU` and the four RV64 word forms. The generated
+Tigr handles division by zero and signed overflow, rounds signed quotients
+toward zero, and sign-extends word results even for unsigned operations.
+[RISC-V M extension](https://docs.riscv.org/reference/isa/unpriv/m-st-ext.html)
+
+Build the original fixture in WSL with GNU RISC-V binutils:
+
+```sh
+mkdir -p work/rv64-division
+riscv64-linux-gnu-as -march=rv64g -o work/rv64-division/fixture.o tests/fixtures/acceptance-riscv-division.s
+riscv64-linux-gnu-ld -static -o work/rv64-division/fixture work/rv64-division/fixture.o
+```
+
+From PowerShell, compare the decoder window and export and package each
+function under the two-scalar argument ABI:
+
+```powershell
+$divisionDir = 'work/rv64-division'
+.\scripts\compare-objdump.ps1 -InputPath "$divisionDir/fixture.o" -FileOffset 64 `
+  -Address 0 -InstructionCount 16 -Architecture riscv -StrictCount
+foreach ($suffix in 'div', 'divu', 'rem', 'remu', 'divw', 'divuw', 'remw', 'remuw') {
+    $name = "rv_$suffix"
+    .\out\tigrrev.exe decompile-name "$divisionDir/fixture" $name "$divisionDir/$name.tg"
+    if ($LASTEXITCODE -ne 0) { throw "Export failed for $name" }
+    .\scripts\package-tigr-candidate.ps1 -CandidatePath "$divisionDir/$name.tg" `
+      -FunctionName $name -Arity 2 -ProjectDir "$divisionDir/$name-project" `
+      -OutputPath "$divisionDir/$name.so"
+    if ($LASTEXITCODE -ne 0) { throw "Packaging failed for $name" }
+}
+wsl.exe -- python3 tests/fixtures/verify-rv64-division.py work/rv64-division/fixture `
+  --candidate-dir work/rv64-division
+```
+
+The strict comparison matched GNU `objdump` on all 16 instructions in the
+eight functions. QEMU RV64, the independent Python model and the generated Linux x64 shared
+libraries agreed on 697 operand pairs, for 5,576 results. The corpus
+includes signed minima divided by `-1`, zero divisors after 32-bit
+truncation, high unsigned bits and seeded full-width operands. The generated
+library comparison covers the eight isolated RV64 fixture functions.
+
+### Arithmetic and ABI fixtures
+
 `scripts\test-riscv-reconstruction.ps1` includes a compressed conditional
 branch and checks both outcomes against the original under QEMU and the
 generated Tigr library on Linux x86-64. The full-width arithmetic cases

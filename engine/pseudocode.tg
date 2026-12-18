@@ -771,6 +771,13 @@ def render_instruction_with_symbols(instruction: SsaInstruction,
         return destination + " = umaddl(" + source + ", " \
             + second(instruction.reads, "unknown") + ", " \
             + accumulator_long + ");"
+    if instruction.opcode == "reg.riscv_division":
+        width: str = "32" if "width=32" in instruction.effects else "64"
+        unsigned: str = "True" if "unsigned" in instruction.effects else "False"
+        remainder: str = "True" if "remainder" in instruction.effects else "False"
+        division: str = "riscv_division(" + source + ", " + second(instruction.reads, "undef") \
+            + ", " + width + ", " + unsigned + ", " + remainder + ")"
+        return destination + " = " + result_expression(instruction, division) + ";"
     if instruction.opcode == "reg.smaddl" or instruction.opcode == "reg.umull" \
             or instruction.opcode == "reg.udiv" or instruction.opcode == "reg.sdiv":
         if instruction.opcode == "reg.udiv":

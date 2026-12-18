@@ -15,6 +15,13 @@ Mask the count to five bits for word forms and six bits for full-width
 forms. For `SRAW`, take the sign from bit 31 before shifting. Sign-extend
 all word results, including `SRLW` with a masked count of zero.
 
+For RISC-V division and remainder, narrow word operands before testing
+for zero. Preserve the dividend on remainder by zero and handle signed
+minimum divided by minus one before host division. Adjust floor division
+to truncate towards zero and sign-extend all RV64 word results. Check
+high-bit unsigned operands against the
+[RV64 replay fixture](../../docs/objdump-comparison.md#integer-division-and-remainder).
+
 For AArch64 logical register operations, keep the shift kind, amount,
 operand inversion and register width together in the lift. Verify the
 W-register result as a full-width scalar return to catch sign-extension

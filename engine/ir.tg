@@ -1517,6 +1517,29 @@ def lift_riscv_shift(ir: IrInstruction, instruction: RiscvInstruction, parts: li
         ir.effects.append("sign_extend_i32_result")
 
 
+def lift_riscv_division(ir: IrInstruction, instruction: RiscvInstruction, parts: list[str]) -> None:
+    if len(parts) != 3:
+        return
+    if parts[0] == "x0":
+        ir.opcode = "nop"
+        return
+    mnemonic: str = instruction.mnemonic
+    word: bool = mnemonic.endswith("w")
+    ir.opcode = "reg.riscv_division"
+    ir.writes.append(parts[0])
+    ir.reads.append(parts[1])
+    ir.reads.append(parts[2])
+    ir.effects.append("width=32" if word or instruction.register_width == 32 else "width=64")
+    if "u" in mnemonic:
+        ir.effects.append("unsigned")
+    if mnemonic.startswith("rem"):
+        ir.effects.append("remainder")
+    if word:
+        ir.effects.append("sign_extend_i32_result")
+    elif instruction.register_width == 32:
+        ir.effects.append("wrap_u32")
+
+
 def lift_riscv_instruction(instruction: RiscvInstruction) -> IrInstruction:
     ir: IrInstruction = IrInstruction(instruction.address, instruction.size,
                                       "unknown")
@@ -1595,6 +1618,9 @@ def lift_riscv_instruction(instruction: RiscvInstruction) -> IrInstruction:
             or mnemonic == "sll" or mnemonic == "srl" or mnemonic == "sra" \
             or mnemonic == "sllw" or mnemonic == "srlw" or mnemonic == "sraw":
         lift_riscv_shift(ir, instruction, parts)
+    elif mnemonic == "div" or mnemonic == "divu" or mnemonic == "rem" or mnemonic == "remu" \
+            or mnemonic == "divw" or mnemonic == "divuw" or mnemonic == "remw" or mnemonic == "remuw":
+        lift_riscv_division(ir, instruction, parts)
     elif mnemonic == "lw" or mnemonic == "c.lw" or mnemonic == "c.lwsp":
         if len(parts) == 2 and is_register(parts[0]):
             base: str = memory_base_register(parts[1])
