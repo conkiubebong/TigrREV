@@ -395,6 +395,11 @@ def parse_macho_symbols(data: list[int], symbols: list[SymbolInfo]) -> None:
     info: BinaryInfo = inspect_bytes(data)
     if info.format != "Mach-O":
         return
+    section_indices: dict[int, int] = {}
+    for index in range(len(info.sections)):
+        section: SectionInfo = info.sections[index]
+        if section.source_index > 0:
+            section_indices[section.source_index] = index
     is64: bool = info.bits == 64
     command_cursor: int = 32 if is64 else 28
     command_count: int = read_u32(data, 16)
@@ -427,17 +432,21 @@ def parse_macho_symbols(data: list[int], symbols: list[SymbolInfo]) -> None:
                     address: int = read_u64(data, entry + 8)
                 else:
                     address = read_u32(data, entry + 8)
-                # N_SECT denotes a symbol defined in a section.  Undefined,
-                # debugging and indirect entries are not useful function seeds.
-                if kind_binding & 0x0E != 0x0E or name_offset >= string_size \
-                        or address <= 0:
+                # N_STAB records can share the low kind bits of N_SECT.
+                ordinal: int = data[entry + 5]
+                if (kind_binding & 0xE0) != 0 or (kind_binding & 0x0E) != 0x0E \
+                        or name_offset >= string_size or ordinal not in section_indices:
+                    continue
+                section: SectionInfo = info.sections[section_indices[ordinal]]
+                if address < section.address or address - section.address >= section.size:
                     continue
                 name: str = read_cstring(data, string_offset + name_offset,
                                          string_size - name_offset)
                 if name == "":
                     continue
+                kind: str = "func" if section.flags & 4 != 0 else "object"
                 candidate: SymbolInfo = SymbolInfo(
-                    name, address, 0, "func", macho_symbol_binding(kind_binding),
+                    name, address, 0, kind, macho_symbol_binding(kind_binding),
                     True)
                 if not duplicate_symbol(symbols, candidate):
                     symbols.append(candidate)

@@ -1,6 +1,7 @@
 """Focused V0.1 tests for bounded binary inspection."""
 
 from engine.binary import BinaryInfo, inspect_bytes
+from tests.fixtures.macho_fixture import macho64_fixture, put_word
 
 
 def zeroes(count: int) -> list[int]:
@@ -94,26 +95,31 @@ def test_wasm_sections() -> None:
 
 
 def test_macho64_header() -> None:
-    image: list[int] = zeroes(96)
-    image[0] = 0xCF
-    image[1] = 0xFA
-    image[2] = 0xED
-    image[3] = 0xFE
-    image[4] = 7
-    image[7] = 1
-    image[16] = 1
-    image[20] = 24
-    image[32] = 0x28
-    image[33] = 0
-    image[34] = 0
-    image[35] = 0x80
-    image[36] = 24
-    image[40] = 0x40
+    image: list[int] = macho64_fixture()
     info: BinaryInfo = inspect_bytes(image)
     assert info.format == "Mach-O"
     assert info.bits == 64
     assert info.machine == "x86-64"
-    assert info.entry == 0x40
+    assert info.entry == 0x100000200
+    assert len(info.sections) == 3
+    assert info.sections[0].name == "__TEXT,__text"
+    assert info.sections[0].file_offset == 0x200 and info.sections[0].flags & 4 != 0
+    assert info.sections[1].name == "__TEXT,__const" and info.sections[1].flags & 4 == 0
+    assert info.sections[2].size == 4 and info.sections[2].file_size == 0
+
+    # Bytes after sizeofcmds, within the segment, or in a non-code section
+    # cannot satisfy malformed commands or an invalid LC_MAIN.
+    put_word(image, 20, 4, 24 + 312 + 16)
+    assert inspect_bytes(image).format == "unknown"
+    put_word(image, 20, 4, 24 + 312 + 24)
+    put_word(image, 120, 4, 4)
+    assert inspect_bytes(image).format == "unknown"
+    put_word(image, 120, 4, 3)
+    put_word(image, 256, 4, 0x221)
+    assert inspect_bytes(image).format == "unknown"
+    put_word(image, 256, 4, 0x210)
+    put_word(image, 40, 8, 0x210)
+    assert inspect_bytes(image).format == "unknown"
 
 
 def put32(data: list[int], offset: int, value: int) -> None:

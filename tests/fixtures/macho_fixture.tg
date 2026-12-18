@@ -1,0 +1,75 @@
+"""Construct a thin Mach-O fixture with section ordinals and LC_MAIN."""
+
+
+def put_word(data: list[int], offset: int, width: int, value: int) -> None:
+    for index in range(width):
+        data[offset + index] = (value >> (8 * index)) & 255
+
+
+def put_name(data: list[int], offset: int, name: str) -> None:
+    for index in range(len(name)):
+        data[offset + index] = ord(name[index])
+
+
+def section64(data: list[int], record: int, name: str, address: int,
+              size: int, file_offset: int, attributes: int) -> None:
+    put_name(data, record, name)
+    put_name(data, record + 16, "__TEXT")
+    put_word(data, record + 32, 8, address)
+    put_word(data, record + 40, 8, size)
+    put_word(data, record + 48, 4, file_offset)
+    put_word(data, record + 64, 4, attributes)
+
+
+def symbol64(data: list[int], index: int, name_offset: int, flags: int,
+             section: int, address: int) -> None:
+    entry: int = 0x230 + index * 16
+    put_word(data, entry, 4, name_offset)
+    data[entry + 4] = flags
+    data[entry + 5] = section
+    put_word(data, entry + 8, 8, address)
+
+
+def macho64_fixture() -> list[int]:
+    data: list[int] = []
+    for _index in range(0x2C0):
+        data.append(0)
+    base: int = 0x100000000
+    put_word(data, 0, 4, 0xFEEDFACF)
+    put_word(data, 4, 4, 0x01000007)
+    put_word(data, 12, 4, 2)
+    put_word(data, 16, 4, 3)
+    put_word(data, 20, 4, 24 + 312 + 24)
+    put_word(data, 32, 4, 0x80000028)
+    put_word(data, 36, 4, 24)
+    put_word(data, 40, 8, 0x200)
+    put_word(data, 56, 4, 0x19)
+    put_word(data, 60, 4, 312)
+    put_name(data, 64, "__TEXT")
+    put_word(data, 80, 8, base)
+    put_word(data, 88, 8, 0x1000)
+    put_word(data, 104, 8, 0x220)
+    put_word(data, 112, 4, 7)
+    put_word(data, 116, 4, 5)
+    put_word(data, 120, 4, 3)
+    section64(data, 128, "__text", base + 0x200, 1, 0x200, 0x80000400)
+    section64(data, 208, "__const", base + 0x210, 4, 0x210, 0)
+    section64(data, 288, "__bss", base + 0x400, 4, 0, 1)
+    data[0x200] = 0xC3
+    put_word(data, 368, 4, 2)
+    put_word(data, 372, 4, 24)
+    put_word(data, 376, 4, 0x230)
+    put_word(data, 380, 4, 5)
+    put_word(data, 384, 4, 0x280)
+    put_word(data, 388, 4, 64)
+    put_name(data, 0x281, "_entry")
+    put_name(data, 0x288, "_constant")
+    put_name(data, 0x292, "_unbacked")
+    put_name(data, 0x29C, "_debug")
+    put_name(data, 0x2A3, "_wrong_ordinal")
+    symbol64(data, 0, 1, 0x0F, 1, base + 0x200)
+    symbol64(data, 1, 8, 0x0F, 2, base + 0x210)
+    symbol64(data, 2, 18, 0x0F, 3, base + 0x400)
+    symbol64(data, 3, 28, 0xEF, 1, base + 0x200)
+    symbol64(data, 4, 35, 0x0F, 2, base + 0x200)
+    return data
