@@ -1,7 +1,8 @@
 """Memory data-flow resolution tests for stack slots."""
 
+from architectures.arm64 import decode_block
 from engine.cfg import build_cfg
-from engine.ir import IrInstruction
+from engine.ir import IrInstruction, lift_arm64_block
 from engine.pseudocode import render_function
 from engine.ssa import SsaFunction, build_ssa
 from engine.tigr_source import render_tigr_source
@@ -14,9 +15,11 @@ def test_store_then_load() -> None:
     store: IrInstruction = IrInstruction(0x1000, 4, "memory.store")
     store.reads.append("x0")
     store.memory_writes.append("stack+8")
+    store.effects.append("width=64")
     load: IrInstruction = IrInstruction(0x1004, 4, "memory.load")
     load.writes.append("x1")
     load.memory_reads.append("stack+8")
+    load.effects.append("width=64")
     ret: IrInstruction = IrInstruction(0x1008, 4, "control.return")
     instructions: list[IrInstruction] = [seed, store, load, ret]
     function: SsaFunction = build_ssa(build_cfg(instructions), instructions)
@@ -35,6 +38,7 @@ def test_conflicting_memory_join_is_explicit() -> None:
     left_store: IrInstruction = IrInstruction(0x2008, 4, "memory.store")
     left_store.reads.append("x0")
     left_store.memory_writes.append("stack+8")
+    left_store.effects.append("width=64")
     left_jump: IrInstruction = IrInstruction(0x200C, 4, "control.jump")
     left_jump.target = 0x2020
     right_value: IrInstruction = IrInstruction(0x2010, 4, "reg.move")
@@ -43,11 +47,13 @@ def test_conflicting_memory_join_is_explicit() -> None:
     right_store: IrInstruction = IrInstruction(0x2014, 4, "memory.store")
     right_store.reads.append("x0")
     right_store.memory_writes.append("stack+8")
+    right_store.effects.append("width=64")
     right_jump: IrInstruction = IrInstruction(0x2018, 4, "control.jump")
     right_jump.target = 0x2020
     load: IrInstruction = IrInstruction(0x2020, 4, "memory.load")
     load.writes.append("x1")
     load.memory_reads.append("stack+8")
+    load.effects.append("width=64")
     returned: IrInstruction = IrInstruction(0x2024, 4, "control.return")
     returned.reads.append("x1")
     instructions: list[IrInstruction] = [entry, left_value, left_store,
@@ -55,7 +61,7 @@ def test_conflicting_memory_join_is_explicit() -> None:
                                           right_jump, load, returned]
     function: SsaFunction = build_ssa(build_cfg(instructions), instructions)
     joined_load = function.blocks[3].instructions[0]
-    assert joined_load.memory_values[0] == "memory_phi_stack+8"
+    assert joined_load.memory_values[0].startswith("memory_phi_")
     rendered: str = render_function(function)
     assert rendered.find("uncertain memory join") >= 0
     source = render_tigr_source(function)
@@ -71,11 +77,13 @@ def test_opaque_call_invalidates_memory_facts() -> None:
     store: IrInstruction = IrInstruction(0x3004, 4, "memory.store")
     store.reads.append("x0")
     store.memory_writes.append("stack+8")
+    store.effects.append("width=64")
     call: IrInstruction = IrInstruction(0x3008, 4, "control.call")
     call.target = 0x5000
     load: IrInstruction = IrInstruction(0x300C, 4, "memory.load")
     load.writes.append("x1")
     load.memory_reads.append("stack+8")
+    load.effects.append("width=64")
     returned: IrInstruction = IrInstruction(0x3010, 4, "control.return")
     returned.reads.append("x1")
     instructions: list[IrInstruction] = [value, store, call, load, returned]
@@ -89,7 +97,33 @@ def test_opaque_call_invalidates_memory_facts() -> None:
     assert source.source.find("memory effects after an opaque call") >= 0
 
 
+def check_arm64_load(words: list[int], load_index: int, expected: str) -> None:
+    data: list[int] = []
+    for word in words:
+        for shift in range(4):
+            data.append((word >> (shift * 8)) & 255)
+    decoded = decode_block(data, 0, 0x4000, len(words))
+    instructions = lift_arm64_block(decoded)
+    function = build_ssa(build_cfg(instructions), instructions)
+    assert function.blocks[0].instructions[load_index].memory_values[0] == expected
+
+
+def test_decoded_arm64_stack_ranges() -> None:
+    # Encodings from arm64-stack-memory.s, beginning with sub sp, sp, #32.
+    check_arm64_load([0xD10083FF, 0xF90007E0, 0x790023E1, 0xF94007E0], 3, "arg_x0")
+    check_arm64_load([0xD10083FF, 0xF90007E0, 0x790017E1, 0xF94007E0], 3, "undef")
+    check_arm64_load([0xD10083FF, 0xF9000FE1, 0xF90007E0, 0x910043FF, 0xF94007E0], 4, "undef")
+    check_arm64_load([0xD10083FF, 0xF90003E0, 0xF90007E2, 0xF9000BE1,
+                      0xA8C113E3, 0xF94003E0], 5, "undef")
+    # A register-based store and an unknown word each invalidate the slot.
+    check_arm64_load([0xF90007E0, 0xF9000041, 0xF94007E0], 2, "undef")
+    check_arm64_load([0xF90007E0, 0xFFFFFFFF, 0xF94007E0], 2, "undef")
+    # A 32-bit load must not consume the untruncated 64-bit value.
+    check_arm64_load([0xF90007E0, 0xB9400BE0], 1, "undef")
+
+
 test_store_then_load()
 test_conflicting_memory_join_is_explicit()
 test_opaque_call_invalidates_memory_facts()
+test_decoded_arm64_stack_ranges()
 print("memory SSA tests: ok")

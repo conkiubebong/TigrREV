@@ -5,6 +5,13 @@ description: Represent instruction effects, value joins and uncertainty in TigrI
 
 Keep machine-level evidence traceable from SSA values to the bounded instruction range. Preserve widths, memory effects and unresolved dependencies. Resolve a join only when the incoming value is associated with the correct predecessor.
 
+For an AArch64 stack spill, key the byte range by the incoming `SP` version.
+Forward a 64-bit integer store only to a matching 64-bit load. Invalidate an
+overlapping store even when it is narrower or has a different displacement.
+Apply pre- and post-index writeback after capturing the address base. Treat
+unmodeled stores and unknown encodings conservatively. Replay the source-backed
+[stack fixture](../../docs/ssa.md) to exercise these cases.
+
 At an opaque call, capture operand values before applying ABI clobbers.
 For the RISC-V scalar path, define the result in `a0` and invalidate the
 other caller-saved integer registers. Track undefined inputs through

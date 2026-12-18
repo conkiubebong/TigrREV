@@ -165,6 +165,44 @@ def invalidate_memory_after_call(state: MemoryState, address: int) -> None:
         state.values[index] = marker
 
 
+def arm64_stack_key(slot: str, base: str, effects: list[str]) -> str:
+    """Key an immediate stack access by its pre-instruction SP and byte range."""
+    if base == "undef" or not slot.startswith("stack"):
+        return ""
+    displacement: str = slot[5:]
+    if displacement.startswith("+"):
+        displacement = displacement[1:]
+    offset: int = 0
+    if displacement != "":
+        if len(displacement) > 6:
+            return ""
+        offset = parse_ir_number(displacement)
+        if str(offset) != displacement:
+            return ""
+    for effect in effects:
+        if effect.startswith("width="):
+            width: int = parse_ir_number(effect[6:])
+            if width in [8, 16, 32, 64, 128]:
+                return base + "/" + str(offset) + "/" + str(width // 8)
+    return ""
+
+
+def invalidate_arm64_store(state: MemoryState, key: str) -> None:
+    if key == "":
+        for index in range(len(state.values)):
+            state.values[index] = "undef"
+        return
+    written: list[str] = key.split("/")
+    start: int = int(written[1])
+    end: int = start + int(written[2])
+    for index in range(len(state.slots)):
+        previous: list[str] = state.slots[index].split("/")
+        previous_start: int = int(previous[1])
+        if previous[0] != written[0] or (start < previous_start + int(previous[2])
+                                        and previous_start < end):
+            state.values[index] = "undef"
+
+
 def contains_text(values: list[str], value: str) -> bool:
     for item in values:
         if item == value:
@@ -684,6 +722,8 @@ def build_ssa(graph: ControlFlowGraph, instructions: list[IrInstruction],
                     ssa_instruction.reads.append(value_of(state, "x" + register[1:]))
                 else:
                     ssa_instruction.reads.append(value_of(state, register))
+            incoming_sp: str = value_of(state, "sp") if function.architecture == "arm64" \
+                and (len(instruction.memory_reads) > 0 or len(instruction.memory_writes) > 0) else "undef"
             for register in instruction.writes:
                 value: str = next_version(register, counters)
                 ssa_instruction.writes.append(value)
@@ -691,22 +731,37 @@ def build_ssa(graph: ControlFlowGraph, instructions: list[IrInstruction],
                 # A separate W definition cannot leave a stale full-width
                 # value available until its zero extension is modeled.
                 if function.architecture == "arm64" and register.startswith("w"):
-                    set_value(state, "x" + register[1:], "undef")
+                    set_value(state, "sp" if register == "wsp" else "x" + register[1:], "undef")
             for effect in instruction.effects:
                 ssa_instruction.effects.append(effect)
             for memory_read in instruction.memory_reads:
                 ssa_instruction.memory_reads.append(memory_read)
-                # A slot spelling does not prove two effective addresses alias
-                # when the base register can change between accesses.
                 if "word_load_at" not in instruction.effects:
-                    ssa_instruction.memory_values.append(
-                        memory_value(memory_state, memory_read))
+                    read_key: str = memory_read
+                    if function.architecture == "arm64":
+                        read_key = ""
+                        if instruction.opcode == "memory.load" and len(instruction.writes) > 0 \
+                                and instruction.writes[0].startswith("x") and "width=64" in instruction.effects:
+                            read_key = arm64_stack_key(memory_read, incoming_sp, instruction.effects)
+                    ssa_instruction.memory_values.append(memory_value(memory_state, read_key))
             for memory_write in instruction.memory_writes:
                 ssa_instruction.memory_writes.append(memory_write)
-                stored_value: str = "const_" + str(instruction.immediate)
-                if len(ssa_instruction.reads) > 0:
-                    stored_value = ssa_instruction.reads[0]
-                set_memory_value(memory_state, memory_write, stored_value)
+                if function.architecture != "arm64":
+                    stored_value: str = "const_" + str(instruction.immediate)
+                    if len(ssa_instruction.reads) > 0:
+                        stored_value = ssa_instruction.reads[0]
+                    set_memory_value(memory_state, memory_write, stored_value)
+            if function.architecture == "arm64":
+                if instruction.opcode == "memory.store" and len(instruction.memory_writes) == 1:
+                    write_key: str = arm64_stack_key(instruction.memory_writes[0], incoming_sp,
+                                                     instruction.effects)
+                    invalidate_arm64_store(memory_state, write_key)
+                    if write_key != "" and "width=64" in instruction.effects \
+                            and len(instruction.reads) > 0 and instruction.reads[0].startswith("x"):
+                        set_memory_value(memory_state, write_key, ssa_instruction.reads[0])
+                elif len(instruction.memory_writes) > 0 or "write_memory" in instruction.effects \
+                        or instruction.opcode == "unknown" or instruction.opcode == "data.word":
+                    invalidate_arm64_store(memory_state, "")
             ssa_instruction.condition = instruction.condition
             ssa_instruction.immediate = instruction.immediate
             ssa_instruction.target = instruction.target

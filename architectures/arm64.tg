@@ -98,6 +98,12 @@ def memory(base: str, displacement: int, writeback: str = "") -> str:
     return text + writeback
 
 
+def indexed_memory(base: str, displacement: int, mode: int) -> str:
+    if mode == 1:
+        return "[" + base + "], #" + str(displacement)
+    return memory(base, displacement, "!" if mode == 3 else "")
+
+
 def load_store_mnemonic(opcode: int, size: int) -> str:
     # AArch64 load/store encodings use opc in bits 23:22.  Keep byte and
     # halfword operations explicit, and preserve the sign-extending ldrsw
@@ -838,8 +844,8 @@ def decode_literal_branch_and_system(word: int, address: int) -> Instruction | N
 
 def decode_simd_load_and_broadcast(word: int, address: int) -> Instruction | None:
     # Unscaled Q-register loads/stores and common Q-register pair forms.
-    vector_unscaled_class: int = word & 0x3F200000
-    if vector_unscaled_class == 0x3C000000:
+    vector_unscaled_class: int = word & 0xFFA00C00
+    if vector_unscaled_class == 0x3C800000:
         vector_unscaled_load: bool = (word & 0x00400000) != 0
         vector_unscaled_offset: int = signed_bits((word >> 12) & 0x1FF, 9)
         vector_unscaled_memory: str = memory(
@@ -848,12 +854,13 @@ def decode_simd_load_and_broadcast(word: int, address: int) -> Instruction | Non
                            "ldur" if vector_unscaled_load else "stur",
                            vector_reg_name(word & 0x1F) + ", "
                            + vector_unscaled_memory)
-    vector_pair_class: int = word & 0x3FC00000
-    if (vector_pair_class & 0x3F000000) == 0x2D000000:
+    vector_pair_mode: int = (word >> 23) & 3
+    if (word & 0xFE000000) == 0xAC000000 and vector_pair_mode != 0:
         vector_pair_load: bool = (word & 0x00400000) != 0
         vector_pair_offset: int = signed_bits((word >> 15) & 0x7F, 7) * 16
         vector_pair_base: str = reg_name((word >> 5) & 0x1F, True)
-        vector_pair_memory: str = memory(vector_pair_base, vector_pair_offset)
+        vector_pair_memory: str = indexed_memory(vector_pair_base, vector_pair_offset,
+                                                 vector_pair_mode)
         return Instruction(address, 4,
                            "ldp" if vector_pair_load else "stp",
                            vector_reg_name(word & 0x1F) + ", "
@@ -1296,8 +1303,8 @@ def decode_atomic_memory(word: int, address: int) -> Instruction | None:
 
 def decode_scalar_memory(word: int, address: int) -> Instruction | None:
     # Register-offset byte/word/doubleword LDR/STR forms.
-    vector_load_store: int = word & 0x3F000000
-    if vector_load_store == 0x3D000000:
+    vector_load_store: int = word & 0xFF800000
+    if vector_load_store == 0x3D800000:
         vector_load: bool = (word & 0x00400000) != 0
         vector_immediate: int = ((word >> 10) & 0xFFF) << 4
         vector_base: str = reg_name((word >> 5) & 0x1F, True)
@@ -1352,12 +1359,7 @@ def decode_scalar_memory(word: int, address: int) -> Instruction | None:
     load_store: int = word & 0x3FC00000
     if (load_store & 0x3F000000) == 0x39000000:
         load_size: int = (word >> 30) & 0x3
-        scale_ls: int = 0
-        if load_size == 2:
-            scale_ls = 2
-        elif load_size == 3:
-            scale_ls = 3
-        immediate_ls: int = ((word >> 10) & 0xFFF) << scale_ls
+        immediate_ls: int = ((word >> 10) & 0xFFF) << load_size
         source_ls: int = (word >> 5) & 0x1F
         register_ls: int = word & 0x1F
         base_ls: str = reg_name(source_ls, True)
@@ -1372,33 +1374,19 @@ def decode_scalar_memory(word: int, address: int) -> Instruction | None:
 
     # Register-pair loads/stores for both W and X registers, including
     # pre/post-index forms.  The transfer width controls the immediate scale.
-    pair_class: int = word & 0x3FC00000
-    if (pair_class & 0x3F000000) == 0x29000000 \
-            or (pair_class & 0x3F000000) == 0x28000000:
+    pair_mode: int = (word >> 23) & 3
+    if (word & 0x7E000000) == 0x28000000 and pair_mode != 0:
         pair_is64: bool = (word & 0x80000000) != 0
         pair_scale: int = 8 if pair_is64 else 4
         immediate_pair: int = signed_bits((word >> 15) & 0x7F, 7) * pair_scale
         first_pair: int = word & 0x1F
         second_pair: int = (word >> 10) & 0x1F
         base_pair: str = reg_name((word >> 5) & 0x1F, True)
-        is_load_pair: bool = pair_class == 0x29400000 \
-            or pair_class == 0x28C00000
+        is_load_pair: bool = (word & 0x00400000) != 0
         mnemonic_pair: str = "ldp" if is_load_pair else "stp"
-        writeback_pair: str = ""
-        pair_mode: int = pair_class
-        if pair_mode == 0x29800000:
-            writeback_pair = "!"
-        elif pair_mode == 0x28C00000:
-            writeback_pair = ", #" + str(immediate_pair)
         operand_pair: str = reg_name_width(first_pair, pair_is64) + ", " \
             + reg_name_width(second_pair, pair_is64) + ", " \
-            + memory(base_pair, immediate_pair,
-                     writeback_pair if writeback_pair == "!" else "")
-        if pair_mode == 0x28C00000:
-            operand_pair = reg_name_width(first_pair, pair_is64) + ", " \
-                + reg_name_width(second_pair, pair_is64) + ", [" + base_pair \
-                + "], #" \
-                + str(immediate_pair)
+            + indexed_memory(base_pair, immediate_pair, pair_mode)
         return Instruction(address, 4, mnemonic_pair, operand_pair)
     return None
 

@@ -20,9 +20,12 @@ def test_arm64_ssa() -> None:
     lifted: list[IrInstruction] = lift_arm64_block(
         decode_block(code, 0, 0x1000, 6))
     function: SsaFunction = build_ssa(build_cfg(lifted), lifted)
+    assert function.blocks[0].instructions[0].writes[0] == "sp#1"
+    assert function.blocks[0].instructions[1].reads[0] == "sp#1"
     assert function.blocks[0].instructions[1].writes[0] == "x29#1"
-    assert function.blocks[0].instructions[2].writes[0] == "sp#1"
+    assert function.blocks[0].instructions[2].writes[0] == "sp#2"
     assert function.blocks[0].instructions[4].writes[0] == "x1#1"
+    assert function.blocks[0].instructions[4].memory_values[0] == "arg_x0"
     text: str = render_function(function)
     assert text.find("memory[stack+16]") >= 0
     facts: list[TypeFact] = infer_types(function)

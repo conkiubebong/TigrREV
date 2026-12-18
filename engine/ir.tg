@@ -172,7 +172,7 @@ def memory_base_register(text: str) -> str:
     return body if is_register(body) else ""
 
 
-def add_arm64_memory_base(ir: IrInstruction, text: str) -> None:
+def add_arm64_memory_base(ir: IrInstruction, text: str, post_index: str = "") -> None:
     """Preserve the address dependency and writeback state of a load/store."""
     base: str = memory_base_register(text)
     if base != "":
@@ -180,6 +180,10 @@ def add_arm64_memory_base(ir: IrInstruction, text: str) -> None:
     if text.endswith("!"):
         ir.writes.append(base)
         ir.effects.append("writeback=pre")
+    elif post_index != "":
+        if base != "":
+            ir.writes.append(base)
+        ir.effects.append("writeback=" + post_index.replace("#", ""))
 
 
 def add_x86_address_registers(ir: IrInstruction, operand: str) -> None:
@@ -430,12 +434,13 @@ def lift_arm64_instruction(instruction: Arm64Instruction) -> IrInstruction:
     if instruction.mnemonic == "stp":
         ir.opcode = "stack.save"
         ir.effects.append("write_memory")
-        if len(parts) == 3:
+        if len(parts) >= 3:
             ir.memory_writes.append(memory_slot(parts[2]))
             if is_register(parts[0]):
                 ir.reads.append(parts[0])
             if is_register(parts[1]):
                 ir.reads.append(parts[1])
+            add_arm64_memory_base(ir, parts[2], parts[3] if len(parts) > 3 else "")
     elif instruction.mnemonic == "fmov":
         ir.opcode = "reg.fmove"
         if len(parts) == 2:
@@ -541,6 +546,7 @@ def lift_arm64_instruction(instruction: Arm64Instruction) -> IrInstruction:
                 ir.writes.append(destination_vector)
         if len(parts) >= 2:
             ir.memory_reads.append(memory_slot(parts[1]))
+            add_arm64_memory_base(ir, parts[1], parts[2] if len(parts) > 2 else "")
         ir.effects.append("read_memory")
     elif instruction.mnemonic == "ld1" and len(parts) == 2:
         ir.opcode = "vector.ld1_lane"
@@ -569,6 +575,7 @@ def lift_arm64_instruction(instruction: Arm64Instruction) -> IrInstruction:
                 ir.writes.append("q" + destination_register[1:])
         if len(parts) >= 2:
             ir.memory_reads.append(memory_slot(parts[1]))
+            add_arm64_memory_base(ir, parts[1], parts[2] if len(parts) > 2 else "")
         ir.effects.append("read_memory")
     elif instruction.mnemonic == "ld2" or instruction.mnemonic == "st2":
         ir.opcode = "vector." + instruction.mnemonic
@@ -596,8 +603,7 @@ def lift_arm64_instruction(instruction: Arm64Instruction) -> IrInstruction:
                 ir.memory_reads.append(memory_slot(parts[1]))
             else:
                 ir.memory_writes.append(memory_slot(parts[1]))
-        if len(parts) >= 3:
-            ir.effects.append("writeback=" + parts[2][1:])
+            add_arm64_memory_base(ir, parts[1], parts[2] if len(parts) > 2 else "")
         ir.effects.append("read_memory" if instruction.mnemonic == "ld2"
                           else "write_memory")
     elif instruction.mnemonic == "movi":
@@ -743,12 +749,13 @@ def lift_arm64_instruction(instruction: Arm64Instruction) -> IrInstruction:
     elif instruction.mnemonic == "ldp":
         ir.opcode = "stack.restore"
         ir.effects.append("read_memory")
-        if len(parts) == 3:
+        if len(parts) >= 3:
             ir.memory_reads.append(memory_slot(parts[2]))
             if is_register(parts[0]):
                 ir.writes.append(parts[0])
             if is_register(parts[1]):
                 ir.writes.append(parts[1])
+            add_arm64_memory_base(ir, parts[2], parts[3] if len(parts) > 3 else "")
     elif instruction.mnemonic == "ldarb":
         ir.opcode = "memory.atomic_load"
         ir.effects.append("read_memory")
@@ -886,11 +893,7 @@ def lift_arm64_instruction(instruction: Arm64Instruction) -> IrInstruction:
             ir.memory_writes.append(memory_slot(parts[1]))
             if is_register(parts[0]):
                 ir.reads.append(parts[0])
-            add_arm64_memory_base(ir, parts[1])
-            if len(parts) >= 3:
-                if is_register(memory_base_register(parts[1])):
-                    ir.writes.append(memory_base_register(parts[1]))
-                ir.effects.append("writeback=" + parts[2].replace("#", ""))
+            add_arm64_memory_base(ir, parts[1], parts[2] if len(parts) > 2 else "")
     elif instruction.mnemonic == "ldr" or instruction.mnemonic == "ldrb" \
             or instruction.mnemonic == "ldrh" \
             or instruction.mnemonic == "ldrsw" \
@@ -930,11 +933,7 @@ def lift_arm64_instruction(instruction: Arm64Instruction) -> IrInstruction:
             ir.memory_reads.append(memory_slot(parts[1]))
             if is_register(parts[0]):
                 ir.writes.append(parts[0])
-            add_arm64_memory_base(ir, parts[1])
-            if len(parts) >= 3:
-                if is_register(memory_base_register(parts[1])):
-                    ir.writes.append(memory_base_register(parts[1]))
-                ir.effects.append("writeback=" + parts[2].replace("#", ""))
+            add_arm64_memory_base(ir, parts[1], parts[2] if len(parts) > 2 else "")
     elif instruction.mnemonic == "add" or instruction.mnemonic == "sub" \
             or instruction.mnemonic == "adds" or instruction.mnemonic == "subs":
         if len(parts) >= 3:
