@@ -15,3 +15,8 @@ Key Dalvik invocation evidence by member and method ID. Preserve the full
 prototype for overloads and JNI matching. Use `dex-calls` to distinguish
 local static or direct definitions, native declarations, and symbolic
 references whose dispatch needs runtime context.
+
+For static invocations across DEX members, verify an exact owner, name and
+prototype match. Carry the target member, digest and member-relative offset
+as package evidence. Withhold unique candidates when the scanned DEX class
+inventory is incomplete or the referenced owner is duplicated.

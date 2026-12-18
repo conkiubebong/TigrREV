@@ -405,6 +405,48 @@ try {
     }
     Write-Host 'APK DEX analysis: ok (secondary-member symbols, CFG, pseudocode and rejection checks)'
 
+    $crossCaller = Join-Path $work 'cross-caller.dex'
+    $crossTarget = Join-Path $work 'cross-target.dex'
+    & $dexWriter --cross-caller $crossCaller
+    if ($LASTEXITCODE -ne 0) { throw 'could not write caller DEX fixture' }
+    & $dexWriter --cross-target $crossTarget
+    if ($LASTEXITCODE -ne 0) { throw 'could not write target DEX fixture' }
+    $crossApk = Join-Path $work 'cross-member.apk'
+    Write-ApkEntries $crossApk @('AndroidManifest.xml', 'classes.dex') $crossCaller $manifestPath
+    $zip = [IO.Compression.ZipFile]::Open($crossApk, 'Update')
+    try {
+        $null = [IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip, $crossTarget, 'classes2.dex')
+    } finally {
+        $zip.Dispose()
+    }
+    $targetHash = (Get-FileHash -LiteralPath $crossTarget).Hash.ToLowerInvariant()
+    $calls = @(& $cli dex-calls $crossApk classes.dex 400)
+    $prefix = 'call_site=424 method_index=0 opcode=invoke-static reference=LTarget;->call(I)I status='
+    if ($LASTEXITCODE -ne 0 -or $calls -cnotcontains
+            "${prefix}apk_static_candidate target_member=classes2.dex target_member_sha256=$targetHash target_code_off=400") {
+        throw "cross-member call did not select the matching overload: $calls"
+    }
+    foreach ($variant in @('duplicate', 'unreadable')) {
+        $variantPath = Join-Path $work "cross-$variant.apk"
+        [IO.File]::Copy($crossApk, $variantPath)
+        $zip = [IO.Compression.ZipFile]::Open($variantPath, 'Update')
+        try {
+            if ($variant -eq 'duplicate') {
+                $null = [IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip, $crossTarget, 'classes3.dex')
+            } else {
+                $null = $zip.CreateEntry('classes3.dex')
+            }
+        } finally {
+            $zip.Dispose()
+        }
+        $status = if ($variant -eq 'duplicate') { 'ambiguous_apk_definition' } else { 'apk_dex_index_incomplete' }
+        $calls = @(& $cli dex-calls $variantPath classes.dex 400)
+        if ($LASTEXITCODE -ne 0 -or $calls -cnotcontains "$prefix$status" -or $calls -match 'target_member=') {
+            throw "cross-member call claimed a unique target for $variant DEX evidence: $calls"
+        }
+    }
+    Write-Host 'APK cross-DEX calls: ok (exact overload, duplicate owner and incomplete index)'
+
     if ($IncludeElfFixture -or $RunArm64DirectCalls -or $WslAapt -or $WslFramework -or $WslRv64Clang) {
         $wslWork = (& wsl.exe -- wslpath -a $work.Replace("\", "/")).Trim()
         $wslRepo = (& wsl.exe -- wslpath -a $repoRoot.Replace("\", "/")).Trim()

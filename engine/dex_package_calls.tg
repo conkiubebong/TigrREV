@@ -1,0 +1,90 @@
+"""Match member-local Dalvik references against bounded APK class evidence."""
+
+from engine.binary import inspect_dex, read_u32
+from engine.dex_calls import DexCall
+from engine.dex_native import DexTables, dex_descriptor, dex_method_identity
+from engine.symbols import SymbolInfo, parse_symbols
+
+
+def call_owner(reference: str) -> str:
+    return reference[:reference.find("->")]
+
+
+def needs_package_lookup(call: DexCall) -> bool:
+    return call.status == "reference_only" and call.opcode.startswith("invoke-static")
+
+
+class DexPackageCalls:
+    references: dict[str, bool]
+    owners: dict[str, int]
+    matches: dict[str, int]
+    offsets: dict[str, int]
+    members: dict[str, str]
+    digests: dict[str, str]
+    complete: bool
+
+    def __init__(self, calls: list[DexCall]) -> None:
+        self.references = {}
+        self.owners = {}
+        self.matches = {}
+        self.offsets = {}
+        self.members = {}
+        self.digests = {}
+        self.complete = True
+        for call in calls:
+            if needs_package_lookup(call):
+                self.references[call.reference] = True
+                self.owners[call_owner(call.reference)] = 0
+
+    def add_member(self, data: list[int], member: str, digest: str, source: bool) -> None:
+        info = inspect_dex(data)
+        if info.format != "DEX":
+            self.complete = False
+            return
+        tables: DexTables = DexTables(data)
+        class_count: int = read_u32(data, 96)
+        if class_count > 65536:
+            self.complete = False
+            return
+        classes: int = read_u32(data, 100)
+        member_owners: dict[str, bool] = {}
+        for index in range(class_count):
+            descriptor: str = dex_descriptor(data, tables, read_u32(data, classes + index * 32))
+            if not descriptor.startswith("L"):
+                self.complete = False
+            elif descriptor in self.owners:
+                self.owners[descriptor] = self.owners[descriptor] + 1
+                member_owners[descriptor] = True
+        if source or len(member_owners) == 0:
+            return
+        symbols: list[SymbolInfo] = parse_symbols(data)
+        for symbol in symbols:
+            separator: int = symbol.name.find("->")
+            if separator < 0 or symbol.name[:separator] not in member_owners:
+                continue
+            reference: str = dex_method_identity(data, tables, symbol.dex_method_index)
+            if reference not in self.references:
+                continue
+            if reference in self.matches:
+                self.matches[reference] = self.matches[reference] + 1
+                continue
+            self.matches[reference] = 1
+            self.offsets[reference] = symbol.address if symbol.dex_flags & 8 != 0 else -1
+            self.members[reference] = member
+            self.digests[reference] = digest
+
+    def annotate(self, calls: list[DexCall]) -> None:
+        for call in calls:
+            if not needs_package_lookup(call):
+                continue
+            reference: str = call.reference
+            if self.owners[call_owner(reference)] > 1 or \
+                    (reference in self.matches and self.matches[reference] > 1):
+                call.status = "ambiguous_apk_definition"
+            elif not self.complete:
+                call.status = "apk_dex_index_incomplete"
+            elif reference in self.offsets and self.offsets[reference] >= 0:
+                call.status = "apk_static_candidate"
+                call.code_offset = self.offsets[reference]
+                call.target_member = self.members[reference]
+                call.target_digest = self.digests[reference]

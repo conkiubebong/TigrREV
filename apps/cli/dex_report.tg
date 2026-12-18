@@ -7,8 +7,19 @@ from engine.symbols import SymbolInfo, dex_exception_limit
 from formats.dex_code import DexCodeItem, read_dex_code_item
 
 
-def report_dex_method(data: list[int], symbols: list[SymbolInfo], address: int,
-                      calls_only: bool = False) -> int:
+class DexMethodCallReport:
+    name: str
+    calls: list[DexCall]
+    incomplete: bool
+
+    def __init__(self, name: str, calls: list[DexCall], incomplete: bool) -> None:
+        self.name = name
+        self.calls = calls
+        self.incomplete = incomplete
+
+
+def inspect_dex_method_calls(data: list[int], symbols: list[SymbolInfo],
+                             address: int) -> DexMethodCallReport:
     for symbol in symbols:
         if symbol.address != address or not symbol.defined:
             continue
@@ -16,25 +27,48 @@ def report_dex_method(data: list[int], symbols: list[SymbolInfo], address: int,
         if item.units == 0:
             break
         instructions = decode_dex_method(data, item, 65536)
-        if calls_only:
-            calls: list[DexCall] = read_dex_calls(data, symbols, instructions)
-            print("function=" + symbol.name + " code_off=" + str(address) + " calls=" + str(len(calls)))
-            for call in calls:
-                target: str = call.reference if call.reference != "" else "unknown"
-                site: str = "call_site=" + str(call.site) + " method_index=" + str(call.method_index)
-                print(site + " opcode=" + call.opcode + " reference=" + target
-                      + " status=" + call.status
-                      + (" target_code_off=" + str(call.code_offset) if call.code_offset >= 0 else "")
-                      + (" declared_native=True" if call.native_declaration else ""))
-            if len(calls) == DEX_CALL_SITE_LIMIT:
-                print("note=DEX call-site limit reached")
-            if len(instructions) == 0:
-                print("note=incomplete DEX decode")
-            else:
-                last: int = len(instructions) - 1
-                if instructions[last].address + instructions[last].size != item.insns_offset + item.units * 2:
-                    print("note=incomplete DEX decode")
-            return 0
+        consumed: int = 0
+        for instruction in instructions:
+            consumed = consumed + instruction.size
+        calls: list[DexCall] = read_dex_calls(data, symbols, instructions)
+        return DexMethodCallReport(symbol.name, calls, consumed != item.units * 2)
+    return DexMethodCallReport("", [], False)
+
+
+def report_dex_calls(report: DexMethodCallReport, address: int) -> int:
+    if report.name == "":
+        print("function not found at DEX code_off=" + str(address))
+        return 1
+    print("function=" + report.name + " code_off=" + str(address) + " calls=" + str(len(report.calls)))
+    for call in report.calls:
+        target: str = call.reference if call.reference != "" else "unknown"
+        site: str = "call_site=" + str(call.site) + " method_index=" + str(call.method_index)
+        member: str = ""
+        if call.target_member != "":
+            member = " target_member=" + call.target_member + " target_member_sha256=" + call.target_digest
+        print(site + " opcode=" + call.opcode + " reference=" + target
+              + " status=" + call.status + member
+              + (" target_code_off=" + str(call.code_offset) if call.code_offset >= 0 else "")
+              + (" declared_native=True" if call.native_declaration else ""))
+    if len(report.calls) == DEX_CALL_SITE_LIMIT:
+        print("note=DEX call-site limit reached")
+    if report.incomplete:
+        print("note=incomplete DEX decode")
+    return 0
+
+
+def report_dex_method(data: list[int], symbols: list[SymbolInfo], address: int,
+                      calls_only: bool = False) -> int:
+    if calls_only:
+        report: DexMethodCallReport = inspect_dex_method_calls(data, symbols, address)
+        return report_dex_calls(report, address)
+    for symbol in symbols:
+        if symbol.address != address or not symbol.defined:
+            continue
+        item: DexCodeItem = read_dex_code_item(data, address, address + symbol.size)
+        if item.units == 0:
+            break
+        instructions = decode_dex_method(data, item, 65536)
         graph: DexGraph = build_dex_cfg(data, item, instructions, dex_exception_limit(data, address, symbols))
         print("function=" + symbol.name + " code_off=" + str(address) + " entry=" + str(item.insns_offset)
               + " blocks=" + str(len(graph.blocks)) + " edges=" + str(len(graph.edges)))

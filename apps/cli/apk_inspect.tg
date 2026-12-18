@@ -6,10 +6,12 @@ from zip_file import ZipFile
 from zip_sys import sys_open_read, sys_size, sys_read_at, sys_close
 from sha2 import Hasher, new_sha256, sha256_hex
 from apps.cli.decompile import decompile_binary, decompile_named_bytes, decompile_output_allowed, decompile_trace_entry
-from apps.cli.dex_report import report_dex_method
+from apps.cli.dex_report import (DexMethodCallReport, inspect_dex_method_calls, report_dex_calls,
+                                 report_dex_method)
 from engine.binary import BinaryInfo, inspect_bytes, read_u16
 from engine.dex_native import (DexNativeInventory, read_dex_native_declarations,
                                render_dex_native_declaration)
+from engine.dex_package_calls import DexPackageCalls
 from engine.elf_dependencies import ElfDependencies, read_elf_dependencies
 from engine.memory import parse_decimal
 from engine.symbols import SymbolInfo, parse_symbols
@@ -24,6 +26,8 @@ from engine.apk_jni_trace import (ApkJniTrace, ApkJniRegistration, read_apk_jni_
 
 
 APK_MEMBER_LIMIT: int = 8 * 1024 * 1024
+APK_ANALYSIS_BUDGET: int = 32 * 1024 * 1024
+APK_ANALYSIS_MEMBER_COUNT: int = 64
 APK_FUNCTION_EXPORT_LIMIT: int = 16384
 
 
@@ -322,7 +326,7 @@ def analyze_member(archive: ZipFile, index: int, path: str, abi: str,
 
 def analyze_contents(archive: ZipFile, membership: dict[str, int], trace: ApkJniTrace,
                      graph: ApkGraphOutput, jni: ApkJniIndex) -> None:
-    remaining: int = 32 * 1024 * 1024
+    remaining: int = APK_ANALYSIS_BUDGET
     attempts: int = 0
     skipped: int = 0
     for index in range(len(archive.entries)):
@@ -339,7 +343,7 @@ def analyze_contents(archive: ZipFile, membership: dict[str, int], trace: ApkJni
         limit: int = 1024 * 1024 if path == "AndroidManifest.xml" else APK_MEMBER_LIMIT
         cost: int = entry.size + entry.comp_size if entry.size <= limit \
             and entry.comp_size <= limit else remaining + 1
-        if attempts >= 64 or cost > remaining:
+        if attempts >= APK_ANALYSIS_MEMBER_COUNT or cost > remaining:
             if is_dex_member(path):
                 jni.dex_complete = False
             graph.say("member=" + path + " status=budget_skipped")
@@ -449,6 +453,42 @@ def read_unique_apk_member(archive: ZipFile, member: str, operation: str) -> lis
         return []
 
 
+def resolve_apk_dex_calls(archive: ZipFile, member: str, source: list[int],
+                          report: DexMethodCallReport) -> None:
+    context: DexPackageCalls = DexPackageCalls(report.calls)
+    if len(context.references) == 0:
+        return
+    context.add_member(source, member, "", True)
+    counts: dict[str, int] = {}
+    remaining: int = APK_ANALYSIS_BUDGET - len(source)
+    for entry in archive.entries:
+        name: str = entry.name
+        if name == member:
+            remaining = remaining - entry.comp_size
+        elif is_dex_member(name):
+            counts[name] = counts[name] + 1 if name in counts else 1
+    attempts: int = 1
+    for index in range(len(archive.entries)):
+        selected = archive.entries[index]
+        path: str = selected.name
+        if path not in counts:
+            continue
+        cost: int = selected.size + selected.comp_size
+        if counts[path] != 1 or not selected.is_regular() or attempts >= APK_ANALYSIS_MEMBER_COUNT \
+                or selected.size > APK_MEMBER_LIMIT or selected.comp_size > APK_MEMBER_LIMIT \
+                or cost > remaining:
+            context.complete = False
+            continue
+        attempts = attempts + 1
+        remaining = remaining - cost
+        try:
+            data: list[int] = archive.read(index, APK_MEMBER_LIMIT)
+            context.add_member(data, path, sha256_hex(data), False)
+        except Exception as error:
+            context.complete = False
+    context.annotate(report.calls)
+
+
 def analyze_apk_dex(path: str, member: str, operation: str, offset_text: str = "") -> int:
     if not is_dex_member(member):
         print("expected a canonical root DEX member such as classes.dex or classes2.dex")
@@ -462,21 +502,27 @@ def analyze_apk_dex(path: str, member: str, operation: str, offset_text: str = "
     try:
         archive: ZipFile = ZipFile(path)
         data: list[int] = read_unique_apk_member(archive, member, "DEX analysis")
-        archive.close()
         info: BinaryInfo = inspect_bytes(data)
         if info.format != "DEX":
+            archive.close()
             print("expected a readable DEX member=" + member)
             return 1
         symbols: list[SymbolInfo] = parse_symbols(data)
         print("apk_member=" + member + " member_sha256=" + sha256_hex(data))
+        if operation == "dex-calls":
+            calls: DexMethodCallReport = inspect_dex_method_calls(data, symbols, address)
+            resolve_apk_dex_calls(archive, member, data, calls)
+            archive.close()
+            return report_dex_calls(calls, address)
+        archive.close()
         if operation == "dex-symbols":
             print("symbols=" + str(len(symbols)))
             for symbol in symbols:
                 print("symbol=" + symbol.name + " code_off=" + str(symbol.address)
                       + " size=" + str(symbol.size))
             return 0
-        if operation == "dex-cfg" or operation == "dex-calls":
-            return report_dex_method(data, symbols, address, operation == "dex-calls")
+        if operation == "dex-cfg":
+            return report_dex_method(data, symbols, address)
         return decompile_binary(data, info, symbols, address, "", False)
     except Exception as error:
         print("APK DEX analysis error: malformed or unreadable archive")

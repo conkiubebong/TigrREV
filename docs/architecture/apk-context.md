@@ -80,6 +80,25 @@ The call report keeps the full DEX method prototype. For a native
 reference, use that identity with `analyze` or `analyze-runtime` to inspect
 the evidence connecting the declaration to an ELF library.
 
+For an unresolved `invoke-static`, the APK CLI checks canonical DEX
+members for the referenced class and an exact static method body. A
+unique match is reported as `apk_static_candidate` with the target member,
+its SHA-256, and its own DEX-relative `code_off`. Duplicate definitions
+produce `ambiguous_apk_definition`. Unreadable, duplicate-path, or skipped
+DEX entries produce `apk_dex_index_incomplete` when they prevent a unique
+match. This is package evidence. Runtime class loading and inherited
+static resolution remain open. The scan uses the 8 MiB member limit, up
+to 64 DEX entries including the source, and a combined 32 MiB budget for
+compressed plus uncompressed bytes. The descriptor reader accepts ASCII
+class descriptors within its token limit.
+
+The source-backed fixtures `DalvikCrossMemberCaller.java` and
+`DalvikCrossMemberTarget.java` can be compiled into separate DEX files
+with D8. Package the caller as `classes.dex` and target as `classes2.dex`.
+Compare both calls in `invokeOverloads` with `dexdump -d` and the target
+member's `dex-symbols` report. The two overloads should select separate
+target offsets.
+
 For a Linux x64 build, put the ZIP checkout's `tests/select_linux` directory
 first in the DaoMai `--path` list, followed by TigrREV and the dependency
 paths from `scripts/test-apk-inventory.ps1`. Build

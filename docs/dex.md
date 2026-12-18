@@ -69,10 +69,11 @@ APK/JNI analysis can then relate the declaration to an implementation.
 Virtual, interface and super
 calls keep the symbolic reference with a runtime-dispatch status.
 
-Reports are scoped to one DEX member and up to 4,096 standard invoke sites,
-including range forms. Cross-member resolution, polymorphic invokes and
-dynamic call-site bootstraps are outside this pass. Unreadable identities
-and out-of-range method IDs remain explicit.
+Reports start from one DEX member and cover up to 4,096 standard invoke
+sites, including range forms. The [APK CLI](architecture/apk-context.md#analyze-a-dex-method-directly-from-an-apk)
+can match unresolved static calls to package candidates in other DEX
+members. Polymorphic invokes and dynamic call-site bootstraps remain open.
+Unreadable identities and out-of-range method IDs remain explicit.
 
 ## Compare with Android build tools
 

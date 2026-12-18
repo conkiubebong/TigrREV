@@ -1,7 +1,7 @@
 import fs
 import sys
 from engine.export_policy import is_export_path_allowed
-from tests.fixtures.dex_native_fixture import native_dex_fixture
+from tests.fixtures.dex_native_fixture import cross_member_dex_fixture, native_dex_fixture
 
 
 def main() -> None:
@@ -11,7 +11,12 @@ def main() -> None:
     target: str = args[len(args) - 1]
     if not is_export_path_allowed(target):
         sys.exit(2)
-    data: list[int] = native_dex_fixture()
+    mode: str = args[len(args) - 2] if len(args) >= 2 else ""
+    data: list[int] = []
+    if mode == "--cross-caller" or mode == "--cross-target":
+        data = cross_member_dex_fixture(mode == "--cross-caller")
+    else:
+        data = native_dex_fixture()
     fs.write_bytes(target, data)
 
 

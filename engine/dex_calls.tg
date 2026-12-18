@@ -16,6 +16,8 @@ class DexCall:
     status: str
     code_offset: int
     native_declaration: bool
+    target_member: str
+    target_digest: str
 
     def __init__(self, site: int, method_index: int, reference: str, opcode: str,
                  status: str, code_offset: int, native_declaration: bool) -> None:
@@ -26,6 +28,8 @@ class DexCall:
         self.status = status
         self.code_offset = code_offset
         self.native_declaration = native_declaration
+        self.target_member = ""
+        self.target_digest = ""
 
 
 def read_dex_calls(data: list[int], symbols: list[SymbolInfo],

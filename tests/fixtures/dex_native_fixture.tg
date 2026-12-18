@@ -70,3 +70,33 @@ def native_dex_fixture() -> list[int]:
         data[416 + index * 2] = words[index] & 255
         data[417 + index * 2] = words[index] >> 8
     return data
+
+
+def cross_member_dex_fixture(caller: bool) -> list[int]:
+    data: list[int] = native_dex_fixture()
+    put_word(data, 124, 464)
+    put_text(data, 464, "LTarget;")
+    data[184] = 3
+    data[192] = 3
+    definitions: list[int] = []
+    if caller:
+        # One local work(I)I body, which invokes the external call(I)I.
+        definitions = [0, 0, 0, 1, 2, 1, 0x90, 3]
+    else:
+        # Two static overloads in the target member, each with a code item.
+        put_word(data, 216, 3)
+        definitions = [0, 0, 2, 0, 0, 9, 0x90, 3, 1, 9, 0xB4, 3]
+        put_word(data, 412, 2)
+        data[416] = 0x12
+        data[417] = 0x10
+        data[418] = 0x0F
+        data[419] = 0
+        data[436] = 2
+        data[438] = 2
+        put_word(data, 448, 2)
+        data[452] = 0x12
+        data[453] = 0x20
+        data[454] = 0x0F
+    for index in range(len(definitions)):
+        data[264 + index] = definitions[index]
+    return data
