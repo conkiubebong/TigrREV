@@ -369,6 +369,22 @@ def diff_size_sources(left: str, right: str) -> str:
     return result
 
 
+def print_wasm_export_diffs(diff: BinaryDiff) -> None:
+    if diff.wasm_export_error != "":
+        print("wasm_export_error=" + diff.wasm_export_error)
+        return
+    print("wasm_exports=" + str(len(diff.wasm_exports)) + " pairing=export-name")
+    for export in diff.wasm_exports:
+        entry = export.comparison
+        print("wasm_export_change=" + entry.status + " name=" + entry.name
+              + " left_index=" + str(export.left_index) + " right_index=" + str(export.right_index)
+              + " left_kind=" + export.left_kind + " right_kind=" + export.right_kind
+              + " left_offset=" + str(entry.left_address) + " right_offset=" + str(entry.right_address)
+              + " left_size=" + str(entry.left_size) + " right_size=" + str(entry.right_size)
+              + " left_hash=" + str(entry.left_hash) + " right_hash=" + str(entry.right_hash)
+              + " content=" + entry.content + " signature=" + export.signature)
+
+
 def diff_files(args: list[str], base: int) -> int:
     left_slice: str = ""
     right_slice: str = ""
@@ -463,6 +479,8 @@ def diff_files(args: list[str], base: int) -> int:
                   + " left_size=" + str(entry.left_size) + " right_size=" + str(entry.right_size)
                   + " left_hash=" + str(entry.left_hash) + " right_hash=" + str(entry.right_hash)
                   + " content=" + entry.content + " signature=" + body.signature)
+        if diff.wasm_error == "":
+            print_wasm_export_diffs(diff)
     if diff.left.format == "DEX" and diff.right.format == "DEX":
         print("dex_methods=" + str(len(diff.dex_methods)) + " pairing=method-identity")
         for method in diff.dex_methods:

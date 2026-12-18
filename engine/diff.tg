@@ -6,6 +6,7 @@ from engine.functions import executable_file_offset, is_executable, macho_start_
 from engine.macho_ranges import cached_macho_body_size, recover_macho_body_sizes, supports_macho_body_recovery
 from engine.symbols import SymbolInfo, parse_symbols
 from engine.unwind import UnwindEvidence, read_unwind_evidence, supports_unwind
+from engine.wasm_exports import WasmExports, read_wasm_exports
 from engine.wasm_functions import WasmFunction, WasmFunctionIndex, WasmSignature, equal_types, read_wasm_functions
 
 
@@ -91,6 +92,24 @@ class WasmBodyDiff:
         self.signature = signature
 
 
+class WasmExportDiff:
+    comparison: DiffEntry
+    signature: str
+    left_index: int
+    right_index: int
+    left_kind: str
+    right_kind: str
+
+    def __init__(self, comparison: DiffEntry, signature: str, left_index: int,
+                 right_index: int, left_kind: str, right_kind: str) -> None:
+        self.comparison = comparison
+        self.signature = signature
+        self.left_index = left_index
+        self.right_index = right_index
+        self.left_kind = left_kind
+        self.right_kind = right_kind
+
+
 class DexMethodDiff:
     comparison: DiffEntry
     frame: str
@@ -115,6 +134,8 @@ class BinaryDiff:
     function_matches: list[FunctionMatch]
     wasm_bodies: list[WasmBodyDiff]
     wasm_error: str
+    wasm_exports: list[WasmExportDiff]
+    wasm_export_error: str
     dex_methods: list[DexMethodDiff]
 
     def __init__(self, left: BinaryInfo, right: BinaryInfo) -> None:
@@ -130,6 +151,8 @@ class BinaryDiff:
         self.function_matches = []
         self.wasm_bodies = []
         self.wasm_error = ""
+        self.wasm_exports = []
+        self.wasm_export_error = ""
         self.dex_methods = []
 
 
@@ -497,6 +520,53 @@ def wasm_signature_diff(left: WasmFunctionIndex, left_type: int,
     return "different"
 
 
+def wasm_export_kind(index: int, imported: int) -> str:
+    if index < 0:
+        return "missing"
+    return "import" if index < imported else "defined"
+
+
+def compare_wasm_body(name: str, left_index: int, right_index: int, a: WasmFunction,
+                      b: WasmFunction, left_data: list[int], right_data: list[int]) -> DiffEntry:
+    left_size: int = a.address + a.size - a.locals_offset
+    right_size: int = b.address + b.size - b.locals_offset
+    entry: DiffEntry = match_entry(name, left_index, right_index,
+                                  a.locals_offset, b.locals_offset, left_size, right_size)
+    entry.left_address = a.locals_offset
+    entry.right_address = b.locals_offset
+    compare_content(entry, left_data, a.locals_offset, left_size, right_data, b.locals_offset, right_size)
+    return entry
+
+
+def append_wasm_export_diffs(result: BinaryDiff, left: WasmFunctionIndex, right: WasmFunctionIndex,
+                             left_data: list[int], right_data: list[int]) -> None:
+    a: WasmExports = read_wasm_exports(left_data, result.left.sections, len(left.function_types))
+    b: WasmExports = read_wasm_exports(right_data, result.right.sections, len(right.function_types))
+    if a.error != "" or b.error != "":
+        result.wasm_export_error = "left: " + a.error if a.error != "" else "right: " + b.error
+        return
+    names: list[str] = a.names[:len(a.names)]
+    for name in b.names:
+        if name not in a.indices:
+            names.append(name)
+    for name in names:
+        left_index: int = a.indices[name] if name in a.indices else -1
+        right_index: int = b.indices[name] if name in b.indices else -1
+        left_body: WasmFunction = wasm_body_at(left, left_index - left.imported_functions)
+        right_body: WasmFunction = wasm_body_at(right, right_index - right.imported_functions)
+        entry: DiffEntry = compare_wasm_body(name, left_index, right_index,
+                                            left_body, right_body, left_data, right_data)
+        left_type: int = left.function_types[left_index] if left_index >= 0 else -1
+        right_type: int = right.function_types[right_index] if right_index >= 0 else -1
+        signature: str = wasm_signature_diff(left, left_type, right, right_type)
+        left_kind: str = wasm_export_kind(left_index, left.imported_functions)
+        right_kind: str = wasm_export_kind(right_index, right.imported_functions)
+        if entry.status == "unchanged" and (left_index != right_index or left_kind != right_kind \
+                or entry.content == "different" or signature == "different"):
+            entry.status = "changed"
+        result.wasm_exports.append(WasmExportDiff(entry, signature, left_index, right_index, left_kind, right_kind))
+
+
 def append_wasm_body_diffs(result: BinaryDiff, left_data: list[int], right_data: list[int]) -> None:
     left: WasmFunctionIndex = read_wasm_functions(left_data)
     right: WasmFunctionIndex = read_wasm_functions(right_data)
@@ -510,17 +580,13 @@ def append_wasm_body_diffs(result: BinaryDiff, left_data: list[int], right_data:
         b: WasmFunction = wasm_body_at(right, index - right.imported_functions)
         if a.index < 0 and b.index < 0:
             continue
-        left_size: int = a.address + a.size - a.locals_offset
-        right_size: int = b.address + b.size - b.locals_offset
-        entry: DiffEntry = match_entry("wasm_function_" + str(index), a.index, b.index,
-                                      a.locals_offset, b.locals_offset, left_size, right_size)
-        entry.left_address = a.locals_offset
-        entry.right_address = b.locals_offset
-        compare_content(entry, left_data, a.locals_offset, left_size, right_data, b.locals_offset, right_size)
+        entry: DiffEntry = compare_wasm_body("wasm_function_" + str(index), a.index, b.index,
+                                            a, b, left_data, right_data)
         signature: str = wasm_signature_diff(left, a.type_index, right, b.type_index)
         if entry.status == "unchanged" and (entry.content == "different" or signature == "different"):
             entry.status = "changed"
         result.wasm_bodies.append(WasmBodyDiff(index, entry, signature))
+    append_wasm_export_diffs(result, left, right, left_data, right_data)
 
 
 def compare_dex_metadata(left: str, right: str) -> str:

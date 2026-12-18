@@ -40,9 +40,33 @@ Changed locals or instructions give `content=different`. An absent body
 has offset `-1`. If either body index fails, the CLI reports
 `wasm_body_error` and keeps the section comparison available.
 
-Function order can change between builds. Equal body bytes and signatures
-at the same index establish byte and type agreement only. Imports, tables
-and other functions may behave differently between the two modules.
+Function order can change between builds. The `wasm_export_change` rows
+pair exported functions by exact export name and show both module indices.
+The quoted name escapes quotes and backslashes and renders control and
+non-ASCII bytes as `\xNN`. Each side is marked `defined`, `import`, or
+`missing`. An import reexport can have a comparable signature and has no
+body. If a name moves to a new index, its row is `changed` even when the
+bytes and signature stay equal.
+[WebAssembly export section](https://webassembly.github.io/spec/core/binary/modules.html#export-section)
+
+Malformed export names, duplicate names, and out-of-range function indices
+produce `wasm_export_error`. Positional body rows remain available if the
+function index is valid. Equal body bytes and signatures establish byte and
+type agreement. Runtime behavior can also depend on imports, tables and
+other functions.
+
+To check pairing across a reorder, generate two modules from the fixture
+and run the diff. The generator instantiates both modules and calls each
+named export with the same five inputs, including the signed 32-bit limits.
+
+```powershell
+node tests/fixtures/wasm-export-diff.mjs work/wasm-export-diff
+.\out\tigrrev.exe diff work/wasm-export-diff/left.wasm work/wasm-export-diff/right.wasm
+```
+
+The bodies at indices 1 and 2 differ in the positional comparison.
+`"increment"` moves from 1 to 2 and `"d\xc3\xa9crement"` moves from 2 to 1.
+Each named export reports `content=equal signature=equal`.
 
 To reproduce a body-byte change, assemble
 `tests/fixtures/wasm-indirect-call.wat` with `wat2wasm`. In a copy under

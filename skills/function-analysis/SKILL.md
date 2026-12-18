@@ -49,6 +49,10 @@ For WebAssembly body diffs, count imported functions when locating each
 module index. Compare locals and instructions together, and compare the
 resolved signature separately. Matching indices support a positional
 comparison. Table targets and imports still depend on module context.
+For reordered WebAssembly modules, pair named function exports by their
+exact UTF-8 identity after validating the export section. Retain each
+module index and distinguish defined bodies from reexported imports.
+Keep index-based body evidence available if the export parser fails.
 
 For DEX method diffs, key bodies by the class descriptor, method name and
 full prototype. Bound each body by the next known code or mapped item.

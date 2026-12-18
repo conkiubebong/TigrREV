@@ -1,0 +1,98 @@
+"""Function exports keyed by a lossless printable spelling of their UTF-8 names."""
+
+from engine.binary import SectionInfo
+from formats.wasm_leb import read_wasm_u32
+
+
+class WasmExports:
+    names: list[str]
+    indices: dict[str, int]
+    error: str
+
+    def __init__(self) -> None:
+        self.names = []
+        self.indices = {}
+        self.error = ""
+
+
+def wasm_export_name(data: list[int], start: int, end: int) -> str:
+    digits: str = "0123456789abcdef"
+    parts: list[str] = ['"']
+    remaining: int = 0
+    low: int = 0x80
+    high: int = 0xBF
+    for offset in range(start, end):
+        byte: int = data[offset]
+        if remaining > 0:
+            if byte < low or byte > high:
+                return ""
+            remaining = remaining - 1
+            low = 0x80
+            high = 0xBF
+        elif byte >= 0xC2 and byte <= 0xDF:
+            remaining = 1
+        elif byte >= 0xE0 and byte <= 0xEF:
+            remaining = 2
+            low = 0xA0 if byte == 0xE0 else 0x80
+            high = 0x9F if byte == 0xED else 0xBF
+        elif byte >= 0xF0 and byte <= 0xF4:
+            remaining = 3
+            low = 0x90 if byte == 0xF0 else 0x80
+            high = 0x8F if byte == 0xF4 else 0xBF
+        elif byte >= 0x80:
+            return ""
+        if byte == 34 or byte == 92:
+            parts.append("\\" + chr(byte))
+        elif byte >= 32 and byte < 127:
+            parts.append(chr(byte))
+        else:
+            parts.append("\\x" + digits[byte >> 4] + digits[byte & 15])
+    if remaining != 0:
+        return ""
+    parts.append('"')
+    return "".join(parts)
+
+
+def read_wasm_exports(data: list[int], sections: list[SectionInfo],
+                      function_count: int) -> WasmExports:
+    result: WasmExports = WasmExports()
+    saw_code: bool = False
+    for section in sections:
+        if section.flags == 10:
+            saw_code = True
+        if section.flags != 7:
+            continue
+        if saw_code:
+            result.error = "WebAssembly export section follows code"
+            return result
+        start: int = section.file_offset
+        end: int = start + section.file_size
+        count, cursor = read_wasm_u32(data, start, end)
+        if cursor < 0 or count > 100000 or count > (end - cursor) // 3:
+            result.error = "invalid or unsupported WebAssembly export count"
+            return result
+        seen: dict[str, bool] = {}
+        for i in range(count):
+            length, name_start = read_wasm_u32(data, cursor, end)
+            if name_start < 0 or length >= end - name_start:
+                result.error = "truncated WebAssembly export name"
+                return result
+            name_end: int = name_start + length
+            name: str = wasm_export_name(data, name_start, name_end)
+            if name == "" or name in seen:
+                result.error = "invalid UTF-8 or duplicate WebAssembly export name"
+                return result
+            seen[name] = True
+            kind: int = data[name_end]
+            index, next_offset = read_wasm_u32(data, name_end + 1, end)
+            if next_offset < 0 or kind > 4 or (kind == 0 and index >= function_count):
+                result.error = "invalid WebAssembly export reference"
+                return result
+            cursor = next_offset
+            if kind == 0:
+                result.names.append(name)
+                result.indices[name] = index
+        if cursor != end:
+            result.error = "trailing bytes in WebAssembly export section"
+        return result
+    return result

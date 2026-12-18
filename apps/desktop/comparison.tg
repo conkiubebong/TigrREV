@@ -95,6 +95,15 @@ def comparison_view(left: ComparisonInput, right: ComparisonInput) -> Comparison
         entry: DiffEntry = body.comparison
         if entry.status != "unchanged" or body.signature == "unavailable":
             view.rows.append(diff_row(entry, "WebAssembly body by index") + " · signature " + body.signature)
+    if result.wasm_export_error != "":
+        view.rows.append("WebAssembly exports unavailable · " + result.wasm_export_error)
+    for export in result.wasm_exports:
+        entry: DiffEntry = export.comparison
+        if entry.status != "unchanged":
+            view.rows.append(diff_row(entry, "WebAssembly export by name")
+                             + " · index " + str(export.left_index) + " → " + str(export.right_index)
+                             + " · " + export.left_kind + " → " + export.right_kind
+                             + " · signature " + export.signature)
     for linker in result.linker_entries:
         entry: DiffEntry = linker.comparison
         view.rows.append("Linker start · " + entry.name + " +" + str(linker.section_offset)
