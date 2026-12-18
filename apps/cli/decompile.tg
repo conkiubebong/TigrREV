@@ -81,6 +81,24 @@ def arm64_scalar_register_word(word: int) -> bool:
         and (second <= 17 or second == 31)
 
 
+def arm64_scalar_leaf_word(word: int) -> bool:
+    if word == 0xD65F03C0 or arm64_scalar_register_word(word):
+        return True
+    first: int = (word >> 5) & 31
+    second: int = (word >> 16) & 31
+    if (word & 0x7F80001F) == 0x7100001F:
+        return first <= 17
+    if (word & 0x7FE0001F) == 0x6B20001F:
+        return first <= 17 and (second <= 17 or second == 31) \
+            and ((word >> 10) & 7) <= 4
+    if (word & 0x7F20001F) == 0x6B00001F:
+        return (first <= 17 or first == 31) and (second <= 17 or second == 31) \
+            and ((word >> 22) & 3) != 3 and ((word & 0x80000000) != 0 or (word & 0x8000) == 0)
+    if (word & 0x3FE00800) == 0x1A800000:
+        return (word & 31) <= 17 and (first <= 17 or first == 31) and (second <= 17 or second == 31)
+    return False
+
+
 def lift_direct_register_leaf(data: list[int], offset: int, address: int,
                               size: int, machine: str) -> list[IrInstruction]:
     if machine == "riscv":
@@ -91,7 +109,7 @@ def lift_direct_register_leaf(data: list[int], offset: int, address: int,
     # Link the proven register-only forms and the canonical LR return.
     for delta in range(0, size, 4):
         word: int = read_u32(data, offset + delta)
-        if word != 0xD65F03C0 and not arm64_scalar_register_word(word):
+        if not arm64_scalar_leaf_word(word):
             return []
     decoded_arm64 = decode_arm64_block(data, offset, address, size // 4)
     return lift_arm64_block(decoded_arm64)

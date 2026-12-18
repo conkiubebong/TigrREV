@@ -1,8 +1,9 @@
 """Tigr source candidate emitter from the architecture-neutral SSA model."""
 
 from engine.pseudocode import render_instruction_with_symbols, safe_function_name
-from engine.ssa import SsaFunction, build_ssa
-from engine.structured import render_structured_function_named_symbols
+from engine.ssa import SsaBlock, SsaFunction, build_ssa
+from engine.structured import (arm64_select_condition, render_resolved_arm64_select,
+                                render_structured_function_named_symbols)
 from engine.symbols import SymbolInfo
 from engine.import_prototypes import rendered_prototype
 from engine.abi import argument_value, call_argument_registers
@@ -362,7 +363,8 @@ def render_register_leaf(instructions: list[IrInstruction], name: str, arity: in
         if index == len(instructions) - 1:
             if instruction.opcode != "control.return":
                 return ""
-        elif instruction.opcode not in operations:
+        elif instruction.opcode not in operations and "arm64_cmp" not in instruction.effects \
+                and "arm64_integer_select" not in instruction.effects:
             if instruction.opcode not in arithmetic or "sets_flags" in instruction.effects \
                     or "unmodeled_arithmetic_operand" in instruction.effects or (
                     "wrap_add_i64" not in instruction.effects
@@ -386,9 +388,21 @@ def render_register_leaf(instructions: list[IrInstruction], name: str, arity: in
         return ""
     lines: list[str] = ["def " + name + "(" + ", ".join(arguments) + ") -> int:"]
     symbols: list[SymbolInfo] = []
-    for instruction_ssa in function.blocks[0].instructions:
-        if instruction_ssa.opcode != "nop":
-            lines.append("    " + tigr_line(render_instruction_with_symbols(instruction_ssa, symbols)))
+    body: list[str] = ["int " + name + "() {"]
+    block: SsaBlock = function.blocks[0]
+    for instruction_ssa in block.instructions:
+        if "arm64_integer_select" in instruction_ssa.effects:
+            if not render_resolved_arm64_select(block, instruction_ssa, body, "    "):
+                return ""
+        elif instruction_ssa.opcode != "nop" and "arm64_cmp" not in instruction_ssa.effects:
+            body.append("    " + render_instruction_with_symbols(instruction_ssa, symbols))
+    body.append("}")
+    validation: TigrSourceResult = TigrSourceResult()
+    converted: list[str] = structured_tigr_lines("\n".join(body), validation)
+    if len(validation.warnings) > 0:
+        return ""
+    for line in converted:
+        lines.append(line)
     return "\n".join(lines)
 
 
@@ -681,7 +695,7 @@ def render_tigr_source_named_symbols(function: SsaFunction, name: str,
             if arm64_direct_contract and (instruction.opcode == "stack.save"
                     or instruction.opcode == "stack.restore"):
                 add_warning(result, "ARM64 stack frame requires a target runtime adapter")
-            if instruction.opcode == "reg.cset" \
+            if (instruction.opcode == "reg.cset" \
                     or instruction.opcode == "reg.csetm" \
                     or instruction.opcode == "reg.csel" \
                     or instruction.opcode == "reg.csinc" \
@@ -689,7 +703,8 @@ def render_tigr_source_named_symbols(function: SsaFunction, name: str,
                     or instruction.opcode == "reg.csneg" \
                     or instruction.opcode == "reg.cinc" \
                     or instruction.opcode == "reg.cneg" \
-                    or instruction.opcode == "fp.select":
+                    or instruction.opcode == "reg.cinv" \
+                    or instruction.opcode == "fp.select") and arm64_select_condition(block, instruction) == "":
                 add_warning(result,
                             "condition evaluation is partial; unsupported flags require target runtime adapter")
             for memory_value in instruction.memory_values:

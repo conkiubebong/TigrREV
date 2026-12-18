@@ -22,6 +22,7 @@ caller arm_narrow_extensions_call, arm_narrow_extensions
 caller arm_full_extensions_call, arm_full_extensions
 caller arm_word_extensions_call, arm_word_extensions
 caller arm_extended_flags_call, arm_extended_flags
+caller arm_select_call, arm_select_chain
 
 .global arm_scalar_framed
 .type arm_scalar_framed, %function
@@ -222,6 +223,64 @@ arm_cmp_clobbered:
     ret
 .size arm_cmp_clobbered, .-arm_cmp_clobbered
 
+.type arm_select_chain, %function
+arm_select_chain:
+    cmp x0, x1
+    csel x2, x0, x1, lt
+    csinc x3, x2, x0, ge
+    csinv x4, x3, x1, lt
+    csneg x5, x4, x1, ge
+    eor x0, x2, x3, ror #7
+    eor x0, x0, x4, lsl #9
+    eor x0, x0, x5, lsr #11
+    ret
+.size arm_select_chain, .-arm_select_chain
+
+.global arm_select_alias
+.type arm_select_alias, %function
+arm_select_alias:
+    cmp x0, x1
+    cinc x2, x0, eq
+    cinv x3, x0, lt
+    cneg x4, x1, ne
+    eor x0, x2, x3, ror #11
+    eor x0, x0, x4, lsl #7
+    ret
+.size arm_select_alias, .-arm_select_alias
+
+.global arm_select_word
+.type arm_select_word, %function
+arm_select_word:
+    cmp w0, w1
+    cset w2, hi
+    csetm w3, lo
+    csinc w4, w0, w1, eq
+    eor w0, w4, w3
+    eor w0, w0, w2
+    ret
+.size arm_select_word, .-arm_select_word
+
+.global arm_select_clobbered
+.type arm_select_clobbered, %function
+arm_select_clobbered:
+    cmp x0, x1
+    adds x2, x0, #1
+    csel x0, x0, x1, eq
+    ret
+.size arm_select_clobbered, .-arm_select_clobbered
+
+.global arm_select_stale_argument
+.type arm_select_stale_argument, %function
+arm_select_stale_argument:
+    stp x29, x30, [sp, #-16]!
+    cmp x0, x1
+    adds x2, x0, #1
+    csel x0, x0, x1, eq
+    bl arm_xor
+    ldp x29, x30, [sp], #16
+    ret
+.size arm_select_stale_argument, .-arm_select_stale_argument
+
 .macro check_call target, left, right, expected
     ldr x0, =\left
     ldr x1, =\right
@@ -352,6 +411,21 @@ _start:
     check_call arm_cmp_extended, 4, 4294967297, 1
     check_call arm_cmp_extended, 0, 4294967296, 1
     check_call arm_cmp_extended, -1, 4294967295, 0
+    check_call arm_select_call, 6, 3, -441352763482306564
+    check_call arm_select_call, -1, -9223372036854775808, 9146810843189477887
+    check_call arm_select_call, 9223372036854775807, 9223372036854775807, -9146810843189477376
+    check_call arm_select_call, 0, 4294967295, 153122387328500224
+    check_call arm_select_call, -9223372036854775808, 9223372036854775807, -9002695655113620992
+    check_call arm_select_alias, 6, 3, -54043195528446330
+    check_call arm_select_alias, -1, -9223372036854775808, 0
+    check_call arm_select_alias, 9223372036854775807, 9223372036854775807, -9218868437227405185
+    check_call arm_select_alias, 0, 4294967295, 549755813759
+    check_call arm_select_alias, -9223372036854775808, 9223372036854775807, 9218868437227405183
+    check_call arm_select_word, 6, 3, 5
+    check_call arm_select_word, -1, -9223372036854775808, 0
+    check_call arm_select_word, 9223372036854775807, 9223372036854775807, 4294967295
+    check_call arm_select_word, 0, 4294967295, 4294967295
+    check_call arm_select_word, -9223372036854775808, 9223372036854775807, 4294967295
     mov x0, #0
     mov x1, #0x100000000
     bl arm_scalar_framed

@@ -1005,12 +1005,6 @@ def lift_arm64_instruction(instruction: Arm64Instruction) -> IrInstruction:
                     ir.immediate = int(parts[2].replace("#", ""))
                 elif is_register(parts[2]):
                     ir.reads.append(parts[2])
-    elif instruction.mnemonic == "cset":
-        ir.opcode = "reg.cset"
-        if len(parts) >= 1 and is_register(parts[0]):
-            ir.writes.append(parts[0])
-        if len(parts) >= 2:
-            ir.condition = parts[1]
     elif instruction.mnemonic == "mul" or instruction.mnemonic == "umulh" \
             or instruction.mnemonic == "smulh" \
             or instruction.mnemonic == "umaddl" or instruction.mnemonic == "umull" \
@@ -1116,20 +1110,24 @@ def lift_arm64_instruction(instruction: Arm64Instruction) -> IrInstruction:
     elif instruction.mnemonic == "csel" or instruction.mnemonic == "csinc" \
             or instruction.mnemonic == "csinv" \
             or instruction.mnemonic == "csneg" or instruction.mnemonic == "cinc" \
-            or instruction.mnemonic == "cneg" or instruction.mnemonic == "csetm":
-        ir.opcode = "reg." + instruction.mnemonic
-        if len(parts) >= 1 and is_register(parts[0]):
+            or instruction.mnemonic == "cinv" or instruction.mnemonic == "cneg" \
+            or instruction.mnemonic == "cset" or instruction.mnemonic == "csetm":
+        if len(parts) >= 1 and (parts[0] == "xzr" or parts[0] == "wzr"):
+            ir.opcode = "nop"
+        elif len(parts) >= 2 and is_register(parts[0]):
+            ir.opcode = "reg." + instruction.mnemonic
+            ir.effects.append("arm64_integer_select")
             ir.writes.append(parts[0])
-        for index in range(1, min(3, len(parts))):
-            if is_register(parts[index]):
-                ir.reads.append(parts[index])
-        if (instruction.mnemonic == "cinc" or instruction.mnemonic == "cneg") \
-                and len(parts) >= 3:
-            ir.condition = parts[2]
-        elif instruction.mnemonic == "csetm" and len(parts) >= 2:
-            ir.condition = parts[1]
-        elif len(parts) >= 4:
-            ir.condition = parts[3]
+            for index in range(1, len(parts) - 1):
+                if is_register(parts[index]):
+                    ir.reads.append(parts[index])
+            ir.condition = parts[len(parts) - 1]
+            if parts[0].startswith("w"):
+                ir.effects.append("wrap_u32")
+            elif instruction.mnemonic == "csinc" or instruction.mnemonic == "cinc":
+                ir.effects.append("wrap_add_i64")
+            elif instruction.mnemonic == "csneg" or instruction.mnemonic == "cneg":
+                ir.effects.append("wrap_sub_i64")
     elif instruction.mnemonic == "and" or instruction.mnemonic == "bic" \
             or instruction.mnemonic == "orr" or instruction.mnemonic == "orn" \
             or instruction.mnemonic == "eor" or instruction.mnemonic == "eon" or instruction.mnemonic == "ands" \

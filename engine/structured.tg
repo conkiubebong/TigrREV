@@ -1,11 +1,11 @@
 """Conservative structured rendering for simple CFG diamonds and loops."""
 
-from engine.pseudocode import (arm64_cmp_condition, comparison_operands, comparison_operator,
+from engine.pseudocode import (arm64_cmp_condition, arm64_select_values, comparison_operands, comparison_operator,
                                direct_branch_condition, first,
                                infer_types, render_branch_with_comparison,
                                render_instruction_with_symbols,
                                c_function_header, zero_branch_operand)
-from engine.ssa import SsaBlock, SsaFunction, SsaInstruction
+from engine.ssa import SsaBlock, SsaFunction, SsaInstruction, arm64_cmp_index, arm64_preserves_flags
 from engine.symbols import SymbolInfo
 
 
@@ -36,6 +36,7 @@ def last_instruction(block: SsaBlock) -> SsaInstruction:
     result.condition = source.condition
     result.immediate = source.immediate
     result.target = source.target
+    result.arm64_cmp_address = source.arm64_cmp_address
     return result
 
 
@@ -51,6 +52,40 @@ def render_phi_lines(block: SsaBlock, lines: list[str], indent: str) -> None:
                      + ");")
 
 
+def arm64_select_condition(block: SsaBlock, instruction: SsaInstruction) -> str:
+    if "arm64_integer_select" not in instruction.effects or len(instruction.writes) != 1 \
+            or "undef" in instruction.reads:
+        return ""
+    # CSET/CSETM have no scalar source; their condition is the only input.
+    operands: int = 2
+    if instruction.opcode == "reg.cset" or instruction.opcode == "reg.csetm":
+        operands = 0
+    elif instruction.opcode == "reg.cinc" or instruction.opcode == "reg.cinv" or instruction.opcode == "reg.cneg":
+        operands = 1
+    if len(instruction.reads) != operands:
+        return ""
+    producer: int = arm64_cmp_index(block, instruction)
+    if producer < 0:
+        return ""
+    return arm64_cmp_condition(block.instructions[producer], instruction.condition)
+
+
+def render_resolved_arm64_select(block: SsaBlock, instruction: SsaInstruction,
+                                 lines: list[str], indent: str) -> bool:
+    predicate: str = arm64_select_condition(block, instruction)
+    if predicate == "":
+        return False
+    destination: str = instruction.writes[0]
+    choices: list[str] = arm64_select_values(instruction)
+    lines.append(indent + destination + " = 0;")
+    lines.append(indent + "if (" + predicate + ") {")
+    lines.append(indent + "    " + destination + " = " + choices[0] + ";")
+    lines.append(indent + "} else {")
+    lines.append(indent + "    " + destination + " = " + choices[1] + ";")
+    lines.append(indent + "}")
+    return True
+
+
 def render_body(block: SsaBlock, lines: list[str], symbols: list[SymbolInfo],
                 omit_terminal: bool, include_phis: bool = True,
                 indent: str = "        ", omit_instruction: int = -1) -> None:
@@ -60,9 +95,11 @@ def render_body(block: SsaBlock, lines: list[str], symbols: list[SymbolInfo],
     if omit_terminal and limit > 0:
         limit = limit - 1
     for index in range(limit):
-        if index != omit_instruction:
-            lines.append(indent + render_instruction_with_symbols(
-                block.instructions[index], symbols))
+        if index == omit_instruction:
+            continue
+        instruction: SsaInstruction = block.instructions[index]
+        if not render_resolved_arm64_select(block, instruction, lines, indent):
+            lines.append(indent + render_instruction_with_symbols(instruction, symbols))
 
 
 def condition_text(instruction: SsaInstruction,
@@ -201,7 +238,12 @@ def render_fallback_block(block: SsaBlock, lines: list[str],
         render_phi_lines(block, lines, "    ")
     comparison: list[str] = []
     for instruction in block.instructions:
+        if render_resolved_arm64_select(block, instruction, lines, "    "):
+            continue
         rendered: str = render_instruction_with_symbols(instruction, symbols)
+        if not allow_flag_comparison and instruction.opcode == "flags.compare":
+            lines.append("    /* " + rendered + " */")
+            continue
         if allow_flag_comparison and instruction.opcode == "flags.compare":
             comparison = comparison_operands(instruction)
         elif "clobber_flags" in instruction.effects:
@@ -296,29 +338,11 @@ def render_guarded_loop(function: SsaFunction, index: int, condition: str,
     return True
 
 
-def arm64_preserves_flags(instruction: SsaInstruction) -> bool:
-    scalar_ops: list[str] = ["nop", "reg.move", "reg.insert_wide", "reg.add_imm", "reg.sub_imm",
-                             "reg.add_reg", "reg.sub_reg", "reg.neg", "reg.mvn", "reg.and", "reg.bic",
-                             "reg.orr", "reg.orn", "reg.eor", "reg.eon", "control.jump", "control.return"]
-    return instruction.opcode in scalar_ops and "sets_flags" not in instruction.effects \
-        and "clobber_flags" not in instruction.effects and "write_nzcv" not in instruction.effects
-
-
 def arm_consumes_no_flags(block: SsaBlock) -> bool:
     for instruction in block.instructions:
-        if not arm64_preserves_flags(instruction):
+        if not arm64_preserves_flags(instruction) or "arm64_integer_select" in instruction.effects:
             return False
     return True
-
-
-def arm64_comparison_index(block: SsaBlock) -> int:
-    for index in range(len(block.instructions) - 2, -1, -1):
-        producer: SsaInstruction = block.instructions[index]
-        if "arm64_cmp" in producer.effects:
-            return index
-        if not arm64_preserves_flags(producer):
-            return -1
-    return -1
 
 
 def render_structured_function_named_symbols(function: SsaFunction, name: str,
@@ -410,7 +434,7 @@ def render_structured_function_named_symbols(function: SsaFunction, name: str,
                 arm_condition: str = ""
                 if arm_flag_branch and arm_consumes_no_flags(fallthrough) \
                         and arm_consumes_no_flags(target_block):
-                    arm_compare = arm64_comparison_index(block)
+                    arm_compare = arm64_cmp_index(block, last)
                     if arm_compare >= 0:
                         arm_condition = arm64_cmp_condition(block.instructions[arm_compare], last.condition)
                 if arm_flag_branch:

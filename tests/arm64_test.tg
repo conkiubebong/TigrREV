@@ -158,6 +158,20 @@ def test_wrapping_arithmetic_decode_and_lift() -> None:
     assert lifted[4].immediate == 2 and lifted[4].reads[1] == "x1"
 
 
+def test_conditional_select_aliases_and_reserved_encoding() -> None:
+    code: list[int] = [
+        0x03, 0xA0, 0x80, 0xDA,  # cinv x3, x0, lt
+        0xE3, 0x23, 0x9F, 0x5A,  # csetm w3, cc
+        0x02, 0x1C, 0x80, 0x9A,  # reserved select op2 bit
+        0xE0, 0xE7, 0x9F, 0x9A,  # csinc x0, xzr, xzr, al (no CSET alias)
+    ]
+    decoded = decode_block(code, 0, 0, 4)
+    assert decoded[0].mnemonic == "cinv" and decoded[0].operands == "x3, x0, lt"
+    assert decoded[1].mnemonic == "csetm" and decoded[1].operands == "w3, cc"
+    assert decoded[2].mnemonic == "word"
+    assert decoded[3].mnemonic == "csinc" and decoded[3].operands == "x0, xzr, xzr, al"
+
+
 test_prologue_and_memory()
 test_branches_and_adrp()
 test_truncated()
@@ -166,4 +180,5 @@ test_common_arithmetic_and_literals()
 test_nzcv_system_register_operands()
 test_logical_shift_width_and_aliases()
 test_wrapping_arithmetic_decode_and_lift()
+test_conditional_select_aliases_and_reserved_encoding()
 print("arm64 tests: ok")

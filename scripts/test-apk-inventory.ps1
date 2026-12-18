@@ -70,7 +70,8 @@ function Test-Arm64DirectCalls {
             @('arm_extended_argument', 5), @('arm_narrow_extensions_call', 4), @('arm_narrow_extensions', 5),
             @('arm_full_extensions_call', 4), @('arm_full_extensions', 4),
             @('arm_word_extensions_call', 4), @('arm_word_extensions', 3),
-            @('arm_cmp_unsigned', 7), @('arm_cmp_word_join', 7), @('arm_cmp_extended', 6))) {
+            @('arm_cmp_unsigned', 7), @('arm_cmp_word_join', 7), @('arm_cmp_extended', 6),
+            @('arm_select_call', 4), @('arm_select_chain', 9), @('arm_select_alias', 7), @('arm_select_word', 7))) {
         $encodings = foreach ($image in @('libarm-call.so', 'arm-direct-original')) {
             $dump = @(& wsl.exe -- aarch64-linux-gnu-objdump "--disassemble=$($function[0])" "$WslWork/$image")
             if ($LASTEXITCODE -ne 0) { throw "could not disassemble ARM64 fixture $image" }
@@ -92,7 +93,7 @@ function Test-Arm64DirectCalls {
             $addresses[$Matches[2]] = [Convert]::ToInt64($Matches[1], 16)
         }
     }
-    if ($addresses.Count -ne 12) { throw 'expected twelve local ARM64 target symbols' }
+    if ($addresses.Count -ne 13) { throw 'expected thirteen local ARM64 target symbols' }
     $archive = [IO.Compression.ZipFile]::Open($apk, 'Create')
     try {
         $null = [IO.Compression.ZipFileExtensions]::CreateEntryFromFile(
@@ -105,6 +106,8 @@ function Test-Arm64DirectCalls {
     $contract = Join-Path $Work 'arm-direct.abi'
     $header = 'TIGRSTUDIO_ELF_DIRECT_CALL_ABI/1'
     $extensionInputs = @('6,3', '-9223372036854775808,-1', '0,4294967296', '11,4294934657', '9223372036854775807,2147483648')
+    $selectInputs = @('6,3', '-1,-9223372036854775808', '9223372036854775807,9223372036854775807',
+        '0,4294967295', '-9223372036854775808,9223372036854775807')
     $verifiedCallers = @(
         @{ Name = 'arm_scalar_call'; Target = 'arm_xor'; Args = 'arg_x0, arg_x1'; Code = 'x0_v1 = arg_x0 \^ arg_x1'; Returns = @('5', '9223372036854775807', '4294967299', '4294967296') },
         @{ Name = 'arm_scalar_framed'; Target = 'arm_xor'; Args = 'x0_v1, arg_x1'; Code = 'x0_v1 = arg_x0 \^ arg_x1'; Returns = @('4', '0', '4294967296', '0') },
@@ -134,6 +137,10 @@ function Test-Arm64DirectCalls {
         @{ Name = 'arm_word_extensions_call'; Target = 'arm_word_extensions'; Args = 'arg_x0, arg_x1';
            Code = 'x0_v1 = .* - .*& 4294967295'; Inputs = $extensionInputs;
            Returns = @('48', '4294967282', '0', '63257', '4294967295') }
+        @{ Name = 'arm_select_call'; Target = 'arm_select_chain'; Args = 'arg_x0, arg_x1';
+           Code = '    x3_v1 = wrap_add_i64\(arg_x0, 1\)'; Inputs = $selectInputs;
+           Returns = @('-441352763482306564', '9146810843189477887', '-9146810843189477376',
+               '153122387328500224', '-9002695655113620992') }
     )
     foreach ($caller in $verifiedCallers) {
         $name = $caller.Name
@@ -162,11 +169,13 @@ function Test-Arm64DirectCalls {
             throw "ARM64 elided the unsupported frame in $name"
         }
     }
-    $refused = Join-Path $Work 'arm_stale_call-refused.tg'
-    $report = @(& $Cli decompile-native $apk $member arm_stale_call $refused --call-abi $contract)
-    if ($LASTEXITCODE -ne 1 -or -not ($report -cmatch 'unresolved call register 0') -or
-            (Test-Path -LiteralPath $refused)) {
-        throw 'ARM64 accepted a stale call argument'
+    foreach ($name in @('arm_stale_call', 'arm_select_stale_argument')) {
+        $refused = Join-Path $Work "$name-refused.tg"
+        $report = @(& $Cli decompile-native $apk $member $name $refused --call-abi $contract)
+        if ($LASTEXITCODE -ne 1 -or -not ($report -cmatch 'unresolved call register 0') -or
+                (Test-Path -LiteralPath $refused)) {
+            throw "ARM64 accepted an unresolved call argument in $name"
+        }
     }
     foreach ($unsupported in @('arm_flagged', 'arm_extended_flags')) {
         $candidate = Join-Path $Work "$unsupported.tg"
@@ -189,6 +198,10 @@ function Test-Arm64DirectCalls {
         @{ Name = 'arm_cmp_extended'; Code = 'if \(arg_x0 == .*arg_x1 & 2147483648.*<< 2';
            Inputs = @('-4,4294967295', '4,4294967297', '0,4294967296', '-1,4294967295');
            Returns = @('1', '1', '1', '0') }
+        @{ Name = 'arm_select_alias'; Code = 'x2_v1 = wrap_add_i64\(arg_x0, 1\)'; Inputs = $selectInputs;
+           Returns = @('-54043195528446330', '0', '-9218868437227405185', '549755813759', '9218868437227405183') }
+        @{ Name = 'arm_select_word'; Code = 'x3_v1 = \(-1\) & 4294967295'; Inputs = $selectInputs;
+           Returns = @('5', '0', '4294967295', '4294967295', '4294967295') }
     )
     foreach ($predicate in $verifiedPredicates) {
         $name = $predicate.Name
@@ -203,6 +216,12 @@ function Test-Arm64DirectCalls {
     $report = @(& $Cli decompile-native $apk $member arm_cmp_clobbered $clobbered)
     if ($LASTEXITCODE -ne 0 -or -not ($report -ccontains 'warning=unstructured control flow remains an evidence comment')) {
         throw 'ARM64 resolved a comparison after its flags had been clobbered'
+    }
+    $clobberedSelect = Join-Path $Work 'arm_select_clobbered.tg'
+    $report = @(& $Cli decompile-native $apk $member arm_select_clobbered $clobberedSelect)
+    if ($LASTEXITCODE -ne 0 -or
+            -not ($report -ccontains 'warning=condition evaluation is partial; unsupported flags require target runtime adapter')) {
+        throw 'ARM64 resolved a conditional select after its flags had been clobbered'
     }
 
     & daomai build --strict --release apps/cli/main.tg --path . -o out/tigrrev.exe
@@ -220,7 +239,7 @@ function Test-Arm64DirectCalls {
             if ($LASTEXITCODE -ne 0) { throw "ARM64 fixture $name did not match for $($inputs[$i])" }
         }
     }
-    Write-Host 'ARM64 APK reconstruction: ok (63 scalar cases, direct calls and comparison branches)'
+    Write-Host 'ARM64 APK reconstruction: ok (78 scalar cases, direct calls and conditional operations)'
 }
 
 Push-Location $repoRoot

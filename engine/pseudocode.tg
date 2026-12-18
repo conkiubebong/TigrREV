@@ -185,6 +185,36 @@ def arm64_cmp_condition(producer: SsaInstruction, condition: str) -> str:
     return left + " " + operator + " " + right
 
 
+def arm64_select_values(instruction: SsaInstruction) -> list[str]:
+    opcode: str = instruction.opcode
+    yes: str = first(instruction.reads, "undef")
+    no: str = second(instruction.reads, "undef")
+    word: bool = "wrap_u32" in instruction.effects
+    if opcode == "reg.cset" or opcode == "reg.csetm":
+        yes = "1" if opcode == "reg.cset" else "-1"
+        no = "0"
+    else:
+        alias: bool = opcode == "reg.cinc" or opcode == "reg.cinv" or opcode == "reg.cneg"
+        transformed: str = yes if alias else no
+        if opcode == "reg.csinc" or opcode == "reg.cinc":
+            transformed = "((" + transformed + " & 4294967295) + 1)" if word \
+                else "wrap_add_i64(" + transformed + ", 1)"
+        elif opcode == "reg.csinv" or opcode == "reg.cinv":
+            transformed = "~(" + transformed + ")"
+        elif opcode == "reg.csneg" or opcode == "reg.cneg":
+            transformed = "(0 - (" + transformed + " & 4294967295))" if word \
+                else "wrap_sub_i64(0, " + transformed + ")"
+        if alias:
+            no = yes
+            yes = transformed
+        else:
+            no = transformed
+    if word:
+        yes = result_expression(instruction, yes)
+        no = result_expression(instruction, no)
+    return [yes, no]
+
+
 def direct_branch_condition(instruction: SsaInstruction) -> str:
     if "compare_registers" not in instruction.effects or len(instruction.reads) != 2:
         return ""
@@ -561,18 +591,11 @@ def render_instruction_with_symbols(instruction: SsaInstruction,
             or instruction.opcode == "reg.csinv" \
             or instruction.opcode == "reg.csneg" \
             or instruction.opcode == "reg.cinc" \
+            or instruction.opcode == "reg.cinv" \
             or instruction.opcode == "reg.cneg":
-        alternate: str = second(instruction.reads, "unknown")
-        if instruction.opcode == "reg.csinc" or instruction.opcode == "reg.cinc":
-            alternate = "(" + alternate + " + 1)"
-        elif instruction.opcode == "reg.csinv":
-            alternate = "(~" + alternate + ")"
-        elif instruction.opcode == "reg.csneg":
-            alternate = "(-" + alternate + ")"
-        elif instruction.opcode == "reg.cneg":
-            alternate = "(-" + source + ")"
+        alternatives: list[str] = arm64_select_values(instruction)
         return destination + " = select(" + instruction.condition + ", " \
-            + source + ", " + alternate + ");"
+            + alternatives[0] + ", " + alternatives[1] + ");"
     if instruction.opcode == "reg.csetm":
         return destination + " = condition_mask(" + instruction.condition + ");"
     if instruction.opcode == "reg.sxtw":

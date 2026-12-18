@@ -33,6 +33,7 @@ class SsaInstruction:
     indirect_target: int
     call_arguments: list[str]
     call_result_used: bool
+    arm64_cmp_address: int
 
     def __init__(self, address: int, opcode: str) -> None:
         self.address = address
@@ -49,6 +50,7 @@ class SsaInstruction:
         self.indirect_target = -1
         self.call_arguments = []
         self.call_result_used = False
+        self.arm64_cmp_address = -1
 
 
 class SsaBlock:
@@ -313,6 +315,37 @@ def substitute_value(values: list[str], old: str, replacement: str) -> None:
             values[index] = replacement
 
 
+def arm64_preserves_flags(instruction: SsaInstruction) -> bool:
+    scalar_ops: list[str] = ["nop", "reg.move", "reg.insert_wide", "reg.add_imm", "reg.sub_imm",
+                             "reg.add_reg", "reg.sub_reg", "reg.neg", "reg.mvn", "reg.and", "reg.bic",
+                             "reg.orr", "reg.orn", "reg.eor", "reg.eon", "control.jump", "control.return"]
+    return (instruction.opcode in scalar_ops or "arm64_integer_select" in instruction.effects) \
+        and "sets_flags" not in instruction.effects and "clobber_flags" not in instruction.effects \
+        and "write_nzcv" not in instruction.effects
+
+
+def arm64_cmp_index(block: SsaBlock, consumer: SsaInstruction) -> int:
+    if consumer.arm64_cmp_address >= 0:
+        for index in range(len(block.instructions)):
+            producer: SsaInstruction = block.instructions[index]
+            if producer.address == consumer.arm64_cmp_address and "arm64_cmp" in producer.effects:
+                return index
+    return -1
+
+
+def depends_on_unavailable_select_flags(block: SsaBlock, instruction: SsaInstruction,
+                                       unavailable: dict[str, bool]) -> bool:
+    if "arm64_integer_select" not in instruction.effects:
+        return False
+    compare_index: int = arm64_cmp_index(block, instruction)
+    if compare_index < 0:
+        return True
+    for value in block.instructions[compare_index].reads:
+        if value in unavailable:
+            return True
+    return False
+
+
 def resolve_scalar_call_arguments(function: SsaFunction) -> None:
     # An SSA name can exist even when one of its inputs has no value.
     # Keep those definitions for analysis, but do not bind them as ABI arguments.
@@ -335,7 +368,8 @@ def resolve_scalar_call_arguments(function: SsaFunction) -> None:
                 result: str = instruction.writes[0]
                 if result in unavailable:
                     continue
-                if "unmodeled_arithmetic_operand" in instruction.effects:
+                if "unmodeled_arithmetic_operand" in instruction.effects \
+                        or depends_on_unavailable_select_flags(block, instruction, unavailable):
                     unavailable[result] = True
                     changed = True
                     continue
@@ -600,6 +634,8 @@ def build_ssa(graph: ControlFlowGraph, instructions: list[IrInstruction],
         scalar_result: str = call_return_register(function.architecture)
         if scalar_result not in provisional_registers:
             provisional_registers.append(scalar_result)
+    arm64_cmp_conditions: list[str] = ["eq", "ne", "lt", "ge", "gt", "le",
+                                      "hi", "ls", "cs", "hs", "cc", "lo"]
     for block_index_value in range(len(graph.blocks)):
         block: BasicBlock = graph.blocks[block_index_value]
         ssa_block: SsaBlock = SsaBlock(block.start)
@@ -610,6 +646,7 @@ def build_ssa(graph: ControlFlowGraph, instructions: list[IrInstruction],
         if block.start == graph.entry and len(block.predecessors) == 0:
             seed_entry_arguments(state, function.architecture)
         memory_state: MemoryState = incoming_memory(graph, block, memory_outputs)
+        local_arm64_cmp: int = -1
         for address in block.addresses:
             instruction: SourceInfo = source_at(instructions, address)
             ssa_instruction: SsaInstruction = SsaInstruction(address, instruction.opcode)
@@ -647,6 +684,15 @@ def build_ssa(graph: ControlFlowGraph, instructions: list[IrInstruction],
             ssa_instruction.condition = instruction.condition
             ssa_instruction.immediate = instruction.immediate
             ssa_instruction.target = instruction.target
+            if function.architecture == "arm64":
+                if "arm64_cmp" in instruction.effects \
+                        and "unmodeled_compare_operand" not in instruction.effects:
+                    local_arm64_cmp = address
+                else:
+                    if instruction.condition in arm64_cmp_conditions:
+                        ssa_instruction.arm64_cmp_address = local_arm64_cmp
+                    if not arm64_preserves_flags(ssa_instruction):
+                        local_arm64_cmp = -1
             if instruction.opcode == "control.call" \
                     or instruction.opcode == "control.indirect_call":
                 for register in call_registers:

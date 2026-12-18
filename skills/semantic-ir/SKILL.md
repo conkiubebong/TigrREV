@@ -23,3 +23,8 @@ For an AArch64 branch that consumes NZCV, locate the flag producer in its
 basic block and keep the SSA values read there. Pass only instructions
 known to preserve flags when tracing backward. Check the taken and
 fall-through edges and each join operand before lowering the branch.
+
+For AArch64 integer selects, reuse the same local flag-producer evidence.
+Track the two selected values separately, including the inverted condition
+on aliases such as `CINC` and `CNEG`. Treat a select with unknown flags
+as an unresolved input to a later scalar call.

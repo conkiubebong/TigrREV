@@ -520,64 +520,28 @@ def decode_conditional(word: int, address: int) -> Instruction | None:
                            + str(word & 0xF) + ", "
                            + condition_name((word >> 12) & 0xF))
 
-    # CSET is the CSINC W/XZR,W/XZR, inverted-condition alias.
-    conditional_select_class: int = word & 0x1FE007E0
-    if conditional_select_class == 0x1A8007E0 \
-            and ((word >> 16) & 0x1F) == 31:
-        cset_is64: bool = (word & 0x80000000) != 0
-        cset_condition: int = ((word >> 12) & 0xF) ^ 1
-        return Instruction(address, 4, "cset",
-            reg_name_width(word & 0x1F, cset_is64) + ", "
-            + condition_name(cset_condition))
-
-    # Conditional select family; keep both operands and the condition.
-    conditional_select_encoding: int = word & 0x1FE00000
+    # Conditional-select variants use op and o2. Bit 11 is fixed at zero.
+    conditional_select_encoding: int = word & 0x3FE00800
     if conditional_select_encoding == 0x1A800000:
         select_is64: bool = (word & 0x80000000) != 0
-        select_operation: int = (word >> 10) & 0x3
+        select_operation: int = (((word >> 30) & 1) << 1) | ((word >> 10) & 1)
         select_first: int = (word >> 5) & 0x1F
         select_second: int = (word >> 16) & 0x1F
-        select_invert: bool = (word & 0x40000000) != 0
-        if select_invert and select_operation == 0 \
-                and select_first == 31 and select_second == 31:
-            return Instruction(address, 4, "csetm",
-                reg_name_width(word & 0x1F, select_is64) + ", "
-                + condition_name(((word >> 12) & 0xF) ^ 1))
-        if select_invert and select_operation == 1 \
-                and select_first == select_second:
-            return Instruction(address, 4, "cneg",
-                reg_name_width(word & 0x1F, select_is64) + ", "
-                + reg_name_width(select_first, select_is64) + ", "
-                + condition_name(((word >> 12) & 0xF) ^ 1))
-        if select_operation == 2 and select_first == 31 \
-                and select_second == 31:
-            return Instruction(address, 4, "csetm",
-                reg_name_width(word & 0x1F, select_is64) + ", "
-                + condition_name(((word >> 12) & 0xF) ^ 1))
-        if select_operation == 3 and select_first == select_second:
-            return Instruction(address, 4, "cneg",
-                reg_name_width(word & 0x1F, select_is64) + ", "
-                + reg_name_width(select_first, select_is64) + ", "
-                + condition_name(((word >> 12) & 0xF) ^ 1))
-        if select_operation == 1 and select_first == select_second:
-            return Instruction(address, 4, "cinc",
-                reg_name_width(word & 0x1F, select_is64) + ", "
-                + reg_name_width(select_first, select_is64) + ", "
-                + condition_name(((word >> 12) & 0xF) ^ 1))
-        select_name: str = "csel"
-        if select_invert:
-            select_name = "csinv" if select_operation == 0 else "csneg"
-        elif select_operation == 1:
-            select_name = "csinc"
-        elif select_operation == 2:
-            select_name = "csinv"
-        elif select_operation == 3:
-            select_name = "csneg"
-        return Instruction(address, 4, select_name,
-            reg_name_width(word & 0x1F, select_is64) + ", "
-            + reg_name_width((word >> 5) & 0x1F, select_is64) + ", "
-            + reg_name_width((word >> 16) & 0x1F, select_is64) + ", "
-            + condition_name((word >> 12) & 0xF))
+        select_condition: int = (word >> 12) & 0xF
+        select_destination: str = reg_name_width(word & 0x1F, select_is64)
+        first_operand: str = reg_name_width(select_first, select_is64)
+        select_names: list[str] = ["csel", "csinc", "csinv", "csneg"]
+        if select_operation != 0 and select_first == select_second and select_condition < 14:
+            inverted: str = condition_name(select_condition ^ 1)
+            if select_first == 31 and select_operation <= 2:
+                return Instruction(address, 4, "cset" if select_operation == 1 else "csetm",
+                                   select_destination + ", " + inverted)
+            aliases: list[str] = ["cinc", "cinv", "cneg"]
+            return Instruction(address, 4, aliases[select_operation - 1],
+                               select_destination + ", " + first_operand + ", " + inverted)
+        return Instruction(address, 4, select_names[select_operation],
+            select_destination + ", " + first_operand + ", "
+            + reg_name_width(select_second, select_is64) + ", " + condition_name(select_condition))
     return None
 
 
