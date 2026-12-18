@@ -87,7 +87,9 @@ def mrs_system_name(word: int) -> str:
         return "cntpct_el0"
     if encoded == 0xD53BE040:
         return "cntvct_el0"
-    return "system"
+    return "s" + str((word >> 19) & 3) + "_" + str((word >> 16) & 7) \
+        + "_c" + str((word >> 12) & 15) + "_c" + str((word >> 8) & 15) \
+        + "_" + str((word >> 5) & 7)
 
 
 def move_wide_mnemonic(word: int) -> str:

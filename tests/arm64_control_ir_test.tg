@@ -72,7 +72,40 @@ def test_authenticated_return() -> None:
     assert render_register_leaf(leaf, "auth_return", 1, "arm64") == ""
 
 
+def test_system_register_provenance() -> None:
+    code: list[int] = [
+        0x40, 0xD0, 0x3B, 0xD5,  # mrs x0, tpidr_el0
+        0x01, 0x00, 0x30, 0xD5,  # mrs x1, s2_0_c0_c0_0
+        0xE2, 0xFF, 0x3B, 0xD5,  # mrs x2, s3_3_c15_c15_7
+        0x5F, 0xE0, 0x3B, 0xD5,  # mrs xzr, cntvct_el0
+        0x01, 0x42, 0x1B, 0xD5,  # msr nzcv, x1
+        0xC0, 0x03, 0x5F, 0xD6,  # ret
+        0x03, 0x00, 0x28, 0xD5,  # sysl x3, #0, c0, c0, #0
+    ]
+    decoded = decode_block(code, 0, 0x6000, 7)
+    assert decoded[1].operands == "x1, s2_0_c0_c0_0"
+    assert decoded[2].operands == "x2, s3_3_c15_c15_7"
+    assert decoded[6].mnemonic == "word"
+    lifted = lift_arm64_block(decode_block(code, 0, 0x6000, 6))
+    assert "system_register=tpidr_el0" in lifted[0].effects
+    assert len(lifted[3].writes) == 0
+    assert "system_register=nzcv" in lifted[4].effects and "write_nzcv" in lifted[4].effects
+    function = build_ssa(build_cfg(lifted), lifted)
+    rendered: str = render_function(function)
+    assert 'x0#1 = system_register("tpidr_el0");' in rendered
+    assert 'x1#1 = system_register("s2_0_c0_c0_0");' in rendered
+    assert '    system_register("cntvct_el0");' in rendered
+    assert "write_flags(x1#1);" in rendered
+    source: TigrSourceResult = render_tigr_source(function)
+    assert not source.complete
+    assert "AArch64 system register read requires a target runtime adapter" in source.warnings
+    assert "AArch64 NZCV write requires a target runtime adapter" in source.warnings
+    assert 'raise RuntimeError("AArch64 system register read requires a runtime adapter: " + name)' in source.source
+    assert 'raise RuntimeError("AArch64 NZCV write requires a runtime adapter")' in source.source
+
+
 test_control_lift()
 test_bit_branch_lift()
 test_authenticated_return()
+test_system_register_provenance()
 print("arm64 control IR tests: ok")

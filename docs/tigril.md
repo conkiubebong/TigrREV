@@ -19,6 +19,14 @@ same contract. AArch64 W-register aliases and logical shifts such as `lsr`
 and `ror` are preserved as ordinary register/shift IR rather than discarded.
 Logical immediate masks and register-offset byte/word loads are also lifted.
 `cset`, flag-setting `subs`, and `madd/msub` retain explicit IR operations.
+AArch64 `MRS` retains the register name, or the numeric register selector
+for an encoding without a recognized name. TigrIL and SSA keep the
+`system_register` effect with the destination and preserve an `XZR`
+read as an operation with no destination. Exported Tigr reports the
+runtime dependency and raises if the register read is reached without an
+adapter. An unsupported `MSR NZCV` write also raises in exported Tigr.
+[Arm MRS instruction reference](https://support.arm.com/documentation/ddi0602/2024-03/Base-Instructions/MRS--Move-System-Register-to-general-purpose-register-)
+
 x86 `lea` frame operands are represented as address-making operations, keeping
 address-taking distinct from loading the pointed-to value.
 The x86-64 decoder also preserves register-to-register `mov`, `xor`, and

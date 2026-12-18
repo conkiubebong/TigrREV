@@ -533,6 +533,8 @@ def render_tigr_source_named_symbols(function: SsaFunction, name: str,
     has_x86_dword_value: bool = False
     has_word_load_at: bool = False
     has_pointer_auth: bool = False
+    has_system_read: bool = False
+    has_system_write_flags: bool = False
     has_riscv_register_shift: bool = False
     has_riscv_division: bool = False
     has_riscv_multiply: bool = False
@@ -558,6 +560,10 @@ def render_tigr_source_named_symbols(function: SsaFunction, name: str,
                 has_word_load_at = True
             if "pointer_auth" in instruction_return.effects:
                 has_pointer_auth = True
+            if instruction_return.opcode == "system.read":
+                has_system_read = True
+            if instruction_return.opcode == "system.write_flags":
+                has_system_write_flags = True
             if "riscv_register_shift" in instruction_return.effects:
                 has_riscv_register_shift = True
             if instruction_return.opcode == "reg.riscv_division":
@@ -602,6 +608,16 @@ def render_tigr_source_named_symbols(function: SsaFunction, name: str,
         lines.append("def arm64_pointer_auth(op: str, link: int, sp: int, value: int) -> int:")
         lines.append("    raise RuntimeError(\"AArch64 pointer authentication needs a target runtime adapter\")")
         add_warning(result, "AArch64 pointer authentication requires a target runtime adapter")
+    if has_system_read:
+        lines.append("")
+        lines.append("def system_register(name: str) -> int:")
+        lines.append('    raise RuntimeError("AArch64 system register read requires a runtime adapter: " + name)')
+        add_warning(result, "AArch64 system register read requires a target runtime adapter")
+    if has_system_write_flags:
+        lines.append("")
+        lines.append("def write_flags(value: int) -> None:")
+        lines.append('    raise RuntimeError("AArch64 NZCV write requires a runtime adapter")')
+        add_warning(result, "AArch64 NZCV write requires a target runtime adapter")
     if has_wrapped_addition:
         lines.append("")
         lines.append("def wrap_add_i64(left: int, right: int) -> int:")
@@ -707,9 +723,6 @@ def render_tigr_source_named_symbols(function: SsaFunction, name: str,
         "unknown: int = 0",
         "mi: int = 0",
         "",
-        "def system_register() -> int:",
-        "    return 0",
-        "",
         "def address(value: int) -> int:",
         "    return value",
         "",
@@ -787,7 +800,7 @@ def render_tigr_source_named_symbols(function: SsaFunction, name: str,
     ]
     call_stubs: list[str] = discovered_call_stubs(function, symbols)
     for call_stub in call_stubs:
-        known: bool = call_stub == safe_function_name(name)
+        known: bool = call_stub == safe_function_name(name) or (has_system_write_flags and call_stub == "write_flags")
         for built_in in built_in_stubs:
             if call_stub == built_in:
                 known = True

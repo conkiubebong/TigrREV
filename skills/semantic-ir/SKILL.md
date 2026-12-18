@@ -98,6 +98,11 @@ basic block and keep the SSA values read there. Pass only instructions
 known to preserve flags when tracing backward. Check the taken and
 fall-through edges and each join operand before lowering the branch.
 
+Keep an AArch64 system-register read's name or numeric selector in IR
+and SSA, including reads that discard the destination. A source export
+without a system-register adapter must report the unresolved operation
+and fail if execution reaches it.
+
 For AArch64 integer selects, reuse the same local flag-producer evidence.
 Track the two selected values separately, including the inverted condition
 on aliases such as `CINC` and `CNEG`. Treat a select with unknown flags

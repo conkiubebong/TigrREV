@@ -1366,8 +1366,11 @@ def lift_arm64_instruction(instruction: Arm64Instruction) -> IrInstruction:
         ir.opcode = "system.read"
         if len(parts) >= 1 and is_register(parts[0]):
             ir.writes.append(parts[0])
+        if len(parts) >= 2:
+            ir.effects.append("system_register=" + parts[1])
     elif instruction.mnemonic == "msr":
         ir.opcode = "system.write_flags"
+        ir.effects.append("system_register=nzcv")
         ir.effects.append("write_nzcv")
         if len(parts) >= 2 and is_register(parts[1]):
             ir.reads.append(parts[1])

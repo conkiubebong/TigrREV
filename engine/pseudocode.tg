@@ -1109,7 +1109,13 @@ def render_instruction_with_symbols(instruction: SsaInstruction,
         return "conditional_compare(" + source + ", " + compare_operand \
             + ", " + instruction.condition + ", " + fallback_nzcv + ");"
     if instruction.opcode == "system.read":
-        return destination + " = system_register();"
+        name: str = "unknown"
+        for effect in instruction.effects:
+            if effect.startswith("system_register="):
+                name = effect[16:]
+                break
+        read: str = 'system_register("' + safe_function_name(name) + '");'
+        return destination + " = " + read if len(instruction.writes) > 0 else read
     if instruction.opcode == "system.write_flags":
         return "write_flags(" + source + ");"
     if instruction.opcode == "data.byte":

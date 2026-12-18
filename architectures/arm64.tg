@@ -838,15 +838,9 @@ def decode_literal_branch_and_system(word: int, address: int) -> Instruction | N
                            reg_name_width(word & 0x1F, test_is64) + ", #" + str(test_bit)
                            + ", " + str(test_target))
 
-    # MRS is retained as a named system-register read even when the exact
-    # system-register enum is not yet decoded.
     if (word & 0xFFFFFFE0) == 0xD51B4200:
         return Instruction(address, 4, "msr",
                            "nzcv, " + reg_name(word & 0x1F))
-    if (word & 0xFFE00000) == 0xD5200000:
-        destination_mrs: int = word & 0x1F
-        return Instruction(address, 4, "mrs",
-                           reg_name(destination_mrs) + ", system")
     return None
 
 
@@ -1456,7 +1450,7 @@ def decode_one(data: list[int], offset: int, address: int) -> Instruction:
             or (word & 0x7F800000) == 0x72800000:
         return Instruction(address, 4, move_wide_mnemonic(word),
                            move_wide_operands(word))
-    if (word & 0xFFE00000) == 0xD5200000:
+    if (word & 0xFFF00000) == 0xD5300000:
         return Instruction(address, 4, "mrs",
                            reg_name(word & 0x1F) + ", "
                            + mrs_system_name(word))
