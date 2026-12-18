@@ -12,7 +12,7 @@ from engine.callgraph import callee_label, indirect_slot_target
 from engine.diff import BinaryDiff, diff_bytes
 from engine.export_policy import is_export_path_allowed
 from sdk.plugin import (PLUGIN_SDK_VERSION, PluginDescriptor, PluginOutput,
-                        builtin_plugins, plugin_descriptors, plugin_has_capability)
+                        builtin_plugins, function_starts_report, plugin_descriptors, plugin_has_capability)
 from sdk.version import compatibility_summary
 from engine.project import ProjectState, parse_project, serialize_project
 from engine.cache import CacheIndex, build_cache_index, parse_cache, serialize_cache
@@ -75,7 +75,7 @@ def usage() -> None:
     print("       tigrrev macho-extract FILE SLICE_INDEX OUTPUT")
     print("       tigrrev --slice INDEX COMMAND UNIVERSAL_FILE [ARGS]")
     print("       tigrrev symbols FILE")
-    print("       tigrrev function-starts MACHO_FILE")
+    print("       tigrrev function-starts FILE")
     print("       tigrrev wasm-functions FILE")
     print("       tigrrev relocations FILE")
     print("       tigrrev jni FILE")
@@ -622,15 +622,12 @@ def function_starts_file(path: str, slice_text: str = "") -> int:
     if not image.ok:
         return 1
     info: BinaryInfo = inspect_bytes(image.data)
-    if info.format != "Mach-O":
-        print("error=function-starts requires a thin Mach-O image")
+    report: PluginOutput = function_starts_report(image.data, info)
+    if not report.ok:
+        print("error=" + report.error)
         return 1
-    if info.function_starts_error != "":
-        print("error=" + info.function_starts_error)
-        return 1
-    print("function_starts=" + str(len(info.function_starts)))
-    for address in info.function_starts:
-        print("address=" + str(address) + " source=" + info.function_starts_source)
+    for line in report.lines:
+        print(line)
     return 0
 
 

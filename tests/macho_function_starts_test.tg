@@ -7,6 +7,7 @@ from engine.diff import BinaryDiff, diff_bytes
 from engine.functions import FunctionInfo, add_macho_functions
 from engine.macho_ranges import macho_body_size
 from engine.ranges import FunctionRange, infer_ranges
+from sdk.plugin import PluginOutput, run_plugin
 from tests.fixtures.macho_fixture import macho64_fixture, put_name, put_word
 
 
@@ -118,6 +119,9 @@ assert unwind_info.function_starts_error == ""
 assert unwind_info.function_starts_source == "macho-compact-unwind"
 unwind_starts: list[int] = [first, first + 8, first + 12]
 assert unwind_info.function_starts == unwind_starts
+report: PluginOutput = run_plugin("function-starts", unwind_image)
+assert report.ok and report.lines[0] == "function_starts=3"
+assert report.lines[2] == "address=4294967816 source=macho-compact-unwind"
 unwind_functions: list[FunctionInfo] = []
 add_macho_functions(unwind_functions, unwind_info, first, first + 12)
 assert unwind_functions[1].source == "macho-compact-unwind" and unwind_functions[1].confidence == "medium"

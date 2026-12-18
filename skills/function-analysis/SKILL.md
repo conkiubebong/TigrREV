@@ -32,6 +32,10 @@ unwind info. Label it `pe-pdata-range` and withhold chained entries.
 For ARM64 PE, distinguish canonical packed data, bounded version-zero
 `.xdata`, fragments and links. Require aligned code, enforce `.xdata`
 scope bounds and withhold a span that crosses the next table start.
+When reporting starts through the CLI or SDK, attach `coverage_end` only
+when the unwind span has passed validation. Keep a verified start visible
+when its FDE extent is unavailable. See the
+[function-starts report](../../docs/functions.md#function-starts-report).
 
 For Mach-O body comparisons, anchor an unsized symbol to an exact linker
 start and require a closed, bounded decoded region with a reachable

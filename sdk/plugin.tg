@@ -1,10 +1,14 @@
 """Versioned, read-only TigrRev plugin registry and execution contract."""
 
-from engine.binary import inspect_bytes
+from engine.binary import BinaryInfo, inspect_bytes
+from engine.unwind import UnwindEvidence, read_unwind_evidence, supports_unwind
 from plugins.sections import section_lines
 from plugins.strings import extract_strings
 from plugins.symbols import symbol_lines
 from sdk.version import PLUGIN_SDK_VERSION
+
+
+MAX_PLUGIN_LINES: int = 4096
 
 
 class PluginDescriptor:
@@ -220,8 +224,8 @@ class PluginRegistry:
             handler: Callable[[list[int]], PluginOutput] = entry.handler
             input_bytes: list[int] = data[offset:offset + count]
             output = handler(input_bytes)
-        if len(output.lines) > 4096:
-            return plugin_error("plugin output exceeds 4096 lines: " + entry.descriptor.name)
+        if len(output.lines) > MAX_PLUGIN_LINES:
+            return plugin_error("plugin output exceeds " + str(MAX_PLUGIN_LINES) + " lines: " + entry.descriptor.name)
         return output
 
 
@@ -257,6 +261,36 @@ def run_symbols(data: list[int]) -> PluginOutput:
     return result
 
 
+def function_starts_report(data: list[int], info: BinaryInfo, max_starts: int = 0) -> PluginOutput:
+    result: PluginOutput = PluginOutput()
+    if info.format == "Mach-O":
+        if info.function_starts_error != "":
+            return plugin_error(info.function_starts_error)
+        total: int = len(info.function_starts)
+        count: int = min(total, max_starts) if max_starts > 0 else total
+        result.lines.append("function_starts=" + str(count))
+        for index in range(count):
+            result.lines.append("address=" + str(info.function_starts[index]) + " source=" + info.function_starts_source)
+    elif supports_unwind(info):
+        evidence: UnwindEvidence = read_unwind_evidence(data, info, max_starts, True)
+        source: str = "elf-eh-frame-hdr" if info.format == "ELF" else "pe-pdata"
+        result.lines.append("function_starts=" + str(len(evidence.starts)))
+        for address in evidence.starts:
+            line: str = "address=" + str(address) + " source=" + source
+            if address in evidence.pc_ends:
+                line = line + " coverage_end=" + str(evidence.pc_ends[address]) + " coverage_source=" + evidence.range_source
+            result.lines.append(line)
+    else:
+        return plugin_error("function-starts requires Mach-O, ELF, or x64/ARM64 PE")
+    result.ok = True
+    return result
+
+
+def run_function_starts(data: list[int]) -> PluginOutput:
+    info: BinaryInfo = inspect_bytes(data)
+    return function_starts_report(data, info, MAX_PLUGIN_LINES)
+
+
 def builtin_plugins() -> PluginRegistry:
     registry: PluginRegistry = PluginRegistry()
     strings: PluginDescriptor = PluginDescriptor("strings", "0.1", "Extract printable byte strings",
@@ -267,10 +301,13 @@ def builtin_plugins() -> PluginRegistry:
                                                 ["symbols.read", "read_only"])
     offsets: PluginDescriptor = PluginDescriptor("string-offsets", "0.1", "Report printable byte strings and file offsets",
                                                 ["bytes.scan", "bytes.window", "input.context", "read_only"])
+    starts: PluginDescriptor = PluginDescriptor("function-starts", "0.1", "Report function start and unwind evidence",
+                                                ["functions.read", "read_only"])
     registry.register(strings, run_strings)
     registry.register(sections, run_sections)
     registry.register(symbols, run_symbols)
     registry.register_context(offsets, run_string_offsets)
+    registry.register(starts, run_function_starts)
     return registry
 
 

@@ -5,6 +5,7 @@ from apps.desktop.comparison import ComparisonInput, ComparisonView, comparison_
 from engine.binary import BinaryInfo, SectionInfo, inspect_bytes
 from engine.diff import BinaryDiff, diff_bytes
 from engine.unwind import UnwindEvidence, decode_pointer, parse_eh_frame_hdr, read_unwind_evidence
+from sdk.plugin import PluginOutput, run_plugin
 
 
 def put_field(data: list[int], offset: int, width: int, value: int) -> None:
@@ -136,6 +137,9 @@ def test_verified_fde_ranges() -> None:
     assert len(evidence.starts) == 2 and len(evidence.pc_ends) == 2
     assert evidence.pc_ends[0x1180] == 0x1188
     assert evidence.pc_ends[0x1190] == 0x1198
+    report: PluginOutput = run_plugin("function-starts", data)
+    assert report.ok and report.lines[0] == "function_starts=2"
+    assert report.lines[1] == "address=4480 source=elf-eh-frame-hdr coverage_end=4488 coverage_source=fde-pc-range"
     moved: list[int] = data[:len(data)]
     moved[0x180:0x188] = data[0x190:0x198]
     moved[0x190:0x198] = data[0x180:0x188]
@@ -172,6 +176,8 @@ def test_verified_fde_ranges() -> None:
     evidence = read_unwind_evidence(data, info, 0, True)
     assert len(evidence.starts) == 2 and 0x1180 not in evidence.pc_ends
     assert evidence.pc_ends[0x1190] == 0x1198
+    report = run_plugin("function-starts", data)
+    assert report.ok and report.lines[1] == "address=4480 source=elf-eh-frame-hdr"
     comparison = diff_bytes(moved, data, True, True)
     assert comparison.unwind_entries[0].content == "unavailable"
     assert comparison.unwind_entries[0].right_size == 0

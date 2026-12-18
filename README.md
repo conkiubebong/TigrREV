@@ -44,9 +44,9 @@ sections such as `__TEXT,__text`, zero-fill ranges, and the virtual entry
 address from a validated `LC_MAIN`. For Mach-O universal files, `inspect`
 lists the architecture slices and `macho-extract` saves a selected slice
 for the ordinary symbols, disassembly, and decompile commands.
-`function-starts` reads linker-recorded starts in thin Mach-O images even
-after their function names have been stripped. See the
-[Mach-O verification workflow](docs/macho.md).
+`function-starts` reports metadata-backed starts in Mach-O, ELF, and
+x64/ARM64 PE, including stripped files. The report includes verified
+unwind coverage when available. See [Function boundary evidence](docs/functions.md).
 
 `tigrrev disasm FILE OFFSET COUNT [ADDRESS]` selects the x86-64, ARM64, or
 RISC-V decoder from the binary header. ARM64 coverage currently targets common

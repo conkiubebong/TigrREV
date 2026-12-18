@@ -31,6 +31,11 @@ reports retain the default register order. The Windows x64 scalar model
 reports observed register uses without inferring a full source-language
 prototype. [Decompiler and ABI scope](decompile-cli.md)
 
+`function-starts FILE` and the SDK 1.3 `function-starts` built-in report
+native metadata-backed starts with explicit provenance. The command retains
+the existing Mach-O row format and adds ELF and x64/ARM64 PE rows. Validated
+unwind extents are carried in optional fields. [Report contract](functions.md#function-starts-report)
+
 Project manifests and cache indexes contain metadata and an optional input
 SHA-256 only. They must not contain executable bytes, APKs, shared libraries,
 RAM captures, or generated candidate source; keep those work products under

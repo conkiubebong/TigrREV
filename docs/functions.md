@@ -181,3 +181,30 @@ tigrrev decompile-name work/pe-ordinal-exports/fixture.dll '#5'
 This fixture uses ordinal base 5, 15 address slots, and two names.
 Ordinal 5 is an unnamed function that returns 42. The name at ordinal 11
 uses an address-table index of 6. Ordinal 19 is a forwarder.
+## Function starts report
+
+```text
+tigrrev function-starts FILE
+tigrrev --slice INDEX function-starts UNIVERSAL_MACHO
+tigrrev plugin FILE function-starts
+```
+
+The report starts with `function_starts=N` and gives one row per recorded
+address. It uses Mach-O `LC_FUNCTION_STARTS` or compact unwind, the ELF
+unwind search table, and the exception directory in x64 or ARM64 PE. The
+rows identify the evidence as `macho-function-start`,
+`macho-compact-unwind`, `elf-eh-frame-hdr`, or `pe-pdata`. PE addresses are
+RVAs. ELF and Mach-O addresses are image virtual addresses. The ELF search
+table is available through `PT_GNU_EH_FRAME` on a supported sectionless file.
+
+When the corresponding FDE or PE exception entry provides a validated
+range, the row adds `coverage_end` as an exclusive address and
+`coverage_source=fde-pc-range` or `coverage_source=pe-pdata-range`.
+Coverage records an unwind extent. Mach-O rows and ELF starts with
+unverified FDEs omit those fields. The report uses metadata and can be empty
+when there are no usable entries.
+
+The native CLI and plugin reports were compared on the sectionless ARM64
+ELF, both PE unwind fixtures, and stripped Mach-O compact unwind fixtures
+for x86-64 and ARM64. See the [Mach-O fixture](macho.md#compact-unwind-fallback)
+and the ELF and PE fixture commands above.

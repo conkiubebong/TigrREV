@@ -7,8 +7,8 @@ major versions are rejected. The descriptor's `version` is the plugin's own
 version.
 
 `tigrrev plugins` lists the registered built-ins and their capabilities.
-`tigrrev plugin FILE NAME` runs `strings`, `string-offsets`, `sections`, or
-`symbols`.
+`tigrrev plugin FILE NAME` runs `strings`, `string-offsets`, `sections`,
+`symbols`, or `function-starts`.
 The symbol plugin includes PE import and ELF PLT metadata when available.
 
 The two string plugins advertise `bytes.window`. Choose a nonempty byte
@@ -26,6 +26,12 @@ handler sees only that range, with its first byte at index zero. The CLI
 loads the file before slicing it. Out-of-file ranges, ambiguous section
 names, and sections without stored bytes such as ELF `.bss` are rejected.
 `sections` and `symbols` continue to accept whole files.
+
+`function-starts` advertises `functions.read` and requires a whole image.
+It returns the same evidence lines as `tigrrev function-starts FILE`, with
+the registry's 4,096-line limit including the count line. Use the standalone
+command for larger tables or to select a Mach-O universal slice. The report
+labels each [start and unwind extent](functions.md#function-starts-report).
 
 `string-offsets` reports an absolute `file_offset`, the printable run's
 `byte_count` within the selected input, and up to 256 printable characters

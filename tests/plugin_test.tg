@@ -23,6 +23,8 @@ test_descriptors()
 assert plugin_has_capability(find_plugin("strings"), "bytes.scan")
 assert plugin_has_capability(find_plugin("strings"), "bytes.window")
 assert not plugin_has_capability(find_plugin("strings"), "memory.write")
+assert plugin_has_capability(find_plugin("function-starts"), "functions.read")
+assert not plugin_has_capability(find_plugin("function-starts"), "bytes.window")
 strings: PluginOutput = run_plugin("strings",
                                   [0, 65, 66, 67, 68, 0, 88, 89, 90, 0])
 assert strings.ok
@@ -53,6 +55,9 @@ def oversized_plugin(data: list[int]) -> PluginOutput:
 
 def test_registry() -> None:
     registry: PluginRegistry = builtin_plugins()
+    no_window: list[int] = [0, 1, 2, 3]
+    whole_image: PluginOutput = registry.run_region("function-starts", no_window, 0, 1)
+    assert not whole_image.ok and whole_image.error == "plugin requires whole-file input: function-starts"
     custom: PluginDescriptor = PluginDescriptor("fixture", "0.1", "Synthetic byte report",
                                               ["read_only", "bytes.scan"], "1.0")
     assert registry.register(custom, fixture_plugin) == ""
