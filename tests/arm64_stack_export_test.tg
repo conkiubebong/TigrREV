@@ -140,7 +140,7 @@ check_frame(diamond, True, -1, branch_signature)
 diamond[2] = 0x34000102  # The taken path would leave the symbol.
 check_frame(diamond, True, -1, branch_signature)
 diamond[2] = 0x34000062
-diamond[4] = 0x17FFFFFE  # A back edge requires a different memory proof.
+diamond[4] = 0x17FFFFFC  # The back edge would execute frame allocation again.
 check_frame(diamond, True, -1, branch_signature)
 check_frame([0xD10043FF, 0xB4000062, 0xF90003E0, 0x14000002,
              0xF90003E1, 0xF94003E0, 0x910043FF, 0xD65F03C0],
@@ -159,4 +159,11 @@ check_frame([0xD10043FF, 0xA90007E0, 0xEB00005F, 0xF94007E0, 0x5400006B,
 check_frame([0xD10043FF, 0xA90007E0, 0xEB00005F, 0xAB040063, 0x5400006B,
              0xF94003E0, 0x14000002, 0xF94007E0, 0x910043FF, 0xD65F03C0],
             True, -1, branch_signature)
+loop: list[int] = [0xD10043FF, 0xF90003E0, 0xCA000000, 0xB40000A1, 0xF94003E2,
+                   0x8B020000, 0xD1000421, 0x17FFFFFC, 0x910043FF, 0xD65F03C0]
+check_frame(loop, True, 1, pair_signature, "", "", "x0_v2")
+loop[5] = 0xF90003E2  # A store on the back-edge path prevents invariant forwarding.
+check_frame(loop, True, -1, pair_signature)
+loop[5] = 0x94000010  # Unknown callee memory and register effects prohibit promotion.
+check_frame(loop, True, -1, pair_signature)
 print("ARM64 private stack export tests: ok")

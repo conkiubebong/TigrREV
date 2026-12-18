@@ -198,6 +198,19 @@ def test_arm64_frame_pointer_alias() -> None:
     check_arm64_load([0xA9BE7BFD, 0x910003FD, 0xF9000BE0, 0x390053A1, 0xF9400BE0], 4, "undef")
 
 
+def test_arm64_loop_stack_invariant() -> None:
+    words: list[int] = [0xD10043FF, 0xF90003E0, 0xCA000000, 0xB40000A1, 0xF94003E2,
+                        0x8B020000, 0xD1000421, 0x17FFFFFC, 0x910043FF, 0xD65F03C0]
+    stable: SsaFunction = arm64_memory_ssa(words)
+    assert stable.blocks[1].arm64_loop_back == 0x4010
+    assert stable.blocks[2].instructions[0].memory_values[0] == "arg_x0"
+    assert len(stable.blocks[1].phis) == 2
+    words[5] = 0xF90003E2
+    changed: SsaFunction = arm64_memory_ssa(words)
+    assert changed.blocks[1].arm64_loop_back == -1
+    assert changed.blocks[2].instructions[0].memory_values[0].startswith("memory_phi_")
+
+
 test_store_then_load()
 test_conflicting_memory_join_is_explicit()
 test_opaque_call_invalidates_memory_facts()
@@ -207,4 +220,5 @@ test_arm64_pair_store()
 test_arm64_pair_load()
 test_arm64_pair_writeback()
 test_arm64_frame_pointer_alias()
+test_arm64_loop_stack_invariant()
 print("memory SSA tests: ok")

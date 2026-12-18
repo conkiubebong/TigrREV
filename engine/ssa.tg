@@ -1,6 +1,6 @@
 """Register SSA construction over the TigrRev control-flow graph."""
 
-from engine.cfg import BasicBlock, ControlFlowGraph, block_indices, instruction_indices
+from engine.cfg import BasicBlock, ControlFlowGraph, block_indices, instruction_indices, is_branch, is_terminal
 from engine.abi import (argument_registers, argument_value, arm64_scalar_call_clobbers, call_argument_registers,
                          call_return_register, infer_architecture, riscv_call_clobbers)
 from engine.ir import IrInstruction, parse_ir_number
@@ -62,12 +62,14 @@ class SsaBlock:
     predecessors: list[int]
     phis: list[PhiNode]
     instructions: list[SsaInstruction]
+    arm64_loop_back: int
 
     def __init__(self, start: int) -> None:
         self.start = start
         self.predecessors = []
         self.phis = []
         self.instructions = []
+        self.arm64_loop_back = -1
 
 
 class SsaFunction:
@@ -119,6 +121,65 @@ class MemoryState:
     def __init__(self) -> None:
         self.slots = []
         self.values = []
+
+
+class Arm64LoopFacts:
+    back_index: int
+    writes: dict[str, bool]
+    read_only: bool
+
+    def __init__(self) -> None:
+        self.back_index = -1
+        self.writes = {}
+        self.read_only = True
+
+
+def arm64_loop_facts(graph: ControlFlowGraph, instructions: list[IrInstruction],
+                     indices: dict[int, int], header_index: int) -> Arm64LoopFacts:
+    facts: Arm64LoopFacts = Arm64LoopFacts()
+    if header_index < 1 or header_index + 2 >= len(graph.blocks):
+        return facts
+    header: BasicBlock = graph.blocks[header_index]
+    body: BasicBlock = graph.blocks[header_index + 1]
+    previous: BasicBlock = graph.blocks[header_index - 1]
+    next: BasicBlock = graph.blocks[header_index + 2]
+    if len(header.predecessors) != 2 or previous.start not in header.predecessors \
+            or body.start not in header.predecessors or len(header.successors) != 2 \
+            or next.start not in header.successors or len(next.predecessors) != 1 \
+            or next.predecessors[0] != header.start \
+            or len(body.predecessors) != 1 or body.predecessors[0] != header.start \
+            or len(body.successors) != 1 or body.successors[0] != header.start \
+            or len(previous.addresses) == 0 or len(header.addresses) == 0 or len(body.addresses) == 0:
+        return facts
+    previous_tail: int = previous.addresses[len(previous.addresses) - 1]
+    header_tail: int = header.addresses[len(header.addresses) - 1]
+    body_tail: int = body.addresses[len(body.addresses) - 1]
+    if previous_tail not in indices or header_tail not in indices or body_tail not in indices:
+        return facts
+    previous_end: str = instructions[indices[previous_tail]].opcode
+    guard: IrInstruction = instructions[indices[header_tail]]
+    tail: IrInstruction = instructions[indices[body_tail]]
+    if is_branch(previous_end) or is_terminal(previous_end) or guard.target != next.start \
+            or (guard.condition != "zero" and guard.condition != "nonzero") or not is_branch(guard.opcode) \
+            or tail.opcode != "control.jump" or tail.target != header.start:
+        return facts
+    modeled: list[str] = ["nop", "reg.move", "reg.add_imm", "reg.sub_imm", "reg.add_reg", "reg.sub_reg",
+                          "reg.and", "reg.orr", "reg.eor", "memory.load", "memory.store",
+                          "control.branch_zero", "control.branch_nonzero", "control.jump"]
+    for index in range(header_index, header_index + 2):
+        for address in graph.blocks[index].addresses:
+            if address not in indices:
+                return facts
+            item: IrInstruction = instructions[indices[address]]
+            if item.opcode not in modeled:
+                return facts
+            if item.opcode == "memory.store" or len(item.memory_writes) > 0 or "write_memory" in item.effects:
+                facts.read_only = False
+            for register in item.writes:
+                name: str = "sp" if register == "wsp" else "x" + register[1:] if register.startswith("w") else register
+                facts.writes[name] = True
+    facts.back_index = header_index + 1
+    return facts
 
 
 def register_names() -> list[str]:
@@ -356,7 +417,7 @@ def next_version(layout: RegisterLayout, register: str, counters: RegisterState)
 def incoming_state(predecessors: list[int], layout: RegisterLayout,
                    outputs: list[RegisterState],
                    counters: RegisterState, result: SsaBlock,
-                   current_index: int, provisional_registers: list[str]) -> RegisterState:
+                   current_index: int, provisional_registers: list[str], loop: Arm64LoopFacts) -> RegisterState:
     state: RegisterState = RegisterState(len(layout.names))
     if len(predecessors) == 0:
         return state
@@ -365,6 +426,8 @@ def incoming_state(predecessors: list[int], layout: RegisterLayout,
         values: list[str] = []
         has_pending_edge: bool = False
         for index in predecessors:
+            if loop.back_index >= 0 and index == loop.back_index and register not in loop.writes:
+                continue
             value: str = "undef"
             if index >= 0:
                 value = value_of(layout, outputs[index], register)
@@ -376,7 +439,8 @@ def incoming_state(predecessors: list[int], layout: RegisterLayout,
         for value in values:
             if value != first:
                 differs = True
-        if differs or (has_pending_edge and register in provisional_registers):
+        if differs or (has_pending_edge and (register in provisional_registers \
+                                             or (loop.back_index >= 0 and register in loop.writes))):
             # A 32-bit x86 write to eax is observed through rax on return.
             # Do not manufacture a second phi for the architectural alias;
             # the eax phi below is the canonical value and value_of() will
@@ -584,17 +648,19 @@ def seed_entry_arguments(layout: RegisterLayout, state: RegisterState,
 
 
 def incoming_memory(predecessors: list[int],
-                    outputs: list[MemoryState]) -> MemoryState:
+                    outputs: list[MemoryState], invariant_edge: int) -> MemoryState:
     result: MemoryState = MemoryState()
     slots: list[str] = []
     for index in predecessors:
-        if index >= 0:
+        if index >= 0 and index != invariant_edge:
             for slot in outputs[index].slots:
                 if not contains_text(slots, slot):
                     slots.append(slot)
     for slot in slots:
         values: list[str] = []
         for index in predecessors:
+            if invariant_edge >= 0 and index == invariant_edge:
+                continue
             value: str = "undef"
             if index >= 0:
                 value = memory_value(outputs[index], slot)
@@ -785,17 +851,25 @@ def build_ssa(graph: ControlFlowGraph, instructions: list[IrInstruction],
             provisional_registers.append(scalar_result)
     arm64_cmp_conditions: list[str] = ["eq", "ne", "lt", "ge", "gt", "le",
                                       "hi", "ls", "cs", "hs", "cc", "lo"]
+    has_arm64_loop: bool = False
     for block_index_value in range(len(graph.blocks)):
         block: BasicBlock = graph.blocks[block_index_value]
         ssa_block: SsaBlock = SsaBlock(block.start)
         for predecessor in block.predecessors:
             ssa_block.predecessors.append(predecessor)
         predecessors: list[int] = predecessors_per_block[block_index_value]
+        loop: Arm64LoopFacts = Arm64LoopFacts()
+        if function.architecture == "arm64" and len(predecessors) == 2:
+            loop = arm64_loop_facts(graph, instructions, source_indices, block_index_value)
+        if loop.back_index >= 0:
+            has_arm64_loop = True
+            if loop.read_only:
+                ssa_block.arm64_loop_back = graph.blocks[loop.back_index].start
         state: RegisterState = incoming_state(predecessors, layout, outputs, counters, ssa_block,
-                                              block_index_value, provisional_registers)
+                                              block_index_value, provisional_registers, loop)
         if dex_register_count < 0 and block.start == graph.entry and len(block.predecessors) == 0:
             seed_entry_arguments(layout, state, function.architecture, convention)
-        memory_state: MemoryState = incoming_memory(predecessors, memory_outputs)
+        memory_state: MemoryState = incoming_memory(predecessors, memory_outputs, loop.back_index if loop.read_only else -1)
         local_arm64_cmp: int = -1
         for address in block.addresses:
             if address not in source_indices:
@@ -916,7 +990,7 @@ def build_ssa(graph: ControlFlowGraph, instructions: list[IrInstruction],
                 if predecessor_index >= 0:
                     value = value_of(layout, outputs[predecessor_index], phi.register)
                 phi.incoming.append(value)
-    if (scalar_analysis or dex_register_count >= 0) and len(function.blocks) > 1:
+    if (scalar_analysis or dex_register_count >= 0 or has_arm64_loop) and len(function.blocks) > 1:
         simplify_register_phis(function, has_scalar_call)
     elif has_scalar_call:
         resolve_scalar_call_arguments(function)

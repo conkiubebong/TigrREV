@@ -167,9 +167,12 @@ def arm64_frame_release_index(data: list[int], offset: int, count: int, frame_si
 
 def arm64_frame_edge(function: SsaFunction, indices: dict[int, int], counts: list[int],
                      source: int, target: int) -> bool:
-    if target not in indices or indices[target] <= source:
+    if target not in indices:
         return False
     target_index: int = indices[target]
+    if target_index <= source and (target_index != source - 1 \
+            or function.blocks[target_index].arm64_loop_back != function.blocks[source].start):
+        return False
     if function.blocks[source].start not in function.blocks[target_index].predecessors:
         return False
     counts[target_index] = counts[target_index] + 1
@@ -195,11 +198,11 @@ def index_arm64_private_frame(function: SsaFunction, count: int, blocks: list[in
         return False
     for index in range(len(function.blocks)):
         block = function.blocks[index]
-        if (index > 0 and expected[index] == 0) or len(block.predecessors) != expected[index]:
-            return False
         tail: SsaInstruction = block.instructions[len(block.instructions) - 1]
         if index == len(function.blocks) - 1:
-            return tail.opcode == "control.return"
+            if tail.opcode != "control.return":
+                return False
+            break
         branch: bool = is_branch(tail.opcode)
         if branch or tail.opcode == "control.jump":
             if not arm64_frame_edge(function, starts, expected, index, tail.target):
@@ -209,7 +212,17 @@ def index_arm64_private_frame(function: SsaFunction, count: int, blocks: list[in
             if (not branch or tail.target != fallthrough) \
                     and not arm64_frame_edge(function, starts, expected, index, fallthrough):
                 return False
-    return False
+    for index in range(len(function.blocks)):
+        block = function.blocks[index]
+        if len(block.predecessors) != expected[index]:
+            return False
+        forward_entry: bool = index == 0
+        for predecessor in block.predecessors:
+            if predecessor < block.start:
+                forward_entry = True
+        if not forward_entry:
+            return False
+    return len(function.blocks) > 0
 
 
 def arm64_private_compare(word: int, item: SsaInstruction) -> bool:
@@ -227,13 +240,16 @@ def arm64_private_compare(word: int, item: SsaInstruction) -> bool:
 
 
 def arm64_private_frame_branch(word: int, block: SsaBlock, item: SsaInstruction, release_address: int) -> bool:
-    # With only forward in-range edges and the final RET, no path can skip the release.
-    if item.target <= item.address or item.target > release_address:
+    # Backward jumps have already been restricted to proven loop latches.
+    if item.target > release_address:
         return False
     if item.opcode == "control.jump":
+        delta: int = word & 0x03FFFFFF
+        if delta >= 0x02000000:
+            delta = delta - 0x04000000
         return (word & 0xFC000000) == 0x14000000 \
-            and item.address + (word & 0x03FFFFFF) * 4 == item.target
-    if item.address + ((word >> 5) & 0x7FFFF) * 4 != item.target:
+            and item.target - item.address == delta * 4
+    if item.target <= item.address or item.target - item.address != ((word >> 5) & 0x7FFFF) * 4:
         return False
     if (word & 0xFF000010) == 0x54000000:
         conditions: list[str] = ["eq", "ne", "cs", "cc", "mi", "pl", "vs", "vc",

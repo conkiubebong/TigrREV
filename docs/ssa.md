@@ -278,9 +278,10 @@ wsl.exe -- python3 tests/fixtures/verify-arm64-frame-pointer.py "$dir/fixture" -
 The exporter can eliminate a private frame across forward `CBZ`, `CBNZ`,
 direct `B`, and `B.cond` edges backed by a recognized `CMP`. It checks
 instruction coverage, the encoded branch targets and CFG predecessors.
-Each path must reach the common frame release before the final return.
-Loops, exits from the symbol, branches that bypass release, and conflicting
-memory at a required reload leave the frame unresolved.
+Each returning path must reach the common frame release before the final
+return. Exits from the symbol, branches that bypass release, and conflicting
+memory at a required reload leave the frame unresolved. A read-only loop
+can qualify under the separate proof below.
 
 At a proven diamond, structured rendering assigns each joined register
 value in the arm that produced it. For `B.cond`, the predicate uses the
@@ -315,6 +316,47 @@ foreach ($name in 'branch_stack_sp', 'branch_stack_fp', 'branch_stack_signed', '
     if ($LASTEXITCODE -ne 0) { throw "Packaging failed for $name" }
 }
 wsl.exe -- python3 tests/fixtures/verify-arm64-stack-branch.py "$dir/fixture" --candidate-dir $dir
+```
+
+### Private frames across read-only loops
+
+For a loop with an adjacent preheader, a `CBZ` or `CBNZ` guard, one body
+block with a direct back edge, and one exit, TigrRev records the registers
+written in the loop. Unchanged registers retain their incoming SSA values.
+Loop-carried values get phis and the renderer copies the next values
+before replacing the current ones.
+
+When the guard and body use modeled instructions and have no memory
+writes or calls, SSA can keep the stack facts from the preheader across
+the back edge. Private-frame export accepts that back edge after checking
+its encoded destination and the common frame release. Stores in the
+loop, calls, and unmodeled operations keep the frame unresolved.
+
+The fixture covers an SP-relative doubleword reload and an FP-relative
+signed halfword reload. Its W-counter case sets a high bit outside the
+counter's low 32 bits before entering the function. QEMU, Python and the
+rebuilt Linux x64 shared libraries agreed on 326 results across 163
+inputs. The checked ABI callbacks matched the same results. GNU `objdump`
+matched all 21 instructions in the two functions.
+
+```sh
+mkdir -p work/arm64-stack-loop
+aarch64-linux-gnu-as tests/fixtures/arm64-stack-loop.s -o work/arm64-stack-loop/fixture.o
+aarch64-linux-gnu-ld -static work/arm64-stack-loop/fixture.o -o work/arm64-stack-loop/fixture
+```
+
+```powershell
+$dir = 'work/arm64-stack-loop'
+.\scripts\compare-objdump.ps1 -InputPath "$dir/fixture" -FileOffset 0xb0 `
+  -Address 0x4000b0 -InstructionCount 21 -Architecture arm64 -StrictCount
+foreach ($name in 'stack_loop_sp', 'stack_loop_fp') {
+    .\out\tigrrev.exe decompile-name "$dir/fixture" $name "$dir/$name.tg"
+    if ($LASTEXITCODE -ne 0) { throw "Export failed for $name" }
+    .\scripts\package-tigr-candidate.ps1 -CandidatePath "$dir/$name.tg" `
+      -FunctionName $name -Arity 2 -ProjectDir "$dir/$name-project" -OutputPath "$dir/$name.so"
+    if ($LASTEXITCODE -ne 0) { throw "Packaging failed for $name" }
+}
+wsl.exe -- python3 tests/fixtures/verify-arm64-stack-loop.py "$dir/fixture" --candidate-dir $dir
 ```
 
 ### Register joins and analysis limits
