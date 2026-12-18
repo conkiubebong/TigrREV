@@ -1,6 +1,6 @@
 """TigrRev plugin registry and strings plugin tests."""
 
-from sdk.plugin import (PLUGIN_SDK_VERSION, PluginDescriptor, PluginOutput,
+from sdk.plugin import (PLUGIN_SDK_VERSION, PluginDescriptor, PluginInput, PluginOutput,
                         PluginRegistry, builtin_plugins, find_plugin,
                         plugin_descriptors, plugin_has_capability,
                         plugin_sdk_compatible, run_plugin)
@@ -8,7 +8,7 @@ from sdk.plugin import (PLUGIN_SDK_VERSION, PluginDescriptor, PluginOutput,
 
 descriptors = plugin_descriptors()
 assert len(descriptors) >= 3
-assert PLUGIN_SDK_VERSION == "1.2"
+assert PLUGIN_SDK_VERSION == "1.3"
 
 
 def test_descriptors() -> None:
@@ -75,7 +75,7 @@ def test_registry() -> None:
     writable.capabilities.append("read_only")
     writable.read_only = False
     assert registry.register(writable, fixture_plugin) == "plugin must declare read_only: writable"
-    future: PluginDescriptor = PluginDescriptor("newer", "0.1", "", ["read_only"], "1.3")
+    future: PluginDescriptor = PluginDescriptor("newer", "0.1", "", ["read_only"], "1.4")
     assert registry.register(future, fixture_plugin) == "plugin SDK incompatible: newer"
     future.sdk_version = "2.0"
     assert not plugin_sdk_compatible(future)
@@ -118,4 +118,49 @@ def test_plugin_regions() -> None:
 
 test_registry()
 test_plugin_regions()
+
+
+def context_fixture(input: PluginInput) -> PluginOutput:
+    result: PluginOutput = PluginOutput()
+    result.lines.append(str(input.file_offset) + ":" + str(input.file_size) + ":" + str(len(input.bytes))
+                        + ":" + str(input.is_region))
+    if len(input.bytes) > 0:
+        input.bytes[0] = 99
+    result.ok = True
+    return result
+
+
+def test_context() -> None:
+    registry: PluginRegistry = builtin_plugins()
+    contextual: PluginDescriptor = PluginDescriptor("context", "0.1", "",
+        ["read_only", "bytes.window", "input.context"], "1.2")
+    assert registry.register_context(contextual, context_fixture).find("requires SDK 1.3") >= 0
+    contextual.sdk_version = "1.3.0"
+    assert registry.register(contextual, fixture_plugin).find("register_context required") >= 0
+    contextual.capabilities[2] = "bytes.scan"
+    assert registry.register_context(contextual, context_fixture).find("input.context") >= 0
+    contextual.capabilities[2] = "input.context"
+    assert registry.register_context(contextual, context_fixture) == ""
+    assert registry.register_context(contextual, context_fixture) == "plugin already registered: context"
+    data: list[int] = [65, 66, 67, 68, 69, 0, 70, 71, 72, 73]
+    output: PluginOutput = registry.run_region("context", data, 3, 2)
+    assert output.ok and output.lines[0] == "3:10:2:True" and data[3] == 68
+    output = registry.run("context", data)
+    assert output.ok and output.lines[0] == "0:10:10:False" and data[0] == 65
+    output = registry.run_region("context", data, 0, len(data))
+    assert output.ok and output.lines[0] == "0:10:10:True"
+    assert not registry.run_region("context", data, len(data), 1).ok
+    output = registry.run_region("string-offsets", data, 1, 9)
+    assert output.ok and len(output.lines) == 2
+    assert output.lines[0] == "file_offset=1 byte_count=4 text=BCDE"
+    assert output.lines[1] == "file_offset=6 byte_count=4 text=FGHI"
+    data = []
+    for _index in range(270):
+        data.append(65)
+    output = registry.run("string-offsets", data)
+    assert len(output.lines) == 1 and output.lines[0].startswith("file_offset=0 byte_count=270 text=")
+    assert len(output.lines[0]) == len("file_offset=0 byte_count=270 text=") + 256
+
+
+test_context()
 print("plugin tests: ok")

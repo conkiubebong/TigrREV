@@ -36,6 +36,19 @@ class PluginOutput:
         self.error = ""
 
 
+class PluginInput:
+    bytes: list[int]
+    file_offset: int
+    file_size: int
+    is_region: bool
+
+    def __init__(self, data: list[int], offset: int, count: int, is_region: bool) -> None:
+        self.bytes = data[offset:offset + count]
+        self.file_offset = offset
+        self.file_size = len(data)
+        self.is_region = is_region
+
+
 def version_component(value: str) -> int:
     if len(value) == 0 or len(value) > 9:
         return -1
@@ -91,20 +104,32 @@ def copy_descriptor(descriptor: PluginDescriptor) -> PluginDescriptor:
     return result
 
 
+def plugin_error(message: str) -> PluginOutput:
+    output: PluginOutput = PluginOutput()
+    output.error = message
+    return output
+
+
+def context_handler_required(data: list[int]) -> PluginOutput:
+    return plugin_error("plugin requires an input context")
+
+
+def bytes_handler_required(input: PluginInput) -> PluginOutput:
+    return plugin_error("plugin requires a byte list")
+
+
 class PluginRegistration:
     descriptor: PluginDescriptor
     handler: Callable[[list[int]], PluginOutput]
+    contextual: bool
+    context_handler: Callable[[PluginInput], PluginOutput]
 
     def __init__(self, descriptor: PluginDescriptor,
                  handler: Callable[[list[int]], PluginOutput]) -> None:
         self.descriptor = copy_descriptor(descriptor)
         self.handler = handler
-
-
-def plugin_error(message: str) -> PluginOutput:
-    output: PluginOutput = PluginOutput()
-    output.error = message
-    return output
+        self.contextual = False
+        self.context_handler = bytes_handler_required
 
 
 class PluginRegistry:
@@ -119,8 +144,7 @@ class PluginRegistry:
                 return index
         return -1
 
-    def register(self, descriptor: PluginDescriptor,
-                 handler: Callable[[list[int]], PluginOutput]) -> str:
+    def registration_error(self, descriptor: PluginDescriptor) -> str:
         name: str = descriptor.name
         if name == "":
             return "plugin name required"
@@ -130,7 +154,28 @@ class PluginRegistry:
             return "plugin SDK incompatible: " + name
         if self.index_of(name) >= 0:
             return "plugin already registered: " + name
-        entry: PluginRegistration = PluginRegistration(descriptor, handler)
+        return ""
+
+    def register(self, descriptor: PluginDescriptor,
+                 handler: Callable[[list[int]], PluginOutput]) -> str:
+        error: str = self.registration_error(descriptor)
+        if error != "":
+            return error
+        if plugin_has_capability(descriptor, "input.context"):
+            return "register_context required for input.context: " + descriptor.name
+        self.entries.append(PluginRegistration(descriptor, handler))
+        return ""
+
+    def register_context(self, descriptor: PluginDescriptor,
+                         handler: Callable[[PluginInput], PluginOutput]) -> str:
+        error: str = self.registration_error(descriptor)
+        if error != "":
+            return error
+        if minor_version(descriptor.sdk_version) < 3 or not plugin_has_capability(descriptor, "input.context"):
+            return "plugin context requires SDK 1.3 and input.context: " + descriptor.name
+        entry: PluginRegistration = PluginRegistration(descriptor, context_handler_required)
+        entry.contextual = True
+        entry.context_handler = handler
         self.entries.append(entry)
         return ""
 
@@ -151,7 +196,7 @@ class PluginRegistry:
         index: int = self.index_of(name)
         if index < 0:
             return plugin_error("plugin not found: " + name)
-        return self._run_window(index, data, 0, len(data))
+        return self._run_window(index, data, 0, len(data), False)
 
     def run_region(self, name: str, data: list[int], offset: int, count: int) -> PluginOutput:
         index: int = self.index_of(name)
@@ -161,13 +206,20 @@ class PluginRegistry:
             return plugin_error("plugin requires whole-file input: " + name)
         if offset < 0 or count <= 0 or offset > len(data) or count > len(data) - offset:
             return plugin_error("plugin byte range is outside the input: " + name)
-        return self._run_window(index, data, offset, count)
+        return self._run_window(index, data, offset, count, True)
 
-    def _run_window(self, index: int, data: list[int], offset: int, count: int) -> PluginOutput:
+    def _run_window(self, index: int, data: list[int], offset: int, count: int,
+                    is_region: bool) -> PluginOutput:
         entry: PluginRegistration = self.entries[index]
-        handler: Callable[[list[int]], PluginOutput] = entry.handler
-        input_bytes: list[int] = data[offset:offset + count]
-        output: PluginOutput = handler(input_bytes)
+        output: PluginOutput = PluginOutput()
+        if entry.contextual:
+            context_handler: Callable[[PluginInput], PluginOutput] = entry.context_handler
+            input: PluginInput = PluginInput(data, offset, count, is_region)
+            output = context_handler(input)
+        else:
+            handler: Callable[[list[int]], PluginOutput] = entry.handler
+            input_bytes: list[int] = data[offset:offset + count]
+            output = handler(input_bytes)
         if len(output.lines) > 4096:
             return plugin_error("plugin output exceeds 4096 lines: " + entry.descriptor.name)
         return output
@@ -176,6 +228,13 @@ class PluginRegistry:
 def run_strings(data: list[int]) -> PluginOutput:
     result: PluginOutput = PluginOutput()
     result.lines = extract_strings(data)
+    result.ok = True
+    return result
+
+
+def run_string_offsets(input: PluginInput) -> PluginOutput:
+    result: PluginOutput = PluginOutput()
+    result.lines = extract_strings(input.bytes, input.file_offset)
     result.ok = True
     return result
 
@@ -206,9 +265,12 @@ def builtin_plugins() -> PluginRegistry:
                                                  ["binary.inspect", "read_only"])
     symbols: PluginDescriptor = PluginDescriptor("symbols", "0.1", "Report bounded symbol metadata",
                                                 ["symbols.read", "read_only"])
+    offsets: PluginDescriptor = PluginDescriptor("string-offsets", "0.1", "Report printable byte strings and file offsets",
+                                                ["bytes.scan", "bytes.window", "input.context", "read_only"])
     registry.register(strings, run_strings)
     registry.register(sections, run_sections)
     registry.register(symbols, run_symbols)
+    registry.register_context(offsets, run_string_offsets)
     return registry
 
 

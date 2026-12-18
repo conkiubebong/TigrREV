@@ -1,22 +1,24 @@
 # TigrScript Plugin SDK
 
 `sdk/plugin.tg` defines the read-only plugin contract. The SDK version is
-`1.2`. Registry hosts accept implementations that declare SDK `1.0`,
-`1.1`, or `1.2`, including numeric patch versions. Newer minor versions and other
+`1.3`. Registry hosts accept implementations that declare SDK `1.0`
+through `1.3`, including numeric patch versions. Newer minor versions and other
 major versions are rejected. The descriptor's `version` is the plugin's own
 version.
 
 `tigrrev plugins` lists the registered built-ins and their capabilities.
-`tigrrev plugin FILE NAME` runs one of `strings`, `sections`, or `symbols`.
+`tigrrev plugin FILE NAME` runs `strings`, `string-offsets`, `sections`, or
+`symbols`.
 The symbol plugin includes PE import and ELF PLT metadata when available.
 
-The `strings` plugin advertises `bytes.window`. Choose a nonempty byte
+The two string plugins advertise `bytes.window`. Choose a nonempty byte
 range by decimal file offset and byte count, or use a unique file-backed
 section name from `tigrrev inspect`.
 
 ```text
 tigrrev plugin FILE strings --range OFFSET COUNT
 tigrrev plugin FILE strings --section .rodata
+tigrrev plugin FILE string-offsets --section .rodata
 ```
 
 The result header gives the requested `file_offset` and `byte_count`. The
@@ -25,10 +27,15 @@ loads the file before slicing it. Out-of-file ranges, ambiguous section
 names, and sections without stored bytes such as ELF `.bss` are rejected.
 `sections` and `symbols` continue to accept whole files.
 
+`string-offsets` reports an absolute `file_offset`, the printable run's
+`byte_count` within the selected input, and up to 256 printable characters
+in `text`. A byte window can begin or end inside a printable run. The plugin
+reports only the part it received.
+
 ## Register a Tigr plugin in an embedding application
 
 Import the plugin's Tigr module at build time and use a registry owned by the
-application. `builtin_plugins()` starts with the CLI's three built-ins.
+application. `builtin_plugins()` starts with the CLI's built-ins.
 `PluginRegistry()` starts empty.
 
 ```python
@@ -64,6 +71,20 @@ accept the slice as a standalone byte list. The embedding API is
 `registry.run_region(name, data, offset, count)`. It checks the capability
 and range before invoking the handler. Existing plugins keep using
 `registry.run(name, data)`.
+
+### Register a handler with file coordinates
+
+SDK 1.3 adds `registry.register_context(descriptor, handler)` for handlers
+with the signature `Callable[[PluginInput], PluginOutput]`. The descriptor
+must declare SDK 1.3 and `input.context` alongside `read_only`. Declare
+`bytes.window` as well to accept calls through `run_region`.
+
+`PluginInput.bytes` is the handler's private copy of the selected bytes.
+`file_offset` gives the position of byte zero in the original input,
+and `file_size` gives the original input length. `is_region` is true for
+`run_region`, including a selection that covers the whole file, and false
+for `run`. The two registration methods use the same registry and result
+limits.
 
 The registry runs trusted code compiled into the host. Its isolation covers
 the caller's input list and the registry's descriptor copies. Native plugins

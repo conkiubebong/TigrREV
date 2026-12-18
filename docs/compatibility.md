@@ -17,7 +17,7 @@ Current versions:
 | --- | --- | --- |
 | Engine API | `1.0` | Public engine records keep field meaning within the 1.x line. |
 | TigrIL | `0.1` | Unknown operations and evidence fields remain explicit. |
-| Plugin SDK | `1.2` | Registries accept the same major version through the host's minor version and require read-only descriptors. Ranged calls require `bytes.window`. |
+| Plugin SDK | `1.3` | Registries accept the same major version through the host's minor version and require read-only descriptors. Ranged calls require `bytes.window`. Context handlers require `input.context` and SDK 1.3. |
 | Project manifest | `3` | Readers accept v1/v2 and write v3. |
 | Cache index | `1` | Readers reject unknown formats; cache is regenerated on mismatch. |
 

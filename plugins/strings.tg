@@ -1,21 +1,26 @@
 """Built-in strings plugin implementation."""
 
 
-def extract_strings(data: list[int]) -> list[str]:
+def extract_strings(data: list[int], file_offset: int = -1) -> list[str]:
     result: list[str] = []
     current: str = ""
-    for value in data:
+    start: int = 0
+    for index in range(len(data) + 1):
+        value: int = data[index] if index < len(data) else 0
         printable: bool = value >= 32 and value <= 126
         if printable:
-            current = current + chr(value)
-            if len(current) > 256:
-                current = current[:256]
+            if current == "":
+                start = index
+            if len(current) < 256:
+                current = current + chr(value)
         else:
             if len(current) >= 4:
-                result.append(current)
+                if file_offset >= 0:
+                    result.append("file_offset=" + str(file_offset + start) + " byte_count="
+                                  + str(index - start) + " text=" + current)
+                else:
+                    result.append(current)
                 if len(result) >= 4096:
                     return result
             current = ""
-    if len(current) >= 4 and len(result) < 4096:
-        result.append(current)
     return result
