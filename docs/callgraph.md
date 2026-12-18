@@ -23,8 +23,10 @@ uncertainty:
   confidence edges when the slot address matches a named defined/import symbol;
   this covers evidence-backed IAT/GOT/PLT targets without guessing arbitrary
   pointers.
-- A call through a named ELF/PE import slot is labeled `indirect-import`; the
-  edge address is the slot address and the symbol name is retained separately.
+- A call through an ELF/PE import slot with symbol evidence is labeled
+  `indirect-import`. The edge address is the slot address. PE ordinals use
+  the label `DLL!#N`, and `symbols` reports the DLL for both named and ordinal
+  imports. PE unwind starts help assign the call site to its local caller.
 - A call through an exact relative-relocation slot is labeled
   `indirect-relocation` and targets the relocation addend. This is an internal
   image-relative edge with medium evidence, not a recovered source-level name.
@@ -51,6 +53,25 @@ uncertainty:
 
 Vtable discovery and general pointer/data-flow based indirect-call recovery
 remain later evidence passes.
+
+### PE ordinal import fixture
+
+```bash
+mkdir -p work/pe-ordinal-imports
+x86_64-w64-mingw32-dlltool -m i386:x86-64 -d tests/fixtures/pe-ordinal-imports.def \
+    -l work/pe-ordinal-imports/libfixture_peer.a
+x86_64-w64-mingw32-as -o work/pe-ordinal-imports/fixture.o tests/fixtures/pe-ordinal-imports.S
+x86_64-w64-mingw32-ld -e fixture_entry -o work/pe-ordinal-imports/fixture.exe \
+    work/pe-ordinal-imports/fixture.o work/pe-ordinal-imports/libfixture_peer.a
+x86_64-w64-mingw32-objdump -p -d work/pe-ordinal-imports/fixture.exe
+tigrrev symbols work/pe-ordinal-imports/fixture.exe
+tigrrev callgraph work/pe-ordinal-imports/fixture.exe
+```
+
+The ordinal call refers to `fixture_peer.dll!#5` through its IAT slot.
+The named import has a separate slot. TigrRev can read the lookup table
+without loading the external DLL or assigning a function signature.
+[Microsoft PE import lookup tables](https://learn.microsoft.com/en-us/windows/win32/debug/pe-format#import-lookup-table)
 
 ## CLI export
 

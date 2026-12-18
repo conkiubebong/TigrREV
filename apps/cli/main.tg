@@ -586,10 +586,11 @@ def symbols_file(path: str, slice_text: str = "") -> int:
         source: str = " source=" + symbol.source if symbol.source != "" else ""
         ordinal: str = " ordinal=" + str(symbol.pe_ordinal) if symbol.pe_ordinal >= 0 else ""
         forwarder: str = " forwarder=" + symbol.pe_forwarder if symbol.pe_forwarder != "" else ""
+        library: str = " library=" + symbol.pe_library if symbol.pe_library != "" else ""
         print("symbol=" + symbol.name + " address=" + str(symbol.address)
               + " size=" + str(symbol.size) + " kind=" + symbol.kind
               + " binding=" + symbol.binding
-              + " defined=" + str(symbol.defined) + link + source + ordinal + forwarder)
+              + " defined=" + str(symbol.defined) + link + source + ordinal + forwarder + library)
     return 0
 
 
@@ -1569,6 +1570,8 @@ def callgraph_bytes(data: list[int], max_bytes_text: str, mode_text: str) -> int
             graph_symbols.append(symbol.copy())
     graph_relocations: list[RelocationInfo] = []
     candidate_slots: list[int] = []
+    if info.format == "PE":
+        unwind_starts = read_unwind_starts(data, info)
     for index in range(len(instructions)):
         instruction: IrInstruction = instructions[index]
         if instruction.opcode == "control.indirect_call" \

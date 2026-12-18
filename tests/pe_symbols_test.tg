@@ -119,9 +119,45 @@ def test_pe_sparse_exports(image: list[int]) -> None:
     symbols = parse_symbols(image)
     assert len(symbols) == 3 and symbols[1].name == "#9"
 
-    put_u32(image, 0x98 + 108, 0)
+    put_u32(image, 0x98 + 112, 0)
     symbols = parse_symbols(image)
     assert len(symbols) == 1 and symbols[0].kind == "import"
+
+
+def test_pe_import_evidence(image: list[int]) -> None:
+    put_u32(image, 0x3D0, 5)
+    put_u32(image, 0x3D4, 0x80000000)
+    symbols: list[SymbolInfo] = parse_symbols(image)
+    assert len(symbols) == 2 and symbols[1].name == "fixture.dll!#5"
+    assert symbols[1].address == 0x11C0 and symbols[1].pe_ordinal == 5
+    assert symbols[1].kind == "import" and not symbols[1].defined
+
+    put_u32(image, 0x3D4, 0x80000001)
+    assert len(parse_symbols(image)) == 1
+    put_u32(image, 0x380, 0)
+    put_u32(image, 0x384, 1)
+    assert len(parse_symbols(image)) == 1  # A bound IAT cannot substitute for the lookup table.
+    put_u32(image, 0x384, 0)
+    put_u32(image, 0x3C0, 5)
+    put_u32(image, 0x3C4, 0x80000000)
+    symbols = parse_symbols(image)
+    assert len(symbols) == 2 and symbols[1].name == "fixture.dll!#5"
+
+    put_u32(image, 0x98 + 124, 20)
+    assert len(parse_symbols(image)) == 1  # The directory terminator is outside the declared span.
+
+    # The same mapped tables with PE32 thunks use bit 31, rather than bit 63.
+    put_u16(image, 0x84, 0x14C)
+    put_u16(image, 0x98, 0x10B)
+    put_u32(image, 0x98 + 92, 16)
+    put_u32(image, 0x98 + 96, 0)
+    put_u32(image, 0x98 + 104, 0x1180)
+    put_u32(image, 0x98 + 108, 40)
+    put_u32(image, 0x380, 0x11D0)
+    put_u32(image, 0x3D0, 0x80000005)
+    put_u32(image, 0x3D4, 0)
+    symbols = parse_symbols(image)
+    assert len(symbols) == 1 and symbols[0].name == "fixture.dll!#5" and symbols[0].size == 4
 
 
 def test_pe_exports() -> None:
@@ -170,12 +206,13 @@ def test_pe_exports() -> None:
     put_u32(image, optional + 120, 0x1180)
     put_u32(image, optional + 124, 40)
     put_u32(image, 0x380, 0x11D0)
-    put_u32(image, 0x38C, 0x11F0)
-    put_u32(image, 0x390, 0x11A0)
+    put_u32(image, 0x38C, 0x11B0)
+    put_u32(image, 0x390, 0x11C0)
     put_u64(image, 0x3D0, 0x11E0)
     put_u64(image, 0x3D8, 0)
-    put_u64(image, 0x3A0, 0x11E0)
-    put_u64(image, 0x3A8, 0)
+    put_u64(image, 0x3C0, 0x11E0)
+    put_u64(image, 0x3C8, 0)
+    image[0x3B0:0x3BC] = [102, 105, 120, 116, 117, 114, 101, 46, 100, 108, 108, 0]
     put_u16(image, 0x3E0, 0)
     image[0x3E2] = ord("i")
     image[0x3E3] = ord("m")
@@ -194,6 +231,9 @@ def test_pe_exports() -> None:
     assert symbols[1].name == "impfunc"
     assert symbols[1].kind == "import"
     assert not symbols[1].defined
+    assert symbols[1].pe_library == "fixture.dll" and symbols[1].pe_ordinal == -1
+    imports: list[int] = image[:]
+    test_pe_import_evidence(imports)
     sparse: list[int] = image[:]
     put_u32(sparse, optional + 16, 0)
     sparse_info: BinaryInfo = inspect_bytes(sparse)
