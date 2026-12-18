@@ -10,6 +10,13 @@ bounded view of the selected image for every analysis step. Keep file
 offsets relative to that image and record the slice index, architecture and
 container byte range alongside any exported evidence.
 
+For stripped Mach-O exports, bound dyld's trie to a unique `__LINKEDIT`
+mapping and verify each terminal's address relative to the image base.
+Reject repeated or overlapping nodes and preserve nlist definitions when
+both sources give a name. Re-exports and resolvers lack ordinary local
+definition evidence. Check both load-command forms with the
+[stripped dylib fixture](../../docs/macho.md#exported-names-in-stripped-images).
+
 For Android inputs, start with the [APK inventory](../../docs/architecture/apk-context.md). A packaged library path establishes membership and a declared ABI. Record ELF and JNI evidence separately.
 For a native export by address, select the unique library member, verify
 its ELF ABI and range, and carry its decompressed digest into the source.

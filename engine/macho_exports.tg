@@ -1,0 +1,157 @@
+"""Bounded local export evidence from Mach-O dyld export tries."""
+
+from engine.binary import BinaryInfo, macho_span_fits, read_ascii, read_nonnegative_u64, read_u32
+from formats.wasm_leb import read_wasm_integer
+
+
+class MachoExport:
+    name: str
+    address: int
+    kind: str
+    weak: bool
+
+    def __init__(self, name: str, address: int, kind: str, weak: bool) -> None:
+        self.name = name
+        self.address = address
+        self.kind = kind
+        self.weak = weak
+
+
+class MachoExportRange:
+    offset: int
+    size: int
+    base: int
+
+    def __init__(self) -> None:
+        self.offset = 0
+        self.size = 0
+        self.base = -1
+
+
+def macho_export_range(data: list[int], info: BinaryInfo) -> MachoExportRange:
+    result: MachoExportRange = MachoExportRange()
+    if info.format != "Mach-O":
+        return result
+    command_count: int = read_u32(data, 16)
+    cursor: int = 32 if info.bits == 64 else 28
+    command_size: int = read_u32(data, 20)
+    if command_count < 0 or command_count > 4096 or not macho_span_fits(cursor, command_size, 0, len(data)):
+        return result
+    limit: int = cursor + command_size
+    seen_modern: bool = False
+    seen_legacy: bool = False
+    for _index in range(command_count):
+        if limit - cursor < 8:
+            return MachoExportRange()
+        command: int = read_u32(data, cursor)
+        size: int = read_u32(data, cursor + 4)
+        if size < 8 or size > limit - cursor:
+            return MachoExportRange()
+        if command == 0x80000033 or command == 0x22 or command == 0x80000022:
+            modern: bool = command == 0x80000033
+            if (modern and (seen_modern or size != 16)) or (not modern and (seen_legacy or size != 48)):
+                return MachoExportRange()
+            seen_modern = seen_modern or modern
+            seen_legacy = seen_legacy or not modern
+            field: int = cursor + (8 if modern else 40)
+            offset: int = read_u32(data, field)
+            length: int = read_u32(data, field + 4)
+            if length > 0:
+                if result.size > 0 and (result.offset != offset or result.size != length):
+                    return MachoExportRange()
+                result.offset = offset
+                result.size = length
+        elif ((info.bits == 64 and command == 0x19) or (info.bits == 32 and command == 1)) \
+                and size >= (72 if info.bits == 64 else 56) and read_ascii(data, cursor + 8, 16) == "__TEXT":
+            file_offset: int = read_nonnegative_u64(data, cursor + 40) if info.bits == 64 else read_u32(data, cursor + 32)
+            if file_offset == 0:
+                result.base = read_nonnegative_u64(data, cursor + 24) if info.bits == 64 else read_u32(data, cursor + 24)
+        cursor = cursor + size
+    if result.base < 0 or result.size <= 0 or result.size > 2097152 \
+            or not macho_span_fits(result.offset, result.size, 0, len(data)):
+        return MachoExportRange()
+    matches: int = 0
+    for section in info.sections:
+        if section.source_index == 0 and section.name == "__LINKEDIT" \
+                and macho_span_fits(result.offset, result.size, section.file_offset, section.file_size):
+            matches = matches + 1
+    if matches != 1:
+        return MachoExportRange()
+    return result
+
+
+def macho_export_kind(info: BinaryInfo, address: int) -> str:
+    result: str = ""
+    for section in info.sections:
+        if section.source_index <= 0 or not macho_span_fits(address, 1, section.address, section.size):
+            continue
+        if result != "":
+            return ""
+        if section.flags & 4 != 0:
+            width: int = 4 if info.machine == "arm64" else 1
+            if address % width != 0 or not macho_span_fits(address, width, section.address, section.file_size):
+                return ""
+            result = "func"
+        else:
+            result = "object"
+    return result
+
+
+def read_macho_exports(data: list[int], info: BinaryInfo) -> list[MachoExport]:
+    table: MachoExportRange = macho_export_range(data, info)
+    if table.size == 0:
+        return []
+    limit: int = table.offset + table.size
+    pending: list[int] = [table.offset]
+    names: dict[int, str] = {table.offset: ""}
+    claimed: dict[int, bool] = {}
+    exports: list[MachoExport] = []
+    while len(pending) > 0:
+        node: int = pending.pop()
+        name: str = names[node]
+        terminal_size, terminal = read_wasm_integer(data, node, limit, 63, False)
+        if terminal < 0 or terminal_size >= limit - terminal:
+            return []
+        cursor: int = terminal + terminal_size
+        if terminal_size > 0:
+            flags, address_pos = read_wasm_integer(data, terminal, cursor, 63, False)
+            if address_pos < 0 or name == "":
+                return []
+            # Only ordinary local exports with optional weakness have this layout.
+            if flags == 0 or flags == 4:
+                relative, address_end = read_wasm_integer(data, address_pos, cursor, 63, False)
+                if address_end != cursor or relative > 9223372036854775807 - table.base:
+                    return []
+                address: int = table.base + relative
+                kind: str = macho_export_kind(info, address)
+                if kind != "":
+                    exports.append(MachoExport(name, address, kind, flags == 4))
+        child_count: int = data[cursor]
+        cursor = cursor + 1
+        edge_initials: dict[int, bool] = {}
+        for _index in range(child_count):
+            if cursor >= limit or data[cursor] == 0 or data[cursor] in edge_initials:
+                return []
+            edge_initials[data[cursor]] = True
+            child_name: str = name
+            while cursor < limit and data[cursor] != 0 and len(child_name) < 1024:
+                if data[cursor] < 32 or data[cursor] == 127:
+                    return []
+                child_name = child_name + chr(data[cursor])
+                cursor = cursor + 1
+            if cursor >= limit or data[cursor] != 0:
+                return []
+            child, child_end = read_wasm_integer(data, cursor + 1, limit, 63, False)
+            if child_end < 0 or child <= 0 or child >= table.size or len(names) >= 65536:
+                return []
+            address_in_file: int = table.offset + child
+            if address_in_file in names:
+                return []
+            names[address_in_file] = child_name
+            pending.append(address_in_file)
+            cursor = child_end
+        for byte in range(node, cursor):
+            if byte in claimed:
+                return []
+            claimed[byte] = True
+    return exports

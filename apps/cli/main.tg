@@ -574,10 +574,11 @@ def symbols_file(path: str, slice_text: str = "") -> int:
     print("symbols=" + str(len(symbols)))
     for symbol in symbols:
         link: str = " link_slot=" + str(symbol.link_slot) if symbol.link_slot >= 0 else ""
+        source: str = " source=" + symbol.source if symbol.source != "" else ""
         print("symbol=" + symbol.name + " address=" + str(symbol.address)
               + " size=" + str(symbol.size) + " kind=" + symbol.kind
               + " binding=" + symbol.binding
-              + " defined=" + str(symbol.defined) + link)
+              + " defined=" + str(symbol.defined) + link + source)
     return 0
 
 

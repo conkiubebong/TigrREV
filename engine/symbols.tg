@@ -3,6 +3,7 @@
 from engine.binary import (BinaryInfo, SectionInfo, dex_range_valid, inspect_bytes, read_u16,
                            read_u32, read_u64)
 from formats.dex_code import DexCodeItem, DexCursor, read_dex_code_item
+from engine.macho_exports import read_macho_exports
 
 
 class SymbolInfo:
@@ -16,6 +17,7 @@ class SymbolInfo:
     abi_arity: int
     dex_method_index: int
     dex_flags: int
+    source: str
 
     def __init__(self, name: str, address: int, size: int, kind: str,
                  binding: str, defined: bool, link_slot: int = -1, abi_arity: int = -1,
@@ -30,11 +32,14 @@ class SymbolInfo:
         self.abi_arity = abi_arity
         self.dex_method_index = dex_method_index
         self.dex_flags = dex_flags
+        self.source = ""
 
     def copy(self) -> SymbolInfo:
-        return SymbolInfo(self.name, self.address, self.size, self.kind,
-                          self.binding, self.defined, self.link_slot, self.abi_arity,
-                          self.dex_method_index, self.dex_flags)
+        result: SymbolInfo = SymbolInfo(self.name, self.address, self.size, self.kind,
+                                       self.binding, self.defined, self.link_slot, self.abi_arity,
+                                       self.dex_method_index, self.dex_flags)
+        result.source = self.source
+        return result
 
 
 class RelocationInfo:
@@ -397,11 +402,8 @@ def parse_elf_dynamic_symbols(data: list[int], info: BinaryInfo,
             symbols.append(candidate)
 
 
-def parse_macho_symbols(data: list[int], symbols: list[SymbolInfo]) -> None:
+def parse_macho_symbols(data: list[int], info: BinaryInfo, symbols: list[SymbolInfo]) -> None:
     """Read the bounded LC_SYMTAB/nlist table from little-endian Mach-O."""
-    info: BinaryInfo = inspect_bytes(data)
-    if info.format != "Mach-O":
-        return
     section_indices: dict[int, int] = {}
     for index in range(len(info.sections)):
         section: SectionInfo = info.sections[index]
@@ -458,6 +460,22 @@ def parse_macho_symbols(data: list[int], symbols: list[SymbolInfo]) -> None:
                 if not duplicate_symbol(symbols, candidate):
                     symbols.append(candidate)
         command_cursor = command_cursor + command_bytes
+
+
+def append_macho_export_symbols(data: list[int], info: BinaryInfo, symbols: list[SymbolInfo]) -> None:
+    exports = read_macho_exports(data, info)
+    if len(exports) == 0:
+        return
+    known: dict[str, bool] = {}
+    for symbol in symbols:
+        known[symbol.name] = True
+    for export in exports:
+        if export.name not in known:
+            candidate: SymbolInfo = SymbolInfo(export.name, export.address, 0, export.kind,
+                                               "weak" if export.weak else "global", True)
+            candidate.source = "macho-export-trie"
+            symbols.append(candidate)
+            known[export.name] = True
 
 
 def pe_rva_offset(data: list[int], info: BinaryInfo, rva: int,
@@ -1216,7 +1234,8 @@ def parse_symbols(data: list[int]) -> list[SymbolInfo]:
         parse_dex_symbols(data, result)
         return result
     if info.format == "Mach-O":
-        parse_macho_symbols(data, result)
+        parse_macho_symbols(data, info, result)
+        append_macho_export_symbols(data, info, result)
         return result
     for i in range(len(sections)):
         parse_symbol_section(data, info, sections, i, result)

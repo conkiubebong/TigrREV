@@ -1,7 +1,7 @@
 """Bounded little-endian Mach-O LC_SYMTAB parser tests."""
 
 from engine.symbols import SymbolInfo, parse_symbols
-from tests.fixtures.macho_fixture import macho64_fixture, put_word
+from tests.fixtures.macho_fixture import macho64_fixture, put_name, put_word
 
 
 def test_macho64_symtab() -> None:
@@ -23,6 +23,53 @@ def test_macho_truncated_symtab() -> None:
     assert len(symbols) == 0
 
 
+def test_macho_export_trie() -> None:
+    image: list[int] = macho64_fixture()
+    trie: int = len(image)
+    bytes: list[int] = [0, 2, 102, 0, 8, 100, 0, 13,
+                        3, 0, 0x80, 4, 0, 3, 4, 0x90, 4, 0]
+    image.extend(bytes)
+    put_word(image, 16, 4, 5)
+    put_word(image, 20, 4, 24 + 312 + 24 + 16 + 72)
+    put_word(image, 392, 4, 0x80000033)
+    put_word(image, 396, 4, 16)
+    put_word(image, 400, 4, trie)
+    put_word(image, 404, 4, len(bytes))
+    put_word(image, 408, 4, 0x19)
+    put_word(image, 412, 4, 72)
+    put_name(image, 416, "__LINKEDIT")
+    put_word(image, 432, 8, 0x100001000)
+    put_word(image, 440, 8, len(bytes))
+    put_word(image, 448, 8, trie)
+    put_word(image, 456, 8, len(bytes))
+    put_word(image, 380, 4, 0)  # An empty LC_SYMTAB leaves the exports authoritative.
+    symbols: list[SymbolInfo] = parse_symbols(image)
+    assert len(symbols) == 2
+    assert symbols[0].name == "d" and symbols[0].kind == "object" and symbols[0].binding == "weak"
+    assert symbols[0].address == 0x100000210
+    assert symbols[1].name == "f" and symbols[1].kind == "func" and symbols[1].source == "macho-export-trie"
+    assert symbols[1].address == 0x100000200 and symbols[1].size == 0
+    image[trie + 14] = 16  # Stub plus resolver layout is unavailable as an ordinary local body.
+    assert len(parse_symbols(image)) == 1
+    image[trie + 14] = 4
+    image[trie + 7] = 8  # Shared or repeated node.
+    assert len(parse_symbols(image)) == 0
+    image[trie + 7] = 13
+    image[trie + 11] = 0x84  # Address ULEB escapes its terminal.
+    assert len(parse_symbols(image)) == 0
+    image[trie + 11] = 4
+    image[trie + 5] = 10  # Keep control bytes out of published symbol names.
+    assert len(parse_symbols(image)) == 0
+    image[trie + 5] = 100
+    put_word(image, 404, 4, len(bytes) + 1)
+    assert len(parse_symbols(image)) == 0
+    put_word(image, 404, 4, len(bytes))
+    put_word(image, 380, 4, 5)
+    image[trie + 7] = 0
+    assert len(parse_symbols(image)) == 3  # A malformed trie leaves nlist evidence available.
+
+
 test_macho64_symtab()
 test_macho_truncated_symtab()
+test_macho_export_trie()
 print("Mach-O symbol tests: ok")

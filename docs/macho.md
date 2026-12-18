@@ -92,6 +92,38 @@ Both authenticated fixtures should have eight-byte bodies. The LLVM output
 also shows alignment NOPs before the following linker starts. TigrDiff
 reports `reachable-return` as the size source.
 
+## Exported names in stripped images
+
+The symbol reader recovers ordinary local exports from
+`LC_DYLD_EXPORTS_TRIE` or the export range in `LC_DYLD_INFO[_ONLY]`. The
+trie must fit within a unique `__LINKEDIT` mapping. TigrRev adds a recovered
+name when its address maps to a unique section and `LC_SYMTAB` supplies
+no definition for that name. The CLI labels those records
+`source=macho-export-trie`. Executable entries can be selected by name in
+the decompiler, and their sizes still depend on separate range evidence.
+[Apple Mach-O load command definitions](https://github.com/apple-oss-distributions/xnu/blob/main/EXTERNAL_HEADERS/mach-o/loader.h)
+
+Re-exports, thread-local and absolute values, and stub/resolver entries
+remain outside the local symbol list recovered from the trie. Invalid
+edges, repeated nodes, and overflowing encodings discard the trie results
+while leaving any readable nlist symbols available.
+
+```bash
+mkdir -p work/macho-export-trie
+llvm-mc -triple=arm64-apple-macos13 -filetype=obj \
+    tests/fixtures/macho-export-trie.S -o work/macho-export-trie/fixture.o
+ld64.lld -arch arm64 -platform_version macos 13.0 13.0 -dylib -fixup_chains \
+    -o work/macho-export-trie/raw.dylib work/macho-export-trie/fixture.o
+llvm-strip -s -o work/macho-export-trie/stripped.dylib work/macho-export-trie/raw.dylib
+llvm-objdump --macho --private-headers --exports-trie --syms work/macho-export-trie/stripped.dylib
+tigrrev symbols work/macho-export-trie/stripped.dylib
+```
+
+Use `-no_fixup_chains` to exercise the legacy command. Both versions of the
+fixture should expose `_fixture_export_function` and `_fixture_export_data`
+with an empty nlist table. The hidden symbol is only present in the
+unstripped symbol table.
+
 ## Universal containers
 
 `tigrrev inspect FILE` lists a universal container's zero-based slice
