@@ -6,7 +6,7 @@ from apps.desktop.analysis_worker import AnalysisJob, analysis_worker
 from apps.desktop.model import AnalysisSnapshot
 from apps.desktop.shell import ShellState, shell_frame
 from daomaiui.core.context import Ui
-from daomaiui.core.types import DUI_BTN_PRIMARY, UiInput
+from daomaiui.core.types import DUI_BTN_PRIMARY, DUI_KEY_ENTER, UiInput
 from tests.fixtures.arm64_stack_elf import arm64_stack_elf
 from tests.fixtures.macho_fixture import macho_function_gallery
 from win32.clock import Sleep
@@ -136,9 +136,34 @@ def exercise_function_pages() -> None:
     frame(ui, input_state, state)
     click(ui, input_state, state, "Previous functions")
     assert state.action == "functions:56"
+
+    click(ui, input_state, state, "Function filter")
+    input_state.text("0X100000400")
+    frame(ui, input_state, state)
+    assert state.function_filter_input == "0X100000400"
+    input_state.key(DUI_KEY_ENTER, True)
+    frame(ui, input_state, state)
+    assert state.action == "filter-functions" and state.function_query == "0X100000400"
+    input_state.key(DUI_KEY_ENTER, False)
+    job.submit(path, 0, "", 0, "", "", -1, 0, state.function_query)
+    filtered: AnalysisSnapshot = await_snapshot(job)
+    assert filtered.function_count == 1 and filtered.function_offset == 0
+    assert filtered.function_addresses[0] == selected
+    assert filtered.pseudocode_lines[0] == previous.pseudocode_lines[0]
+    state.apply_snapshot(filtered)
+    frame(ui, input_state, state)
+    assert click(ui, input_state, state, state.function_lines[0]) == selected
+    job.submit(path, selected, "", 0, "", "", -1, state.function_offset, state.function_query)
+    filtered_selection: AnalysisSnapshot = await_snapshot(job)
+    assert filtered_selection.function_count == 1
+    assert filtered_selection.pseudocode_lines[0] == "Function: sub_" + str(selected)
+    state.apply_snapshot(filtered_selection)
+    frame(ui, input_state, state)
+    click(ui, input_state, state, "Clear function filter")
+    assert state.action == "filter-functions" and state.function_query == "" and state.function_filter_input == ""
     job.close()
     remove_file(path)
-    print("TigrRev function page navigation: ok")
+    print("TigrRev function page navigation and filtering: ok")
 
 
 args: list[str] = sys.argv

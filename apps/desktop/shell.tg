@@ -28,6 +28,8 @@ class ShellState:
     function_addresses: list[int]
     function_offset: int
     function_count: int
+    function_query: str
+    function_filter_input: str
     assembly_lines: list[str]
     pseudocode_lines: list[str]
     abi_lines: list[str]
@@ -71,6 +73,8 @@ class ShellState:
         self.function_addresses = []
         self.function_offset = 0
         self.function_count = 0
+        self.function_query = ""
+        self.function_filter_input = ""
         self.assembly_lines = []
         self.pseudocode_lines = []
         self.abi_lines = []
@@ -122,6 +126,10 @@ class ShellState:
         self.tigr_source = value.tigr_source
         self.tigr_complete = value.tigr_complete
         self.status = value.status
+
+    def clear_function_filter(self) -> None:
+        self.function_query = ""
+        self.function_filter_input = ""
 
 
 def shell_panel(ui: Ui, title: str, lines: list[str]) -> None:
@@ -417,6 +425,20 @@ def shell_frame(ui: Ui, state: ShellState) -> int:
     shell_panel(ui, "ABI Evidence", abi_lines)
     ui.begin_row()
     ui.label("[Function Explorer]")
+    if state.machine != "unknown" and state.machine != "universal":
+        ui.set_next_width(180)
+        state.function_filter_input = ui.text_edit_ex("Function filter", state.function_filter_input,
+                                                     "Name or address", 0)
+        submitted: bool = ui.last.submitted
+        if not state.analysis_busy:
+            apply_filter: bool = ui.small_button("Filter functions")
+            if submitted or apply_filter:
+                state.function_query = state.function_filter_input.strip().replace(chr(0), "")[:256]
+                state.function_filter_input = state.function_query
+                state.action = "filter-functions"
+            if state.function_query != "" and ui.small_button("Clear function filter"):
+                state.clear_function_filter()
+                state.action = "filter-functions"
     if state.function_count > 0:
         ui.label(str(min(state.function_offset + 1, state.function_count)) + "–"
                  + str(min(state.function_offset + len(state.function_lines), state.function_count))
@@ -431,10 +453,13 @@ def shell_frame(ui: Ui, state: ShellState) -> int:
     selected_address: int = 0
     address_index: int = 0
     if len(state.function_lines) == 0:
-        ui.label("No functions on this page" if state.function_count > 0 else "No functions loaded")
+        if state.function_count > 0:
+            ui.label("No functions on this page")
+        else:
+            ui.label("No matching functions" if state.function_query != "" else "No functions loaded")
     for line in state.function_lines:
         if address_index < len(state.function_addresses):
-            if ui.small_button(line):
+            if ui.small_button(line) and not state.analysis_busy:
                 selected_address = state.function_addresses[address_index]
         else:
             ui.label(line)

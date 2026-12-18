@@ -2,7 +2,7 @@
 
 import sys
 
-from apps.desktop.model import AnalysisSnapshot, snapshot_from_bytes, snapshot_from_file
+from apps.desktop.model import AnalysisSnapshot, explorer_filter_address, snapshot_from_bytes, snapshot_from_file
 from apps.desktop.comparison import ComparisonInput, ComparisonView, comparison_input, comparison_view
 from tests.fixtures.arm64_stack_elf import arm64_stack_elf, put_field
 
@@ -86,6 +86,14 @@ def test_portable_model() -> None:
     assert stable.tigr_complete
     assert "private stack accesses resolved" in stable.tigr_source
     assert "def stable_slots(arg_x0: int, arg_x1: int)" in stable.tigr_source
+    named: AnalysisSnapshot = snapshot_from_bytes("stack-fixture.elf", data, function_query=" OVERLAPPING ")
+    assert named.function_count == 1 and named.function_addresses[0] == 0x4018
+    addressed: AnalysisSnapshot = snapshot_from_bytes("stack-fixture.elf", data, function_query="16408")
+    assert addressed.function_count == 1 and addressed.function_addresses[0] == 0x4018
+    outside: AnalysisSnapshot = snapshot_from_bytes("stack-fixture.elf", data, function_query="0x10000000000004018")
+    assert outside.function_count == 0 and len(outside.function_lines) == 0
+    assert explorer_filter_address("9223372036854775807") == 9223372036854775807
+    assert explorer_filter_address("9223372036854775808") == -1
 
     overlap: AnalysisSnapshot = snapshot_from_bytes("stack-fixture.elf", data, 0x4018)
     assert has_line(overlap.assembly_lines, "strh w1, [sp, #10]")

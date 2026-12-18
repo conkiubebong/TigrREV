@@ -62,6 +62,15 @@ analysis starts at page one. The list includes starts from the available
 symbol and unwind tables, including PE exception records. Native replay
 tests open a function beyond the old 64-entry preview.
 
+In **Function Explorer**, enter a case-insensitive fragment of a function
+name or an exact address in decimal or `0x` hexadecimal. Press Enter or
+choose **Filter functions** to apply it. The worker returns the first page
+of matches. Paging and selecting results preserve the filter, and **Clear
+function filter** restores the full list. Opening a different file or
+switching slices clears the query. PE addresses use the same RVAs as the
+function-start report. The native replay types a hexadecimal address through
+DaoMaiUI, opens the result, and clears the filter.
+
 In the desktop analysis view, choose a string in **Hex source** to see
 up to 64 bytes of that string. The menu lists up to 64 strings in pages
 of eight. **Function bytes** restores the current function preview.

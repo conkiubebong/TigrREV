@@ -13,6 +13,7 @@ inp.screen_w = 1280
 inp.screen_h = 800
 state = ShellState()
 state.tab_paths = ["accessibility-fixture.so"]
+state.machine = "arm64"
 state.cfg_lines = ["block_4096 -> 4120"]
 state.call_lines = ["4096 -> 8192 [direct confidence=high]"]
 state.memory_lines = ["Live process: not attached"]
@@ -22,4 +23,6 @@ ui.end_frame()
 tree = dui_debug_accessibility_tree(ui, 256)
 assert tree.find('"schema":"tigr-ui-accessibility/1"') >= 0
 assert tree.find('"nodes"') >= 0
+assert tree.find('"name":"Function filter"') >= 0
+assert tree.find('"name":"Filter functions"') >= 0
 print("TigrRev DaoMaiUI accessibility smoke: ok")
