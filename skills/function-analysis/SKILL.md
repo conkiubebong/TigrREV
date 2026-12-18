@@ -24,6 +24,9 @@ addresses. Preserve unavailable coverage separately from changed bytes.
 For x64 PE, anchor unwind coverage to the exception directory's
 `RUNTIME_FUNCTION` records. Require a uniquely mapped span and bounded
 unwind info. Label it `pe-pdata-range` and withhold chained entries.
+For ARM64 PE, distinguish canonical packed data, bounded version-zero
+`.xdata`, fragments and links. Require aligned code, enforce `.xdata`
+scope bounds and withhold a span that crosses the next table start.
 
 For Mach-O body comparisons, anchor an unsized symbol to an exact linker
 start and require a closed, bounded decoded region with a reachable

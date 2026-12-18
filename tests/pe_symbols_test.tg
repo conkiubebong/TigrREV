@@ -22,6 +22,64 @@ def put_u64(data: list[int], offset: int, value: int) -> None:
         data[offset + i] = (value >> (8 * i)) & 255
 
 
+def test_arm64_unwind(image: list[int]) -> None:
+    put_u16(image, 0x84, 0xAA64)
+    put_u32(image, 0x98 + 140, 32)
+    put_u32(image, 0x340, 0x1100)
+    put_u32(image, 0x344, 0x00800011)
+    put_u32(image, 0x348, 0x1110)
+    put_u32(image, 0x34C, 0x1170)
+    put_u32(image, 0x350, 0x1120)
+    put_u32(image, 0x354, 0x00800012)  # Packed fragment.
+    put_u32(image, 0x358, 0x1130)
+    put_u32(image, 0x35C, 0x1143)  # Linked record.
+    put_u32(image, 0x370, 0x08200004)
+    image[0x374:0x378] = [1, 0xE4, 0xE3, 0xE3]
+    put_u32(image, 0x310, 0xD10043FF)
+    put_u32(image, 0x314, 0x528003E0)
+    put_u32(image, 0x318, 0x910043FF)
+    put_u32(image, 0x31C, 0xD65F03C0)
+    info: BinaryInfo = inspect_bytes(image)
+    evidence: UnwindEvidence = read_unwind_evidence(image, info, include_ranges=True)
+    assert evidence.range_source == "pe-pdata-range"
+    assert len(evidence.starts) == 2
+    assert evidence.pc_ends[0x1100] == 0x1110 and evidence.pc_ends[0x1110] == 0x1120
+    preview = snapshot_from_bytes("arm64.dll", image, 0x1110)
+    assert len(preview.assembly_lines) == 4 and not preview.tigr_complete
+    assert "PE exception coverage ends at 4384" in preview.pseudocode_lines
+    comparison: BinaryDiff = diff_bytes(image, image, False, True)
+    assert len(comparison.unwind_entries) == 2
+    assert comparison.unwind_entries[1].content == "equal"
+
+    put_u32(image, 0x370, 0x08240004)  # Unknown xdata version.
+    evidence = read_unwind_evidence(image, info, include_ranges=True)
+    assert len(evidence.starts) == 1 and evidence.starts[0] == 0x1100
+    put_u32(image, 0x370, 0x08400004)  # Out-of-line epilog scope.
+    put_u32(image, 0x374, 2)
+    image[0x378:0x37C] = [1, 0xE4, 0xE3, 0xE3]
+    evidence = read_unwind_evidence(image, info, include_ranges=True)
+    assert evidence.pc_ends[0x1110] == 0x1120
+    put_u32(image, 0x374, 0x40002)  # Reserved epilog scope bit.
+    evidence = read_unwind_evidence(image, info, include_ranges=True)
+    assert len(evidence.starts) == 1
+    put_u32(image, 0x370, 0x00200004)  # Extended header.
+    put_u32(image, 0x374, 0x00010000)
+    image[0x378:0x37C] = [1, 0xE4, 0xE3, 0xE3]
+    evidence = read_unwind_evidence(image, info, include_ranges=True)
+    assert evidence.pc_ends[0x1110] == 0x1120
+    put_u32(image, 0x34C, 0x11FC)  # Header fits but the unwind code word doesn't.
+    put_u32(image, 0x3FC, 0x08200004)
+    evidence = read_unwind_evidence(image, info, include_ranges=True)
+    assert len(evidence.starts) == 1 and evidence.starts[0] == 0x1100
+    put_u32(image, 0x344, 0x00800015)  # Packed range crosses the next record's start.
+    evidence = read_unwind_evidence(image, info, include_ranges=True)
+    assert len(evidence.starts) == 0
+    put_u32(image, 0x344, 0x00800011)
+    put_u32(image, 0x358, 0x1100)  # Unsorted directory.
+    evidence = read_unwind_evidence(image, info, include_ranges=True)
+    assert len(evidence.starts) == 0
+
+
 def test_pe_exports() -> None:
     image: list[int] = []
     for _i in range(1024):
@@ -162,6 +220,7 @@ def test_pe_exports() -> None:
     put_u32(image, 0x354, 0x1200)  # Unwind info has no file backing.
     symbols = parse_symbols(image)
     assert symbols[0].size == 0
+    test_arm64_unwind(image)
 
 
 def test_pe_truncated_export() -> None:

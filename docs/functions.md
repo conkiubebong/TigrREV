@@ -88,6 +88,23 @@ tigrrev unwind work/pe-unwind/fixture.exe --ranges
 tigrrev decompile work/pe-unwind/fixture.exe 4112
 ```
 
+On ARM64 PE, TigrRev accepts canonical packed records and bounded
+version-zero `.xdata` records. It checks instruction alignment, executable
+file backing, the optional extended header, epilog scope bounds and the
+next exception-table start. Packed fragments and linked records do not
+provide independent ranges. The reported extent remains unwind coverage.
+[Microsoft ARM64 exception handling](https://learn.microsoft.com/en-us/cpp/build/arm64-exception-handling)
+
+```sh
+mkdir -p work/pe-arm64-unwind
+llvm-mc -triple=aarch64-windows-msvc -filetype=obj tests/fixtures/pe-unwind-arm64.s \
+    -o work/pe-arm64-unwind/fixture.obj
+lld-link /entry:fixture_entry /subsystem:console /nodefaultlib /machine:arm64 \
+    /out:work/pe-arm64-unwind/fixture.exe work/pe-arm64-unwind/fixture.obj
+llvm-readobj --unwind work/pe-arm64-unwind/fixture.exe
+tigrrev unwind work/pe-arm64-unwind/fixture.exe --ranges
+```
+
 The source-backed ELF fixture can be built with GCC and compared with GNU
 `readelf` before stripping its section headers. `tigrrev unwind` should
 report the same executable starts on both copies.

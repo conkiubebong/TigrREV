@@ -137,7 +137,7 @@ tigrrev diff work/elf-unwind-diff/left-stripped.so work/elf-unwind-diff/right-st
     --unwind-ranges --match-functions
 ```
 
-The same options compare x64 PE exception-directory coverage between
+The same options compare x64 or ARM64 PE exception-directory coverage between
 two PE images. Addresses are RVAs, and inferred coverage is labeled
 `pe-pdata-range`. [PE range replay](functions.md)
 

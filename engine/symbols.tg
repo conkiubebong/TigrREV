@@ -483,25 +483,32 @@ def pe_rva_offset(data: list[int], info: BinaryInfo, rva: int,
     return mapped
 
 
-def pe_x64_runtime_sizes(data: list[int], info: BinaryInfo) -> dict[int, int]:
-    """Read non-overlapping executable ranges from the PE exception directory."""
-    sizes: dict[int, int] = {}
-    if info.format != "PE" or info.bits != 64 or info.machine != "x86-64":
-        return sizes
+def pe_exception_table(data: list[int], info: BinaryInfo, stride: int) -> tuple[int, int]:
+    if info.format != "PE" or info.bits != 64:
+        return -1, 0
     header: int = read_u32(data, 0x3C)
     optional: int = header + 24
     if read_u16(data, header + 20) < 144 or read_u32(data, optional + 108) < 4:
-        return sizes
+        return -1, 0
     table_rva: int = read_u32(data, optional + 136)
     table_size: int = read_u32(data, optional + 140)
     if table_rva <= 0 or table_rva % 4 != 0 \
-            or table_size <= 0 or table_size % 12 != 0 or table_size > 3145728:
-        return sizes
+            or table_size <= 0 or table_size % stride != 0 or table_size > 262144 * stride:
+        return -1, 0
     table_offset: int = pe_rva_offset(data, info, table_rva, table_size, True)
+    return table_offset, table_size // stride
+
+
+def pe_x64_runtime_sizes(data: list[int], info: BinaryInfo) -> dict[int, int]:
+    """Read non-overlapping executable ranges from the PE x64 exception directory."""
+    sizes: dict[int, int] = {}
+    if info.machine != "x86-64":
+        return sizes
+    table_offset, count = pe_exception_table(data, info, 12)
     if table_offset < 0:
         return sizes
     previous_end: int = 0
-    for index in range(table_size // 12):
+    for index in range(count):
         entry: int = table_offset + index * 12
         start: int = read_u32(data, entry)
         end: int = read_u32(data, entry + 4)

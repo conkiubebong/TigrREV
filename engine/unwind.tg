@@ -3,6 +3,7 @@
 from engine.binary import (BinaryInfo, SectionInfo, elf_program_sections, elf_program_table,
                            read_nonnegative_u64, read_u16, read_u32)
 from engine.functions import executable_file_offset
+from engine.pe_arm64_unwind import pe_arm64_runtime_sizes
 from engine.symbols import pe_x64_runtime_sizes
 
 
@@ -18,7 +19,8 @@ class UnwindEvidence:
 
 
 def supports_unwind(info: BinaryInfo) -> bool:
-    return info.format == "ELF" or (info.format == "PE" and info.machine == "x86-64" and info.bits == 64)
+    return info.format == "ELF" or (info.format == "PE" and info.bits == 64 \
+        and (info.machine == "x86-64" or info.machine == "arm64"))
 
 
 def covering_file_range(section: SectionInfo, address: int, size: int,
@@ -307,7 +309,8 @@ def read_unwind_evidence(data: list[int], info: BinaryInfo,
     evidence: UnwindEvidence = UnwindEvidence()
     if info.format == "PE":
         evidence.range_source = "pe-pdata-range"
-        sizes: dict[int, int] = pe_x64_runtime_sizes(data, info)
+        sizes: dict[int, int] = pe_arm64_runtime_sizes(data, info) if info.machine == "arm64" \
+            else pe_x64_runtime_sizes(data, info)
         for start in sizes.keys():
             if max_starts > 0 and len(evidence.starts) >= max_starts:
                 break

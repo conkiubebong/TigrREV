@@ -1,0 +1,74 @@
+"""Bounded PE ARM64 unwind coverage without interpreting unwind operations."""
+
+from engine.binary import BinaryInfo, read_u32
+from engine.symbols import pe_exception_table, pe_rva_offset
+
+
+def arm64_xdata_code_size(data: list[int], info: BinaryInfo, rva: int) -> int:
+    offset: int = pe_rva_offset(data, info, rva, 4, True)
+    if rva <= 0 or offset < 0:
+        return 0
+    header: int = read_u32(data, offset)
+    length: int = header & 0x3FFFF
+    if length == 0 or ((header >> 18) & 3) != 0:
+        return 0
+    handler: bool = (header >> 20) & 1 != 0
+    packed_epilog: bool = (header >> 21) & 1 != 0
+    epilog: int = (header >> 22) & 31
+    code_words: int = header >> 27
+    header_size: int = 4
+    if epilog == 0 and code_words == 0:
+        if pe_rva_offset(data, info, rva, 8, True) != offset:
+            return 0
+        extension: int = read_u32(data, offset + 4)
+        if extension >> 24 != 0:
+            return 0
+        epilog = extension & 0xFFFF
+        code_words = (extension >> 16) & 255
+        header_size = 8
+    code_bytes: int = code_words * 4
+    if code_bytes == 0 or (packed_epilog and epilog >= code_bytes):
+        return 0
+    scopes: int = 0 if packed_epilog else epilog
+    span: int = header_size + scopes * 4 + code_bytes + (4 if handler else 0)
+    if pe_rva_offset(data, info, rva, span, True) != offset:
+        return 0
+    previous: int = -1
+    for index in range(scopes):
+        scope: int = read_u32(data, offset + header_size + index * 4)
+        start: int = scope & 0x3FFFF
+        if start >= length or start < previous or ((scope >> 18) & 15) != 0 \
+                or scope >> 22 >= code_bytes:
+            return 0
+        previous = start
+    return length * 4
+
+
+def pe_arm64_runtime_sizes(data: list[int], info: BinaryInfo) -> dict[int, int]:
+    sizes: dict[int, int] = {}
+    if info.machine != "arm64":
+        return sizes
+    table_offset, count = pe_exception_table(data, info, 8)
+    if table_offset < 0:
+        return sizes
+    previous: int = 0
+    for index in range(count):
+        entry: int = table_offset + index * 8
+        start: int = read_u32(data, entry)
+        if start <= previous or start % 4 != 0 \
+                or pe_rva_offset(data, info, start, 4, True, True) < 0:
+            return {}
+        previous = start
+        record: int = read_u32(data, entry + 4)
+        flag: int = record & 3
+        size: int = 0
+        if flag == 0:
+            size = arm64_xdata_code_size(data, info, record)
+        elif flag == 1 and ((record >> 16) & 15) <= 10:
+            size = ((record >> 2) & 0x7FF) * 4
+        if size <= 0 or pe_rva_offset(data, info, start, size, True, True) < 0:
+            continue
+        if index + 1 < count and size > read_u32(data, entry + 8) - start:
+            continue
+        sizes[start] = size
+    return sizes
