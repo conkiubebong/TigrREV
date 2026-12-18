@@ -12,14 +12,16 @@ class DexNativeDeclaration:
     name: str
     signature: str
     is_static: bool
+    is_private: bool
 
     def __init__(self, method_index: int, owner: str, name: str,
-                 signature: str, is_static: bool) -> None:
+                 signature: str, is_static: bool, is_private: bool = False) -> None:
         self.method_index = method_index
         self.owner = owner
         self.name = name
         self.signature = signature
         self.is_static = is_static
+        self.is_private = is_private
 
 
 class DexNativeInventory:
@@ -61,7 +63,8 @@ class DexTables:
         self.data_end = self.data_start + read_u32(data, 104)
 
 
-def dex_ascii_token(data: list[int], tables: DexTables, index: int) -> str:
+def dex_ascii_token(data: list[int], tables: DexTables, index: int,
+                    method_name: bool = False) -> str:
     if index < 0 or index >= tables.string_count:
         return ""
     offset: int = read_u32(data, tables.strings + index * 4)
@@ -78,10 +81,25 @@ def dex_ascii_token(data: list[int], tables: DexTables, index: int) -> str:
         if byte < 33 or byte > 126:
             return ""
         character: str = chr(byte)
-        if character not in allowed:
+        if character not in allowed and (not method_name or character not in "<>"):
             return ""
         token = token + character
     return token if data[cursor.offset + length] == 0 else ""
+
+
+def dex_method_identity(data: list[int], tables: DexTables, index: int) -> str:
+    if index < 0 or index >= tables.method_count:
+        return ""
+    entry: int = tables.methods + index * 8
+    owner: str = dex_descriptor(data, tables, read_u16(data, entry))
+    name: str = dex_ascii_token(data, tables, read_u32(data, entry + 4), True)
+    signature: str = dex_native_signature(data, tables, read_u16(data, entry + 2))
+    if (not owner.startswith("L") and not owner.startswith("[")) or name == "" or "/" in name \
+            or ";" in name or "[" in name or signature == "":
+        return ""
+    if ("<" in name or ">" in name) and name != "<init>" and name != "<clinit>":
+        return ""
+    return owner + "->" + name + signature
 
 
 def dex_descriptor(data: list[int], tables: DexTables, index: int) -> str:
@@ -212,5 +230,5 @@ def read_dex_native_declarations(data: list[int]) -> DexNativeInventory:
                     return result
                 seen[key] = 1
                 result.declarations.append(DexNativeDeclaration(
-                    method_index, owner, name, signature, (flags & 8) != 0))
+                    method_index, owner, name, signature, (flags & 8) != 0, (flags & 2) != 0))
     return result

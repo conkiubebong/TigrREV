@@ -14,9 +14,12 @@ class SymbolInfo:
     defined: bool
     link_slot: int
     abi_arity: int
+    dex_method_index: int
+    dex_flags: int
 
     def __init__(self, name: str, address: int, size: int, kind: str,
-                 binding: str, defined: bool, link_slot: int = -1, abi_arity: int = -1) -> None:
+                 binding: str, defined: bool, link_slot: int = -1, abi_arity: int = -1,
+                 dex_method_index: int = -1, dex_flags: int = 0) -> None:
         self.name = name
         self.address = address
         self.size = size
@@ -25,10 +28,13 @@ class SymbolInfo:
         self.defined = defined
         self.link_slot = link_slot
         self.abi_arity = abi_arity
+        self.dex_method_index = dex_method_index
+        self.dex_flags = dex_flags
 
     def copy(self) -> SymbolInfo:
         return SymbolInfo(self.name, self.address, self.size, self.kind,
-                          self.binding, self.defined, self.link_slot, self.abi_arity)
+                          self.binding, self.defined, self.link_slot, self.abi_arity,
+                          self.dex_method_index, self.dex_flags)
 
 
 class RelocationInfo:
@@ -1134,7 +1140,7 @@ def parse_dex_symbols(data: list[int], symbols: list[SymbolInfo]) -> None:
                 if item.units > 0:
                     seen[method_index] = True
                     symbols.append(SymbolInfo(names[method_index], code, 16 + item.units * 2,
-                                              "func", "global", True))
+                                              "func", "global", True, -1, -1, method_index, flags))
 
 
 def parse_symbols(data: list[int]) -> list[SymbolInfo]:

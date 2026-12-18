@@ -10,3 +10,8 @@ targets. Preserve catch edges as conservative possibilities from covered
 blocks. Use `tigrrev dex-cfg FILE CODE_OFF` and the [D8 fixture
 workflow](../../docs/dex.md#compare-with-android-build-tools) to check branch,
 switch, and catch destinations.
+
+Key Dalvik invocation evidence by member and method ID. Preserve the full
+prototype for overloads and JNI matching. Use `dex-calls` to distinguish
+local static or direct definitions, native declarations, and symbolic
+references whose dispatch needs runtime context.

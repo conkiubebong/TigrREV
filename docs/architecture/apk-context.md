@@ -64,6 +64,7 @@ truncated input, invalid indices and unresolved version resources.
 ```powershell
 .\out\tigrrev-apk.exe dex-symbols work\app.apk classes2.dex
 .\out\tigrrev-apk.exe dex-cfg work\app.apk classes2.dex 400
+.\out\tigrrev-apk.exe dex-calls work\app.apk classes2.dex 400
 .\out\tigrrev-apk.exe decompile-dex work\app.apk classes2.dex 400
 ```
 
@@ -74,6 +75,10 @@ one regular manifest and one unique regular entry at the requested
 canonical `classes*.dex` path. The member is read into memory under the
 8 MiB compressed and uncompressed size limits. CFG and pseudocode use the
 same bounded method analyzers as standalone DEX. [DEX method analysis](../dex.md)
+
+The call report keeps the full DEX method prototype. For a native
+reference, use that identity with `analyze` or `analyze-runtime` to inspect
+the evidence connecting the declaration to an ELF library.
 
 For a Linux x64 build, put the ZIP checkout's `tests/select_linux` directory
 first in the DaoMai `--path` list, followed by TigrREV and the dependency

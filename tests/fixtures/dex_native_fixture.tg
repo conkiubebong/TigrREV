@@ -64,8 +64,8 @@ def native_dex_fixture() -> list[int]:
     # Instance method with a receiver and one integer argument.
     data[400] = 2
     data[402] = 2
-    put_word(data, 412, 6)
-    words: list[int] = [0x0138, 4, 0x1012, 0x000F, 0x0012, 0x000F]
+    put_word(data, 412, 9)
+    words: list[int] = [0x0138, 4, 0x1012, 0x000F, 0x1071, 0, 1, 0x000A, 0x000F]
     for index in range(len(words)):
         data[416 + index * 2] = words[index] & 255
         data[417 + index * 2] = words[index] >> 8

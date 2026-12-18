@@ -1,4 +1,9 @@
+from architectures.dex import Instruction, decode_block
+from engine.dex_calls import DexCall, read_dex_calls
+from engine.dex_decompiler import decode_dex_method
 from engine.dex_native import read_dex_native_declarations
+from engine.symbols import SymbolInfo, parse_symbols
+from formats.dex_code import DexCodeItem, read_dex_code_item
 from tests.fixtures.dex_native_fixture import native_dex_fixture, put_word
 
 
@@ -38,4 +43,33 @@ def test_native_declarations_and_signatures() -> None:
 
 
 test_native_declarations_and_signatures()
+
+
+def test_dalvik_call_sites() -> None:
+    data: list[int] = native_dex_fixture()
+    symbols: list[SymbolInfo] = parse_symbols(data)
+    item: DexCodeItem = read_dex_code_item(data, 400, len(data))
+    instructions: list[Instruction] = decode_dex_method(data, item, 64)
+    calls: list[DexCall] = read_dex_calls(data, symbols, instructions)
+    assert len(calls) == 1 and calls[0].site == 424
+    assert calls[0].reference == "LExample;->call(I)I" and calls[0].status == "native_declaration"
+    assert calls[0].native_declaration and calls[0].code_offset == -1
+    # invoke-virtual/range of overload 1, invoke-virtual of the local method,
+    # invoke-static of that same instance method, and an out-of-range ID.
+    raw: list[int] = [0x74, 3, 1, 0, 0, 0,
+                      0x6E, 0x20, 2, 0, 0, 0,
+                      0x71, 0x10, 2, 0, 0, 0,
+                      0x71, 0x10, 9, 0, 0, 0]
+    decoded: list[Instruction] = decode_block(raw, 0, 100, 4)
+    variants: list[DexCall] = read_dex_calls(data, symbols, decoded)
+    assert len(variants) == 4 and variants[0].opcode == "invoke-virtual/range"
+    assert variants[0].reference == "LExample;->call(J)I" and variants[0].native_declaration
+    assert variants[0].status == "runtime_dispatch" and variants[0].code_offset == -1
+    assert variants[1].reference == "LExample;->work(I)I"
+    assert variants[1].status == "runtime_dispatch" and variants[1].code_offset == -1
+    assert variants[2].status == "dispatch_mismatch" and variants[2].code_offset == -1
+    assert variants[3].status == "invalid_method_index" and variants[3].reference == ""
+
+
+test_dalvik_call_sites()
 print("DEX native declaration tests: ok")

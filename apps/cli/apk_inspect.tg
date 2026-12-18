@@ -6,7 +6,7 @@ from zip_file import ZipFile
 from zip_sys import sys_open_read, sys_size, sys_read_at, sys_close
 from sha2 import Hasher, new_sha256, sha256_hex
 from apps.cli.decompile import decompile_binary, decompile_named_bytes, decompile_output_allowed, decompile_trace_entry
-from apps.cli.dex_report import report_dex_cfg
+from apps.cli.dex_report import report_dex_method
 from engine.binary import BinaryInfo, inspect_bytes, read_u16
 from engine.dex_native import (DexNativeInventory, read_dex_native_declarations,
                                render_dex_native_declaration)
@@ -475,8 +475,8 @@ def analyze_apk_dex(path: str, member: str, operation: str, offset_text: str = "
                 print("symbol=" + symbol.name + " code_off=" + str(symbol.address)
                       + " size=" + str(symbol.size))
             return 0
-        if operation == "dex-cfg":
-            return report_dex_cfg(data, symbols, address)
+        if operation == "dex-cfg" or operation == "dex-calls":
+            return report_dex_method(data, symbols, address, operation == "dex-calls")
         return decompile_binary(data, info, symbols, address, "", False)
     except Exception as error:
         print("APK DEX analysis error: malformed or unreadable archive")
@@ -603,7 +603,7 @@ def main() -> None:
         sys.exit(analyze_apk_dex(arguments[count - 2], arguments[count - 1], "dex-symbols"))
     if count == 4 or count == 5:
         dex_command: str = arguments[count - 4]
-        if dex_command == "dex-cfg" or dex_command == "decompile-dex":
+        if dex_command == "dex-cfg" or dex_command == "dex-calls" or dex_command == "decompile-dex":
             sys.exit(analyze_apk_dex(arguments[count - 3], arguments[count - 2], dex_command,
                                      arguments[count - 1]))
     if (count == 9 or count == 10) and arguments[count - 9] == "decompile-jni" \
@@ -636,7 +636,7 @@ def main() -> None:
     print("       tigrrev-apk analyze-runtime APK TRACE")
     print("       tigrrev-apk graph-dot APK [TRACE]")
     print("       tigrrev-apk dex-symbols APK MEMBER")
-    print("       tigrrev-apk dex-cfg|decompile-dex APK MEMBER CODE_OFF")
+    print("       tigrrev-apk dex-cfg|dex-calls|decompile-dex APK MEMBER CODE_OFF")
     print("       tigrrev-apk decompile-native APK MEMBER SYMBOL OUTPUT.tg [--call-abi CONTRACT]")
     print("       tigrrev-apk decompile-jni APK TRACE OWNER METHOD DESCRIPTOR OUTPUT.tg [--abi CONTRACT]")
     sys.exit(2)

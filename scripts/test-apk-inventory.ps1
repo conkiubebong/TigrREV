@@ -356,7 +356,7 @@ try {
     $symbols = @(& $cli dex-symbols $dexApk classes2.dex)
     $provenance = "apk_member=classes2.dex member_sha256=$dexHash"
     if ($LASTEXITCODE -ne 0 -or $symbols -cnotcontains $provenance -or
-            $symbols -cnotcontains 'symbol=LExample;->work code_off=400 size=28' -or
+            $symbols -cnotcontains 'symbol=LExample;->work code_off=400 size=34' -or
             $symbols -cnotcontains 'symbols=1') {
         throw 'APK DEX symbols did not identify the requested secondary member'
     }
@@ -365,6 +365,11 @@ try {
             $cfg -cnotcontains 'edge=416 -> 424 kind=branch status=resolved' -or
             $cfg -cnotcontains 'edge=416 -> 420 kind=fallthrough status=resolved') {
         throw 'APK DEX CFG did not preserve the branch and fallthrough'
+    }
+    $calls = @(& $cli dex-calls $dexApk classes2.dex 400)
+    if ($LASTEXITCODE -ne 0 -or $calls -cnotcontains $provenance -or $calls -cnotcontains
+            'call_site=424 method_index=0 opcode=invoke-static reference=LExample;->call(I)I status=native_declaration declared_native=True') {
+        throw 'APK DEX call report did not identify the native overload'
     }
     $code = @(& $cli decompile-dex $dexApk classes2.dex 400)
     if ($LASTEXITCODE -ne 0 -or $code -cnotcontains $provenance -or

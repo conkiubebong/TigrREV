@@ -1,0 +1,95 @@
+"""Dalvik call-site evidence scoped to one inspected DEX member."""
+
+from architectures.dex import Instruction
+from engine.dex_native import DexNativeInventory, DexTables, dex_method_identity, read_dex_native_declarations
+from engine.symbols import SymbolInfo
+
+
+DEX_CALL_SITE_LIMIT: int = 4096
+
+
+class DexCall:
+    site: int
+    method_index: int
+    reference: str
+    opcode: str
+    status: str
+    code_offset: int
+    native_declaration: bool
+
+    def __init__(self, site: int, method_index: int, reference: str, opcode: str,
+                 status: str, code_offset: int, native_declaration: bool) -> None:
+        self.site = site
+        self.method_index = method_index
+        self.reference = reference
+        self.opcode = opcode
+        self.status = status
+        self.code_offset = code_offset
+        self.native_declaration = native_declaration
+
+
+def read_dex_calls(data: list[int], symbols: list[SymbolInfo],
+                   instructions: list[Instruction]) -> list[DexCall]:
+    calls: list[DexCall] = []
+    identities: dict[int, str] = {}
+    tables: DexTables = DexTables(data)
+    site_count: int = 0
+    for instruction in instructions:
+        method: int = instruction.method_index
+        if method < 0:
+            continue
+        if method not in identities:
+            identities[method] = dex_method_identity(data, tables, method)
+        site_count = site_count + 1
+        if site_count >= DEX_CALL_SITE_LIMIT:
+            break
+    if len(identities) == 0:
+        return calls
+    bodies: dict[int, int] = {}
+    flags: dict[int, int] = {}
+    for symbol in symbols:
+        if symbol.defined and symbol.dex_method_index in identities:
+            bodies[symbol.dex_method_index] = symbol.address
+            flags[symbol.dex_method_index] = symbol.dex_flags
+    native: dict[int, bool] = {}
+    private_native: dict[int, bool] = {}
+    inventory: DexNativeInventory = read_dex_native_declarations(data)
+    if inventory.status == "ok":
+        for declaration in inventory.declarations:
+            if declaration.method_index in identities:
+                native[declaration.method_index] = declaration.is_static
+                private_native[declaration.method_index] = declaration.is_private
+    for instruction in instructions:
+        method = instruction.method_index
+        if method < 0:
+            continue
+        reference: str = identities[method]
+        status: str = "reference_only"
+        code_offset: int = -1
+        is_static: bool = instruction.mnemonic.startswith("invoke-static")
+        is_direct: bool = instruction.mnemonic.startswith("invoke-direct")
+        if method >= tables.method_count:
+            status = "invalid_method_index"
+        elif reference == "":
+            status = "unreadable_reference"
+        elif not is_static and not is_direct:
+            static_target: bool = (method in flags and flags[method] & 8 != 0) \
+                or (method in native and native[method])
+            status = "dispatch_mismatch" if static_target else "runtime_dispatch"
+        elif method in bodies:
+            access: int = flags[method]
+            if (is_static and access & 8 != 0) or \
+                    (is_direct and access & 8 == 0 and (access & 2 != 0 or "-><init>(" in reference)):
+                status = "local_code"
+                code_offset = bodies[method]
+            else:
+                status = "dispatch_mismatch"
+        elif method in native:
+            matched: bool = (is_static and native[method]) \
+                or (is_direct and not native[method] and private_native[method])
+            status = "native_declaration" if matched else "dispatch_mismatch"
+        calls.append(DexCall(instruction.address, method, reference, instruction.mnemonic,
+                             status, code_offset, method in native))
+        if len(calls) >= site_count:
+            break
+    return calls

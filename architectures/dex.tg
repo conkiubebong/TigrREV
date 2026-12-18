@@ -6,13 +6,15 @@ class Instruction:
     size: int
     mnemonic: str
     operands: str
+    method_index: int
 
     def __init__(self, address: int, size: int, mnemonic: str,
-                 operands: str) -> None:
+                 operands: str, method_index: int = -1) -> None:
         self.address = address
         self.size = size
         self.mnemonic = mnemonic
         self.operands = operands
+        self.method_index = method_index
 
 
 def u16(data: list[int], offset: int) -> int:
@@ -219,7 +221,7 @@ def decode_one(data: list[int], offset: int, address: int, limit: int = -1) -> I
             register_list = register_list + register(register_number)
         return Instruction(address, 6, mnemonic,
                            "method@" + str(second_invoke) + " {"
-                           + register_list + "}")
+                           + register_list + "}", second_invoke)
     return Instruction(address, width, "op_" + str(opcode), str(unit))
 
 

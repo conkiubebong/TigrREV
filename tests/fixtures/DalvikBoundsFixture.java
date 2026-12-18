@@ -45,4 +45,19 @@ public final class DalvikBoundsFixture {
             stock++;
         }
     }
+
+    private static native int nativeStep(int value);
+
+    private static int adjust(int value) {
+        return value + 7;
+    }
+
+    private static long adjust(long value) {
+        return value - 3;
+    }
+
+    public static int invokeShapes(DalvikBoundsFixture receiver, int value) {
+        return adjust(value) + (int) adjust((long) value)
+            + receiver.readInstance() + nativeStep(value);
+    }
 }

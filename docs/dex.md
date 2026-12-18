@@ -57,6 +57,23 @@ reach the same block.
 For an APK, use the member-qualified `dex-symbols`, `dex-cfg`, and
 `decompile-dex` commands from the [APK CLI](architecture/apk-context.md#analyze-a-dex-method-directly-from-an-apk).
 
+## Call sites
+
+`tigrrev dex-calls FILE CODE_OFF` reports the file offset, DEX method
+index, opcode, and full owner, name, and prototype for each supported
+invoke site. The desktop Call Graph uses the same evidence for its preview.
+Static and direct calls can identify an exact local body by method ID and
+compatible access flags. A native declaration is matched by its member-local
+method ID and reported using the full identity available in JNI reports.
+APK/JNI analysis can then relate the declaration to an implementation.
+Virtual, interface and super
+calls keep the symbolic reference with a runtime-dispatch status.
+
+Reports are scoped to one DEX member and up to 4,096 standard invoke sites,
+including range forms. Cross-member resolution, polymorphic invokes and
+dynamic call-site bootstraps are outside this pass. Unreadable identities
+and out-of-range method IDs remain explicit.
+
 ## Compare with Android build tools
 
 From the repository root with a JDK and Android build tools available:
@@ -94,3 +111,7 @@ Use `dex-cfg` to check the same switch cases and catches as graph edges.
 For `guardedDivide`, the block covering the division has a normal
 fallthrough, a typed catch edge, and a catch-all edge. The block covering
 the call in the typed handler shares the catch-all destination.
+
+For `invokeShapes`, compare the two `adjust` overloads, virtual call to
+`readInstance`, and native declaration for `nativeStep` against
+`dexdump -d`. The two overloads have distinct prototypes and code offsets.
