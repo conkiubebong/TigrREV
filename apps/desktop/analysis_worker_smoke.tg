@@ -4,6 +4,7 @@ import fs
 import sys
 from apps.desktop.analysis_worker import AnalysisJob, analysis_worker
 from apps.desktop.model import AnalysisSnapshot
+from apps.desktop.navigation import DesktopNavigation, FunctionLocation
 from apps.desktop.shell import ShellState, shell_frame
 from daomaiui.core.context import Ui
 from daomaiui.core.types import DUI_BTN_PRIMARY, DUI_KEY_ENTER, UiInput
@@ -187,6 +188,11 @@ def exercise_call_navigation() -> None:
     state: ShellState = ShellState()
     state.tab_paths = [path]
     state.apply_snapshot(loaded)
+    navigation: DesktopNavigation = DesktopNavigation()
+    trail: int = navigation.history_index(path, -1)
+    navigation.histories[trail].set_initial(0x4000, ".text", 24)
+    caller_view: FunctionLocation = navigation.histories[trail].update_view(0, "stable")
+    assert caller_view.address == 0x4000 and not navigation.histories[trail].can_back()
     ui: Ui = Ui()
     input_state: UiInput = UiInput()
     input_state.screen_w = 1280
@@ -196,12 +202,63 @@ def exercise_call_navigation() -> None:
     assert click(ui, input_state, state, state.xref_lines[0], "Cross-references") == 0x4018
     selected: int = click(ui, input_state, state, "Open callee 16408")
     assert selected == 0x4018
-    job.submit(path, selected, "", 0, "", "", -1)
+    callee_view: FunctionLocation = navigation.histories[trail].visit(selected)
+    job.submit(path, callee_view.address, callee_view.section, callee_view.analysis_limit,
+               "", "", -1, callee_view.function_offset, callee_view.function_query)
     selection: AnalysisSnapshot = await_snapshot(job)
     assert selection.pseudocode_lines[0] == "Function: overlapping_slots"
+    updated: FunctionLocation = navigation.histories[trail].update_view(0, "overlapping")
+    assert updated.address == selected
+    state.apply_snapshot(selection)
+    state.can_navigate_back = navigation.histories[trail].can_back()
+    state.analysis_busy = True
+    frame(ui, input_state, state)
+    click(ui, input_state, state, "Back to function")
+    assert state.action == ""
+    state.analysis_busy = False
+    frame(ui, input_state, state)
+    click(ui, input_state, state, "Back to function")
+    assert state.action == "function-back"
+    restored: FunctionLocation = navigation.histories[trail].move(-1)
+    assert restored.address == 0x4000 and restored.section == ".text"
+    assert restored.analysis_limit == 24 and restored.function_query == "stable"
+    job.submit(path, restored.address, restored.section, restored.analysis_limit,
+               "", "", -1, restored.function_offset, restored.function_query)
+    caller: AnalysisSnapshot = await_snapshot(job)
+    assert caller.pseudocode_lines[0] == "Function: stable_slots"
+    assert len(caller.function_lines) == 1 and caller.function_addresses[0] == 0x4000
+    state.apply_snapshot(caller)
+    state.can_navigate_back = navigation.histories[trail].can_back()
+    state.can_navigate_forward = navigation.histories[trail].can_forward()
+    frame(ui, input_state, state)
+    click(ui, input_state, state, "Forward to function")
+    assert state.action == "function-forward"
+    forward: FunctionLocation = navigation.histories[trail].move(1)
+    assert forward.address == selected and forward.function_query == "overlapping"
+    job.submit(path, forward.address, forward.section, forward.analysis_limit,
+               "", "", -1, forward.function_offset, forward.function_query)
+    selection = await_snapshot(job)
+    assert selection.pseudocode_lines[0] == "Function: overlapping_slots"
+    assert len(selection.function_lines) == 1 and selection.function_addresses[0] == selected
+
+    other_tab: int = navigation.history_index("other.elf", -1)
+    other_slice: int = navigation.history_index(path, 0)
+    separate_tab: FunctionLocation = navigation.histories[other_tab].current()
+    separate_slice: FunctionLocation = navigation.histories[other_slice].current()
+    assert separate_tab.address == 0 and separate_slice.address == 0
+    assert not navigation.histories[other_tab].can_back() and not navigation.histories[other_slice].can_back()
+    assert navigation.history_index(path, -1) == trail
+    restored = navigation.histories[trail].move(-1)
+    assert restored.address == 0x4000 and navigation.histories[trail].can_forward()
+    updated = navigation.histories[trail].update_view(8, "stable")
+    assert updated.function_offset == 8 and navigation.histories[trail].can_forward()
+    branched: FunctionLocation = navigation.histories[trail].visit(0)
+    assert branched.address == 0 and not navigation.histories[trail].can_forward()
+    repeated: FunctionLocation = navigation.histories[trail].visit(0)
+    assert repeated.address == 0 and len(navigation.histories[trail].entries) == 2
     job.close()
     remove_file(path)
-    print("TigrRev call and cross-reference navigation: ok")
+    print("TigrRev call and cross-reference navigation with history: ok")
 
 
 args: list[str] = sys.argv

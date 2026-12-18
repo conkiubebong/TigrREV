@@ -14,6 +14,8 @@ inp.screen_h = 800
 state = ShellState()
 state.tab_paths = ["accessibility-fixture.so"]
 state.machine = "arm64"
+state.can_navigate_back = True
+state.can_navigate_forward = True
 state.cfg_lines = ["block_4096 -> 4120"]
 state.call_lines = ["4096 -> 8192 [direct confidence=high]"]
 state.call_targets = [8192]
@@ -27,4 +29,6 @@ assert tree.find('"nodes"') >= 0
 assert tree.find('"name":"Function filter"') >= 0
 assert tree.find('"name":"Filter functions"') >= 0
 assert tree.find('"name":"Open callee 8192"') >= 0
+assert tree.find('"name":"Back to function"') >= 0
+assert tree.find('"name":"Forward to function"') >= 0
 print("TigrRev DaoMaiUI accessibility smoke: ok")

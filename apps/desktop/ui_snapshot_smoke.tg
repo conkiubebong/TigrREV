@@ -88,14 +88,10 @@ def test_macho_slice_control() -> None:
 test_macho_slice_control()
 
 
-def click_button(ui: Ui, input_state: UiInput, shell: ShellState, ordinal: int) -> None:
-    buttons: list[int] = []
-    for index in range(len(ui.kinds)):
-        if ui.kinds[index] == "button":
-            buttons.append(ui.kind_ids[index])
-    assert ordinal < len(buttons)
+def click_button(ui: Ui, input_state: UiInput, shell: ShellState, label: str) -> None:
+    button: int = ui.make_id(label)
     hit: int = 0
-    while hit < len(ui.hits) and ui.hits[hit] != buttons[ordinal]:
+    while hit < len(ui.hits) and ui.hits[hit] != button:
         hit = hit + 6
     assert hit < len(ui.hits)
     input_state.pointer_move(ui.hits[hit + 1] + 5, ui.hits[hit + 2] + 5)
@@ -116,11 +112,11 @@ def test_comparison_control() -> None:
     shell.active_tab = 1
     replay_frame(view, input_state, shell)
     assert "Compare tabs" in dui_debug_snapshot(view)
-    click_button(view, input_state, shell, 2)
+    click_button(view, input_state, shell, "Compare tabs")
     assert shell.comparing and shell.compare_left == 0 and shell.compare_right == 1
     replay_frame(view, input_state, shell)
     assert "Binary comparison" in dui_debug_snapshot(view)
-    click_button(view, input_state, shell, 1)
+    click_button(view, input_state, shell, "Run comparison")
     assert shell.action == "compare"
     shell.comparison.left = "baseline.elf"
     shell.comparison.right = "updated.elf"
@@ -132,7 +128,7 @@ def test_comparison_control() -> None:
     assert "Section · .text · changed" in snapshot
     assert "Image bytes different" in snapshot
     assert "Page 1 of 2" in snapshot
-    click_button(view, input_state, shell, 2)
+    click_button(view, input_state, shell, "Next page")
     assert shell.action == "compare-page" and shell.compare_page == 1
     assert not ("Section · .text · changed" in dui_debug_snapshot(view))
     shell.comparison.rows = ["Section · .data · changed"]
@@ -143,13 +139,13 @@ def test_comparison_control() -> None:
     replay_frame(view, input_state, shell)
     assert "Cancel comparison" in dui_debug_snapshot(view)
     assert "Comparing binaries" in dui_debug_snapshot(view)
-    click_button(view, input_state, shell, 1)
+    click_button(view, input_state, shell, "Cancel comparison")
     assert shell.action == "compare-cancel" and len(shell.comparison.rows) == 0
     shell.compare_busy = False
     replay_frame(view, input_state, shell)
     assert "Comparison cancelled" in dui_debug_snapshot(view)
     shell.compare_busy = True
-    click_button(view, input_state, shell, 0)
+    click_button(view, input_state, shell, "Back to analysis")
     assert shell.action == "compare-cancel" and not shell.comparing and shell.active_tab == 1
 
 
@@ -186,7 +182,7 @@ def test_string_hex_control() -> None:
     input_state.key(DUI_KEY_DOWN, True)
     replay_frame(view, input_state, shell)
     assert shell.hex_choice == 1 and "file+64: 41 42 43 44" in dui_debug_snapshot(view), "wrong selected bytes"
-    click_button(view, input_state, shell, 4)
+    click_button(view, input_state, shell, "Next strings")
     assert shell.string_page == 1 and shell.hex_choice == 0, "next page failed"
     replay_frame(view, input_state, shell)
     assert "Strings 2 / 2" in dui_debug_snapshot(view), "second page missing"

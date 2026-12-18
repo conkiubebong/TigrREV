@@ -58,8 +58,9 @@ pages and typed call-navigation targets. The reader also accepts `TAR1` and
 The Function Explorer loads up to eight rows per page. **Previous functions**
 and **Next functions** request another page through the background worker
 while keeping the selected function in view. Selecting a row on a later page
-keeps that page open. Opening a file, switching tabs or slices, or refreshing
-analysis starts at page one. The list includes starts from the available
+keeps that page open. A newly opened image and a refreshed analysis start
+at page one. Returning to an open tab or an inspected slice restores its
+last page. The list includes starts from the available
 symbol and unwind tables, including PE exception records. Native replay
 tests open a function beyond the old 64-entry preview.
 
@@ -67,8 +68,8 @@ In **Function Explorer**, enter a case-insensitive fragment of a function
 name or an exact address in decimal or `0x` hexadecimal. Press Enter or
 choose **Filter functions** to apply it. The worker returns the first page
 of matches. Paging and selecting results preserve the filter, and **Clear
-function filter** restores the full list. Opening a different file or
-switching slices clears the query. PE addresses use the same RVAs as the
+function filter** restores the full list. Each open tab and architecture
+slice keeps its own applied filter. PE addresses use the same RVAs as the
 function-start report. The native replay types a hexadecimal address through
 DaoMaiUI, opens the result, and clears the filter.
 
@@ -79,6 +80,13 @@ starts confirmed by symbols or unwind metadata. Local DEX calls can link
 to their resolved method bodies. Imports, unresolved indirect targets and
 non-call cross-references remain text-only. Replay checks that the row and
 diagram actions open the same function.
+
+Use **Back to function** and **Forward to function** to revisit analysis
+locations in the current tab and slice. Each location keeps the requested
+address, section and analysis limit, plus the Function Explorer page and
+filter. Changing the filter or page updates the current location. Opening
+a different function after going back discards the forward trail. History
+is held in memory for the lifetime of the desktop session.
 
 In the desktop analysis view, choose a string in **Hex source** to see
 up to 64 bytes of that string. The menu lists up to 64 strings in pages

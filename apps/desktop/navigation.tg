@@ -1,0 +1,78 @@
+"""In-memory function navigation for each open image and architecture slice."""
+
+
+class FunctionLocation:
+    address: int
+    section: str
+    analysis_limit: int
+    function_offset: int
+    function_query: str
+
+    def __init__(self, address: int = 0, section: str = "", analysis_limit: int = 0,
+                 function_offset: int = 0, function_query: str = "") -> None:
+        self.address = address
+        self.section = section
+        self.analysis_limit = analysis_limit
+        self.function_offset = function_offset
+        self.function_query = function_query
+
+
+class FunctionHistory:
+    entries: list[FunctionLocation]
+    cursor: int
+
+    def __init__(self) -> None:
+        self.entries = []
+        self.entries.append(FunctionLocation())
+        self.cursor = 0
+
+    def current(self) -> FunctionLocation:
+        place: FunctionLocation = self.entries[self.cursor]
+        return FunctionLocation(place.address, place.section, place.analysis_limit,
+                                place.function_offset, place.function_query)
+
+    def set_initial(self, address: int, section: str, limit: int) -> None:
+        self.entries[0] = FunctionLocation(address, section, limit)
+
+    def can_back(self) -> bool:
+        return self.cursor > 0
+
+    def can_forward(self) -> bool:
+        return self.cursor + 1 < len(self.entries)
+
+    def move(self, delta: int) -> FunctionLocation:
+        self.cursor = max(0, min(self.cursor + delta, len(self.entries) - 1))
+        return self.current()
+
+    def update_view(self, offset: int, query: str) -> FunctionLocation:
+        place: FunctionLocation = self.entries[self.cursor]
+        place.function_offset = offset
+        place.function_query = query
+        return self.current()
+
+    def visit(self, address: int, section: str = "", limit: int = 0) -> FunctionLocation:
+        place: FunctionLocation = self.current()
+        if place.address == address and place.section == section and place.analysis_limit == limit:
+            return self.current()
+        destination: FunctionLocation = FunctionLocation(address, section, limit, place.function_offset, place.function_query)
+        while self.can_forward():
+            discarded: FunctionLocation = self.entries.pop()
+        self.entries.append(destination)
+        self.cursor = self.cursor + 1
+        return self.current()
+
+
+class DesktopNavigation:
+    history_indices: dict[str, int]
+    histories: list[FunctionHistory]
+
+    def __init__(self) -> None:
+        self.history_indices = {}
+        self.histories = []
+
+    def history_index(self, path: str, slice_index: int) -> int:
+        key: str = str(slice_index) + "/" + path
+        if key not in self.history_indices:
+            self.history_indices[key] = len(self.histories)
+            self.histories.append(FunctionHistory())
+        return self.history_indices[key]

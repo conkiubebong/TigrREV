@@ -43,6 +43,8 @@ class ShellState:
     knowledge_lines: list[str]
     action: str
     analysis_busy: bool
+    can_navigate_back: bool
+    can_navigate_forward: bool
     tigr_source: str
     tigr_complete: bool
     comparing: bool
@@ -90,6 +92,8 @@ class ShellState:
         self.knowledge_lines = []
         self.action = ""
         self.analysis_busy = False
+        self.can_navigate_back = False
+        self.can_navigate_forward = False
         self.tigr_source = ""
         self.tigr_complete = False
         self.comparing = False
@@ -416,6 +420,14 @@ def shell_frame(ui: Ui, state: ShellState) -> int:
             state.status = "Tigr source ready for export"
         else:
             state.status = "Tigr source ready with semantic warnings"
+    ui.end_disabled()
+    ui.begin_disabled(state.analysis_busy or not state.can_navigate_back)
+    if ui.small_button("Back to function"):
+        state.action = "function-back"
+    ui.end_disabled()
+    ui.begin_disabled(state.analysis_busy or not state.can_navigate_forward)
+    if ui.small_button("Forward to function"):
+        state.action = "function-forward"
     ui.end_disabled()
     ui.end_row()
     if len(state.tab_paths) > 0:
