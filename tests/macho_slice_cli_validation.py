@@ -9,7 +9,8 @@ from tempfile import TemporaryDirectory
 from fixtures.macho_universal_fixture import pack_fixture
 
 
-def check(cli: Path, inputs: Path, artifacts: Path, stripped: bool) -> None:
+def check(cli: Path, inputs: Path, artifacts: Path, stripped: bool,
+          range_fixtures: Path | None) -> None:
     def run(*args: object, error: str = "") -> list[str]:
         command = [str(cli), *(str(arg) for arg in args)]
         result = subprocess.run(command, capture_output=True, text=True, check=False)
@@ -136,6 +137,43 @@ def check(cli: Path, inputs: Path, artifacts: Path, stripped: bool) -> None:
     run("diff", slices[0], artifacts / "truncated64.macho", "--right-slice", 0,
         error="error_input=right")
 
+    if range_fixtures is None:
+        return
+    for arch, size, immediate_offset, immediate_mask in (
+        ("x86_64", 16, 5, 1),
+        ("arm64", 20, 4, 0x20),
+    ):
+        original = range_fixtures / f"{arch}-paths.macho"
+        info = run("inspect", original)
+        text = next(line for line in info if line.startswith("section=__TEXT,__text "))
+        address, file_offset = map(int, re.search(r"address=(\d+).*file=(\d+) ", text).groups())
+        symbols = run("symbols", original)
+        branch = next(line for line in symbols if line.startswith("symbol=_fixture_branch "))
+        branch_address = int(re.search(r" address=(\d+) ", branch).group(1))
+        body_offset = file_offset + branch_address - address
+        original_bytes = original.read_bytes()
+        changed = artifacts / f"{arch}-changed.macho"
+        changed_bytes = bytearray(original_bytes)
+        changed_bytes[body_offset + immediate_offset] ^= immediate_mask
+        changed.write_bytes(changed_bytes)
+        changes = run("diff", original, changed)
+        branch_change = next(line for line in changes if "name=_fixture_branch " in line)
+        assert branch_change.startswith("change=changed ")
+        assert f"left_size={size} right_size={size} " in branch_change
+        assert "content=different left_size_source=reachable-return right_size_source=reachable-return" in branch_change
+        indirect = next(line for line in changes if "name=_fixture_indirect " in line)
+        assert "left_size=0 right_size=0 " in indirect and indirect.endswith("content=unavailable")
+
+        renamed = artifacts / f"{arch}-renamed.macho"
+        assert original_bytes.count(b"_fixture_branch\0") == 1
+        renamed_bytes = bytearray(original_bytes.replace(b"_fixture_branch\0", b"_renamed_branch\0"))
+        renamed_bytes[body_offset + size] ^= 1  # Alignment after the last reachable return.
+        renamed.write_bytes(renamed_bytes)
+        matches = run("diff", original, renamed, "--match-functions")
+        match = next(line for line in matches if line.startswith("function_match=identical-bytes "))
+        assert "left_name=_fixture_branch right_name=_renamed_branch " in match
+        assert match.endswith(f"size={size} left_size_source=reachable-return right_size_source=reachable-return")
+
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
@@ -143,10 +181,12 @@ if __name__ == "__main__":
     parser.add_argument("thin_fixture_dir", type=Path)
     parser.add_argument("--stripped", action="store_true",
                         help="expect three linker function starts in each stripped slice")
+    parser.add_argument("--range-fixtures", type=Path,
+                        help="also compare x86_64-paths.macho and arm64-paths.macho")
     args = parser.parse_args()
     work = Path("work")
     work.mkdir(exist_ok=True)
     with TemporaryDirectory(prefix="macho-slice-validation-", dir=work) as directory:
         check(args.cli.resolve(), args.thin_fixture_dir.resolve(),
-              Path(directory).resolve(), args.stripped)
+              Path(directory).resolve(), args.stripped, args.range_fixtures)
     print("Mach-O slice CLI validation passed for FAT32/FAT64, x86-64 and ARM64")

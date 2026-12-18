@@ -144,6 +144,14 @@ def reachable_return_end(instructions: list[IrInstruction], indices: dict[int, i
     return end if saw_return else 0
 
 
+def instruction_address_index(instructions: list[IrInstruction]) -> dict[int, int]:
+    indices: dict[int, int] = {}
+    for index in range(len(instructions)):
+        address: int = instructions[index].address
+        indices[address] = -1 if address in indices else index
+    return indices
+
+
 def infer_ranges_from_instructions(functions: list[FunctionInfo],
                                    sections: list[SectionInfo],
                                    instructions: list[IrInstruction],
@@ -153,9 +161,7 @@ def infer_ranges_from_instructions(functions: list[FunctionInfo],
     result: list[FunctionRange] = infer_ranges(functions, sections, linker_starts)
     instruction_indices: dict[int, int] = {}
     if len(linker_starts) > 0:
-        for index in range(len(instructions)):
-            address: int = instructions[index].address
-            instruction_indices[address] = -1 if address in instruction_indices else index
+        instruction_indices = instruction_address_index(instructions)
     for function_range in result:
         linker_index: int = macho_start_index(linker_starts, function_range.start)
         if linker_index < len(linker_starts) and linker_starts[linker_index] == function_range.start:

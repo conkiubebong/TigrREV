@@ -18,6 +18,12 @@ file-backed executable bytes. Keep this extent as unwind coverage. Use
 an exact symbol size where available, and preserve uncertainty about
 function extent when exporting from an FDE-bounded preview.
 
+For Mach-O body comparisons, anchor an unsized symbol to an exact linker
+start and require a closed, bounded decoded region with a reachable
+return. Record the inferred byte extent separately from a declared
+symbol size. Keep unresolved indirect flow out of byte-based function
+matches.
+
 For Dalvik, split blocks at protected-range boundaries, decoded handler
 targets, and after each protected instruction that can throw. Record the
 throwing instruction's byte offset on the catch edge. Retain conservative

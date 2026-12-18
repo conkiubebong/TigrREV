@@ -2,6 +2,7 @@
 
 from engine.binary import BinaryInfo, SectionInfo, inspect_bytes
 from engine.functions import is_executable
+from engine.macho_ranges import recover_macho_body_sizes
 from engine.symbols import SymbolInfo, parse_symbols
 
 
@@ -16,6 +17,8 @@ class DiffEntry:
     right_hash: int
     status: str
     content: str
+    left_size_source: str
+    right_size_source: str
 
     def __init__(self, name: str, address: int, left_size: int,
                  right_size: int, status: str, left_hash: int = 0,
@@ -31,6 +34,8 @@ class DiffEntry:
         self.right_hash = right_hash
         self.status = status
         self.content = content
+        self.left_size_source = ""
+        self.right_size_source = ""
 
 
 class FunctionMatch:
@@ -39,6 +44,8 @@ class FunctionMatch:
     left_address: int
     right_address: int
     size: int
+    left_size_source: str
+    right_size_source: str
 
     def __init__(self, left: SymbolInfo, right: SymbolInfo) -> None:
         self.left_name = left.name
@@ -46,6 +53,8 @@ class FunctionMatch:
         self.left_address = left.address
         self.right_address = right.address
         self.size = left.size
+        self.left_size_source = ""
+        self.right_size_source = ""
 
 
 class BinaryDiff:
@@ -224,7 +233,8 @@ def function_body_index(data: list[int], info: BinaryInfo,
 
 def append_function_matches(result: BinaryDiff, left_data: list[int], right_data: list[int],
                             left_symbols: list[SymbolInfo], right_symbols: list[SymbolInfo],
-                            left_names: dict[str, int], right_names: dict[str, int]) -> None:
+                            left_names: dict[str, int], right_names: dict[str, int],
+                            left_recovered: dict[int, int] = {}, right_recovered: dict[int, int] = {}) -> None:
     if result.left.format != result.right.format or result.left.machine != result.right.machine \
             or result.left.bits != result.right.bits or result.left.machine == "unknown":
         return
@@ -243,7 +253,16 @@ def append_function_matches(result: BinaryDiff, left_data: list[int], right_data
         left_offset: int = symbol_file_offset(result.left, left, True)
         right_offset: int = symbol_file_offset(result.right, right, True)
         if equal_bytes(left_data, left_offset, right_data, right_offset, left.size):
-            result.function_matches.append(FunctionMatch(left, right))
+            match: FunctionMatch = FunctionMatch(left, right)
+            match.left_size_source = recovered_size_source(left, left_recovered)
+            match.right_size_source = recovered_size_source(right, right_recovered)
+            result.function_matches.append(match)
+
+
+def recovered_size_source(symbol: SymbolInfo, recovered: dict[int, int]) -> str:
+    if symbol.size > 0 and symbol.address in recovered and recovered[symbol.address] == symbol.size:
+        return "reachable-return"
+    return ""
 
 
 def diff_bytes(left_data: list[int], right_data: list[int],
@@ -258,6 +277,8 @@ def diff_bytes(left_data: list[int], right_data: list[int],
         result.file_content = "equal"
     left_symbols: list[SymbolInfo] = parse_symbols(left_data)
     right_symbols: list[SymbolInfo] = parse_symbols(right_data)
+    left_recovered: dict[int, int] = recover_macho_body_sizes(left_data, result.left, left_symbols)
+    right_recovered: dict[int, int] = recover_macho_body_sizes(right_data, result.right, right_symbols)
     names: list[str] = []
     left_indices: dict[str, int] = {}
     right_indices: dict[str, int] = {}
@@ -276,6 +297,8 @@ def diff_bytes(left_data: list[int], right_data: list[int],
         right: SymbolInfo = symbol_at(right_symbols, right_index)
         entry: DiffEntry = match_entry(name, left_index, right_index, left.address,
                                       right.address, left.size, right.size)
+        entry.left_size_source = recovered_size_source(left, left_recovered)
+        entry.right_size_source = recovered_size_source(right, right_recovered)
         compare_content(entry, left_data, symbol_file_offset(result.left, left), left.size,
                         right_data, symbol_file_offset(result.right, right), right.size)
         if entry.status == "unchanged" and (entry.content == "different" \
@@ -285,5 +308,5 @@ def diff_bytes(left_data: list[int], right_data: list[int],
     append_section_diffs(result, left_data, right_data)
     if match_functions:
         append_function_matches(result, left_data, right_data, left_symbols, right_symbols,
-                                left_indices, right_indices)
+                                left_indices, right_indices, left_recovered, right_recovered)
     return result

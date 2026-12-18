@@ -51,8 +51,18 @@ format, machine, and bitness. Each candidate needs a unique name and a complete,
 nonempty file-backed executable range. An identically named function or a
 repeated body fingerprint on either side leaves the candidate unmatched.
 ARM and Thumb functions are matched within their respective modes.
-Mach-O `nlist` entries with unknown function sizes contribute symbol
-metadata. Their function-body byte evidence remains unavailable.
+
+For x86-64 and ARM64 Mach-O, named functions with an exact
+`LC_FUNCTION_STARTS` entry can acquire a comparable byte range. The
+probe stops at the next linker start, the executable section end, or
+4096 bytes, whichever comes first. The reachable decoded region must be
+closed and contain a return. An unresolved indirect transfer, unsupported
+reachable instruction, or jump that leaves the probe prevents recovery.
+Direct calls outside the probe retain their return continuation for this check.
+The compared bytes run from the linker start through the last reachable
+instruction, excluding trailing alignment. Symbol and match rows record
+`left_size_source=reachable-return` or `right_size_source=reachable-return`
+for inferred sizes.
 
 The extra `function_match=identical-bytes` rows record names, addresses, and
 size. The original added and removed rows are preserved. An exact byte
@@ -72,3 +82,10 @@ cc -shared -nostdlib tests/fixtures/function-diff.S -o work/function-diff/left.s
 cc -shared -nostdlib -DRIGHT_VERSION tests/fixtures/function-diff.S -o work/function-diff/right.so
 tigrrev diff work/function-diff/left.so work/function-diff/right.so --match-functions
 ```
+
+The [Mach-O range fixtures](macho.md#function-starts-in-stripped-images)
+exercise both reachable return paths and an unresolved indirect jump.
+Build the unstripped assembly fixtures as `x86_64-paths.macho` and
+`arm64-paths.macho` and pass their directory to
+`tests/macho_slice_cli_validation.py --range-fixtures DIRECTORY` with
+the CLI and thin fixture directory described in the Mach-O guide.

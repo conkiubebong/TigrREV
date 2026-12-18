@@ -359,6 +359,15 @@ def run_plugin_file(path: str, name: str, scope: str = "",
     return 0
 
 
+def diff_size_sources(left: str, right: str) -> str:
+    result: str = ""
+    if left != "":
+        result = result + " left_size_source=" + left
+    if right != "":
+        result = result + " right_size_source=" + right
+    return result
+
+
 def diff_files(args: list[str], base: int) -> int:
     left_slice: str = ""
     right_slice: str = ""
@@ -415,7 +424,8 @@ def diff_files(args: list[str], base: int) -> int:
               + str(entry.right_address) + " left_size="
               + str(entry.left_size) + " right_size=" + str(entry.right_size)
               + " left_hash=" + str(entry.left_hash)
-              + " right_hash=" + str(entry.right_hash) + " content=" + entry.content)
+              + " right_hash=" + str(entry.right_hash) + " content=" + entry.content
+              + diff_size_sources(entry.left_size_source, entry.right_size_source))
     print("sections=" + str(len(diff.section_entries)))
     for section in diff.section_entries:
         print("section_change=" + section.status + " name=" + section.name
@@ -434,7 +444,8 @@ def diff_files(args: list[str], base: int) -> int:
                   + " right_name=" + match.right_name
                   + " left_address=" + str(match.left_address)
                   + " right_address=" + str(match.right_address)
-                  + " size=" + str(match.size))
+                  + " size=" + str(match.size)
+                  + diff_size_sources(match.left_size_source, match.right_size_source))
     return 0
 
 
