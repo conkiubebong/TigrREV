@@ -1,9 +1,11 @@
 """Headless test for DaoMaiUI v0.3.7's read-only snapshot contract."""
 
 from daomaiui.core.context import Ui
-from daomaiui.core.types import UiInput, DUI_BTN_PRIMARY, DUI_KEY_DOWN, DUI_KEY_ESCAPE, DUI_KEY_UP
+from daomaiui.core.types import UiInput, DUI_BTN_PRIMARY, DUI_KEY_DOWN, DUI_KEY_ESCAPE, DUI_KEY_RIGHT, DUI_KEY_UP
 from daomaiui.debug.snapshot import dui_debug_snapshot
-from apps.desktop.shell import ShellState, shell_frame
+from daomaiui.text.labels import dui_hash_int, dui_hash_str
+from apps.desktop.shell import (ShellState, shell_frame, WORKSPACE_BYTES, WORKSPACE_CODE,
+                                WORKSPACE_REFERENCES)
 from apps.desktop.model import AnalysisSnapshot
 
 
@@ -29,7 +31,7 @@ assert snapshot.find('"texts"') >= 0
 assert snapshot.find("Function Explorer") >= 0
 assert snapshot.find("RE Skills") >= 0
 assert snapshot.find("ABI Evidence") >= 0
-assert snapshot.find("SSA = computed candidate") >= 0
+assert snapshot.find("SSA = computed candidate") < 0
 assert snapshot.find("argument=x0 type=ptr") >= 0
 assert len(ui.draw.cmds) > 0
 
@@ -89,8 +91,7 @@ def test_macho_slice_control() -> None:
 test_macho_slice_control()
 
 
-def click_button(ui: Ui, input_state: UiInput, shell: ShellState, label: str) -> None:
-    button: int = ui.make_id(label)
+def click_widget(ui: Ui, input_state: UiInput, shell: ShellState, button: int) -> None:
     hit: int = 0
     while hit < len(ui.hits) and ui.hits[hit] != button:
         hit = hit + 6
@@ -100,6 +101,28 @@ def click_button(ui: Ui, input_state: UiInput, shell: ShellState, label: str) ->
     replay_frame(ui, input_state, shell)
     input_state.pointer_button(DUI_BTN_PRIMARY, False)
     replay_frame(ui, input_state, shell)
+
+
+def click_button(ui: Ui, input_state: UiInput, shell: ShellState, label: str) -> None:
+    click_widget(ui, input_state, shell, ui.make_id(label))
+
+
+def click_workspace_tab(ui: Ui, input_state: UiInput, shell: ShellState, label: str) -> None:
+    tab: int = dui_hash_int(dui_hash_str(ui.make_id("Workspace views"), label), 0)
+    click_widget(ui, input_state, shell, tab)
+
+
+click_workspace_tab(ui, inp, state, "References")
+assert state.workspace_view == WORKSPACE_REFERENCES
+snapshot = dui_debug_snapshot(ui)
+assert "SSA = computed candidate" in snapshot and "argument=x0 type=ptr" not in snapshot
+click_workspace_tab(ui, inp, state, "Code")
+assert state.workspace_view == WORKSPACE_CODE
+snapshot = dui_debug_snapshot(ui)
+assert "argument=x0 type=ptr" in snapshot and "SSA = computed candidate" not in snapshot
+inp.key(DUI_KEY_RIGHT, True)
+replay_frame(ui, inp, state)
+assert state.workspace_view == WORKSPACE_REFERENCES
 
 
 def test_comparison_control() -> None:
@@ -164,6 +187,8 @@ def test_string_hex_control() -> None:
         fixture.string_hex_previews.append("file+" + str(64 + index * 4) + ": 41 42 43 44")
     shell.apply_snapshot(fixture)
     replay_frame(view, input_state, shell)
+    click_workspace_tab(view, input_state, shell, "Bytes")
+    assert shell.workspace_view == WORKSPACE_BYTES
     assert "4096: C3" in dui_debug_snapshot(view), "function bytes are missing"
     widget_id: int = view.kind_ids[view.kinds.index("combo")]
     hit: int = 0

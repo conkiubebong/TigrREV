@@ -81,6 +81,15 @@ to their resolved method bodies. Imports, unresolved indirect targets and
 non-call cross-references remain text-only. Replay checks that the row and
 diagram actions open the same function.
 
+Use the workspace tabs below **Function Explorer** to switch views within
+the selected binary. **Code** shows assembly and pseudocode in independently
+scrollable panes. **References** holds the call graph and cross-references,
+and **Control flow** shows the CFG. **Bytes**, **Image**, and **Runtime**
+contain the hex and string views, file metadata, and runtime observations
+respectively. Selecting a function or callee opens **Code**. Switching views
+keeps the current analysis snapshot and function filter. The snapshot replay
+checks tab selection and confirms that the visible panel changes.
+
 Use **Back to function** and **Forward to function** to revisit analysis
 locations in the current tab and slice. Each location keeps the requested
 address, section and analysis limit, plus the Function Explorer page and

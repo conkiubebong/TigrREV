@@ -3,7 +3,7 @@
 from daomaiui.core.context import Ui
 from daomaiui.core.types import UiInput
 from daomaiui.debug.snapshot import dui_debug_accessibility_tree
-from apps.desktop.shell import ShellState, shell_frame
+from apps.desktop.shell import ShellState, shell_frame, WORKSPACE_REFERENCES
 
 
 ui = Ui()
@@ -14,6 +14,7 @@ inp.screen_h = 800
 state = ShellState()
 state.tab_paths = ["accessibility-fixture.so"]
 state.machine = "arm64"
+state.workspace_view = WORKSPACE_REFERENCES
 state.can_navigate_back = True
 state.can_navigate_forward = True
 state.cfg_lines = ["block_4096 -> 4120"]
@@ -29,6 +30,8 @@ assert tree.find('"schema":"tigr-ui-accessibility/1"') >= 0
 assert tree.find('"nodes"') >= 0
 assert tree.find('"name":"Function filter"') >= 0
 assert tree.find('"name":"Filter functions"') >= 0
+assert tree.find('"name":"Code"') >= 0
+assert tree.find('"name":"References"') >= 0
 assert tree.find('"name":"Open callee 8192"') >= 0
 assert tree.find('"name":"Open callee 12288"') >= 0
 assert tree.find('indirect-ssa-candidate confidence=medium') >= 0

@@ -1,14 +1,25 @@
 """Immediate-mode DaoMaiUI shell for the TigrRev analysis workspace."""
 
 from daomaiui.core.context import Ui, DUI_SENSE_CLICK, DUI_SENSE_FOCUS, DUI_SENSE_HOVER
+from daomaiui.containers.tabs import dct_tab_bar
+from daomaiui.text.labels import dui_hash_int, dui_hash_str
 from apps.desktop.comparison import ComparisonView
 from apps.desktop.model import AnalysisSnapshot, FUNCTION_PAGE_SIZE
+
+
+WORKSPACE_CODE: int = 0
+WORKSPACE_REFERENCES: int = 1
+WORKSPACE_CONTROL_FLOW: int = 2
+WORKSPACE_BYTES: int = 3
+WORKSPACE_IMAGE: int = 4
+WORKSPACE_RUNTIME: int = 5
 
 
 class ShellState:
     file_name: str
     tab_paths: list[str]
     active_tab: int
+    workspace_view: int
     selected_function: str
     status: str
     machine: str
@@ -58,6 +69,7 @@ class ShellState:
         self.file_name = "No binary opened"
         self.tab_paths = []
         self.active_tab = 0
+        self.workspace_view = WORKSPACE_CODE
         self.selected_function = "JNI_OnLoad"
         self.status = "Ready — analysis is read-only"
         self.machine = "unknown"
@@ -142,8 +154,10 @@ class ShellState:
         self.function_filter_input = ""
 
 
-def shell_panel(ui: Ui, title: str, lines: list[str]) -> None:
+def shell_panel(ui: Ui, title: str, lines: list[str], empty: str) -> None:
     ui.label("[" + title + "]")
+    if len(lines) == 0:
+        ui.label(empty)
     for line in lines:
         ui.label(line)
 
@@ -398,13 +412,70 @@ def strings_and_hex(ui: Ui, state: ShellState) -> None:
         ui.label("No bytes loaded")
 
 
+def workspace_panel(ui: Ui, state: ShellState) -> int:
+    views: list[str] = ["Code", "References", "Control flow", "Bytes", "Image", "Runtime"]
+    icons: list[int] = []
+    marks: list[int] = []
+    state.workspace_view = dct_tab_bar(ui, "Workspace views", views, icons, marks, state.workspace_view, 0, "")
+    if ui.inspect:
+        bar: int = ui.make_id("Workspace views")
+        for view in views:
+            ui.inspect_label(dui_hash_int(dui_hash_str(bar, view), 0), view)
+    if state.workspace_view == WORKSPACE_CODE:
+        # Leave room for the row gap before assigning the rest of the width to pseudocode.
+        half: int = max(1, (ui.available_width() * 1000 // ui.scale_permille - ui.style.spacing_pt) // 2)
+        ui.begin_row()
+        ui.begin_scroll("Assembly pane", half, 0)
+        shell_panel(ui, "Assembly", state.assembly_lines, "No decoded instructions")
+        ui.end_scroll()
+        ui.begin_scroll("Pseudocode pane", 0, 0)
+        shell_panel(ui, "Pseudocode", state.pseudocode_lines, "No semantic pseudocode")
+        shell_panel(ui, "ABI Evidence", state.abi_lines, "No ABI evidence")
+        ui.end_scroll()
+        ui.end_row()
+    elif state.workspace_view == WORKSPACE_REFERENCES:
+        return reference_panel(ui, state)
+    elif state.workspace_view == WORKSPACE_CONTROL_FLOW:
+        ui.begin_scroll("Control flow pane", 0, 0)
+        if len(state.cfg_lines) > 0:
+            cfg_graph(ui, state.cfg_lines)
+        shell_panel(ui, "Control flow edges", state.cfg_lines, "No control flow graph")
+        ui.end_scroll()
+    elif state.workspace_view == WORKSPACE_BYTES:
+        strings_and_hex(ui, state)
+    elif state.workspace_view == WORKSPACE_IMAGE:
+        ui.begin_scroll("Image metadata pane", 0, 0)
+        shell_panel(ui, "Sections", state.section_lines, "No section metadata")
+        shell_panel(ui, "Imports", state.import_lines, "No imports")
+        shell_panel(ui, "Exports", state.export_lines, "No exports")
+        shell_panel(ui, "Relocations", state.relocation_lines, "No relocation evidence")
+        shell_panel(ui, "JNI Evidence", state.jni_lines, "No JNI evidence")
+        ui.end_scroll()
+    elif state.workspace_view == WORKSPACE_RUNTIME:
+        ui.begin_scroll("Runtime pane", 0, 0)
+        shell_panel(ui, "Memory / Registers", state.memory_lines, "No memory snapshot")
+        shell_panel(ui, "Runtime Evidence", state.runtime_lines, "No runtime evidence")
+        shell_panel(ui, "RE Skills", state.knowledge_lines, "No evidence-driven RE skill selected")
+        ui.end_scroll()
+    return 0
+
+
+def reference_panel(ui: Ui, state: ShellState) -> int:
+    call: int = linked_panel(ui, "Call Graph", state.call_lines, state.call_targets,
+                             "No call edges", state.analysis_busy)
+    xref: int = linked_panel(ui, "Cross-references", state.xref_lines, state.xref_targets,
+                             "No direct cross-references", state.analysis_busy)
+    node: int = call_graph(ui, state.call_lines, state.call_targets, state.analysis_busy)
+    return node if node > 0 else xref if xref > 0 else call
+
+
 def shell_frame(ui: Ui, state: ShellState) -> int:
     state.action = ""
     if state.comparing:
         comparison_frame(ui, state)
         return 0
     ui.label("TigrRev  |  Native Reverse Engineering Workspace")
-    ui.begin_row()
+    ui.begin_row_wrapped()
     if ui.button("Open binary"):
         state.action = "open"
         state.status = "Opening native file dialog"
@@ -418,6 +489,7 @@ def shell_frame(ui: Ui, state: ShellState) -> int:
         state.compare_page = 0
         state.comparison = ComparisonView()
     if ui.button("Refresh memory"):
+        state.workspace_view = WORKSPACE_RUNTIME
         state.action = "memory"
         state.status = "Live memory refresh requested"
     ui.begin_disabled(state.analysis_busy)
@@ -440,7 +512,7 @@ def shell_frame(ui: Ui, state: ShellState) -> int:
     ui.end_disabled()
     ui.end_row()
     if len(state.tab_paths) > 0:
-        ui.begin_row()
+        ui.begin_row_wrapped()
         for tab_index in range(len(state.tab_paths)):
             tab_label: str = "[" + str(tab_index + 1) + "] " \
                 + state.tab_paths[tab_index]
@@ -465,22 +537,8 @@ def shell_frame(ui: Ui, state: ShellState) -> int:
             state.action = "slice:" + str(choice - 1)
         ui.end_row()
     if len(state.knowledge_lines) > 0:
-        ui.label("[RE Skills] " + state.knowledge_lines[0])
-    else:
-        ui.label("[RE Skills] No evidence-driven skill selected")
-    strings_and_hex(ui, state)
-    section_lines: list[str] = []
-    for line in state.section_lines:
-        section_lines.append(line)
-    if len(section_lines) == 0:
-        section_lines = ["No section metadata"]
-    abi_lines: list[str] = []
-    for line in state.abi_lines:
-        abi_lines.append(line)
-    if len(abi_lines) == 0:
-        abi_lines.append("No ABI evidence")
-    shell_panel(ui, "ABI Evidence", abi_lines)
-    ui.begin_row()
+        ui.label_wrap("[RE Skills] " + state.knowledge_lines[0], 0)
+    ui.begin_row_wrapped()
     ui.label("[Function Explorer]")
     if state.machine != "unknown" and state.machine != "universal":
         ui.set_next_width(180)
@@ -497,7 +555,7 @@ def shell_frame(ui: Ui, state: ShellState) -> int:
                 state.clear_function_filter()
                 state.action = "filter-functions"
     if state.function_count > 0:
-        ui.label(str(min(state.function_offset + 1, state.function_count)) + "–"
+        ui.label(str(min(state.function_offset + 1, state.function_count)) + "-"
                  + str(min(state.function_offset + len(state.function_lines), state.function_count))
                  + " of " + str(state.function_count))
     if not state.analysis_busy:
@@ -506,7 +564,7 @@ def shell_frame(ui: Ui, state: ShellState) -> int:
         if state.function_offset + len(state.function_lines) < state.function_count and ui.small_button("Next functions"):
             state.action = "functions:" + str(state.function_offset + FUNCTION_PAGE_SIZE)
     ui.end_row()
-    ui.begin_row()
+    ui.begin_row_wrapped()
     selected_address: int = 0
     address_index: int = 0
     if len(state.function_lines) == 0:
@@ -522,80 +580,10 @@ def shell_frame(ui: Ui, state: ShellState) -> int:
             ui.label(line)
         address_index = address_index + 1
     ui.end_row()
-    call_selection: int = linked_panel(ui, "Call Graph", state.call_lines, state.call_targets,
-                                      "No call edges", state.analysis_busy)
-    if call_selection > 0:
-        selected_address = call_selection
-    xref_selection: int = linked_panel(ui, "Cross-references", state.xref_lines, state.xref_targets,
-                                      "No direct cross-references", state.analysis_busy)
-    if xref_selection > 0:
-        selected_address = xref_selection
-    graph_selection: int = call_graph(ui, state.call_lines, state.call_targets, state.analysis_busy)
-    if graph_selection > 0:
-        selected_address = graph_selection
-    ui.begin_row()
-    assembly_lines: list[str] = []
-    for line in state.assembly_lines:
-        assembly_lines.append(line)
-    if len(assembly_lines) == 0:
-        assembly_lines.append("No decoded instructions")
-    shell_panel(ui, "Assembly", assembly_lines)
-    pseudocode_lines: list[str] = []
-    for line in state.pseudocode_lines:
-        pseudocode_lines.append(line)
-    if len(pseudocode_lines) == 0:
-        pseudocode_lines.append("No semantic pseudocode")
-    shell_panel(ui, "Pseudocode", pseudocode_lines)
-    cfg_lines: list[str] = []
-    for line in state.cfg_lines:
-        cfg_lines.append(line)
-    if len(cfg_lines) == 0:
-        cfg_lines.append("No CFG")
-    shell_panel(ui, "Sections", section_lines)
-    import_lines: list[str] = []
-    for line in state.import_lines:
-        import_lines.append(line)
-    if len(import_lines) == 0:
-        import_lines.append("No imports")
-    shell_panel(ui, "Imports", import_lines)
-    export_lines: list[str] = []
-    for line in state.export_lines:
-        export_lines.append(line)
-    if len(export_lines) == 0:
-        export_lines.append("No exports")
-    shell_panel(ui, "Exports", export_lines)
-    relocation_lines: list[str] = []
-    for line in state.relocation_lines:
-        relocation_lines.append(line)
-    if len(relocation_lines) == 0:
-        relocation_lines.append("No relocation evidence")
-    shell_panel(ui, "Relocations", relocation_lines)
-    jni_lines: list[str] = []
-    for line in state.jni_lines:
-        jni_lines.append(line)
-    if len(jni_lines) == 0:
-        jni_lines.append("No JNI evidence")
-    shell_panel(ui, "JNI Evidence", jni_lines)
-    memory_lines: list[str] = []
-    for line in state.memory_lines:
-        memory_lines.append(line)
-    if len(memory_lines) == 0:
-        memory_lines.append("No memory snapshot")
-    shell_panel(ui, "Memory / Registers", memory_lines)
-    runtime_lines: list[str] = []
-    for line in state.runtime_lines:
-        runtime_lines.append(line)
-    if len(runtime_lines) == 0:
-        runtime_lines.append("No runtime evidence")
-    shell_panel(ui, "Runtime Evidence", runtime_lines)
-    knowledge_lines: list[str] = []
-    for line in state.knowledge_lines:
-        knowledge_lines.append(line)
-    if len(knowledge_lines) == 0:
-        knowledge_lines.append("No evidence-driven RE skill selected")
-    shell_panel(ui, "RE Skills", knowledge_lines)
-    ui.end_row()
-    cfg_graph(ui, cfg_lines)
-    ui.label("Tab: Assembly | Pseudocode | Hex | Strings | CFG | Call Graph")
     ui.label("Status: " + state.status)
+    reference: int = workspace_panel(ui, state)
+    if reference > 0:
+        selected_address = reference
+    if selected_address > 0:
+        state.workspace_view = WORKSPACE_CODE
     return selected_address

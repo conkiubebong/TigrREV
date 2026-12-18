@@ -5,7 +5,7 @@ import sys
 from apps.desktop.analysis_worker import AnalysisJob, analysis_worker
 from apps.desktop.model import AnalysisSnapshot
 from apps.desktop.navigation import DesktopNavigation, FunctionLocation
-from apps.desktop.shell import ShellState, shell_frame
+from apps.desktop.shell import ShellState, shell_frame, WORKSPACE_CODE, WORKSPACE_REFERENCES
 from daomaiui.core.context import Ui
 from daomaiui.core.types import DUI_BTN_PRIMARY, DUI_KEY_ENTER, UiInput
 from tests.fixtures.arm64_stack_elf import arm64_computed_dispatch_elf, arm64_stack_elf, put_field
@@ -197,9 +197,15 @@ def exercise_call_navigation() -> None:
     input_state: UiInput = UiInput()
     input_state.screen_w = 1280
     input_state.screen_h = 800
+    state.workspace_view = WORKSPACE_REFERENCES
     frame(ui, input_state, state)
     assert click(ui, input_state, state, state.call_lines[0], "Call Graph") == 0x4018
+    assert state.workspace_view == WORKSPACE_CODE
+    state.workspace_view = WORKSPACE_REFERENCES
+    frame(ui, input_state, state)
     assert click(ui, input_state, state, state.xref_lines[0], "Cross-references") == 0x4018
+    state.workspace_view = WORKSPACE_REFERENCES
+    frame(ui, input_state, state)
     selected: int = click(ui, input_state, state, "Open callee 16408")
     assert selected == 0x4018
     callee_view: FunctionLocation = navigation.histories[trail].visit(selected)
@@ -272,6 +278,7 @@ def exercise_prologue_navigation() -> None:
     state: ShellState = ShellState()
     state.tab_paths = [path]
     state.apply_snapshot(caller)
+    state.workspace_view = WORKSPACE_REFERENCES
     ui: Ui = Ui()
     input_state: UiInput = UiInput()
     input_state.screen_w = 1280
