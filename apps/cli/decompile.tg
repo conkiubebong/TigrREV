@@ -57,14 +57,17 @@ def executable_file_offset(info: BinaryInfo, address: int, size: int, image_size
 def arm64_scalar_register_word(word: int) -> bool:
     if word == 0xD503201F:
         return True
-    logical: int = word & 0xFFE0FC00
-    if logical != 0x8A000000 and logical != 0xAA000000 and logical != 0xCA000000:
+    logical: int = word & 0x7F000000
+    if logical != 0x0A000000 and logical != 0x2A000000 and logical != 0x4A000000:
         return False
-    # ORR with XZR as its first operand encodes MOV. The other operands
-    # must be scalar ABI registers or caller-saved scratch registers.
+    if (word & 0x80000000) == 0 and (word & 0x8000) != 0:
+        return False
+    # Sources may also be the zero register. Preserve the scalar ABI by
+    # allowing writes only to argument and scratch registers.
     first: int = (word >> 5) & 31
-    return (word & 31) <= 17 and ((word >> 16) & 31) <= 17 \
-        and (first <= 17 or (logical == 0xAA000000 and first == 31))
+    second: int = (word >> 16) & 31
+    return (word & 31) <= 17 and (first <= 17 or first == 31) \
+        and (second <= 17 or second == 31)
 
 
 def lift_direct_register_leaf(data: list[int], offset: int, address: int,
@@ -74,8 +77,7 @@ def lift_direct_register_leaf(data: list[int], offset: int, address: int,
         return lift_riscv_block(decoded)
     if size % 4 != 0 or address % 4 != 0:
         return []
-    # The general decoder can display logical aliases whose shift or inversion
-    # is not represented in the lift. Link only exact unshifted X-register forms.
+    # Link the proven register-only forms and the canonical LR return.
     for delta in range(0, size, 4):
         word: int = read_u32(data, offset + delta)
         if word != 0xD65F03C0 and not arm64_scalar_register_word(word):

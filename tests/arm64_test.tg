@@ -1,6 +1,10 @@
 """AArch64 decoder tests for Android shared-library prologues and branches."""
 
 from architectures.arm64 import Instruction, decode_block, decode_one
+from engine.cfg import build_cfg
+from engine.ir import lift_arm64_block
+from engine.ssa import build_ssa
+from engine.tigr_source import render_tigr_source
 
 
 def test_prologue_and_memory() -> None:
@@ -100,10 +104,38 @@ def test_nzcv_system_register_operands() -> None:
     assert instructions[1].operands == "nzcv, x0"
 
 
+def test_logical_shift_width_and_aliases() -> None:
+    code: list[int] = [
+        0xE0, 0x07, 0x01, 0xAA,  # orr x0, xzr, x1, lsl #1
+        0xE0, 0x7F, 0xE1, 0x2A,  # mvn w0, w1, ror #31
+        0x80, 0x7C, 0x20, 0x0A,  # bic w0, w4, w0, lsl #31
+        0x00, 0x80, 0x01, 0x4A,  # reserved W-register shift of 32
+        0xC0, 0x03, 0x5F, 0xD6,  # ret
+    ]
+    decoded = decode_block(code, 0, 0, 5)
+    assert decoded[0].mnemonic == "orr" and decoded[0].operands == "x0, xzr, x1, lsl #1"
+    assert decoded[1].mnemonic == "mvn" and decoded[1].operands == "w0, w1, ror #31"
+    assert decoded[2].mnemonic == "bic" and decoded[2].operands == "w0, w4, w0, lsl #31"
+    assert decoded[3].mnemonic == "word"
+    lifted = lift_arm64_block(decoded)
+    assert "logical_lsl=1" in lifted[0].effects
+    assert "rotate=31" in lifted[1].effects and lifted[1].writes[0] == "x0"
+    inputs: list[str] = ["x4", "x0"]
+    assert "wrap_u32" in lifted[2].effects and lifted[2].reads == inputs
+
+    mvn_code: list[int] = [0xE0, 0x7F, 0xE1, 0x2A, 0xC0, 0x03, 0x5F, 0xD6]
+    mvn = lift_arm64_block(decode_block(mvn_code, 0, 0, 2))
+    candidate = render_tigr_source(build_ssa(build_cfg(mvn), mvn))
+    assert candidate.complete
+    assert "arg_x1 >> 31" in candidate.source and " & 4294967295" in candidate.source
+    assert "return x0_v1" in candidate.source
+
+
 test_prologue_and_memory()
 test_branches_and_adrp()
 test_truncated()
 test_android_control_and_signed_memory()
 test_common_arithmetic_and_literals()
 test_nzcv_system_register_operands()
+test_logical_shift_width_and_aliases()
 print("arm64 tests: ok")

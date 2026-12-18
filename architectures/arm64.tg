@@ -430,57 +430,45 @@ def decode_integer_alu(word: int, address: int) -> Instruction | None:
                            + ", " + reg_name_width((word >> 16) & 0x1F,
                                                      variable_shift_is64))
 
-    # ORN with XZR/WZR as the first source is the MVN alias. Recognize it
-    # before the generic logical class so inversion is not lost.
-    if (word & 0xFFE0FC00) == 0xAA200000:
-        return Instruction(address, 4, "mvn",
-                           reg_name(word & 0x1F) + ", "
-                           + reg_name((word >> 16) & 0x1F))
-
-    # Logical shifted-register operations. ANDS with XZR is the TST alias.
+    # Logical shifted-register operations. Aliases must retain the shift.
     logical_class: int = word & 0x1F000000
     if logical_class == 0x0A000000:
         logical_op: int = (word >> 29) & 0x3
         logical_invert: bool = (word & 0x00200000) != 0
+        logical_destination: int = word & 0x1F
+        logical_first: int = (word >> 5) & 0x1F
+        logical_second: int = (word >> 16) & 0x1F
+        logical_is64: bool = (word & 0x80000000) != 0
+        logical_shift_type: int = (word >> 22) & 0x3
+        logical_shift_amount: int = (word >> 10) & 0x3F
+        if not logical_is64 and logical_shift_amount >= 32:
+            return None
         logical_mnemonic: str = "and"
         if logical_op == 0 and logical_invert:
             logical_mnemonic = "bic"
         elif logical_op == 1:
-            logical_mnemonic = "mov" if ((word >> 5) & 0x1F) == 31 else "orr"
+            logical_mnemonic = "orn" if logical_invert else "orr"
+            if logical_first == 31:
+                if logical_invert:
+                    logical_mnemonic = "mvn"
+                elif logical_shift_type == 0 and logical_shift_amount == 0:
+                    logical_mnemonic = "mov"
         elif logical_op == 2:
-            logical_mnemonic = "eor"
+            logical_mnemonic = "eon" if logical_invert else "eor"
         elif logical_op == 3:
             if logical_invert:
                 logical_mnemonic = "bics"
             else:
                 logical_mnemonic = "tst" if (word & 0x1F) == 31 else "ands"
-        logical_destination: int = word & 0x1F
-        logical_first: int = (word >> 5) & 0x1F
-        logical_second: int = (word >> 16) & 0x1F
-        logical_is64: bool = (word & 0x80000000) != 0
-        logical_text: str = reg_name_width(logical_destination, logical_is64) \
-            + ", " + reg_name_width(logical_first, logical_is64) + ", " \
-            + reg_name_width(logical_second, logical_is64)
-        logical_shift_type: int = (word >> 22) & 0x3
-        logical_shift_amount: int = (word >> 10) & 0x3F
-        if logical_shift_type == 3 and logical_shift_amount != 0:
-            logical_text = logical_text + ", ror #" \
-                + str(logical_shift_amount)
-        if logical_mnemonic == "mov":
-            logical_text = reg_name_width(logical_destination, logical_is64) \
-                + ", " + reg_name_width(logical_second, logical_is64)
-        elif logical_mnemonic == "tst":
-            logical_text = reg_name_width(logical_first, logical_is64) + ", " \
-                + reg_name_width(logical_second, logical_is64)
+        logical_text: str = reg_name_width(logical_second, logical_is64)
+        if logical_mnemonic != "mov" and logical_mnemonic != "mvn":
+            logical_text = reg_name_width(logical_first, logical_is64) + ", " + logical_text
+        if logical_mnemonic != "tst":
+            logical_text = reg_name_width(logical_destination, logical_is64) + ", " + logical_text
+        if logical_shift_type != 0 or logical_shift_amount != 0:
+            shifts: list[str] = ["lsl", "lsr", "asr", "ror"]
+            logical_text = logical_text + ", " + shifts[logical_shift_type] + " #" + str(logical_shift_amount)
         return Instruction(address, 4, logical_mnemonic, logical_text)
-
-    # Common register MOV alias (ORR with the zero register).
-    if (word & 0xFFE0FC00) == 0xAA000000:
-        destination_mov: int = word & 0x1F
-        source_mov: int = (word >> 16) & 0x1F
-        return Instruction(address, 4, "mov",
-                           reg_name(destination_mov) + ", "
-                           + reg_name(source_mov))
 
     # CMP register alias (SUBS with the zero register destination).
     if (word & 0xFFE0FC1F) == 0xEB00001F:

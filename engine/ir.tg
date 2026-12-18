@@ -363,6 +363,14 @@ def lift_block(instructions: list[Instruction]) -> list[IrInstruction]:
     return result
 
 
+def arm64_logical_shift_effect(operand: str) -> str:
+    if operand.startswith("ror #"):
+        return "rotate=" + operand[5:]
+    if operand.startswith("lsl #") or operand.startswith("lsr #") or operand.startswith("asr #"):
+        return "logical_" + operand[:3] + "=" + operand[5:]
+    return ""
+
+
 def lift_arm64_instruction(instruction: Arm64Instruction) -> IrInstruction:
     ir: IrInstruction = IrInstruction(instruction.address, instruction.size,
                                       "unknown")
@@ -920,12 +928,20 @@ def lift_arm64_instruction(instruction: Arm64Instruction) -> IrInstruction:
                 ir.writes.append(parts[0])
             if is_register(parts[1]):
                 ir.reads.append(parts[1])
+                if parts[0].startswith("w") and parts[1].startswith("w"):
+                    ir.effects.append("wrap_u32")
     elif instruction.mnemonic == "mvn":
         ir.opcode = "reg.mvn"
         if len(parts) >= 1 and is_register(parts[0]):
             ir.writes.append(parts[0])
         if len(parts) >= 2 and is_register(parts[1]):
             ir.reads.append(parts[1])
+            if parts[0].startswith("w"):
+                ir.effects.append("wrap_u32")
+        if len(parts) == 3:
+            modifier: str = arm64_logical_shift_effect(parts[2])
+            if modifier != "":
+                ir.effects.append(modifier)
     elif instruction.mnemonic == "neg":
         ir.opcode = "reg.neg"
         if len(parts) == 2:
@@ -1088,22 +1104,31 @@ def lift_arm64_instruction(instruction: Arm64Instruction) -> IrInstruction:
         elif len(parts) >= 4:
             ir.condition = parts[3]
     elif instruction.mnemonic == "and" or instruction.mnemonic == "bic" \
-            or instruction.mnemonic == "orr" \
-            or instruction.mnemonic == "eor" or instruction.mnemonic == "ands" \
+            or instruction.mnemonic == "orr" or instruction.mnemonic == "orn" \
+            or instruction.mnemonic == "eor" or instruction.mnemonic == "eon" or instruction.mnemonic == "ands" \
             or instruction.mnemonic == "bics" or instruction.mnemonic == "tst":
         ir.opcode = "reg." + instruction.mnemonic
+        if len(parts) > 0 and parts[0].startswith("w"):
+            ir.effects.append("wrap_u32")
+        shifted: bool = False
         for index in range(len(parts)):
+            modifier_logic: str = arm64_logical_shift_effect(parts[index])
             if parts[index].startswith("#"):
                 ir.effects.append("immediate=" + parts[index][1:])
-            elif parts[index].startswith("ror #"):
-                ir.effects.append("rotate=" + parts[index][5:])
+            elif modifier_logic != "":
+                ir.effects.append(modifier_logic)
+                shifted = True
             elif is_register(parts[index]):
                 if index == 0 and instruction.mnemonic != "tst":
                     ir.writes.append(parts[index])
                 else:
                     ir.reads.append(parts[index])
-        if instruction.mnemonic == "bic" or instruction.mnemonic == "bics":
+        if instruction.mnemonic == "bic" or instruction.mnemonic == "bics" \
+                or instruction.mnemonic == "orn" or instruction.mnemonic == "eon":
             ir.effects.append("invert_right")
+        if shifted and (instruction.mnemonic == "ands" or instruction.mnemonic == "bics"
+                or instruction.mnemonic == "tst"):
+            ir.effects.append("unmodeled_compare_operand")
     elif instruction.mnemonic == "adc" or instruction.mnemonic == "adcs" \
             or instruction.mnemonic == "sbc" or instruction.mnemonic == "sbcs":
         ir.opcode = "reg." + instruction.mnemonic
@@ -1248,12 +1273,15 @@ def lift_arm64_instruction(instruction: Arm64Instruction) -> IrInstruction:
     for read in ir.reads:
         if read == "xzr" or read == "wzr":
             normalized_reads.append("zero")
+        elif "wrap_u32" in ir.effects and read.startswith("w"):
+            normalized_reads.append("x" + read[1:])
         else:
             normalized_reads.append(read)
     normalized_writes: list[str] = []
     for write in ir.writes:
         if write != "xzr" and write != "wzr":
-            normalized_writes.append(write)
+            normalized_writes.append("x" + write[1:] if "wrap_u32" in ir.effects
+                                     and write.startswith("w") else write)
     ir.reads = normalized_reads
     ir.writes = normalized_writes
     return ir

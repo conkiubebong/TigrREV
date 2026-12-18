@@ -6,6 +6,7 @@ from engine.types import TypeFact, infer_types
 from engine.import_prototypes import (prototype_for, prototype_text, rendered_prototype,
                                       contracted_call_name)
 from engine.abi import call_argument_registers
+from engine.ir import parse_ir_number
 
 
 def first(values: list[str], fallback: str) -> str:
@@ -44,12 +45,15 @@ def arithmetic_operand(instruction: SsaInstruction, operand: str) -> str:
 
 
 def riscv_shift_expression(instruction: SsaInstruction, source: str) -> str:
-    amount: int = instruction.immediate
     wide: bool = "riscv_shift64" in instruction.effects
+    return integer_shift_expression(instruction.opcode[4:], source, instruction.immediate, wide)
+
+
+def integer_shift_expression(operation: str, source: str, amount: int, wide: bool) -> str:
     if amount == 0:
         return source if wide else "(" + source + " & 4294967295)"
     shift: str = str(amount)
-    if instruction.opcode == "reg.lsl":
+    if operation == "lsl":
         if not wide:
             return "((" + source + " & " + str(4294967295 >> amount) + ") << " + shift + ")"
         # Form the sign bit separately so the left shift fits in signed i64.
@@ -59,12 +63,32 @@ def riscv_shift_expression(instruction: SsaInstruction, source: str) -> str:
             + sign + " * " + scalar_literal(-9223372036854775807 - 1) + ")"
     mask: int = (9223372036854775807 >> (amount - 1)) if wide else (4294967295 >> amount)
     result: str = "((" + source + " >> " + shift + ") & " + str(mask) + ")"
-    if instruction.opcode == "reg.asr":
+    if operation == "asr":
         fill: int = -mask - 1 if wide else (4294967295 ^ mask)
         sign_bit: str = "63" if wide else "31"
         result = result + " | (((" + source + " >> " + sign_bit + ") & 1) * " \
             + scalar_literal(fill) + ")"
     return result
+
+
+def logical_operand(instruction: SsaInstruction, source: str) -> str:
+    wide: bool = "wrap_u32" not in instruction.effects
+    width: int = 64 if wide else 32
+    for effect in instruction.effects:
+        if effect.startswith("immediate="):
+            return "#" + effect[10:]
+        if effect.startswith("logical_") or effect.startswith("rotate="):
+            rotate: bool = effect.startswith("rotate=")
+            amount: int = parse_ir_number(effect[7:] if rotate else effect[12:])
+            if amount < 0 or amount >= width:
+                return "undef"
+            if rotate and amount != 0:
+                right: str = integer_shift_expression("lsr", source, amount, wide)
+                left: str = integer_shift_expression("lsl", source, width - amount, wide)
+                return "((" + right + ") | (" + left + "))"
+            operation: str = "lsr" if rotate else effect[8:11]
+            return "(" + integer_shift_expression(operation, source, amount, wide) + ")"
+    return source
 
 
 def comparison_operands(instruction: SsaInstruction) -> list[str]:
@@ -234,10 +258,11 @@ def render_instruction_with_symbols(instruction: SsaInstruction,
     memory_name: str = memory_access_name(instruction)
     if instruction.opcode == "reg.move":
         if len(instruction.reads) == 0:
-            return destination + " = " + scalar_literal(instruction.immediate) + ";"
-        return destination + " = " + source + ";"
+            source = scalar_literal(instruction.immediate)
+        return destination + " = " + result_expression(instruction, source) + ";"
     if instruction.opcode == "reg.mvn":
-        return destination + " = ~(" + source + ");"
+        return destination + " = " + result_expression(
+            instruction, "~(" + logical_operand(instruction, source) + ")") + ";"
     if instruction.opcode == "reg.fmove":
         return destination + " = float_bits_move(" + source + ");"
     if instruction.opcode == "fp.add" or instruction.opcode == "fp.sub" \
@@ -608,31 +633,24 @@ def render_instruction_with_symbols(instruction: SsaInstruction,
             instruction, arithmetic_operand(instruction, source) + " " + operation
             + " " + arithmetic_operand(instruction, right)) + ";"
     if instruction.opcode == "reg.and" or instruction.opcode == "reg.bic" \
-            or instruction.opcode == "reg.orr" \
-            or instruction.opcode == "reg.eor" or instruction.opcode == "reg.ands" \
+            or instruction.opcode == "reg.orr" or instruction.opcode == "reg.orn" \
+            or instruction.opcode == "reg.eor" or instruction.opcode == "reg.eon" or instruction.opcode == "reg.ands" \
             or instruction.opcode == "reg.bics":
         operation_logic: str = "&"
         invert_logic: bool = instruction.opcode == "reg.bic" \
             or instruction.opcode == "reg.bics"
-        if instruction.opcode == "reg.orr":
+        if instruction.opcode == "reg.orr" or instruction.opcode == "reg.orn":
             operation_logic = "|"
-        elif instruction.opcode == "reg.eor":
+        elif instruction.opcode == "reg.eor" or instruction.opcode == "reg.eon":
             operation_logic = "^"
-        right_logic: str = second(instruction.reads, "unknown")
-        for effect_logic in instruction.effects:
-            if effect_logic.startswith("immediate="):
-                right_logic = "#" + effect_logic[10:]
-            elif effect_logic.startswith("rotate="):
-                right_logic = "rotate_right(" + right_logic + ", " \
-                    + effect_logic[7:] + ")"
-            elif effect_logic == "invert_right":
-                invert_logic = True
-        if invert_logic:
+        right_logic: str = logical_operand(instruction, second(instruction.reads, "unknown"))
+        if invert_logic or "invert_right" in instruction.effects:
             right_logic = "~(" + right_logic + ")"
         return destination + " = " + result_expression(
             instruction, source + " " + operation_logic + " " + right_logic) + ";"
     if instruction.opcode == "reg.tst":
-        return "test(" + source + ", " + second(instruction.reads, "unknown") + ");"
+        return "test(" + source + ", " + logical_operand(instruction,
+            second(instruction.reads, "unknown")) + ");"
     if instruction.opcode == "address.make":
         for effect_address in instruction.effects:
             if effect_address.startswith("address_of="):

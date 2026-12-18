@@ -9,3 +9,8 @@ For RV64 integer addition and subtraction, replay both signed 64-bit
 boundaries against the original. Check the word forms separately because
 they sign-extend the low 32 bits. See the
 [RISC-V reconstruction gate](../../docs/objdump-comparison.md#risc-v-reconstruction).
+
+For AArch64 logical register operations, keep the shift kind, amount,
+operand inversion and register width together in the lift. Verify the
+W-register result as a full-width scalar return to catch sign-extension
+errors. See the [ARM64 APK replay](../../docs/architecture/apk-context.md#declare-the-abi-of-a-direct-elf-call).

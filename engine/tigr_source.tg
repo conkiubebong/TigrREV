@@ -339,13 +339,15 @@ def render_register_leaf(instructions: list[IrInstruction], name: str, arity: in
     if arity < 0 or arity > len(registers) or len(instructions) == 0:
         return ""
     temporaries: list[str] = []
-    operations: list[str] = ["reg.move", "reg.eor", "reg.orr", "reg.and", "nop"]
+    operations: list[str] = ["reg.move", "reg.mvn", "reg.eor", "reg.eon",
+                             "reg.orr", "reg.orn", "reg.and", "reg.bic", "nop"]
     arithmetic: list[str] = ["reg.add_reg", "reg.add_imm", "reg.sub_reg"]
     defined: list[str] = []
     if architecture == "riscv":
         defined.append("x0")
         temporaries = ["x5", "x6", "x7", "x28", "x29", "x30", "x31"]
     else:
+        defined.append("zero")
         for index in range(8, 18):
             temporaries.append("x" + str(index))
     arguments: list[str] = []

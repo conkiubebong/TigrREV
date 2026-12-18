@@ -63,7 +63,8 @@ function Test-Arm64DirectCalls {
     if ($LASTEXITCODE -ne 0) { throw 'could not link the ARM64 APK member' }
     & wsl.exe -- aarch64-linux-gnu-ld -static -o "$WslWork/arm-direct-original" "$WslWork/arm-direct.o"
     if ($LASTEXITCODE -ne 0) { throw 'could not link the ARM64 call reference' }
-    foreach ($function in @(@('arm_scalar_call', 4), @('arm_scalar_framed', 7), @('arm_xor', 2))) {
+    foreach ($function in @(@('arm_scalar_call', 4), @('arm_scalar_framed', 7), @('arm_xor', 2),
+            @('arm_shifted_call', 4), @('arm_shifted', 2), @('arm_shift_suite_call', 4), @('arm_shift_suite', 5))) {
         $encodings = foreach ($image in @('libarm-call.so', 'arm-direct-original')) {
             $dump = @(& wsl.exe -- aarch64-linux-gnu-objdump "--disassemble=$($function[0])" "$WslWork/$image")
             if ($LASTEXITCODE -ne 0) { throw "could not disassemble ARM64 fixture $image" }
@@ -81,11 +82,11 @@ function Test-Arm64DirectCalls {
     $symbols = @(& wsl.exe -- aarch64-linux-gnu-nm --defined-only "$WslWork/libarm-call.so")
     if ($LASTEXITCODE -ne 0) { throw 'could not read the ARM64 symbols' }
     foreach ($line in $symbols) {
-        if ($line -cmatch '^([0-9a-f]+) t (arm_xor|arm_shifted)$') {
+        if ($line -cmatch '^([0-9a-f]+) t (arm_xor|arm_shifted|arm_shift_suite|arm_flagged)$') {
             $addresses[$Matches[2]] = [Convert]::ToInt64($Matches[1], 16)
         }
     }
-    if ($addresses.Count -ne 2) { throw 'expected both local ARM64 target symbols' }
+    if ($addresses.Count -ne 4) { throw 'expected four local ARM64 target symbols' }
     $archive = [IO.Compression.ZipFile]::Open($apk, 'Create')
     try {
         $null = [IO.Compression.ZipFileExtensions]::CreateEntryFromFile(
@@ -97,14 +98,16 @@ function Test-Arm64DirectCalls {
     $digest = (Get-FileHash -LiteralPath $library -Algorithm SHA256).Hash.ToLowerInvariant()
     $contract = Join-Path $Work 'arm-direct.abi'
     $header = 'TIGRSTUDIO_ELF_DIRECT_CALL_ABI/1'
-    $target = $addresses['arm_xor']
-    [IO.File]::WriteAllLines($contract, [string[]]@($header, $digest, "$target|arm_xor|i64|i64,i64"))
     $verifiedCallers = @(
-        @{ Name = 'arm_scalar_call'; Args = 'arg_x0, arg_x1'; Returns = @('5', '9223372036854775807', '4294967299') },
-        @{ Name = 'arm_scalar_framed'; Args = 'x0_v1, arg_x1'; Returns = @('4', '0', '4294967296') }
+        @{ Name = 'arm_scalar_call'; Target = 'arm_xor'; Args = 'arg_x0, arg_x1'; Code = 'x0_v1 = arg_x0 \^ arg_x1'; Returns = @('5', '9223372036854775807', '4294967299', '4294967296') },
+        @{ Name = 'arm_scalar_framed'; Target = 'arm_xor'; Args = 'x0_v1, arg_x1'; Code = 'x0_v1 = arg_x0 \^ arg_x1'; Returns = @('4', '0', '4294967296', '0') },
+        @{ Name = 'arm_shifted_call'; Target = 'arm_shifted'; Args = 'arg_x0, arg_x1'; Code = 'x0_v1 = arg_x0 \^ .*<< 1'; Returns = @('0', '9223372036854775806', '4294967302', '8589934592') },
+        @{ Name = 'arm_shift_suite_call'; Target = 'arm_shift_suite'; Args = 'arg_x0, arg_x1'; Code = 'x0_v1 = .*<< 31.*& 4294967295'; Returns = @('1', '1', '1', '2147483648') }
     )
     foreach ($caller in $verifiedCallers) {
         $name = $caller.Name
+        $target = $addresses[$caller.Target]
+        [IO.File]::WriteAllLines($contract, [string[]]@($header, $digest, "$target|$($caller.Target)|i64|i64,i64"))
         $candidate = Join-Path $Work "$name.tg"
         $report = @(& $Cli decompile-native $apk $member $name $candidate --call-abi $contract)
         if ($LASTEXITCODE -ne 0 -or -not ($report -cmatch '^exported=.* complete=True warnings=0$')) {
@@ -113,12 +116,14 @@ function Test-Arm64DirectCalls {
         $source = Get-Content -Raw -LiteralPath $candidate
         if ($source -cnotmatch "(?m)^def $name\(arg_x0: int, arg_x1: int\) -> int:" -or
                 $source -cnotmatch "tigr_local_${target}\($($caller.Args)\) # ELF direct call ABI contract:" -or
-                $source -cnotmatch '(?m)^    x0_v1 = arg_x0 \^ arg_x1\r?$' -or
+                $source -cnotmatch "(?m)^    $($caller.Code)" -or
                 $source -cnotmatch 'Private AArch64 ABI frame verified' -or
                 $source -cmatch '(?m)^    stack_(save|restore)\(') {
             throw "ARM64 private-frame export lost ABI data or kept frame operations for $name"
         }
     }
+    $target = $addresses['arm_xor']
+    [IO.File]::WriteAllLines($contract, [string[]]@($header, $digest, "$target|arm_xor|i64|i64,i64"))
     foreach ($name in @('arm_stack_reader', 'arm_mismatched_frame')) {
         $incomplete = Join-Path $Work "$name.tg"
         $report = @(& $Cli decompile-native $apk $member $name $incomplete --call-abi $contract)
@@ -132,18 +137,18 @@ function Test-Arm64DirectCalls {
             (Test-Path -LiteralPath $refused)) {
         throw 'ARM64 accepted an argument derived from a clobbered register'
     }
-    $shifted = Join-Path $Work 'arm-shifted.tg'
-    $target = $addresses['arm_shifted']
-    [IO.File]::WriteAllLines($contract, [string[]]@($header, $digest, "$target|arm_shifted|i64|i64,i64"))
-    $report = @(& $Cli decompile-native $apk $member arm_shifted_call $shifted --call-abi $contract)
+    $flagged = Join-Path $Work 'arm-flagged.tg'
+    $target = $addresses['arm_flagged']
+    [IO.File]::WriteAllLines($contract, [string[]]@($header, $digest, "$target|arm_flagged|i64|i64,i64"))
+    $report = @(& $Cli decompile-native $apk $member arm_flagged_call $flagged --call-abi $contract)
     if ($LASTEXITCODE -ne 0 -or -not ($report -ccontains 'warning=external call stub requires a target runtime adapter') -or
             -not ($report -ccontains 'warning=ARM64 stack frame requires a target runtime adapter')) {
-        throw 'ARM64 dropped a stub or frame warning for an unsupported shifted callee'
+        throw 'ARM64 dropped a stub or frame warning for a callee that sets flags'
     }
 
     & daomai build --strict --release apps/cli/main.tg --path . -o out/tigrrev.exe
     if ($LASTEXITCODE -ne 0) { throw 'could not build the native packaging CLI' }
-    $inputs = @('6,3', '-9223372036854775808,-1', '4294967296,3')
+    $inputs = @('6,3', '-9223372036854775808,-1', '4294967296,3', '0,4294967296')
     foreach ($caller in $verifiedCallers) {
         $name = $caller.Name
         & .\scripts\package-tigr-candidate.ps1 -CandidatePath "$Work/$name.tg" `
@@ -155,7 +160,7 @@ function Test-Arm64DirectCalls {
             if ($LASTEXITCODE -ne 0) { throw "ARM64 fixture $name did not match for $($inputs[$i])" }
         }
     }
-    Write-Host 'ARM64 APK direct call ABI: ok (six scalar cases, verified frames and rejected gaps)'
+    Write-Host 'ARM64 APK direct call ABI: ok (16 scalar cases, logical shifts and verified frames)'
 }
 
 Push-Location $repoRoot

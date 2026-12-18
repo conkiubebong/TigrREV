@@ -295,8 +295,11 @@ Other unresolved effects in the caller still keep the export incomplete.
 AArch64 uses AAPCS64 registers `x0` through `x7`, with a scalar result in
 `x0`. The call invalidates the other volatile integer registers, and
 TigrRev treats the platform register `x18` as unavailable to the scalar
-model after a call. Linking checks the encoding for an unshifted 64-bit
-register move or bitwise operation, NOP, or `RET x30`. For a caller
+model after a call. Linking checks the encoding for register moves and
+bitwise operations, NOP, or `RET x30`. Register logic supports LSL,
+LSR, ASR and ROR, including inverted operands. W-register results
+are zero-extended into the corresponding X register. Flag-setting
+operations remain outside the linked leaf model. For a caller
 with an exact ELF symbol range, TigrRev can omit the private AArch64
 frame from the scalar reconstruction. It verifies matching pre-index
 `STP x29, x30` and post-index `LDP x29, x30`, optionally with
@@ -329,10 +332,10 @@ in WSL, plus the DaoMai Linux x86-64 target.
 ```
 
 The gate verifies matching caller and leaf encodings with GNU objdump.
-It checks six scalar returns from 16-byte and 32-byte frame variants
+It checks sixteen scalar returns from 16-byte and 32-byte frame variants
 on QEMU and through the rebuilt Linux x86-64 shared libraries. It rejects
 a clobbered argument and checks warnings for a frame read, a mismatched
-restore and a shifted leaf.
+restore and a flag-setting leaf.
 
 ### Verify the RV64 APK fixture
 
