@@ -7,7 +7,8 @@ Keep machine-level evidence traceable from SSA values to the bounded instruction
 
 At an opaque call, capture operand values before applying ABI clobbers.
 For the RISC-V scalar path, define the result in `a0` and invalidate the
-other caller-saved integer registers. Treat a call argument as unresolved
-when its phi depends on an undefined incoming value. The
+other caller-saved integer registers. Track undefined inputs through
+phis and scalar register operations before binding a call argument. The
 [RV64 APK replay](../../docs/architecture/apk-context.md#verify-the-rv64-apk-fixture)
-checks both the accepted scalar contract and rejection of a stale `a1`.
+checks both the accepted scalar contract and rejection of arguments
+that depend on a stale `a1`.

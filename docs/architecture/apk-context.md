@@ -287,9 +287,12 @@ implementation, and unresolved memory effects keep the export incomplete.
 
 For RISC-V scalar calls, SSA evaluates the arguments before the call,
 records its scalar result in `a0` and invalidates the other caller-saved
-integer registers. A call argument with an undefined incoming SSA edge
-is unresolved. In the loop fixture, a declaration that also requires
-`a1` fails because the previous iteration's call can overwrite it.
+integer registers. A call argument is unresolved when a register
+operation or a phi depends on an undefined input. In the loop fixture,
+a declaration that also requires `a1` fails because the previous
+iteration's call can overwrite it. A separate fixture copies the stale
+`a1` through `t0` and adds to it before putting the result in `a0`.
+The second call fails ABI binding even though `a0` has a new SSA name.
 See the [RISC-V integer register convention](https://riscv-non-isa.github.io/riscv-elf-psabi-doc/#_integer_register_convention).
 
 The APK inventory gate can build the Clang fixture with

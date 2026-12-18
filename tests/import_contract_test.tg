@@ -1,10 +1,13 @@
 """APK-scoped import ABI parsing and call-site binding tests."""
 
+from architectures.riscv import decode_block
+from engine.cfg import build_cfg
 from engine.import_contract import (ApkImportContract, CallAbiEntry, ElfDirectCallContract,
                                     bind_call_abis, parse_apk_import_contract,
                                     parse_elf_direct_call_contract)
+from engine.ir import lift_riscv_block
 from engine.pseudocode import render_instruction_with_symbols
-from engine.ssa import SsaBlock, SsaFunction, SsaInstruction
+from engine.ssa import SsaBlock, SsaFunction, SsaInstruction, build_ssa
 from engine.symbols import SymbolInfo
 from engine.tigr_source import render_tigr_source_named_symbols
 
@@ -108,5 +111,56 @@ def test_direct_call_contract() -> None:
     assert not candidate.complete
 
 
+def test_riscv_call_binding_after_clobber() -> None:
+    cases: list[bool] = [False, True]
+    for with_join in cases:
+        for defined_input in cases:
+            code: list[int] = [
+                0x13, 0x05, 0x10, 0x00,  # addi a0, zero, 1
+                0x93, 0x05, 0x20, 0x00,  # addi a1, zero, 2
+                0xEF, 0x00, 0x80, 0x03,  # jal ra, 64 (defines a0, clobbers a1)
+            ]
+            if with_join:
+                branch: list[int] = [0x63, 0x05, 0x05, 0x00]  # beq a0, zero, 22
+                code.extend(branch)
+            # c.mv t0, a0 (defined call result) or c.mv t0, a1 (clobbered)
+            code.append(0xAA if defined_input else 0xAE)
+            code.append(0x82)
+            if with_join:
+                alternate_path: list[int] = [
+                    0x6F, 0x00, 0x60, 0x00,  # j 24
+                    0x9D, 0x42,              # c.li t0, 7
+                ]
+                code.extend(alternate_path)
+            finish: list[int] = [
+                0x93, 0x85, 0x12, 0x00,  # addi a1, t0, 1
+                0xEF, 0x00, 0x40 if with_join else 0xE0, 0x02,  # jal ra, 64
+                0x67, 0x80, 0x00, 0x00,  # ret
+            ]
+            code.extend(finish)
+            lifted = lift_riscv_block(decode_block(code, 0, 0, 10, len(code)))
+            function = build_ssa(build_cfg(lifted), lifted)
+            first_call = function.blocks[0].instructions[2]
+            assert first_call.target == 64
+            assert first_call.call_arguments[0] != "undef" and first_call.call_arguments[1] != "undef"
+
+            last_block = function.blocks[len(function.blocks) - 1]
+            if with_join:
+                assert len(last_block.phis) == 1 and last_block.phis[0].register == "x5"
+                assert len(last_block.phis[0].incoming) == 2
+            second_call = last_block.instructions[len(last_block.instructions) - 2]
+            assert second_call.target == 64
+
+            symbols: list[SymbolInfo] = [SymbolInfo("mix", 64, 4, "func", "global", True)]
+            entries: list[CallAbiEntry] = [CallAbiEntry(64, "mix", 2)]
+            error: str = bind_call_abis(function, symbols, entries, True)
+            if defined_input:
+                assert error == "" and symbols[0].abi_arity == 2
+            else:
+                assert error == "unresolved call register 1 for mix"
+                assert symbols[0].abi_arity == -1
+
+
 test_direct_call_contract()
+test_riscv_call_binding_after_clobber()
 print("APK import and ELF direct call ABI contract tests: ok")

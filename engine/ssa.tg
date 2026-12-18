@@ -313,7 +313,41 @@ def substitute_value(values: list[str], old: str, replacement: str) -> None:
             values[index] = replacement
 
 
-def simplify_register_phis(function: SsaFunction) -> None:
+def resolve_riscv_call_arguments(function: SsaFunction) -> None:
+    # An SSA name can exist even when one of its inputs has no value.
+    # Keep those definitions for analysis, but do not bind them as ABI arguments.
+    unavailable: dict[str, bool] = {"undef": True}
+    changed: bool = True
+    while changed:
+        changed = False
+        for block in function.blocks:
+            for phi in block.phis:
+                if phi.result in unavailable:
+                    continue
+                for incoming in phi.incoming:
+                    if incoming in unavailable:
+                        unavailable[phi.result] = True
+                        changed = True
+                        break
+            for instruction in block.instructions:
+                if not instruction.opcode.startswith("reg.") or len(instruction.writes) != 1:
+                    continue
+                result: str = instruction.writes[0]
+                if result in unavailable:
+                    continue
+                for operand in instruction.reads:
+                    if operand in unavailable:
+                        unavailable[result] = True
+                        changed = True
+                        break
+    for block in function.blocks:
+        for instruction in block.instructions:
+            for index in range(len(instruction.call_arguments)):
+                if instruction.call_arguments[index] in unavailable:
+                    instruction.call_arguments[index] = "undef"
+
+
+def simplify_register_phis(function: SsaFunction, has_calls: bool) -> None:
     # All incoming edges now have their final outputs. Ignore a phi's own
     # name when checking for a value carried unchanged through a loop.
     changed: bool = True
@@ -344,26 +378,8 @@ def simplify_register_phis(function: SsaFunction) -> None:
                 block.phis.pop(index)
                 changed = True
 
-    # A call argument needs a value on every incoming edge. Keep partial phis
-    # for explicit register reads, but do not offer one as a bound ABI value.
-    unavailable: dict[str, bool] = {"undef": True}
-    changed = True
-    while changed:
-        changed = False
-        for block in function.blocks:
-            for phi in block.phis:
-                if phi.result in unavailable:
-                    continue
-                for incoming in phi.incoming:
-                    if incoming in unavailable:
-                        unavailable[phi.result] = True
-                        changed = True
-                        break
-    for block in function.blocks:
-        for instruction in block.instructions:
-            for argument_index in range(len(instruction.call_arguments)):
-                if instruction.call_arguments[argument_index] in unavailable:
-                    instruction.call_arguments[argument_index] = "undef"
+    if has_calls:
+        resolve_riscv_call_arguments(function)
 
     live: dict[str, bool] = {}
     for block in function.blocks:
@@ -558,13 +574,16 @@ def build_ssa(graph: ControlFlowGraph, instructions: list[IrInstruction],
     call_registers: list[str] = call_argument_registers(function.architecture)
     riscv_clobbers: list[str] = []
     provisional_registers: list[str] = []
+    has_riscv_call: bool = False
     if function.architecture == "riscv":
         riscv_clobbers = riscv_call_clobbers()
         for source in instructions:
             for register in source.reads + source.writes:
                 if register != "x0" and register not in provisional_registers:
                     provisional_registers.append(register)
-            if source.opcode == "control.call" or source.opcode == "control.indirect_call":
+            if not has_riscv_call and (source.opcode == "control.call"
+                    or source.opcode == "control.indirect_call"):
+                has_riscv_call = True
                 for argument in call_registers:
                     if argument not in provisional_registers:
                         provisional_registers.append(argument)
@@ -657,7 +676,9 @@ def build_ssa(graph: ControlFlowGraph, instructions: list[IrInstruction],
                     value = value_of(outputs[predecessor_index], phi.register)
                 phi.incoming.append(value)
     if function.architecture == "riscv" and len(function.blocks) > 1:
-        simplify_register_phis(function)
+        simplify_register_phis(function, has_riscv_call)
+    elif has_riscv_call:
+        resolve_riscv_call_arguments(function)
     for ssa_block_scan in function.blocks:
         for ssa_instruction_scan in ssa_block_scan.instructions:
             if ssa_instruction_scan.opcode != "control.call" \

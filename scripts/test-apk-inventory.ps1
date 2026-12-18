@@ -162,7 +162,7 @@ try {
         $library = Join-Path $work 'libcall-contract.so'
         $member = 'lib/riscv64/libcall-contract.so'
         & wsl.exe -- $WslRv64Clang --target=riscv64-linux-gnu -march=rv64gc -O2 -ffreestanding `
-            -nostdlib -shared -fPIC -fuse-ld=lld '-Wl,-Bsymbolic-functions' `
+            -nostdlib -shared -fPIC -fuse-ld=lld '-Wl,-Bsymbolic-functions' -DTEST_RV64_CALL_EVIDENCE `
             "$wslRepo/tests/fixtures/acceptance-compiler.c" -o "$wslWork/libcall-contract.so"
         if ($LASTEXITCODE -ne 0) { throw 'could not build the RV64 APK member' }
         $symbols = @(& wsl.exe -- readelf -Ws "$wslWork/libcall-contract.so")
@@ -219,7 +219,12 @@ try {
             }
         }
         [IO.File]::WriteAllLines($contractPath, [string[]]@($header, $digest, "$target|mix|i64|i64"))
-        Write-Host 'RV64 APK direct call ABI: ok (SHA-256, exact target, a0, native build and rejected mismatches)'
+        $report = @(& $cli decompile-native $apk $member call_stale_register $refused --call-abi $contractPath)
+        if ($LASTEXITCODE -ne 1 -or -not ($report -cmatch 'unresolved call register 0') -or
+                (Test-Path -LiteralPath $refused)) {
+            throw 'RV64 contract treated arithmetic on a clobbered register as a defined value'
+        }
+        Write-Host 'RV64 APK direct call ABI: ok (SHA-256, exact target, a0, native build and rejected clobbers)'
         if ($WslRv64Objdump) {
             & wsl.exe -- $WslRv64Clang --target=riscv64-linux-gnu -march=rv64gc -O2 -ffreestanding `
                 -fPIC -nostdlib -static -fuse-ld=lld -DTEST_SUM_CALLS `
