@@ -129,6 +129,10 @@ Switch dispatch compares the signed selector with the decoded case keys
 and preserves the bytecode default destination. Keys that share a
 destination share a predecessor at that block's phis.
 
+Use [Dalvik shared-library packaging](repackaging.md#package-a-reconstructed-dalvik-method)
+to build the exported subset as a Linux x86-64 `.so` and call it through
+the repository's checked integer ABI.
+
 ## Compare with Android build tools
 
 From the repository root with a JDK and Android build tools available:

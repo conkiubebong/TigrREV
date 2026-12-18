@@ -1,5 +1,39 @@
 # Candidate shared-library packaging
 
+## Package a reconstructed Dalvik method
+
+```powershell
+.\scripts\package-dex-scalar.ps1 -InputPath work\app.apk -DexMember classes2.dex -CodeOffset 400 -ProjectDir work\dex-package -OutputPath work\libscalar.so
+```
+
+Omit `-DexMember` for a standalone DEX. Get the decimal method offset from
+`symbols` or the member's `dex-symbols` report. The script exports the
+method, derives its function name and arity from the validated DEX
+prototype, and packages it with the Linux x86-64 library builder.
+[Dalvik export subset](dex.md#export-a-scalar-method-to-tigr)
+
+The C-facing contract is `tigrrev-i64/1`, with zero to four `int64_t`
+arguments and one `int64_t` result. The generated function takes the low
+32 bits of each input and sign-extends the Dalvik integer result. The
+artifact includes the function symbol, `tigr_i64_contract`, and
+`tigr_i64_call_0`. The `.dex-origin.txt` sidecar records the input and
+DEX member digests, method offset, source hash and library hash. The
+`.abi-manifest.txt` sidecar records the ELF and symbol verification.
+
+Use the function name and contract from the origin manifest to replay a
+CSV in WSL. Each row contains the integer arguments followed by the
+expected result. Both the direct export and checked callback are called
+for every row.
+
+```text
+python3 scripts/candidate_abi_harness.py --cases SO FUNCTION CONTRACT ARITY CSV
+```
+
+This packaging path uses the Linux x86-64 ELF target. The installed
+DaoMai 0.2.29 rejects Android shared-library emission.
+
+## Package existing Tigr source
+
 TigrRev now has a deliberately narrow packaging contract for reconstructed
 functions:
 
