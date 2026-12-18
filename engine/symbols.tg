@@ -1,6 +1,6 @@
 """Bounded ELF symbol-table parsing for function and data provenance."""
 
-from engine.binary import (BinaryInfo, SectionInfo, dex_range_valid, inspect_bytes, read_u16,
+from engine.binary import (BinaryInfo, SectionInfo, dex_range_valid, elf_section_table, inspect_bytes, read_u16,
                            read_u32, read_u64)
 from formats.dex_code import DexCodeItem, DexCursor, read_dex_code_item
 from engine.macho_exports import read_macho_exports
@@ -139,21 +139,10 @@ def macho_symbol_binding(value: int) -> str:
 
 
 def elf_sections(data: list[int], info: BinaryInfo) -> list[ElfSection]:
-    if info.format != "ELF":
+    if info.format != "ELF" or not info.elf_section_headers:
         return []
-    if info.bits == 64:
-        section_offset: int = read_u64(data, 40)
-        entry_size: int = read_u16(data, 58)
-        count: int = read_u16(data, 60)
-    elif info.bits == 32:
-        section_offset = read_u32(data, 32)
-        entry_size = read_u16(data, 46)
-        count = read_u16(data, 48)
-    else:
-        return []
-    if section_offset < 0 or entry_size < 40 or count < 0 or count > 4096:
-        return []
-    if section_offset + entry_size * count > len(data):
+    section_offset, entry_size, count = elf_section_table(data, info.bits)
+    if count == 0 or count > 4096:
         return []
     result: list[ElfSection] = []
     for i in range(count):
@@ -172,7 +161,7 @@ def elf_sections(data: list[int], info: BinaryInfo) -> list[ElfSection]:
         if section_type < 0 or offset < 0 or size < 0 or link < 0 \
                 or symbol_entry_size < 0:
             return []
-        if offset + size > len(data) and section_type != 8:
+        if size > 0 and offset > len(data) - size and section_type != 8:
             return []
         result.append(ElfSection(section_type, offset, size, link,
                                  symbol_entry_size))

@@ -1,4 +1,5 @@
 from engine.binary import inspect_bytes
+from engine.symbols import elf_sections
 
 
 def put_u16(data: list[int], offset: int, value: int) -> None:
@@ -16,7 +17,7 @@ def put_u64(data: list[int], offset: int, value: int) -> None:
         data[offset + index] = (value // (256 ** index)) & 255
 
 
-def test_elf_without_section_headers_uses_load_segments() -> None:
+def elf_with_load_segment() -> list[int]:
     data: list[int] = []
     data.resize(256)
     data[0] = 0x7F
@@ -36,6 +37,11 @@ def test_elf_without_section_headers_uses_load_segments() -> None:
     put_u64(data, 80, 0x1000)
     put_u64(data, 96, 128)
     put_u64(data, 104, 128)
+    return data
+
+
+def test_elf_without_section_headers_uses_load_segments() -> None:
+    data: list[int] = elf_with_load_segment()
     info = inspect_bytes(data)
     assert info.format == "ELF"
     assert info.machine == "arm64"
@@ -44,5 +50,69 @@ def test_elf_without_section_headers_uses_load_segments() -> None:
     assert info.sections[0].flags & 4 != 0
 
 
+def test_elf64_untrusted_section_table() -> None:
+    data: list[int] = elf_with_load_segment()
+    data.resize(512)
+    put_u64(data, 40, 256)
+    put_u16(data, 58, 64)
+    put_u16(data, 60, 3)
+    # Section 1 is executable and section 2 describes zero-filled memory.
+    put_u32(data, 324, 1)
+    put_u64(data, 328, 6)
+    put_u64(data, 336, 0x1070)
+    put_u64(data, 344, 112)
+    put_u64(data, 352, 4)
+    put_u32(data, 388, 8)
+    put_u64(data, 400, 0x3000)
+    put_u64(data, 408, 4096)
+    put_u64(data, 416, 32)
+    info = inspect_bytes(data)
+    assert info.elf_section_headers and len(info.sections) == 3
+    assert info.sections[1].file_size == 4 and info.sections[1].flags & 4 != 0
+    assert info.sections[2].file_size == 0 and info.sections[2].size == 32
+    assert len(elf_sections(data, info)) == 3
+
+    put_u16(data, 58, 40)  # An ELF32 stride cannot describe an ELF64 table.
+    info = inspect_bytes(data)
+    assert not info.elf_section_headers and info.sections[0].name == "LOAD#0"
+    assert len(elf_sections(data, info)) == 0
+    put_u16(data, 58, 64)
+    put_u64(data, 344, 510)  # Two bytes of a four-byte section lie past EOF.
+    info = inspect_bytes(data)
+    assert not info.elf_section_headers and len(info.sections) == 1
+    assert info.sections[0].name == "LOAD#0"
+    assert len(elf_sections(data, info)) == 0
+
+    put_u64(data, 344, 112)
+    put_u64(data, 336, 9223372036854775806)  # The virtual range wraps.
+    info = inspect_bytes(data)
+    assert not info.elf_section_headers and info.sections[0].name == "LOAD#0"
+    put_u16(data, 56, 0)
+    info = inspect_bytes(data)
+    assert info.format == "unknown"
+
+
+def test_elf32_section_address_limit() -> None:
+    data: list[int] = []
+    data.resize(192)
+    data[:6] = [0x7F, 0x45, 0x4C, 0x46, 1, 1]
+    put_u16(data, 18, 40)
+    put_u32(data, 32, 64)
+    put_u16(data, 46, 40)
+    put_u16(data, 48, 2)
+    put_u32(data, 108, 1)
+    put_u32(data, 112, 6)
+    put_u32(data, 116, 0xFFFFFFFC)
+    put_u32(data, 120, 144)
+    put_u32(data, 124, 4)
+    info = inspect_bytes(data)
+    assert info.elf_section_headers and info.sections[1].size == 4
+    put_u32(data, 124, 5)
+    info = inspect_bytes(data)
+    assert info.format == "unknown"
+
+
 test_elf_without_section_headers_uses_load_segments()
+test_elf64_untrusted_section_table()
+test_elf32_section_address_limit()
 print("ELF program-header tests: ok")

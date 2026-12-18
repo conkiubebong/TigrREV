@@ -32,6 +32,7 @@ class BinaryInfo:
     function_starts: list[int]
     function_starts_source: str
     function_starts_error: str
+    elf_section_headers: bool
 
     def __init__(self, format: str, bits: int, machine: str, entry: int,
                  sections: list[SectionInfo]) -> None:
@@ -43,6 +44,7 @@ class BinaryInfo:
         self.function_starts = []
         self.function_starts_source = "macho-function-start"
         self.function_starts_error = ""
+        self.elf_section_headers = False
 
 
 def unknown() -> BinaryInfo:
@@ -215,6 +217,7 @@ def elf_program_sections(data: list[int], bits: int, machine: str,
     if program_count == 0:
         return unknown()
     sections: list[SectionInfo] = []
+    address_limit: int = 4294967296 if bits == 32 else 9223372036854775807
     for index in range(program_count):
         header: int = program_offset + index * program_entry_size
         program_type: int = read_u32(data, header)
@@ -234,7 +237,7 @@ def elf_program_sections(data: list[int], bits: int, machine: str,
             flags = read_u32(data, header + 24)
         if file_offset < 0 or file_size < 0 or memory_size < file_size \
                 or file_offset > len(data) - file_size or address < 0 \
-                or memory_size <= 0 or address > 9223372036854775807 - memory_size:
+                or memory_size <= 0 or address > address_limit - memory_size:
             continue
         mapped_flags: int = 0
         if flags & 4 != 0:
@@ -249,6 +252,20 @@ def elf_program_sections(data: list[int], bits: int, machine: str,
     if len(sections) == 0:
         return unknown()
     return BinaryInfo("ELF", bits, machine, entry, sections)
+
+
+def elf_section_table(data: list[int], bits: int) -> tuple[int, int, int]:
+    minimum_header: int = 64 if bits == 64 else 52
+    minimum_record: int = 64 if bits == 64 else 40
+    if (bits != 64 and bits != 32) or len(data) < minimum_header:
+        return -1, 0, 0
+    offset: int = read_nonnegative_u64(data, 40) if bits == 64 else read_u32(data, 32)
+    stride: int = read_u16(data, 58) if bits == 64 else read_u16(data, 46)
+    count: int = read_u16(data, 60) if bits == 64 else read_u16(data, 48)
+    if offset < minimum_header or stride < minimum_record or count <= 0 \
+            or offset > len(data) - stride * count:
+        return -1, 0, 0
+    return offset, stride, count
 
 
 def inspect_elf(data: list[int]) -> BinaryInfo:
@@ -274,14 +291,9 @@ def inspect_elf(data: list[int]) -> BinaryInfo:
     entry: int = read_nonnegative_u64(data, 24) if bits == 64 else read_u32(data, 24)
     if entry < 0:
         return unknown()
-    section_offset: int = read_nonnegative_u64(data, 40) if bits == 64 else read_u32(data, 32)
-    section_entry_size: int = read_u16(data, 58) if bits == 64 else read_u16(data, 46)
-    section_count: int = read_u16(data, 60) if bits == 64 else read_u16(data, 48)
+    section_offset, section_entry_size, section_count = elf_section_table(data, bits)
     string_table_index: int = read_u16(data, 62) if bits == 64 else read_u16(data, 50)
-    if section_offset < 0 or section_count < 0:
-        return unknown()
-    if section_count == 0 or section_entry_size < 40 \
-            or section_offset > len(data) - section_entry_size * section_count:
+    if section_count == 0:
         return elf_program_sections(data, bits, machine, entry)
     string_offset: int = -1
     string_size: int = -1
@@ -299,6 +311,7 @@ def inspect_elf(data: list[int]) -> BinaryInfo:
             string_offset = -1
             string_size = -1
     sections: list[SectionInfo] = []
+    address_limit: int = 4294967296 if bits == 32 else 9223372036854775807
     for i in range(section_count):
         header: int = section_offset + i * section_entry_size
         section_name_offset: int = read_u32(data, header)
@@ -318,9 +331,15 @@ def inspect_elf(data: list[int]) -> BinaryInfo:
                                      section_name_offset)
         if name == "":
             name = "section#" + str(i)
-        file_size: int = 0 if read_u32(data, header + 4) == 8 else size  # SHT_NOBITS
+        section_type: int = read_u32(data, header + 4)
+        file_size: int = 0 if section_type == 8 else size  # SHT_NOBITS
+        if size < 0 or address < 0 or address > address_limit - size \
+                or file_offset < 0 or (file_size > 0 and file_offset > len(data) - file_size):
+            return elf_program_sections(data, bits, machine, entry)
         sections.append(SectionInfo(name, address, size, file_offset, file_size, flags))
-    return BinaryInfo("ELF", bits, machine, entry, sections)
+    info: BinaryInfo = BinaryInfo("ELF", bits, machine, entry, sections)
+    info.elf_section_headers = True
+    return info
 
 
 def inspect_wasm(data: list[int]) -> BinaryInfo:

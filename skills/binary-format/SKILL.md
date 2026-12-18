@@ -5,6 +5,11 @@ description: Establish executable format, machine, file bounds and virtual-addre
 
 Use the format loader and verify file-backed byte bounds separately from virtual ranges. Record the mapping used for each decoded window. Reject truncated or ambiguous mappings. Add malformed fixtures where a loader rule changes.
 
+Use the class-specific full record size to bound ELF section-header tables.
+Keep `SHT_NOBITS` virtual coverage separate from stored bytes. If inspection
+falls back to `PT_LOAD`, use the same provenance when reading symbols and
+relocations so they cannot reopen the discarded section table.
+
 For Mach-O universal analysis, validate the entire slice table, then use a
 bounded view of the selected image for every analysis step. Keep file
 offsets relative to that image and record the slice index, architecture and

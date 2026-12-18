@@ -1,4 +1,5 @@
 from engine.elf_exports import ElfExportComparison, elf_export_names, read_elf_jni_exports
+from engine.symbols import parse_symbols
 
 
 def put32(data: list[int], offset: int, value: int) -> None:
@@ -72,6 +73,24 @@ def test_sectionless_dynamic_jni_exports() -> None:
     assert len(overlong.names) == 0
 
 
+def test_dynamic_symbols_with_rejected_section_table() -> None:
+    data = dynamic_jni_fixture(True)
+    data.resize(640)
+    put32(data, 68, 5)
+    put32(data, 104, 432)
+    put32(data, 320, 4096 + 384)
+    put32(data, 40, 512)
+    data[58] = 64
+    data[60] = 2
+    put32(data, 580, 1)
+    put32(data, 584, 6)
+    put32(data, 592, 4096)
+    put32(data, 600, 639)
+    put32(data, 608, 4)
+    symbols = parse_symbols(data)
+    assert len(symbols) == 2 and symbols[1].name == "Java_T_f"
+
+
 def test_generic_names_and_visibility() -> None:
     data: list[int] = dynamic_jni_fixture(False)
     data[316] = 0x21  # Weak object.
@@ -110,5 +129,6 @@ def test_generic_names_and_visibility() -> None:
 
 
 test_sectionless_dynamic_jni_exports()
+test_dynamic_symbols_with_rejected_section_table()
 test_generic_names_and_visibility()
 print("ELF sectionless dynamic export tests: ok")
