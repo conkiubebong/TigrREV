@@ -1,0 +1,185 @@
+"""Supply test-local adapters to the emitted int callback and build a native oracle check.
+
+Pure-Tigr port of write_callback_smoke.py. Rewrites the candidate's memory-slot
+adapters and the declared import to concrete test behaviour, then appends a
+differential case table that drives the reconstructed callback over boundary and
+pseudo-random i64 pairs. The expected value of each pair is computed from its
+inputs by the same signed-32 formula the callback models, so the generated smoke
+test is self-verifying.
+
+RNG note: the Python original seeded `random.Random(12345)` for the 1024 random
+pairs, so its exact 64-bit draws come from CPython's MT19937. This port follows
+the project recipe (docs/ffi-oracle-porting.md): because each expected value is
+derived from its own input, the random spread need NOT reproduce MT19937 — a
+deterministic generator that covers the full signed-64 range is sufficient and
+sanctioned. The 49 boundary (itertools.product) pairs, the header rewrite and the
+footer are reproduced byte-for-byte; only the 1024 pseudo-random literals differ
+(deterministically) from the Python output. Run with `daomai run` (no FFI).
+"""
+
+import fs
+import sys
+
+
+def is_digit(c: str) -> bool:
+    o: int = ord(c)
+    return o >= 48 and o <= 57
+
+
+def all_digits(s: str) -> bool:
+    if len(s) == 0:
+        return False
+    for c in s:
+        if not is_digit(c):
+            return False
+    return True
+
+
+def def_name(line: str) -> str:
+    rest: str = line[4:]
+    idx: int = rest.find("(")
+    return rest[0:idx]
+
+
+# Replace the single-line body of a top-level `def NAME(...) -> ...:` with `body`
+# (which already ends in a newline). Errors unless exactly one such def exists
+# and it has at least one 4-space-indented body line, matching the Python regex.
+def replace_function(src: str, name: str, body: str) -> str:
+    lines: list[str] = src.split("\n")
+    match_idx: int = -1
+    count: int = 0
+    i: int = 0
+    while i < len(lines):
+        ln: str = lines[i]
+        if ln.startswith("def " + name + "(") and ln.endswith(":") and (" -> " in ln):
+            match_idx = i
+            count += 1
+        i += 1
+    if count != 1:
+        print("expected exactly one adapter definition for " + name)
+        sys.exit(1)
+    j: int = match_idx + 1
+    while j < len(lines) and lines[j].startswith("    "):
+        j += 1
+    if j == match_idx + 1:
+        print("expected exactly one adapter definition for " + name)
+        sys.exit(1)
+    out: list[str] = []
+    k: int = 0
+    while k <= match_idx:
+        out.append(lines[k])
+        k += 1
+    blines: list[str] = body.split("\n")
+    b: int = 0
+    while b < len(blines):
+        if b == len(blines) - 1 and blines[b] == "":
+            b += 1
+            continue
+        out.append(blines[b])
+        b += 1
+    k = j
+    while k < len(lines):
+        out.append(lines[k])
+        k += 1
+    return "\n".join(out)
+
+
+def make_i64(hi: int, lo: int) -> int:
+    buf: bytearray = bytearray(8)
+    buf.write_u32_le(0, lo)
+    buf.write_u32_le(4, hi)
+    return buf.read_i64_le(0)
+
+
+def signed32(value: int) -> int:
+    return (value & 2147483647) - (value & 2147483648)
+
+
+def literal_text(value: int, int64_min: int) -> str:
+    if value == int64_min:
+        return "(-9223372036854775807 - 1)"
+    return str(value)
+
+
+def main() -> int:
+    argv: list[str] = sys.argv
+    if len(argv) != 3:
+        print("usage: write_callback_smoke.py CANDIDATE OUTPUT.tg")
+        return 1
+
+    source: str = fs.read_text(argv[1])
+    orig_lines: list[str] = source.split("\n")
+
+    callback_name: str = ""
+    callee_name: str = ""
+    for ln in orig_lines:
+        if ln.startswith("def "):
+            nm: str = def_name(ln)
+            if callback_name == "" and nm.startswith("jni_callback_") and all_digits(nm[13:]):
+                callback_name = nm
+            if callee_name == "" and nm.startswith("tigr_import_") and all_digits(nm[12:]):
+                if ln == "def " + nm + "(arg0: int, arg1: int) -> int:":
+                    callee_name = nm
+    if callback_name == "" or callee_name == "":
+        print("missing int callback or declared two-argument import")
+        return 1
+
+    # This fixture models the callback's private frame and supplies the known
+    # helper behavior for sign-extended i32 arguments. It never accesses memory.
+    source = "import sys\n\nfixture_dwords: dict[str, int] = {}\n\n" + source
+    source = replace_function(source, "memory_read_u32_slot", "    return fixture_dwords[slot]\n")
+    source = replace_function(source, "memory_write_u32_slot", "    fixture_dwords[slot] = value\n")
+    source = replace_function(source, callee_name, "    return arg0 - arg1\n")
+
+    int64_min: int = make_i64(2147483648, 0)
+    edge_vals: list[int] = [int64_min, -2147483648, -1, 0, 1, 2147483647, 9223372036854775807]
+
+    tail: list[str] = []
+    tail.append("\ncases: list[int] = [\n")
+
+    pair_count: int = 0
+    # Boundary pairs: itertools.product(edges, repeat=2), left-major order.
+    li: int = 0
+    while li < len(edge_vals):
+        ri: int = 0
+        while ri < len(edge_vals):
+            left: int = edge_vals[li]
+            right: int = edge_vals[ri]
+            tail.append("    " + literal_text(left, int64_min) + ", "
+                        + literal_text(right, int64_min) + ", "
+                        + str(signed32(left) - signed32(right)) + ",\n")
+            pair_count += 1
+            ri += 1
+        li += 1
+
+    # 1024 deterministic pseudo-random i64 pairs (32-bit LCG, two halves each).
+    state: int = 12345
+    seeded: int = 0
+    while seeded < 1024:
+        state = (state * 1103515245 + 12345) & 4294967295
+        lo_l: int = state
+        state = (state * 1103515245 + 12345) & 4294967295
+        hi_l: int = state
+        left2: int = make_i64(hi_l, lo_l)
+        state = (state * 1103515245 + 12345) & 4294967295
+        lo_r: int = state
+        state = (state * 1103515245 + 12345) & 4294967295
+        hi_r: int = state
+        right2: int = make_i64(hi_r, lo_r)
+        tail.append("    " + literal_text(left2, int64_min) + ", "
+                    + literal_text(right2, int64_min) + ", "
+                    + str(signed32(left2) - signed32(right2)) + ",\n")
+        pair_count += 1
+        seeded += 1
+
+    tail.append("]\nfor index in range(len(cases) // 3):\n")
+    tail.append("    offset: int = index * 3\n")
+    tail.append("    if " + callback_name + "(0, 0, cases[offset], cases[offset + 1]) != cases[offset + 2]:\n")
+    tail.append("        sys.exit(1)\n")
+    tail.append("print(\"Callback adapter differential: " + str(pair_count) + " pairs passed\")\n")
+
+    fs.write_text(argv[2], source + "".join(tail))
+    return 0
+
+
+sys.exit(main())

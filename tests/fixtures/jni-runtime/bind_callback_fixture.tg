@@ -1,0 +1,426 @@
+"""Bind the known fixture's private frame and reconstructed scalar helper.
+
+Pure-Tigr port of bind_callback_fixture.py. The Python original parsed the two
+input .tg files with the `ast` module, validated the reconstructed JNI callback
+body against a fixed "verified private frame", and emitted a runtime .tg that
+lowers the dword spills to invocation-local variables.
+
+This port replaces `ast.parse`/`ast.unparse`/`ast.get_source_segment` with a
+small purpose-built scanner and expression canonicalizer for the fixed grammar
+the TigrRev generator emits (top-level `def`s; bodies of assignments, calls and
+one `return`). The canonicalizer reproduces `ast.unparse`'s normalization for
+that grammar: single-quoted strings, redundant parentheses removed, single
+spaces around binary operators. Run with `daomai run` (no FFI), argv matches
+Python: argv[0] is the program, argv[1..4] are the arguments.
+"""
+
+import fs
+import sys
+
+
+@dataclass
+class Parsed:
+    text: str
+    next: int
+
+
+def is_digit(c: str) -> bool:
+    o: int = ord(c)
+    return o >= 48 and o <= 57
+
+
+def is_ident_start(c: str) -> bool:
+    o: int = ord(c)
+    if o >= 65 and o <= 90:
+        return True
+    if o >= 97 and o <= 122:
+        return True
+    return o == 95
+
+
+def is_ident_char(c: str) -> bool:
+    if is_ident_start(c):
+        return True
+    return is_digit(c)
+
+
+def all_digits(s: str) -> bool:
+    if len(s) == 0:
+        return False
+    for c in s:
+        if not is_digit(c):
+            return False
+    return True
+
+
+# Tokenize a single statement line into parallel (kind, text) lists. A '#'
+# outside a string ends the line (drops an inline comment), matching how the
+# AST ignores comments. Strings use double quotes with no escapes here.
+def tokenize(s: str, kinds: list[str], toks: list[str]) -> None:
+    i: int = 0
+    n: int = len(s)
+    while i < n:
+        c: str = s[i]
+        if c == " " or c == "\t":
+            i += 1
+            continue
+        if c == "#":
+            return
+        if c == "\"":
+            i += 1
+            sq: int = i
+            while i < n and s[i] != "\"":
+                i += 1
+            kinds.append("str")
+            toks.append(s[sq:i])
+            i += 1
+            continue
+        if is_ident_start(c):
+            sn: int = i
+            while i < n and is_ident_char(s[i]):
+                i += 1
+            kinds.append("name")
+            toks.append(s[sn:i])
+            continue
+        if is_digit(c):
+            sd: int = i
+            while i < n and is_digit(s[i]):
+                i += 1
+            kinds.append("num")
+            toks.append(s[sd:i])
+            continue
+        kinds.append("op")
+        toks.append(c)
+        i += 1
+
+
+def parse_atom(kinds: list[str], toks: list[str], pos: int) -> Parsed:
+    k: str = kinds[pos]
+    t: str = toks[pos]
+    if k == "num":
+        return Parsed(t, pos + 1)
+    if k == "str":
+        return Parsed("'" + t + "'", pos + 1)
+    if k == "op" and t == "(":
+        inner: Parsed = parse_expr(kinds, toks, pos + 1)
+        return Parsed(inner.text, inner.next + 1)
+    if k == "name":
+        name: str = t
+        p: int = pos + 1
+        if p < len(kinds) and kinds[p] == "op" and toks[p] == "(":
+            p += 1
+            args: list[str] = []
+            if not (kinds[p] == "op" and toks[p] == ")"):
+                a0: Parsed = parse_expr(kinds, toks, p)
+                args.append(a0.text)
+                p = a0.next
+                while p < len(kinds) and kinds[p] == "op" and toks[p] == ",":
+                    an: Parsed = parse_expr(kinds, toks, p + 1)
+                    args.append(an.text)
+                    p = an.next
+            p += 1
+            return Parsed(name + "(" + ", ".join(args) + ")", p)
+        return Parsed(name, p)
+    return Parsed(t, pos + 1)
+
+
+def parse_mul(kinds: list[str], toks: list[str], pos: int) -> Parsed:
+    left: Parsed = parse_atom(kinds, toks, pos)
+    cur: str = left.text
+    p: int = left.next
+    while p < len(kinds) and kinds[p] == "op" and toks[p] == "*":
+        right: Parsed = parse_atom(kinds, toks, p + 1)
+        cur = cur + " * " + right.text
+        p = right.next
+    return Parsed(cur, p)
+
+
+def parse_add(kinds: list[str], toks: list[str], pos: int) -> Parsed:
+    left: Parsed = parse_mul(kinds, toks, pos)
+    cur: str = left.text
+    p: int = left.next
+    while p < len(kinds) and kinds[p] == "op" and (toks[p] == "+" or toks[p] == "-"):
+        op: str = toks[p]
+        right: Parsed = parse_mul(kinds, toks, p + 1)
+        cur = cur + " " + op + " " + right.text
+        p = right.next
+    return Parsed(cur, p)
+
+
+def parse_bitand(kinds: list[str], toks: list[str], pos: int) -> Parsed:
+    left: Parsed = parse_add(kinds, toks, pos)
+    cur: str = left.text
+    p: int = left.next
+    while p < len(kinds) and kinds[p] == "op" and toks[p] == "&":
+        right: Parsed = parse_add(kinds, toks, p + 1)
+        cur = cur + " & " + right.text
+        p = right.next
+    return Parsed(cur, p)
+
+
+def parse_bitxor(kinds: list[str], toks: list[str], pos: int) -> Parsed:
+    left: Parsed = parse_bitand(kinds, toks, pos)
+    cur: str = left.text
+    p: int = left.next
+    while p < len(kinds) and kinds[p] == "op" and toks[p] == "^":
+        right: Parsed = parse_bitand(kinds, toks, p + 1)
+        cur = cur + " ^ " + right.text
+        p = right.next
+    return Parsed(cur, p)
+
+
+def parse_bitor(kinds: list[str], toks: list[str], pos: int) -> Parsed:
+    left: Parsed = parse_bitxor(kinds, toks, pos)
+    cur: str = left.text
+    p: int = left.next
+    while p < len(kinds) and kinds[p] == "op" and toks[p] == "|":
+        right: Parsed = parse_bitxor(kinds, toks, p + 1)
+        cur = cur + " | " + right.text
+        p = right.next
+    return Parsed(cur, p)
+
+
+def parse_expr(kinds: list[str], toks: list[str], pos: int) -> Parsed:
+    return parse_bitor(kinds, toks, pos)
+
+
+# Canonicalize one statement line to its ast.unparse form for this grammar.
+def canon_stmt(line: str) -> str:
+    kinds: list[str] = []
+    toks: list[str] = []
+    tokenize(line, kinds, toks)
+    if len(toks) == 0:
+        return ""
+    if kinds[0] == "name" and toks[0] == "return":
+        e: Parsed = parse_expr(kinds, toks, 1)
+        return "return " + e.text
+    if len(toks) >= 2 and kinds[0] == "name" and kinds[1] == "op" and toks[1] == "=":
+        e2: Parsed = parse_expr(kinds, toks, 2)
+        return toks[0] + " = " + e2.text
+    e3: Parsed = parse_expr(kinds, toks, 0)
+    return e3.text
+
+
+def def_name(line: str) -> str:
+    rest: str = line[4:]
+    idx: int = rest.find("(")
+    return rest[0:idx]
+
+
+# Scan top-level `def`s, recording each function's name, its def line and the
+# line of its last body statement (ast end_lineno; trailing comments/blanks are
+# excluded). Interspersed column-0 comments (e.g. "# block_512:") stay inside
+# the body and do not end it, matching Python's tokenizer.
+def collect_funcs(lines: list[str], names: list[str], starts: list[int], ends: list[int]) -> None:
+    n: int = len(lines)
+    i: int = 0
+    while i < n:
+        line: str = lines[i]
+        if line.startswith("def "):
+            nm: str = def_name(line)
+            j: int = i + 1
+            last: int = i
+            while j < n:
+                lj: str = lines[j]
+                if lj == "":
+                    j += 1
+                    continue
+                if lj.startswith(" ") or lj.startswith("\t"):
+                    if not lj.lstrip().startswith("#"):
+                        last = j
+                    j += 1
+                    continue
+                if lj.lstrip().startswith("#"):
+                    j += 1
+                    continue
+                break
+            names.append(nm)
+            starts.append(i)
+            ends.append(last)
+            i = j
+        else:
+            i += 1
+
+
+def find_func(names: list[str], target: str) -> int:
+    i: int = 0
+    while i < len(names):
+        if names[i] == target:
+            return i
+        i += 1
+    return -1
+
+
+def segment(lines: list[str], start: int, endstmt: int) -> str:
+    parts: list[str] = []
+    k: int = start
+    while k <= endstmt:
+        parts.append(lines[k])
+        k += 1
+    return "\n".join(parts)
+
+
+# Raw indented code statement lines of a function (comments/blanks excluded),
+# in order: the AST body statement list for this grammar (one line each).
+def body_stmts(lines: list[str], start: int, endstmt: int, out: list[str]) -> None:
+    k: int = start + 1
+    while k <= endstmt:
+        lj: str = lines[k]
+        if lj.startswith(" ") or lj.startswith("\t"):
+            stripped: str = lj.lstrip()
+            if stripped != "" and not stripped.startswith("#"):
+                out.append(lj)
+        k += 1
+
+
+def slot_local(slotval: str) -> str:
+    if slotval == "stack-20":
+        return "slot_left"
+    if slotval == "stack-24":
+        return "slot_right"
+    return "slot_" + slotval
+
+
+def fail(message: str) -> None:
+    print(message)
+    sys.exit(1)
+
+
+def main() -> int:
+    argv: list[str] = sys.argv
+    mode: str = ""
+    if len(argv) == 5:
+        mode = argv[1]
+    if len(argv) != 5 or (mode != "int" and mode != "long"):
+        print("usage: bind_callback_fixture.py int|long CALLBACK.tg HELPER.tg OUTPUT.tg")
+        return 1
+
+    source: str = fs.read_text(argv[2])
+    helper: str = fs.read_text(argv[3])
+    src_lines: list[str] = source.split("\n")
+    hlp_lines: list[str] = helper.split("\n")
+
+    src_names: list[str] = []
+    src_start: list[int] = []
+    src_end: list[int] = []
+    collect_funcs(src_lines, src_names, src_start, src_end)
+
+    hlp_names: list[str] = []
+    hlp_start: list[int] = []
+    hlp_end: list[int] = []
+    collect_funcs(hlp_lines, hlp_names, hlp_start, hlp_end)
+
+    # Exactly one jni_callback_<n> and one tigr_import_<n> among the callback
+    # source's top-level functions.
+    cb_index: int = -1
+    cb_count: int = 0
+    imp_name: str = ""
+    imp_count: int = 0
+    i: int = 0
+    while i < len(src_names):
+        nm: str = src_names[i]
+        if nm.startswith("jni_callback_") and all_digits(nm[13:]):
+            cb_index = i
+            cb_count += 1
+        if nm.startswith("tigr_import_") and all_digits(nm[12:]):
+            imp_name = nm
+            imp_count += 1
+        i += 1
+    if cb_count != 1 or imp_count != 1:
+        fail("expected one fixture callback and one declared import")
+
+    # The verified private frame. arguments differ by width.
+    frame_setup: list[str] = [
+        "stack_push(frame_entry)",
+        "rbp_v1 = stack_entry",
+        "rsp_v1 = stack_entry - 32",
+        "memory_write_slot('stack-8', arg_rdi)",
+        "memory_write_slot('stack-16', arg_rsi)",
+    ]
+    arguments: list[str] = []
+    if mode == "int":
+        arguments.append("memory_write_u32_slot('stack-20', arg_rdx & 4294967295)")
+        arguments.append("memory_write_u32_slot('stack-24', arg_rcx & 4294967295)")
+        arguments.append("rdi_v1 = sign_extend_i32(memory_read_u32_slot('stack-20'))")
+        arguments.append("rsi_v1 = sign_extend_i32(memory_read_u32_slot('stack-24'))")
+    else:
+        arguments.append("memory_write_slot('stack-24', arg_rdx)")
+        arguments.append("memory_write_slot('stack-32', arg_rcx)")
+        arguments.append("rdi_v1 = arg_rdx")
+        arguments.append("rsi_v1 = arg_rcx")
+
+    expected: list[str] = []
+    for line in frame_setup:
+        expected.append(line)
+    for line in arguments:
+        expected.append(line)
+    expected.append("rax_v1 = " + imp_name + "(rdi_v1, rsi_v1)")
+    expected.append("rsp_v2 = rsp_v1 + 32")
+    expected.append("rbp_v2 = stack_pop()")
+    expected.append("return rax_v1")
+
+    # Canonicalize the callback body and check it against the expected frame.
+    raw_body: list[str] = []
+    body_stmts(src_lines, src_start[cb_index], src_end[cb_index], raw_body)
+    body_canon: list[str] = []
+    for s in raw_body:
+        body_canon.append(canon_stmt(s))
+
+    matched: bool = len(body_canon) >= len(expected)
+    if matched:
+        j: int = 0
+        while j < len(expected):
+            if body_canon[j] != expected[j]:
+                matched = False
+            j += 1
+    if matched:
+        k: int = len(expected)
+        while k < len(body_canon):
+            if body_canon[k] != "nop" and body_canon[k] != "nop()":
+                matched = False
+            k += 1
+    if not matched:
+        fail("fixture callback no longer matches the verified private frame")
+
+    # Assemble the lowered callback.
+    export: str = "tigr_jni_callback_" + mode
+    cblines: list[str] = []
+    cblines.append("def " + export + "(arg_rdi: int, arg_rsi: int, arg_rdx: int, arg_rcx: int) -> int:")
+
+    parts: list[str] = []
+    if mode == "int":
+        se_index: int = find_func(src_names, "sign_extend_i32")
+        parts.append(segment(src_lines, src_start[se_index], src_end[se_index]))
+        # Lower the two private dword spills (body statements 5 and 6) to locals.
+        spill: int = 5
+        while spill < 7:
+            stmt: str = raw_body[spill]
+            k2: list[str] = []
+            t2: list[str] = []
+            tokenize(stmt, k2, t2)
+            slotval: str = t2[2]
+            value_expr: Parsed = parse_expr(k2, t2, 4)
+            cblines.append("    " + slot_local(slotval) + ": int = " + value_expr.text)
+            spill += 1
+        # instructions = arguments[2:] with the dword reads lowered to locals.
+        instr0: str = arguments[2].replace("memory_read_u32_slot('stack-20')", slot_local("stack-20"))
+        instr1: str = arguments[3].replace("memory_read_u32_slot('stack-24')", slot_local("stack-24"))
+        cblines.append("    " + instr0)
+        cblines.append("    " + instr1)
+    else:
+        cblines.append("    " + arguments[2])
+        cblines.append("    " + arguments[3])
+    cblines.append("    rax_v1 = jni_subtract(rdi_v1, rsi_v1)")
+    cblines.append("    return rax_v1")
+
+    ws_index: int = find_func(hlp_names, "wrap_sub_i64")
+    js_index: int = find_func(hlp_names, "jni_subtract")
+    parts.append(segment(hlp_lines, hlp_start[ws_index], hlp_end[ws_index]))
+    parts.append(segment(hlp_lines, hlp_start[js_index], hlp_end[js_index]))
+    parts.append("\n".join(cblines))
+
+    fs.write_text(argv[4], "\n\n".join(parts) + "\n")
+    return 0
+
+
+sys.exit(main())
