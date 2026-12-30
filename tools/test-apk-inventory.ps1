@@ -932,19 +932,20 @@ try {
             $runOracle = 'import pathlib, subprocess, sys; pathlib.Path(sys.argv[2]).write_bytes(subprocess.check_output(sys.argv[3:]))'
             & wsl.exe -- python3 -c $runOracle _ "$wslWork/sum-results.bin" qemu-riscv64 "$wslWork/rv64-sum-original"
             if ($LASTEXITCODE -ne 0) { throw 'native RV64 sum reference failed under QEMU' }
-            # The `bind` action stays on the Python oracle: it is an
-            # ast.parse/ast.walk/ast.unparse source-to-source rewrite of a
-            # Python-syntax candidate, which needs a full Python parser+unparser
-            # and is not portable to pure Tigr (verify-rv64-memory.tg refuses it).
-            $verifier = "$wslRepo/tests/fixtures/verify-rv64-memory.py"
-            & wsl.exe -- python3 $verifier bind "$wslWork/rv64-bound.tg" `
+            # `bind` ported to pure Tigr: a self-contained Python-subset parser
+            # + line-surgery in verify-rv64-memory.tg reproduces the ast rewrite
+            # byte-for-byte (validated vs the old .py on both --function modes and
+            # every reject branch). Built native because the file's verify path
+            # declares @extern (interpreter refuses those); Resolve-TgOracle caches.
+            $rv64Verify = Resolve-TgOracle $wslRepo 'tests/fixtures/verify-rv64-memory.tg' 'tigrrev-verify-rv64-memory'
+            & wsl.exe -- $rv64Verify bind "$wslWork/rv64-bound.tg" `
                 "$wslWork/sum-runtime.tg" --function sum_calls
             if ($LASTEXITCODE -ne 0) { throw 'sum runtime adapter rejected the candidate' }
             $altered = $source.Replace('memory[x2, 24]', 'memory[x2, 20]')
             [IO.File]::WriteAllText((Join-Path $work 'bad-frame.tg'), $altered)
             $expectFrameReject = 'import subprocess, sys; result = subprocess.run(sys.argv[2:], capture_output=True, text=True); sys.exit(0 if result.returncode == 1 and sys.argv[1] in result.stderr else 1)'
             & wsl.exe -- python3 -c $expectFrameReject 'sum_calls no longer has the verified private frame' `
-                python3 $verifier bind "$wslWork/bad-frame.tg" `
+                $rv64Verify bind "$wslWork/bad-frame.tg" `
                 "$wslWork/bad-runtime.tg" --function sum_calls
             if ($LASTEXITCODE -ne 0 -or (Test-Path -LiteralPath (Join-Path $work 'bad-runtime.tg'))) {
                 throw 'sum runtime adapter did not report the expected frame rejection'

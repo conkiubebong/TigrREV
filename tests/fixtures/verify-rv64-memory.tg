@@ -13,12 +13,17 @@ Native build only (FFI):
       --path modules/tigr_posix -o OUT
   ./OUT verify RESULTS.bin LIBRARY.so [--function indexed_load|sum_calls]
 
-NOT PORTED: the `bind` action. In the Python original it is an ast.parse /
-ast.walk / ast.unparse source-to-source rewrite of a Python-syntax candidate
-(injecting the memory adapter and splicing out the private ABI frame). That
-needs a full Python parser+unparser and cannot be reproduced in pure Tigr; the
-action is refused here with a clear message. Native sys.argv excludes the
-program name.
+The `bind` action is also ported, with a small Python-subset parser (classes
+PyStmt/PyFunc + parse_functions below). The candidate source emitted by
+`tigrrev export-tigr` is canonical (one statement per physical line, 4-space
+indent), so the parser only needs: top-level `def` headers (name, raw arg text,
+return annotation), each function's body statements with their 1-based line
+ranges, plus an `ast.unparse`-faithful canonicaliser (the one normalisation that
+matters is double-quoted string literals -> single-quoted, as ast.unparse does).
+The rewrite itself (inject the memory adapter, splice out the private ABI frame)
+is pure line surgery over splitlines(keepends=True), byte-identical to the
+Python original. Native sys.argv excludes the program name (bind is run from the
+same native build as verify).
 """
 
 import sys
@@ -49,6 +54,36 @@ def call_cb(code: int, a: i64, b: i64, ptr: int, n: i32) -> i32:
 
 GUEST_BASE: int = 4294967296      # 0x100000000
 MASK: int = 4294967295            # 0xFFFFFFFF
+
+MEMORY_WARNING: str = "# - memory operations require a target runtime adapter"
+
+
+# --- Python-subset parse model (bind only) -----------------------------------
+
+class PyStmt:
+    start: int
+    end: int
+
+    def __init__(self, start: int, end: int) -> None:
+        self.start = start
+        self.end = end
+
+
+class PyFunc:
+    name: str
+    header_line: int
+    end_line: int
+    args_text: str
+    ret_text: str
+    stmts: list[PyStmt]
+
+    def __init__(self) -> None:
+        self.name = ""
+        self.header_line = 0
+        self.end_line = 0
+        self.args_text = ""
+        self.ret_text = ""
+        self.stmts = []
 
 
 def fixture_word(index: int) -> int:
@@ -101,6 +136,704 @@ def load_symbol(handle: int, symbol: str) -> int:
 def fail(msg: str) -> None:
     eprint(msg)
     sys.exit(1)
+
+
+# --- bind: text + parse helpers ----------------------------------------------
+
+def is_word_ch(c: str) -> bool:
+    if c >= "a" and c <= "z":
+        return True
+    if c >= "A" and c <= "Z":
+        return True
+    if c >= "0" and c <= "9":
+        return True
+    if c == "_":
+        return True
+    return False
+
+
+def read_word(s: str, start: int) -> int:
+    i: int = start
+    n: int = len(s)
+    while i < n and is_word_ch(s[i]):
+        i += 1
+    return i
+
+
+def head_word(s: str) -> str:
+    end: int = read_word(s, 0)
+    return s[:end]
+
+
+def is_cont(s: str) -> bool:
+    w: str = head_word(s)
+    return w == "else" or w == "elif" or w == "except" or w == "finally"
+
+
+def indent_of(s: str) -> int:
+    i: int = 0
+    n: int = len(s)
+    while i < n and s[i] == " ":
+        i += 1
+    return i
+
+
+def line_text(raw: str) -> str:
+    if raw.endswith("\r\n"):
+        return raw[:len(raw) - 2]
+    if raw.endswith("\n") or raw.endswith("\r"):
+        return raw[:len(raw) - 1]
+    return raw
+
+
+def splitlines_keep(text: str) -> list[str]:
+    out: list[str] = []
+    cur: str = ""
+    i: int = 0
+    n: int = len(text)
+    while i < n:
+        ch: str = text[i]
+        if ch == "\n":
+            out.append(cur + "\n")
+            cur = ""
+            i += 1
+        elif ch == "\r":
+            if i + 1 < n and text[i + 1] == "\n":
+                out.append(cur + "\r\n")
+                i += 2
+            else:
+                out.append(cur + "\r")
+                i += 1
+            cur = ""
+        else:
+            cur = cur + ch
+            i += 1
+    if cur != "":
+        out.append(cur)
+    return out
+
+
+def content_lines(raw_lines: list[str]) -> list[str]:
+    out: list[str] = []
+    for r in raw_lines:
+        out.append(line_text(r))
+    return out
+
+
+def join_all(raw_lines: list[str]) -> str:
+    out: str = ""
+    for r in raw_lines:
+        out = out + r
+    return out
+
+
+def seq_eq(a: list[str], b: list[str]) -> bool:
+    if len(a) != len(b):
+        return False
+    i: int = 0
+    while i < len(a):
+        if a[i] != b[i]:
+            return False
+        i += 1
+    return True
+
+
+# ast.unparse-faithful canonicalisation for the statements bind compares: the
+# renderer emits double-quoted string literals, ast.unparse prefers single
+# quotes (switching back to double only when the text contains a single quote).
+def canon(s: str) -> str:
+    out: str = ""
+    i: int = 0
+    n: int = len(s)
+    while i < n:
+        ch: str = s[i]
+        if ch == "\"":
+            j: int = i + 1
+            inner: str = ""
+            while j < n and s[j] != "\"":
+                if s[j] == "\\" and j + 1 < n:
+                    inner = inner + s[j] + s[j + 1]
+                    j += 2
+                else:
+                    inner = inner + s[j]
+                    j += 1
+            if inner.find("'") < 0:
+                out = out + "'" + inner + "'"
+            else:
+                out = out + "\"" + inner + "\""
+            i = j + 1
+        elif ch == "'":
+            j = i + 1
+            inner = ""
+            while j < n and s[j] != "'":
+                if s[j] == "\\" and j + 1 < n:
+                    inner = inner + s[j] + s[j + 1]
+                    j += 2
+                else:
+                    inner = inner + s[j]
+                    j += 1
+            out = out + "'" + inner + "'"
+            i = j + 1
+        else:
+            out = out + ch
+            i += 1
+    return out
+
+
+def strip_comment(s: str) -> str:
+    i: int = 0
+    n: int = len(s)
+    while i < n:
+        ch: str = s[i]
+        if ch == "#":
+            return s[:i]
+        if ch == "\"" or ch == "'":
+            q: str = ch
+            i += 1
+            while i < n and s[i] != q:
+                if s[i] == "\\" and i + 1 < n:
+                    i += 2
+                else:
+                    i += 1
+            i += 1
+        else:
+            i += 1
+    return s
+
+
+def split_top_commas(text: str) -> list[str]:
+    parts: list[str] = []
+    depth: int = 0
+    cur: str = ""
+    i: int = 0
+    n: int = len(text)
+    while i < n:
+        ch: str = text[i]
+        if ch == "(" or ch == "[" or ch == "{":
+            depth += 1
+            cur = cur + ch
+        elif ch == ")" or ch == "]" or ch == "}":
+            depth -= 1
+            cur = cur + ch
+        elif ch == "," and depth == 0:
+            parts.append(cur)
+            cur = ""
+        else:
+            cur = cur + ch
+        i += 1
+    if cur != "" or len(parts) > 0:
+        parts.append(cur)
+    return parts
+
+
+def arg_names(text: str) -> list[str]:
+    parts: list[str] = split_top_commas(text)
+    out: list[str] = []
+    for p in parts:
+        colon: int = p.find(":")
+        if colon < 0:
+            out.append(p.strip())
+        else:
+            out.append(p[:colon].strip())
+    return out
+
+
+def is_tigr_local(name: str) -> bool:
+    prefix: str = "tigr_local_"
+    if not name.startswith(prefix):
+        return False
+    rest: str = name[len(prefix):]
+    if len(rest) == 0:
+        return False
+    i: int = 0
+    while i < len(rest):
+        c: str = rest[i]
+        if c < "0" or c > "9":
+            return False
+        i += 1
+    return True
+
+
+# --- bind: parser ------------------------------------------------------------
+
+def build_stmts(clines: list[str], b0: int, b1: int, fn: PyFunc) -> None:
+    k: int = b0
+    while k < b1:
+        c: str = clines[k]
+        stripped: str = c.strip()
+        ind: int = indent_of(c)
+        if stripped == "" or stripped.startswith("#"):
+            k += 1
+            continue
+        if ind == 4 and not is_cont(stripped):
+            start1: int = k + 1
+            end1: int = k + 1
+            m: int = k + 1
+            while m < b1:
+                cm: str = clines[m]
+                sm: str = cm.strip()
+                im: int = indent_of(cm)
+                if sm == "":
+                    m += 1
+                    continue
+                if sm.startswith("#"):
+                    if im > 4:
+                        m += 1
+                        continue
+                    break
+                if im > 4 or (im == 4 and is_cont(sm)):
+                    end1 = m + 1
+                    m += 1
+                    continue
+                break
+            fn.stmts.append(PyStmt(start1, end1))
+            k = m
+        else:
+            k += 1
+
+
+def parse_functions(clines: list[str]) -> list[PyFunc]:
+    funcs: list[PyFunc] = []
+    n: int = len(clines)
+    i: int = 0
+    while i < n:
+        line: str = clines[i]
+        if line.startswith("def "):
+            fn: PyFunc = PyFunc()
+            fn.header_line = i + 1
+            rest: str = line[4:]
+            p: int = rest.find("(")
+            if p >= 0:
+                fn.name = rest[:p].strip()
+                depth: int = 0
+                k2: int = p
+                argend: int = -1
+                while k2 < len(rest):
+                    hch: str = rest[k2]
+                    if hch == "(":
+                        depth += 1
+                    elif hch == ")":
+                        depth -= 1
+                        if depth == 0:
+                            argend = k2
+                            k2 = len(rest)
+                            continue
+                    k2 += 1
+                if argend >= 0:
+                    fn.args_text = rest[p + 1:argend]
+                    after: str = rest[argend + 1:]
+                    arrow: int = after.find("->")
+                    if arrow >= 0:
+                        tail: str = after[arrow + 2:].strip()
+                        if tail.endswith(":"):
+                            tail = tail[:len(tail) - 1].strip()
+                        fn.ret_text = tail
+            j: int = i + 1
+            last_body: int = i + 1
+            while j < n:
+                cj: str = clines[j]
+                sj: str = cj.strip()
+                indj: int = indent_of(cj)
+                if sj == "":
+                    j += 1
+                    continue
+                if indj == 0:
+                    j = j
+                    break
+                last_body = j + 1
+                j += 1
+            fn.end_line = last_body
+            build_stmts(clines, i + 1, j, fn)
+            funcs.append(fn)
+            i = j
+        else:
+            i += 1
+    return funcs
+
+
+def find_index(funcs: list[PyFunc], name: str) -> int:
+    i: int = 0
+    while i < len(funcs):
+        if funcs[i].name == name:
+            return i
+        i += 1
+    return -1
+
+
+def check_dup(funcs: list[PyFunc]) -> None:
+    seen: list[str] = []
+    for f in funcs:
+        for s in seen:
+            if s == f.name:
+                fail("duplicate definition for " + f.name)
+        seen.append(f.name)
+
+
+def stmt_text(clines: list[str], st: PyStmt) -> str:
+    return canon(clines[st.start - 1].strip())
+
+
+def match_mix(core: str, leafname: str) -> bool:
+    n: int = len(core)
+    e1: int = read_word(core, 0)
+    if e1 == 0:
+        return False
+    i: int = e1
+    if not core[i:].startswith(" = "):
+        return False
+    i = i + 3
+    if not core[i:].startswith(leafname):
+        return False
+    i = i + len(leafname)
+    if i >= n or core[i] != "(":
+        return False
+    i = i + 1
+    e2: int = read_word(core, i)
+    if e2 == i:
+        return False
+    i = e2
+    if i >= n or core[i] != ")":
+        return False
+    i = i + 1
+    suffix: str = " # ELF direct call ABI contract: i64 mix(i64)"
+    return core[i:] == suffix
+
+
+def parse_call_args(c: str, lp: int) -> list[str]:
+    depth: int = 0
+    i: int = lp
+    n: int = len(c)
+    args: list[str] = []
+    cur: str = ""
+    started: bool = False
+    while i < n:
+        ch: str = c[i]
+        if ch == "(":
+            depth += 1
+            if depth == 1:
+                started = True
+                i += 1
+                continue
+            cur = cur + ch
+        elif ch == ")":
+            depth -= 1
+            if depth == 0:
+                args.append(cur)
+                i = n
+                continue
+            cur = cur + ch
+        elif ch == "," and depth == 1:
+            args.append(cur)
+            cur = ""
+        else:
+            if started:
+                cur = cur + ch
+        i += 1
+    third: str = ""
+    if len(args) >= 3:
+        third = args[2].strip()
+    return [str(len(args)), third]
+
+
+def count_reads(clines: list[str], entry: PyFunc) -> list[int]:
+    count: int = 0
+    third_ok: int = 0
+    k: int = entry.header_line
+    endk: int = entry.end_line
+    while k <= endk - 1:
+        c: str = strip_comment(clines[k])
+        pos: int = 0
+        scanning: bool = True
+        while scanning:
+            idx: int = c.find("memory_read_u32_at", pos)
+            if idx < 0:
+                scanning = False
+            else:
+                after: int = idx + 18
+                before_ok: bool = (idx == 0) or (not is_word_ch(c[idx - 1]))
+                if before_ok and after < len(c) and c[after] == "(":
+                    count += 1
+                    info: list[str] = parse_call_args(c, after)
+                    if info[0] == "3" and info[1] == "64":
+                        third_ok = 1
+                    else:
+                        third_ok = 0
+                pos = after
+        k += 1
+    return [count, third_ok]
+
+
+def scan_scalar(clines: list[str], fn: PyFunc, leafname: str) -> list[int]:
+    forbidden: list[str] = ["undef", "stack_entry", "return_link", "x2_v1",
+                            "x2_v4", "x1_v3", "x8_v6", "x9_v5", "x18_v4"]
+    allowed: list[str] = [leafname, "memory_read_u32_at", "sign_extend_i32",
+                          "wrap_add_i64"]
+    keywords: list[str] = ["and", "or", "not", "in", "is", "if", "else", "elif",
+                           "while", "for", "return", "None", "True", "False",
+                           "pass", "lambda", "def", "class", "import", "from",
+                           "as", "with", "try", "except", "finally", "raise",
+                           "assert", "global", "nonlocal", "yield", "del",
+                           "break", "continue", "await", "async"]
+    violation: int = 0
+    leaf_count: int = 0
+    s_len: int = len(fn.stmts)
+    idxs: list[int] = []
+    si: int = 5
+    while si < s_len - 6:
+        idxs.append(si)
+        si += 1
+    if s_len >= 1:
+        idxs.append(s_len - 1)
+    for sidx in idxs:
+        st: PyStmt = fn.stmts[sidx]
+        li: int = st.start - 1
+        while li <= st.end - 1:
+            raw: str = strip_comment(clines[li])
+            i: int = 0
+            n: int = len(raw)
+            while i < n:
+                ch: str = raw[i]
+                if ch == "\"" or ch == "'":
+                    q: str = ch
+                    i += 1
+                    while i < n and raw[i] != q:
+                        if raw[i] == "\\" and i + 1 < n:
+                            i += 2
+                        else:
+                            i += 1
+                    i += 1
+                elif ch >= "0" and ch <= "9":
+                    while i < n and is_word_ch(raw[i]):
+                        i += 1
+                elif is_word_ch(ch):
+                    jstart: int = i
+                    while i < n and is_word_ch(raw[i]):
+                        i += 1
+                    word: str = raw[jstart:i]
+                    pp: int = jstart - 1
+                    while pp >= 0 and raw[pp] == " ":
+                        pp -= 1
+                    prevdot: bool = pp >= 0 and raw[pp] == "."
+                    q2: int = i
+                    while q2 < n and raw[q2] == " ":
+                        q2 += 1
+                    is_call: bool = q2 < n and raw[q2] == "("
+                    is_kw: bool = word in keywords
+                    if (not is_kw) and (not prevdot):
+                        if word in forbidden:
+                            violation = 1
+                    if is_call and (not is_kw):
+                        if prevdot:
+                            violation = 1
+                        else:
+                            if word not in allowed:
+                                violation = 1
+                            if word == leafname:
+                                leaf_count += 1
+                else:
+                    i += 1
+            li += 1
+    return [violation, leaf_count]
+
+
+def delete_lines(raw_lines: list[str], a: int, b: int) -> list[str]:
+    out: list[str] = []
+    i: int = 0
+    while i < len(raw_lines):
+        ln: int = i + 1
+        if ln >= a and ln <= b:
+            i += 1
+        else:
+            out.append(raw_lines[i])
+            i += 1
+    return out
+
+
+def build_adapter() -> str:
+    a: str = ""
+    a = a + "def memory_read_u32_at(base: int, displacement: int, address_bits: int) -> int:\n"
+    a = a + "    offset: int = base + displacement - 4294967296\n"
+    a = a + "    if address_bits != 64 or offset < 0 or offset >= 128 or offset % 4 != 0:\n"
+    a = a + "        raise ValueError(\"read outside the fixture word buffer\")\n"
+    a = a + "    index: int = offset // 4\n"
+    a = a + "    edges: list[int] = [0, 1, 2147483647, 2147483648, 2147483649, 4294967294, 4294967295]\n"
+    a = a + "    if index < len(edges):\n"
+    a = a + "        return edges[index]\n"
+    a = a + "    return ((index * 2654435769) ^ 2164195584) & 4294967295\n"
+    return a
+
+
+# --- bind: the rewrite --------------------------------------------------------
+
+def bind_memory(src: str, entryname: str) -> str:
+    raw_lines: list[str] = splitlines_keep(src)
+    clines: list[str] = content_lines(raw_lines)
+    funcs: list[PyFunc] = parse_functions(clines)
+    si: int = find_index(funcs, "memory_read_u32_at")
+    if si < 0:
+        fail("missing memory reader stub")
+        return ""
+    stub: PyFunc = funcs[si]
+    names: list[str] = arg_names(stub.args_text)
+    body_texts: list[str] = []
+    for bst in stub.stmts:
+        body_texts.append(stmt_text(clines, bst))
+    expected_names: list[str] = ["base", "displacement", "address_bits"]
+    expected_body: list[str] = ["return 0"]
+    if (not seq_eq(names, expected_names)) or (not seq_eq(body_texts, expected_body)):
+        fail("unexpected memory adapter signature or body")
+        return ""
+    ei: int = find_index(funcs, entryname)
+    if ei < 0:
+        fail("missing entry function: " + entryname)
+        return ""
+    entry: PyFunc = funcs[ei]
+    cnt: list[int] = count_reads(clines, entry)
+    if cnt[0] != 1 or cnt[1] != 1:
+        fail("expected one RV64 memory read in the candidate")
+        return ""
+    adapter: str = build_adapter()
+    out: str = ""
+    k: int = 0
+    nlines: int = len(raw_lines)
+    while k < nlines:
+        if k == stub.header_line - 1:
+            out = out + adapter
+            k = stub.end_line
+        else:
+            out = out + raw_lines[k]
+            k += 1
+    return out
+
+
+def bind_indexed(inp: str, outp: str) -> None:
+    src: str = fs.read_text(inp)
+    raw_lines: list[str] = splitlines_keep(src)
+    clines: list[str] = content_lines(raw_lines)
+    warns: list[str] = []
+    for c in clines:
+        if c.startswith("# - "):
+            warns.append(c)
+    if len(warns) != 1 or warns[0] != MEMORY_WARNING:
+        fail("expected only the fixture memory adapter warning")
+    funcs: list[PyFunc] = parse_functions(clines)
+    check_dup(funcs)
+    if find_index(funcs, "indexed_load") < 0:
+        fail("missing entry function: indexed_load")
+    out: str = bind_memory(src, "indexed_load")
+    fs.write_text(outp, out)
+
+
+def warn_set_ok(lines: list[str]) -> bool:
+    w2: str = "# - undefined SSA input remains in source"
+    w3: str = "# - conflicting memory values remain at a CFG join"
+    h1: bool = False
+    h2: bool = False
+    h3: bool = False
+    for c in lines:
+        if c == MEMORY_WARNING:
+            h1 = True
+        elif c == w2:
+            h2 = True
+        elif c == w3:
+            h3 = True
+        else:
+            return False
+    return h1 and h2 and h3
+
+
+def bind_sum(inp: str, outp: str) -> None:
+    src: str = fs.read_text(inp)
+    raw_lines: list[str] = splitlines_keep(src)
+    clines: list[str] = content_lines(raw_lines)
+    warns: list[str] = []
+    for c in clines:
+        if c.startswith("# - "):
+            warns.append(c)
+    if not warn_set_ok(warns):
+        fail("unexpected sum_calls warnings")
+    funcs: list[PyFunc] = parse_functions(clines)
+    check_dup(funcs)
+    ei: int = find_index(funcs, "sum_calls")
+    if ei < 0:
+        fail("missing entry function: sum_calls")
+    entry: PyFunc = funcs[ei]
+
+    helpers: list[str] = []
+    for f in funcs:
+        if is_tigr_local(f.name):
+            helpers.append(f.name)
+    if len(helpers) != 1:
+        fail("expected a single declared local call")
+    leafname: str = helpers[0]
+    leaf: PyFunc = funcs[find_index(funcs, leafname)]
+
+    found: bool = False
+    for c in clines:
+        if match_mix(c.strip(), leafname):
+            found = True
+    if not found:
+        fail("the local call does not carry the mix declaration")
+
+    expected_leaf: list[str] = [
+        "x10_v1 = arg_x10 ^ 5",
+        "x10_v2 = wrap_add_i64(x10_v1, 1)",
+        "x10_v3 = sign_extend_i32(sign_extend_i32(x10_v2) + 0)",
+        "return x10_v3",
+    ]
+    actual_leaf: list[str] = []
+    for lst in leaf.stmts:
+        actual_leaf.append(stmt_text(clines, lst))
+    if (leaf.args_text.strip() != "arg_x10: int" or leaf.ret_text != "int"
+            or not seq_eq(actual_leaf, expected_leaf)):
+        fail("expected the linked register-only mix body")
+
+    s_len: int = len(entry.stmts)
+    expected_pro: list[str] = [
+        "x2_v1 = wrap_add_i64(stack_entry, -32)",
+        "memory_write_slot('memory[x2, 24]', return_link)",
+        "memory_write_slot('memory[x2, 16]', undef)",
+        "memory_write_slot('memory[x2, 8]', undef)",
+        "memory_write_slot('memory[x2, 0]', undef)",
+    ]
+    expected_epi: list[str] = [
+        "x1_v3 = memory_read(0)",
+        "x8_v6 = memory_read(0)",
+        "x9_v5 = memory_read(0)",
+        "x18_v4 = memory_read(0)",
+        "x2_v4 = wrap_add_i64(x2_v1, 32)",
+    ]
+    actual_pro: list[str] = []
+    actual_epi: list[str] = []
+    if s_len >= 5:
+        kk: int = 0
+        while kk < 5:
+            actual_pro.append(stmt_text(clines, entry.stmts[kk]))
+            kk += 1
+    if s_len >= 6:
+        kk2: int = s_len - 6
+        while kk2 < s_len - 1:
+            actual_epi.append(stmt_text(clines, entry.stmts[kk2]))
+            kk2 += 1
+    if (s_len < 6 or not seq_eq(actual_pro, expected_pro)
+            or not seq_eq(actual_epi, expected_epi)):
+        fail("sum_calls no longer has the verified private frame")
+
+    res: list[int] = scan_scalar(clines, entry, leafname)
+    if res[0] == 1:
+        fail("the private frame is referenced by the remaining body")
+    if res[1] != 1:
+        fail("expected one call to the declared local helper")
+
+    a_epi: int = entry.stmts[s_len - 6].start
+    b_epi: int = entry.stmts[s_len - 2].end
+    a_pro: int = entry.stmts[0].start
+    b_pro: int = entry.stmts[4].end
+    raw2: list[str] = delete_lines(raw_lines, a_epi, b_epi)
+    raw3: list[str] = delete_lines(raw2, a_pro, b_pro)
+    edited: str = join_all(raw3)
+    out: str = bind_memory(edited, "sum_calls")
+    fs.write_text(outp, out)
 
 
 def verify(results_path: str, library_path: str, function: str) -> None:
@@ -189,10 +922,13 @@ def main() -> None:
     outp: str = positional[2]
     if action == "verify":
         verify(inp, outp, function)
+    elif action == "bind":
+        if function == "sum_calls":
+            bind_sum(inp, outp)
+        else:
+            bind_indexed(inp, outp)
     else:
-        fail("the 'bind' action is not ported to Tigr: it is an ast.parse/ast.unparse "
-             + "source rewrite of a Python-syntax candidate and needs a full Python "
-             + "parser+unparser. Use the Python original for 'bind'.")
+        fail("usage: verify-rv64-memory {verify|bind} INPUT OUTPUT [--function indexed_load|sum_calls]")
 
 
 main()
