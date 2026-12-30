@@ -305,7 +305,7 @@ try {
             }
             $smokeSource = "$work/rebuilt/jni-callback-int-smoke.tg"
             $smokeExe = "$work/rebuilt/jni-callback-int-smoke.exe"
-            Invoke-ReplayCommand wsl.exe @('--', 'python3', "$fixtures/write_callback_smoke.py",
+            Invoke-ReplayCommand wsl.exe @('--', 'daomai', 'run', "$fixtures/write_callback_smoke.tg",
                 "$wslWork/rebuilt/jni-callback-int.tg", "$wslWork/rebuilt/jni-callback-int-smoke.tg")
             Invoke-ReplayCommand daomai @('build', '--strict', '--release', $smokeSource, '-o', $smokeExe)
             Invoke-ReplayCommand $smokeExe @() | Write-Host
@@ -314,7 +314,7 @@ try {
             foreach ($width in 'int', 'long') {
                 $callbackRuntime = "$work/callback-$width-runtime.tg"
                 $library = "libjni-callback-$width.so"
-                Invoke-ReplayCommand wsl.exe @('--', 'python3', "$fixtures/bind_callback_fixture.py", $width,
+                Invoke-ReplayCommand wsl.exe @('--', 'daomai', 'run', "$fixtures/bind_callback_fixture.tg", $width,
                     "$wslWork/rebuilt/jni-callback-$width.tg", "$wslWork/jni-subtract.tg",
                     "$wslWork/callback-$width-runtime.tg")
                 & .\tools\package-tigr-candidate.ps1 -CandidatePath $callbackRuntime -FunctionName "tigr_jni_callback_$width" `

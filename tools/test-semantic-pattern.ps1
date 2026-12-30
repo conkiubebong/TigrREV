@@ -105,10 +105,15 @@ try {
         -OutputPath "$work/candidate.so"
     if ($LASTEXITCODE -ne 0) { throw "candidate packaging failed" }
 
+    # Build the pure-Tigr ABI harness (native, FFI) once and reuse it for every case.
+    $harnessBin = "/tmp/tigrrev-abi-$runId"
+    Invoke-PatternCommand wsl.exe @("--", "bash", "-lc",
+        "cd '$wslRoot' && daomai build tools/candidate_abi_harness.tg " +
+        "--path modules/tigr_process --path modules/tigr_posix -o '$harnessBin'")
+
     foreach ($case in $cases) {
         $arguments = if ($arity -gt 0) { $case.args -join "," } else { "-" }
-        Invoke-PatternCommand wsl.exe @("--", "python3",
-            "$wslRoot/tools/candidate_abi_harness.py", "$wslWork/candidate.so",
+        Invoke-PatternCommand wsl.exe @("--", $harnessBin, "$wslWork/candidate.so",
             $symbol, $case.result, "tigrrev-i64/1:${symbol}:$arity", [string]$arity,
             $arguments)
     }

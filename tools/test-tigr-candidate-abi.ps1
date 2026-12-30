@@ -32,12 +32,17 @@ try {
     if ($LASTEXITCODE -ne 0 -or $linuxOutput -eq "") {
         throw "WSL path conversion failed for $resolvedOutput"
     }
-    $harnessFile = Join-Path $repoRoot "tools\candidate_abi_harness.py"
-    $harnessPath = (Resolve-Path -LiteralPath $harnessFile -ErrorAction Stop).Path
-    $linuxHarness = (& wsl wslpath -a $harnessPath.Replace('\', '/')).Trim()
+    $linuxRoot = (& wsl wslpath -a $repoRoot.Replace('\', '/')).Trim()
+    if ($LASTEXITCODE -ne 0 -or $linuxRoot -eq "") {
+        throw "WSL path conversion failed for $repoRoot"
+    }
+    # Build the pure-Tigr ABI harness (native, FFI) once for this gate run.
+    $harnessBin = "/tmp/tigrrev-abi-" + [guid]::NewGuid().ToString("N").Substring(0, 12)
+    & wsl bash -lc "cd '$linuxRoot' && daomai build tools/candidate_abi_harness.tg --path modules/tigr_process --path modules/tigr_posix -o '$harnessBin'"
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     $contract = "tigrrev-i64/1:" + $FunctionName + ":" + $Arity
     $harnessArguments = if ($Arguments -eq "") { "-" } else { $Arguments }
-    & wsl python3 $linuxHarness $linuxOutput $FunctionName `
+    & wsl $harnessBin $linuxOutput $FunctionName `
         ([string]$ExpectedValue) $contract ([string]$Arity) $harnessArguments
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 } finally {

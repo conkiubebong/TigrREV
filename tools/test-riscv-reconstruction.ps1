@@ -255,7 +255,7 @@ try {
     $assembler = Get-BinutilsTool "as"
     $linker = Get-BinutilsTool "ld"
     $objdump = Get-BinutilsTool "objdump"
-    foreach ($tool in @($assembler, $linker, $objdump, "qemu-riscv64", "python3")) {
+    foreach ($tool in @($assembler, $linker, $objdump, "qemu-riscv64")) {
         Invoke-Checked wsl.exe @("--", $tool, "--version") | Out-Null
     }
 
@@ -266,6 +266,12 @@ try {
     $cli = ".\out\tigrrev.exe"
     Invoke-Checked daomai @("build", "--strict", "--release",
         "cli/main.tg", "--path", ".", "-o", $cli)
+
+    # Build the pure-Tigr ABI harness (native, FFI) once and reuse it for every case.
+    $harnessBin = "/tmp/tigrrev-abi-$runId"
+    Invoke-Checked wsl.exe @("--", "bash", "-lc",
+        "cd '$wslRoot' && daomai build tools/candidate_abi_harness.tg " +
+        "--path modules/tigr_process --path modules/tigr_posix -o '$harnessBin'")
 
     $checkedCalls = 0
     foreach ($fixture in $fixtures) {
@@ -316,8 +322,7 @@ try {
         }
         $contract = "tigrrev-i64/1:${symbol}:$($fixture.Arity)"
         foreach ($case in $fixture.Cases) {
-            Invoke-Checked wsl.exe @("--", "python3",
-                "$wslRoot/tools/candidate_abi_harness.py", "$wslWork/$id.so",
+            Invoke-Checked wsl.exe @("--", $harnessBin, "$wslWork/$id.so",
                 $symbol, $case.Result, $contract, [string]$fixture.Arity,
                 $case.Arguments)
             $checkedCalls++
