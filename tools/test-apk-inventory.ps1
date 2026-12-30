@@ -22,6 +22,24 @@ if ($WslRv64Objdump -and -not $WslRv64Clang) {
 Add-Type -AssemblyName System.IO.Compression
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 
+# Ported pure-Tigr FFI oracles (.tg) that replace the Python ctypes oracles.
+# @extern/FFI only runs in a native build, so these cannot be `daomai run`:
+# build each once to a native binary under /tmp and reuse it. Native Tigr
+# sys.argv excludes the program name, so the invocations below pass exactly the
+# same real arguments the python3 calls did (the script name is simply dropped).
+$script:TgOracleBinaries = @{}
+function Resolve-TgOracle {
+    param([string]$WslRepo, [string]$RelativeTgPath, [string]$OutName)
+    if (-not $script:TgOracleBinaries.ContainsKey($OutName)) {
+        $out = "/tmp/$OutName"
+        & wsl.exe -- /usr/local/bin/daomai build "$WslRepo/$RelativeTgPath" `
+            --path "$WslRepo/modules/tigr_process" --path "$WslRepo/modules/tigr_posix" -o $out
+        if ($LASTEXITCODE -ne 0) { throw "could not build the Tigr oracle $RelativeTgPath" }
+        $script:TgOracleBinaries[$OutName] = $out
+    }
+    return $script:TgOracleBinaries[$OutName]
+}
+
 function Get-Rv64FixtureInstructions {
     param([string]$Symbol, [string]$Path)
     $dump = @(& wsl.exe -- $WslRv64Objdump "--disassemble=$Symbol" $Path)
@@ -486,7 +504,8 @@ function Test-Arm64DirectCalls {
             -FunctionName $name -Arity 2 -ProjectDir "$WorkRelative/$name-project" -OutputPath "$WorkRelative/$name.so"
         if ($LASTEXITCODE -ne 0) { throw "could not package the ARM64 fixture $name" }
         for ($i = 0; $i -lt $inputs.Count; $i++) {
-            & wsl.exe -- python3 "$WslRepo/tools/candidate_abi_harness.py" "$WslWork/$name.so" `
+            $harness = Resolve-TgOracle $WslRepo 'tools/candidate_abi_harness.tg' 'tigrrev-candidate-abi-harness'
+            & wsl.exe -- $harness "$WslWork/$name.so" `
                 $name $caller.Returns[$i] "tigrrev-i64/1:${name}:2" 2 $inputs[$i]
             if ($LASTEXITCODE -ne 0) { throw "ARM64 fixture $name did not match for $($inputs[$i])" }
         }
@@ -913,6 +932,10 @@ try {
             $runOracle = 'import pathlib, subprocess, sys; pathlib.Path(sys.argv[2]).write_bytes(subprocess.check_output(sys.argv[3:]))'
             & wsl.exe -- python3 -c $runOracle _ "$wslWork/sum-results.bin" qemu-riscv64 "$wslWork/rv64-sum-original"
             if ($LASTEXITCODE -ne 0) { throw 'native RV64 sum reference failed under QEMU' }
+            # The `bind` action stays on the Python oracle: it is an
+            # ast.parse/ast.walk/ast.unparse source-to-source rewrite of a
+            # Python-syntax candidate, which needs a full Python parser+unparser
+            # and is not portable to pure Tigr (verify-rv64-memory.tg refuses it).
             $verifier = "$wslRepo/tests/fixtures/verify-rv64-memory.py"
             & wsl.exe -- python3 $verifier bind "$wslWork/rv64-bound.tg" `
                 "$wslWork/sum-runtime.tg" --function sum_calls
@@ -931,7 +954,8 @@ try {
             & .\tools\package-tigr-candidate.ps1 -CandidatePath "$work/sum-runtime.tg" `
                 -FunctionName sum_calls -Arity 2 -ProjectDir "$workRelative/sum-project" -OutputPath "$workRelative/sum-runtime.so"
             if ($LASTEXITCODE -ne 0) { throw 'could not package the bound sum fixture' }
-            & wsl.exe -- python3 $verifier verify "$wslWork/sum-results.bin" "$wslWork/sum-runtime.so" --function sum_calls
+            $rv64Verify = Resolve-TgOracle $wslRepo 'tests/fixtures/verify-rv64-memory.tg' 'tigrrev-verify-rv64-memory'
+            & wsl.exe -- $rv64Verify verify "$wslWork/sum-results.bin" "$wslWork/sum-runtime.so" --function sum_calls
             if ($LASTEXITCODE -ne 0) { throw 'RV64 sum behavioral comparison failed' }
         }
     }
@@ -1039,9 +1063,10 @@ try {
                 throw "packaged library lost its DEX member or signature identity"
             }
             $library.Rows | Set-Content -LiteralPath (Join-Path $work "$name.csv") -Encoding ascii
-            $harnessArgs = @("$wslRepo/tools/candidate_abi_harness.py", "--cases", "$wslWork/$name.so",
+            $harness = Resolve-TgOracle $wslRepo 'tools/candidate_abi_harness.tg' 'tigrrev-candidate-abi-harness'
+            $harnessArgs = @("--cases", "$wslWork/$name.so",
                 "LExample___work_436", "tigrrev-i64/1:LExample___work_436:1", "1", "$wslWork/$name.csv")
-            & wsl.exe -- python3 @harnessArgs
+            & wsl.exe -- $harness @harnessArgs
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
         }
         Write-Host "APK DEX shared library: ok (origin digest, direct export and checked callback)"
