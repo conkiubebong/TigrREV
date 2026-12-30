@@ -1,0 +1,102 @@
+"""Compare two fixture libraries over full-width inputs to a dword operation.
+
+Pure-Tigr port of x86-dword-sign-extension.py. Loads two .so by runtime path
+(dlopen/dlsym from libdl) and calls fixture_movsxd(int64)->int64 through an
+indirect extern, checking both sign-extend the low 32 bits. Native build only
+(FFI): `daomai build x86-dword-sign-extension.tg -o OUT` then run OUT A.so B.so.
+
+64-bit inputs are assembled through a byte buffer (write_u32_le + read_i64_le)
+so a value with the high bit set is represented exactly without a Tigr integer
+overflow trap. Seeded inputs use a local 32-bit LCG; they need not match the
+original's Python RNG because each expected value is computed from its input.
+"""
+
+import fs
+import sys
+
+
+@extern("C", dll="libdl.so.2", name="dlopen")
+def dlopen(path: list[u8], flags: i32) -> int:
+    pass
+
+
+@extern("C", dll="libdl.so.2", name="dlsym")
+def dlsym(handle: int, symbol: list[u8]) -> int:
+    pass
+
+
+@extern("C", indirect=True)
+def call_i64_i64(code: int, a: i64) -> i64:
+    pass
+
+
+def load_symbol(path: str, symbol: str) -> int:
+    handle: int = dlopen(path.encode_utf8z(), i32(2))  # RTLD_NOW
+    if handle == 0:
+        print("dlopen failed: " + path)
+        sys.exit(1)
+    address: int = dlsym(handle, symbol.encode_utf8z())
+    if address == 0:
+        print("dlsym failed: " + symbol + " in " + path)
+        sys.exit(1)
+    return address
+
+
+def make_bits(upper: int, lower: int) -> int:
+    buf: bytearray = bytearray(8)
+    buf.write_u32_le(0, lower)
+    buf.write_u32_le(4, upper)
+    return buf.read_i64_le(0)
+
+
+def sign_extend_low(bits: int) -> int:
+    low: int = bits & 0xFFFFFFFF
+    if low >= 0x80000000:
+        return low - 0x100000000
+    return low
+
+
+def main() -> None:
+    # Native Tigr sys.argv excludes the program name (unlike `daomai run` and
+    # Python): argv[0] is the first real argument. FFI requires a native build,
+    # so this oracle always sees argv as the user arguments only.
+    if len(sys.argv) != 2:
+        print("usage: x86-dword-sign-extension ORIGINAL_SO REBUILT_SO")
+        sys.exit(1)
+    original: int = load_symbol(sys.argv[0], "fixture_movsxd")
+    rebuilt: int = load_symbol(sys.argv[1], "fixture_movsxd")
+
+    low_values: list[int] = [0, 1, 0x7FFFFFFF, 0x80000000, 0xFFFFFFFE, 0xFFFFFFFF]
+    high_values: list[int] = [0, 1, 0x7FFFFFFF, 0x80000000, 0xFFFFFFFF]
+    inputs: list[int] = []
+    for upper in high_values:
+        for lower in low_values:
+            inputs.append(make_bits(upper, lower))
+    boundary_count: int = len(inputs)
+
+    state: int = 12345
+    seeded_count: int = 1024
+    i: int = 0
+    while i < seeded_count:
+        state = (state * 1103515245 + 12345) & 0xFFFFFFFF
+        lower: int = state
+        state = (state * 1103515245 + 12345) & 0xFFFFFFFF
+        upper: int = state
+        inputs.append(make_bits(upper, lower))
+        i += 1
+
+    for bits in inputs:
+        expected: int = sign_extend_low(bits)
+        observed_original: int = int(call_i64_i64(original, i64(bits)))
+        observed_rebuilt: int = int(call_i64_i64(rebuilt, i64(bits)))
+        if observed_original != expected or observed_rebuilt != expected:
+            print("input=" + str(bits) + " expected=" + str(expected)
+                  + " original=" + str(observed_original)
+                  + " rebuilt=" + str(observed_rebuilt))
+            sys.exit(1)
+
+    print("MOVSXD native differential: ok boundary=" + str(boundary_count)
+          + " seeded=" + str(seeded_count))
+
+
+main()
