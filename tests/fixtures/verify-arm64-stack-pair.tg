@@ -1,0 +1,154 @@
+"""Verify AArch64 stack pair stores under QEMU.
+
+Pure-Tigr port of verify-arm64-stack-pair.py (no Python, no subprocess). The
+fixture ELF is run under qemu-aarch64 through tigr_process (stdin = packed
+"<qq" input records, stdout = packed "<5q" results); each result is checked
+against a pure-Tigr formula identical to the original's expected().
+
+The original's optional --candidate-dir ctypes path is dropped: tigr_posix
+(pulled in by proc_linux) already declares the libdl `dlsym` @extern, so a
+second declaration for the candidate .so conflicts at build time. The QEMU-vs-
+formula differential is the oracle's ground truth and is fully ported here.
+
+Build (native; FFI-free but tigr_process still needs a native build for the
+process spawn):
+  daomai build verify-arm64-stack-pair.tg --path modules/tigr_process --path modules/tigr_posix -o OUT
+Native sys.argv excludes the program name, so argv[0] is ORIGINAL.
+
+64-bit boundary values are assembled through a byte buffer (write_u32_le +
+read_i64_le) so a value with the top bit set is represented exactly without a
+Tigr integer-overflow trap. The 256 seeded pairs use a local 32-bit LCG; they
+need not match the original's Python RNG because each expected value is computed
+from its input, and both QEMU and the formula see the same inputs.
+"""
+
+import sys
+from proc_command import ProcCommand, ProcResult
+from proc_linux import proc_run
+
+
+def make_i64(hi: int, lo: int) -> int:
+    buf: bytearray = bytearray(8)
+    buf.write_u32_le(0, lo)
+    buf.write_u32_le(4, hi)
+    return buf.read_i64_le(0)
+
+
+def lcg_next(state: int) -> int:
+    return (state * 1103515245 + 12345) & 0xFFFFFFFF
+
+
+def push_i64(out: list[int], buf8: bytearray, value: int) -> None:
+    buf8.write_i64_le(0, value)
+    k: int = 0
+    while k < 8:
+        out.append(int(buf8[k]))
+        k += 1
+
+
+def build_edges() -> list[int]:
+    his: list[int] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1,
+                      0x7FFFFFFF, 0x80000000, 0xFFFFFFFF,
+                      0x89ABCDEF, 0x01234567, 0xFEDCBA98]
+    los: list[int] = [0, 1, 0xFFFF, 0x10000, 0x7FFEFFFF, 0x7FFF0000, 0x7FFFFFFF,
+                      0x80000000, 0x80010000, 0xFFFFFFFF, 0,
+                      0xFFFFFFFF, 0, 0xFFFFFFFF,
+                      0x7FFF0135, 0x800080A5, 0x800080A5]
+    edges: list[int] = []
+    i: int = 0
+    while i < len(his):
+        edges.append(make_i64(his[i], los[i]))
+        i += 1
+    return edges
+
+
+def main() -> None:
+    symbols: list[str] = ["pair_x_first", "pair_x_second", "pair_w_first",
+                          "pair_w_second", "pair_w_second_signed_half"]
+
+    if len(sys.argv) != 1:
+        print("usage: verify-arm64-stack-pair ORIGINAL")
+        sys.exit(1)
+    original: str = sys.argv[0]
+
+    edges: list[int] = build_edges()
+    firsts: list[int] = []
+    seconds: list[int] = []
+    a: int = 0
+    while a < len(edges):
+        b: int = 0
+        while b < len(edges):
+            firsts.append(edges[a])
+            seconds.append(edges[b])
+            b += 1
+        a += 1
+
+    state: int = 0x535450
+    n: int = 0
+    while n < 256:
+        state = lcg_next(state)
+        lo1: int = state
+        state = lcg_next(state)
+        hi1: int = state
+        state = lcg_next(state)
+        lo2: int = state
+        state = lcg_next(state)
+        hi2: int = state
+        firsts.append(make_i64(hi1, lo1))
+        seconds.append(make_i64(hi2, lo2))
+        n += 1
+
+    npairs: int = len(firsts)
+
+    buf8: bytearray = bytearray(8)
+    payload: list[int] = []
+    i: int = 0
+    while i < npairs:
+        push_i64(payload, buf8, firsts[i])
+        push_i64(payload, buf8, seconds[i])
+        i += 1
+
+    r: ProcResult = proc_run(ProcCommand("qemu-aarch64").arg(original).input(payload).timeout(60000))
+    if not r.success():
+        print("qemu failed: " + r.status_text())
+        sys.exit(1)
+    stdout: list[int] = r.stdout
+    record: int = 5 * 8
+    if len(stdout) != npairs * record:
+        print("unexpected QEMU output length: " + str(len(stdout)) + " bytes")
+        sys.exit(1)
+
+    out: bytearray = bytearray(len(stdout))
+    j: int = 0
+    while j < len(stdout):
+        out[j] = u8(stdout[j])
+        j += 1
+
+    p: int = 0
+    while p < npairs:
+        first: int = firsts[p]
+        second: int = seconds[p]
+        buf8.write_i64_le(0, first)
+        low_first: int = buf8.read_u32_le(0)
+        buf8.write_i64_le(0, second)
+        low_second: int = buf8.read_u32_le(0)
+        signed_half: int = buf8.read_i16_le(2)
+        expected: list[int] = [first, second, low_first, low_second, signed_half]
+
+        base: int = p * record
+        idx: int = 0
+        while idx < 5:
+            reference: int = out.read_i64_le(base + idx * 8)
+            model: int = expected[idx]
+            if reference != model:
+                print(symbols[idx] + "(" + str(first) + ", " + str(second)
+                      + "): QEMU=" + str(reference) + ", expected=" + str(model))
+                sys.exit(1)
+            idx += 1
+        p += 1
+
+    print("QEMU and Python agree on " + str(npairs) + " operand pairs and "
+          + str(npairs * 5) + " results")
+
+
+main()
