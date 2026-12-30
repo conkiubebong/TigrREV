@@ -115,6 +115,7 @@ def test_control_warning() -> None:
     assert not output.complete
     assert len(output.warnings) == 1
     assert output.source.find("evidence comment") >= 0
+    assert 'raise RuntimeError("Unresolved control flow in Tigr reconstruction")' in output.source
 
 
 def test_immediate_normalization() -> None:
@@ -167,6 +168,11 @@ def test_known_jni_entrypoint_keeps_abi_arity() -> None:
         "ABI contract: JNI_OnLoad(JavaVM*, void*) -> jint") >= 0
     assert output.source.find(
         "def JNI_OnLoad(arg_x0: int, arg_x1: int) -> None:") >= 0
+    function.blocks[0].instructions[0].reads.append("arg_x0")
+    unload = render_tigr_source_named_symbols(function, "JNI_OnUnload", [])
+    assert "def JNI_OnUnload(arg_x0: int, arg_x1: int) -> None:" in unload.source
+    assert "\n    return\n" in unload.source
+    assert "return arg_x0" not in unload.source
 
 
 def test_external_call_gets_explicit_stub() -> None:
@@ -212,6 +218,8 @@ def test_indirect_call_preserves_used_return_value() -> None:
     output = render_tigr_source(function)
     assert output.source.find("x0_v1 = call_indirect(x8_v1)") >= 0
     assert output.source.find("return x0_v1") >= 0
+    assert not output.complete
+    assert "indirect call requires a bound runtime adapter" in output.warnings
 
 
 def test_indirect_jump_gets_evidence_stub() -> None:
@@ -224,6 +232,8 @@ def test_indirect_jump_gets_evidence_stub() -> None:
     output = render_tigr_source(function)
     assert output.source.find("def goto_indirect(target: int) -> None:") >= 0
     assert output.source.find("goto_indirect(x8_v1)") >= 0
+    assert not output.complete
+    assert "indirect jump requires a resolved runtime target" in output.warnings
 
 
 def test_structured_branch_is_tigr_control_flow() -> None:

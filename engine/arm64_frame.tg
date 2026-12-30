@@ -11,6 +11,10 @@ from engine.symbols import SymbolInfo
 def arm64_scalar_register_word(word: int) -> bool:
     if word == 0xD503201F:
         return True
+    move_wide: int = word & 0x7F800000
+    if move_wide == 0x12800000 or move_wide == 0x52800000 or move_wide == 0x72800000:
+        # MOVN/MOVZ/MOVK only write a register. W forms have two halfword lanes.
+        return (word & 31) <= 17 and ((word & 0x80000000) != 0 or (word & 0x00400000) == 0)
     if (word & 0x3F800000) == 0x11000000:
         # Register 31 in the immediate form denotes SP, not the zero register.
         return (word & 31) <= 17 and ((word >> 5) & 31) <= 17

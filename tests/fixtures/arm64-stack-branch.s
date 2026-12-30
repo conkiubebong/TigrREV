@@ -5,6 +5,8 @@
 branch_stack_sp:
     sub sp, sp, #16
     stp x0, x1, [sp]
+    b .Lsp_guard
+.Lsp_guard:
     cbz w2, .Lsp_zero
     ldr x0, [sp, #8]
     b .Lsp_join

@@ -174,7 +174,7 @@ def is_control_flow(opcode: str) -> bool:
         or opcode == "control.indirect_jump"
 
 
-def structured_tigr_lines(text: str, result: TigrSourceResult) \
+def structured_tigr_lines(text: str, result: TigrSourceResult, discard_return_value: bool = False) \
         -> list[str]:
     """Translate conservative structured C-like output to Tigr syntax."""
     source_lines: list[str] = text.split("\n")
@@ -190,6 +190,9 @@ def structured_tigr_lines(text: str, result: TigrSourceResult) \
         while indent_count < len(raw) and raw[indent_count] == " ":
             indent_count = indent_count + 1
         indent: str = raw[:indent_count]
+        if discard_return_value and stripped.startswith("return "):
+            output.append(indent + "return")
+            continue
         comment_start: int = stripped.find("/*")
         if comment_start >= 0:
             comment_end: int = stripped.find("*/", comment_start + 2)
@@ -233,7 +236,7 @@ def structured_tigr_lines(text: str, result: TigrSourceResult) \
             add_warning(result,
                         "unstructured control flow remains an evidence comment")
             output.append(indent + "# evidence comment: " + stripped)
-            output.append(indent + "pass")
+            output.append(indent + 'raise RuntimeError("Unresolved control flow in Tigr reconstruction")')
             continue
         if stripped.find(" = phi(") >= 0:
             add_warning(result, "register phi requires a resolved predecessor")
@@ -556,6 +559,7 @@ def render_tigr_source_named_symbols(function: SsaFunction, name: str,
         -> TigrSourceResult:
     result: TigrSourceResult = TigrSourceResult()
     return_type: str = "None"
+    discard_return_value: bool = name == "JNI_OnUnload"
     has_wrapped_addition: bool = "wrap_add_i64" in linked_effects
     has_wrapped_subtraction: bool = "wrap_sub_i64" in linked_effects
     has_sign_extension: bool = "sign_extend_i32_result" in linked_effects
@@ -571,7 +575,7 @@ def render_tigr_source_named_symbols(function: SsaFunction, name: str,
     has_riscv_multiply: bool = False
     for block_return in function.blocks:
         for instruction_return in block_return.instructions:
-            if instruction_return.opcode == "control.return" \
+            if not discard_return_value and instruction_return.opcode == "control.return" \
                     and len(instruction_return.reads) > 0:
                 return_type = "int"
             if "wrap_add_i64" in instruction_return.effects:
@@ -679,15 +683,15 @@ def render_tigr_source_named_symbols(function: SsaFunction, name: str,
         lines.append("")
         lines.append("# Read or write exactly four bytes through a runtime adapter.")
         lines.append("def memory_read_u32_slot(slot: str) -> int:")
-        lines.append("    return 0")
+        lines.append('    raise RuntimeError("Unbound 32-bit memory read: " + slot)')
         lines.append("")
         lines.append("def memory_write_u32_slot(slot: str, value: int) -> None:")
-        lines.append("    pass")
+        lines.append('    raise RuntimeError("Unbound 32-bit memory write: " + slot)')
     if has_word_load_at:
         lines.append("")
         lines.append("# Supply a four-byte little-endian read at base + displacement, modulo address_bits.")
         lines.append("def memory_read_u32_at(base: int, displacement: int, address_bits: int) -> int:")
-        lines.append("    return 0")
+        lines.append('    raise RuntimeError("Unbound 32-bit memory read at a runtime address")')
     support_lines: list[str] = [
         "# Symbolic incoming stack base; concrete value requires a runtime adapter.",
         "stack_entry: int = 0",
@@ -710,16 +714,16 @@ def render_tigr_source_named_symbols(function: SsaFunction, name: str,
         "entry_x28: int = 0",
         "",
         "def memory_read(address: int) -> int:",
-        "    return 0",
+        '    raise RuntimeError("Unbound memory read at a runtime address")',
         "",
         "def memory_write(address: int, value: int) -> None:",
-        "    pass",
+        '    raise RuntimeError("Unbound memory write at a runtime address")',
         "",
         "def memory_read_slot(slot: str) -> int:",
-        "    return 0",
+        '    raise RuntimeError("Unbound memory read: " + slot)',
         "",
         "def memory_write_slot(slot: str, value: int) -> None:",
-        "    pass",
+        '    raise RuntimeError("Unbound memory write: " + slot)',
         "",
         "def vector_zero() -> int:",
         "    return 0",
@@ -764,10 +768,10 @@ def render_tigr_source_named_symbols(function: SsaFunction, name: str,
         "    return value",
         "",
         "def call_indirect(target: int) -> int:",
-        "    return 0",
+        '    raise RuntimeError("Unresolved indirect call in Tigr reconstruction")',
         "",
         "def goto_indirect(target: int) -> None:",
-        "    pass",
+        '    raise RuntimeError("Unresolved indirect jump in Tigr reconstruction")',
         "",
         "def compare(left: int, right: int) -> None:",
         "    difference: int = left - right",
@@ -890,6 +894,10 @@ def render_tigr_source_named_symbols(function: SsaFunction, name: str,
                     or instruction.opcode == "memory.store" or instruction.opcode == "stack.push" \
                     or instruction.opcode == "stack.pop" or instruction.opcode == "stack.leave":
                 add_warning(result, "memory operations require a target runtime adapter")
+            if instruction.opcode == "control.indirect_jump":
+                add_warning(result, "indirect jump requires a resolved runtime target")
+            if instruction.opcode == "control.indirect_call":
+                add_warning(result, "indirect call requires a bound runtime adapter")
             if function.architecture == "arm64" and (instruction.opcode == "stack.save"
                     or instruction.opcode == "stack.restore"):
                 add_warning(result, "ARM64 stack frame requires a target runtime adapter")
@@ -919,7 +927,7 @@ def render_tigr_source_named_symbols(function: SsaFunction, name: str,
                             + str(instruction.address))
     structured: str = render_structured_function_named_symbols(function,
                                                                name, symbols)
-    structured_lines: list[str] = structured_tigr_lines(structured, result)
+    structured_lines: list[str] = structured_tigr_lines(structured, result, discard_return_value)
     lines.extend(structured_lines)
     lines.append("")
     lines.append("# Warnings:")

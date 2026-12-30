@@ -327,6 +327,13 @@ return. Exits from the symbol, branches that bypass release, and conflicting
 memory at a required reload leave the frame unresolved. A bounded stack loop
 can qualify under the separate proof below.
 
+A direct jump to the next emitted block becomes fall-through when the CFG
+gives that block exactly one predecessor. An unresolved jump keeps its evidence
+and raises a runtime error if the generated candidate reaches it. Calls to
+unbound memory adapters also raise a runtime error. Private-frame promotion
+accepts scalar `MOVZ`, `MOVN` and `MOVK` writes to argument and scratch
+registers when the encoded halfword lane fits the register width.
+
 At a proven diamond, structured rendering assigns each joined register
 value in the arm that produced it. For `B.cond`, the predicate uses the
 SSA values read by the comparison, even when a later load replaces one of
@@ -335,12 +342,12 @@ ordered conditions. Conditions that need a separate overflow or sign-flag
 model retain the frame warning.
 [Arm B.cond instruction reference](https://support.arm.com/documentation/ddi0602/2026-09/Base-Instructions/B-cond--Branch-conditionally-)
 
-The fixture covers `CBZ W2`, `CBNZ X2` with a frame pointer, signed
+The fixture covers a jump to the next block before `CBZ W2`, `CBNZ X2` with a frame pointer, signed
 `B.GT` after a 32-bit compare, unsigned `B.HI` with a shifted
 immediate, and `B.LT` across a flag-preserving load. The five generated
 Linux x64 libraries and their checked ABI callbacks matched QEMU and
 Python on 8,200 results over 1,640 input triples. GNU `objdump` matched
-all 45 instructions in the five function windows.
+all 46 instructions in the five function windows.
 
 ```sh
 mkdir -p work/arm64-stack-branch
@@ -351,7 +358,7 @@ aarch64-linux-gnu-ld -static work/arm64-stack-branch/fixture.o -o work/arm64-sta
 ```powershell
 $dir = 'work/arm64-stack-branch'
 .\scripts\compare-objdump.ps1 -InputPath "$dir/fixture" -FileOffset 0xb0 `
-  -Address 0x4000b0 -InstructionCount 45 -Architecture arm64 -StrictCount
+  -Address 0x4000b0 -InstructionCount 46 -Architecture arm64 -StrictCount
 foreach ($name in 'branch_stack_sp', 'branch_stack_fp', 'branch_stack_signed', 'branch_stack_unsigned', 'branch_stack_cmp_live') {
     .\out\tigrrev.exe decompile-name "$dir/fixture" $name "$dir/$name.tg"
     if ($LASTEXITCODE -ne 0) { throw "Export failed for $name" }

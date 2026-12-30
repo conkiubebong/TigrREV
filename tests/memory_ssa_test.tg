@@ -68,6 +68,7 @@ def test_conflicting_memory_join_is_explicit() -> None:
     assert not source.complete
     assert source.source.find("conflicting memory values") >= 0
     assert source.source.find("memory_read(0)") >= 0
+    assert 'raise RuntimeError("Unbound memory read at a runtime address")' in source.source
 
 
 def test_opaque_call_invalidates_memory_facts() -> None:

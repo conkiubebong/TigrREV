@@ -235,12 +235,15 @@ def render_trailing_loop(header: SsaBlock, initial: int, condition: str,
 
 def render_fallback_block(block: SsaBlock, lines: list[str],
                           symbols: list[SymbolInfo],
-                          include_phis: bool = True, allow_flag_comparison: bool = True) -> None:
+                          include_phis: bool = True, allow_flag_comparison: bool = True,
+                          omit_terminal: bool = False) -> None:
     lines.append("block_" + str(block.start) + ":")
     if include_phis:
         render_phi_lines(block, lines, "    ")
     comparison: list[str] = []
-    for instruction in block.instructions:
+    limit: int = len(block.instructions) - 1 if omit_terminal else len(block.instructions)
+    for index in range(limit):
+        instruction: SsaInstruction = block.instructions[index]
         if render_resolved_arm64_select(block, instruction, lines, "    "):
             continue
         rendered: str = render_instruction_with_symbols(instruction, symbols)
@@ -531,7 +534,11 @@ def render_structured_function_named_symbols(function: SsaFunction, name: str,
                         visited.append(target_index)
                         index = join_index
                         continue
-        render_fallback_block(block, lines, symbols, include_header_phis, function.architecture != "arm64")
+        jump_to_next: bool = index + 1 < len(function.blocks) and (index + 1) not in visited \
+            and last.opcode == "control.jump" and last.target == function.blocks[index + 1].start \
+            and has_only_predecessor(function.blocks[index + 1], block.start)
+        render_fallback_block(block, lines, symbols, include_header_phis,
+                              function.architecture != "arm64", jump_to_next)
         visited.append(index)
         index = index + 1
     lines.append("}")

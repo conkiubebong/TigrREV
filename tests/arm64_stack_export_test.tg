@@ -93,6 +93,15 @@ check_frame([0xD10083FF, 0x390023E0, 0x798013E0, 0x910083FF, 0xD65F03C0],
 check_frame([0xD10083FF, 0xB9000BE0, 0x390027E1, 0xB9400BE0, 0x910083FF, 0xD65F03C0],
             True, -1, signature)
 pair_signature: str = "def candidate(arg_x0: int, arg_x1: int) -> int:"
+# An explicit branch to the immediately following block preserves the private spill.
+check_frame([0xD10043FF, 0xF90003E0, 0x14000001, 0xF94003E0, 0x910043FF, 0xD65F03C0],
+            True, 1, signature, "arg_x0")
+# MOVZ/MOVK assemble a word before the spill. An invalid W lane cannot be promoted.
+move_wide_spill: list[int] = [0xD10043FF, 0x528000C8, 0x72A00028, 0xB9000FE8,
+                             0x14000001, 0xB9400FE0, 0x910043FF, 0xD65F03C0]
+check_frame(move_wide_spill, True, 0, "def candidate() -> int:")
+move_wide_spill[2] = 0x72C00028
+check_frame(move_wide_spill, True, -1, "def candidate() -> int:")
 check_frame([0xD10043FF, 0xA90007E0, 0xF94007E0, 0x910043FF, 0xD65F03C0],
             True, 2, pair_signature, "arg_x1")
 check_frame([0xD10043FF, 0x290007E0, 0xB94007E0, 0x910043FF, 0xD65F03C0],
