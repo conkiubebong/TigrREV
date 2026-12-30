@@ -1,0 +1,83 @@
+"""Pack two local thin Mach-O fixtures for LLVM and TigrRev comparison.
+
+Pure-Tigr port of macho_universal_fixture.py. Reads x86_64.macho and
+arm64.macho from the work directory (argv[1]) and writes universal32.macho
+(32-bit table) and universal64.macho (64-bit table). Byte buffers are plain
+list[int]; the architecture table is big-endian, so each field is emitted with
+append_be (right shifts only, no overflow trap). Run with `daomai run` so
+sys.argv matches Python (argv[1] is the work directory)."""
+
+import fs
+import sys
+
+
+def read_u32_le(data: list[int], offset: int) -> int:
+    return (data[offset] + data[offset + 1] * 256
+            + data[offset + 2] * 65536 + data[offset + 3] * 16777216)
+
+
+def append_be(buf: list[int], value: int, width: int) -> None:
+    index: int = 0
+    while index < width:
+        buf.append((value >> (8 * (width - index - 1))) & 255)
+        index += 1
+
+
+def pack_fixture(images: list[list[int]], wide: bool) -> list[int]:
+    magic: int = 0xCAFEBABF if wide else 0xCAFEBABE
+    table: list[int] = []
+    append_be(table, magic, 4)
+    append_be(table, len(images), 4)
+    payload: list[int] = []
+    alignment: int = 14
+    stride: int = 32 if wide else 20
+    table_size: int = 8 + len(images) * stride
+    for image in images:
+        thin_magic: int = read_u32_le(image, 0)
+        cpu: int = read_u32_le(image, 4)
+        subtype: int = read_u32_le(image, 8)
+        if thin_magic != 0xFEEDFACF:
+            print("fixture requires little-endian 64-bit Mach-O files")
+            sys.exit(1)
+        current: int = table_size + len(payload)
+        padding: int = (16384 - (current % 16384)) % 16384
+        offset: int = current + padding
+        if wide:
+            append_be(table, cpu, 4)
+            append_be(table, subtype, 4)
+            append_be(table, offset, 8)
+            append_be(table, len(image), 8)
+            append_be(table, alignment, 4)
+            append_be(table, 0, 4)
+        else:
+            append_be(table, cpu, 4)
+            append_be(table, subtype, 4)
+            append_be(table, offset, 4)
+            append_be(table, len(image), 4)
+            append_be(table, alignment, 4)
+        index: int = 0
+        while index < padding:
+            payload.append(0)
+            index += 1
+        payload.extend(image)
+    result: list[int] = []
+    result.extend(table)
+    result.extend(payload)
+    return result
+
+
+def main() -> None:
+    if len(sys.argv) != 2:
+        print("usage: macho_universal_fixture WORK_DIR")
+        sys.exit(1)
+    work_dir: str = sys.argv[1]
+    images: list[list[int]] = []
+    images.append(fs.read_bytes(work_dir + "/x86_64.macho"))
+    images.append(fs.read_bytes(work_dir + "/arm64.macho"))
+    wide_values: list[bool] = [False, True]
+    for wide in wide_values:
+        name: str = "universal64.macho" if wide else "universal32.macho"
+        fs.write_bytes(work_dir + "/" + name, pack_fixture(images, wide))
+
+
+main()

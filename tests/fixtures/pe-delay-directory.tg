@@ -1,0 +1,136 @@
+"""Point PE32+ data directory 13 at the two descriptors at the start of .didat.
+
+Pure-Tigr port of pe-delay-directory.py. Reads the source image (argv[1]),
+locates the .didat section, validates the first delay-load descriptor, writes
+the delay-import data directory (RVA + size 0x40) and saves to argv[2]. Byte
+buffers are list[int]; the Python assertions become explicit checks that exit 1
+on failure. Run with `daomai run` so sys.argv matches Python."""
+
+import fs
+import sys
+
+
+def read_u16_le(data: list[int], offset: int) -> int:
+    return data[offset] + data[offset + 1] * 256
+
+
+def read_u32_le(data: list[int], offset: int) -> int:
+    return (data[offset] + data[offset + 1] * 256
+            + data[offset + 2] * 65536 + data[offset + 3] * 16777216)
+
+
+def put_u32_le(data: list[int], offset: int, value: int) -> None:
+    data[offset] = value & 255
+    data[offset + 1] = (value >> 8) & 255
+    data[offset + 2] = (value >> 16) & 255
+    data[offset + 3] = (value >> 24) & 255
+
+
+def to_hex(value: int) -> str:
+    if value == 0:
+        return "0"
+    digits: str = "0123456789abcdef"
+    out: str = ""
+    n: int = value
+    while n > 0:
+        out = digits[n % 16] + out
+        n = n // 16
+    return out
+
+
+def fail(message: str) -> None:
+    print(message)
+    sys.exit(1)
+
+
+def main() -> None:
+    if len(sys.argv) != 3:
+        fail("usage: pe-delay-directory SOURCE OUTPUT")
+    source: str = sys.argv[1]
+    output: str = sys.argv[2]
+    image: list[int] = fs.read_bytes(source)
+
+    pe: int = read_u32_le(image, 0x3C)
+    if not (image[pe] == 80 and image[pe + 1] == 69
+            and image[pe + 2] == 0 and image[pe + 3] == 0):
+        fail("assertion failed: PE signature")
+    machine: int = read_u16_le(image, pe + 4)
+    count: int = read_u16_le(image, pe + 6)
+    if machine != 0x8664:
+        fail("assertion failed: machine")
+    optional_size: int = read_u16_le(image, pe + 20)
+    optional: int = pe + 24
+    directory: int = optional + 112 + 13 * 8
+    if read_u16_le(image, optional) != 0x20B:
+        fail("assertion failed: optional magic")
+    if not (read_u32_le(image, optional + 108) > 13):
+        fail("assertion failed: rva count")
+    if not (directory + 8 <= optional + optional_size):
+        fail("assertion failed: directory bounds")
+    if not (read_u32_le(image, directory) == 0
+            and read_u32_le(image, directory + 4) == 0):
+        fail("assertion failed: directory not empty")
+
+    section_table: int = optional + optional_size
+    target: list[int] = [46, 100, 105, 100, 97, 116]  # ".didat"
+    found: bool = False
+    index: int = 0
+    while index < count:
+        section: int = section_table + index * 40
+        namelen: int = 8
+        while namelen > 0 and image[section + namelen - 1] == 0:
+            namelen -= 1
+        match: bool = namelen == 6
+        if match:
+            m: int = 0
+            while m < 6:
+                if image[section + m] != target[m]:
+                    match = False
+                m += 1
+        if not match:
+            index += 1
+            continue
+
+        virtual_size: int = read_u32_le(image, section + 8)
+        rva: int = read_u32_le(image, section + 12)
+        raw_size: int = read_u32_le(image, section + 16)
+        raw: int = read_u32_le(image, section + 20)
+        descriptor_size: int = 64
+        min_size: int = virtual_size if virtual_size < raw_size else raw_size
+        if not (min_size >= descriptor_size):
+            fail("assertion failed: descriptor size")
+        if not (raw + raw_size <= len(image)):
+            fail("assertion failed: raw bounds")
+        attrs: int = read_u32_le(image, raw)
+        dll: int = read_u32_le(image, raw + 4)
+        module: int = read_u32_le(image, raw + 8)
+        iat: int = read_u32_le(image, raw + 12)
+        int_rva: int = read_u32_le(image, raw + 16)
+        bound: int = read_u32_le(image, raw + 20)
+        unload: int = read_u32_le(image, raw + 24)
+        stamp: int = read_u32_le(image, raw + 28)
+        if not (attrs == 1 and bound == 0 and unload == 0 and stamp == 0):
+            fail("assertion failed: descriptor header")
+        fields: list[int] = [dll, module, iat, int_rva]
+        for field in fields:
+            if not (rva + descriptor_size <= field and field < rva + virtual_size):
+                fail("assertion failed: descriptor fields")
+        k: int = raw + 32
+        while k < raw + descriptor_size:
+            if image[k] != 0:
+                fail("assertion failed: descriptor tail")
+            k += 1
+
+        put_u32_le(image, directory, rva)
+        put_u32_le(image, directory + 4, descriptor_size)
+        fs.write_bytes(output, image)
+        print("Delay directory: RVA 0x" + to_hex(rva)
+              + ", size 0x" + to_hex(descriptor_size))
+        found = True
+        break
+
+    if not found:
+        fail("missing .didat section")
+
+
+main()
