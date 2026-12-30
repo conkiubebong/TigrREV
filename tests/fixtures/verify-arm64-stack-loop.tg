@@ -1,0 +1,223 @@
+# Pure-Tigr port of verify-arm64-stack-loop.py.
+#
+# Runs the AArch64 stack-loop fixture under qemu-aarch64 (ground truth) with the
+# same packed "<qq" (value, count) cases on stdin, reads the packed "<9q"
+# results on stdout, and checks each against a pure-Tigr model of the nine loop
+# leaves. The optional Linux x64 candidate libraries are not used.
+#
+# Native build only (tigr_process):
+#   daomai build verify-arm64-stack-loop.tg --path modules/tigr_process \
+#       --path modules/tigr_posix -o out && out ORIGINAL_ELF
+#
+# The leaves accumulate value*count and running sums that overflow signed 64
+# bits, which Python wraps with signed_i64(...). Tigr `+`/`*` trap on overflow,
+# so every wrapping op is done over 32-bit (add/sub) or 16-bit (mul) limbs in a
+# byte buffer: wadd, wsub, wmul each return the exact low-64-bit pattern as a
+# signed int, matching signed_i64. Edge values with the high bit set are built
+# from limbs; random inputs use a local 32-bit LCG (expected is from the input).
+
+from proc_command import ProcCommand, ProcResult
+from proc_linux import proc_run
+import sys
+
+
+def put_i64(out: list[int], v: int) -> None:
+    b: bytearray = bytearray(8)
+    b.write_i64_le(0, v)
+    for k in range(8):
+        out.append(int(b[k]))
+
+
+def from_u64(lo: int, hi: int) -> int:
+    b: bytearray = bytearray(8)
+    b.write_u32_le(0, lo)
+    b.write_u32_le(4, hi)
+    return b.read_i64_le(0)
+
+
+def rec_i64(data: list[int], off: int) -> int:
+    lo: int = data[off] | (data[off + 1] << 8) | (data[off + 2] << 16) | (data[off + 3] << 24)
+    hi: int = data[off + 4] | (data[off + 5] << 8) | (data[off + 6] << 16) | (data[off + 7] << 24)
+    return from_u64(lo, hi)
+
+
+def wadd(a: int, b: int) -> int:
+    ba: bytearray = bytearray(8)
+    ba.write_i64_le(0, a)
+    al: int = ba.read_u32_le(0)
+    ah: int = ba.read_u32_le(4)
+    bb: bytearray = bytearray(8)
+    bb.write_i64_le(0, b)
+    bl: int = bb.read_u32_le(0)
+    bh: int = bb.read_u32_le(4)
+    s0: int = al + bl
+    lo: int = s0 & 0xFFFFFFFF
+    carry: int = s0 >> 32
+    s1: int = ah + bh + carry
+    hi: int = s1 & 0xFFFFFFFF
+    return from_u64(lo, hi)
+
+
+def wsub(a: int, b: int) -> int:
+    ba: bytearray = bytearray(8)
+    ba.write_i64_le(0, a)
+    al: int = ba.read_u32_le(0)
+    ah: int = ba.read_u32_le(4)
+    bb: bytearray = bytearray(8)
+    bb.write_i64_le(0, b)
+    bl: int = bb.read_u32_le(0)
+    bh: int = bb.read_u32_le(4)
+    d0: int = al - bl
+    borrow: int = 0
+    if d0 < 0:
+        d0 = d0 + 0x100000000
+        borrow = 1
+    d1: int = ah - bh - borrow
+    if d1 < 0:
+        d1 = d1 + 0x100000000
+    return from_u64(d0 & 0xFFFFFFFF, d1 & 0xFFFFFFFF)
+
+
+def wmul(a: int, b: int) -> int:
+    ba: bytearray = bytearray(8)
+    ba.write_i64_le(0, a)
+    bb: bytearray = bytearray(8)
+    bb.write_i64_le(0, b)
+    a0: int = ba.read_u16_le(0)
+    a1: int = ba.read_u16_le(2)
+    a2: int = ba.read_u16_le(4)
+    a3: int = ba.read_u16_le(6)
+    b0: int = bb.read_u16_le(0)
+    b1: int = bb.read_u16_le(2)
+    b2: int = bb.read_u16_le(4)
+    b3: int = bb.read_u16_le(6)
+    r0: int = a0 * b0
+    r1: int = a0 * b1 + a1 * b0
+    r2: int = a0 * b2 + a1 * b1 + a2 * b0
+    r3: int = a0 * b3 + a1 * b2 + a2 * b1 + a3 * b0
+    t0: int = r0
+    o0: int = t0 & 0xFFFF
+    c: int = t0 >> 16
+    t1: int = r1 + c
+    o1: int = t1 & 0xFFFF
+    c = t1 >> 16
+    t2: int = r2 + c
+    o2: int = t2 & 0xFFFF
+    c = t2 >> 16
+    t3: int = r3 + c
+    o3: int = t3 & 0xFFFF
+    res: bytearray = bytearray(8)
+    res.write_u16_le(0, o0)
+    res.write_u16_le(2, o1)
+    res.write_u16_le(4, o2)
+    res.write_u16_le(6, o3)
+    return res.read_i64_le(0)
+
+
+def next32(st: list[int]) -> int:
+    st[0] = (st[0] * 1103515245 + 12345) & 0xFFFFFFFF
+    return st[0]
+
+
+def tup(vals: list[int]) -> str:
+    parts: list[str] = []
+    for v in vals:
+        parts.append(str(v))
+    return "(" + ", ".join(parts) + ")"
+
+
+def expected(value: int, count: int, out9: list[int]) -> None:
+    total: int = wmul(value, count)
+    hb: bytearray = bytearray(8)
+    hb.write_i64_le(0, value)
+    half: int = hb.read_i16_le(4)
+    scratch: int = count * (count + 1) // 2
+    signed: int = 0 if value < 0 else total
+    ui: int = 0
+    if value >= 0 and value <= count:
+        ui = count - value
+    m: int = count if count >= 1 else 1
+    pairs: int = 0
+    counter: int = count
+    while counter > 0:
+        low32: int = pairs & 0xFFFFFFFF
+        t: int = wadd(pairs, value)
+        t = wadd(t, low32)
+        t = wadd(t, 2 * counter)
+        pairs = t
+        counter -= 1
+    out9[0] = total
+    out9[1] = half * count
+    out9[2] = wadd(total, scratch)
+    out9[3] = wsub(total, scratch)
+    out9[4] = signed
+    out9[5] = count * ui
+    out9[6] = wadd(total, value)
+    out9[7] = wadd(wmul(value, m), scratch)
+    out9[8] = pairs
+
+
+def main() -> None:
+    if len(sys.argv) < 1:
+        print("usage: verify-arm64-stack-loop ORIGINAL")
+        sys.exit(1)
+    original: str = sys.argv[0]
+
+    edges_lo: list[int] = [0x00000000, 0x00000000, 0xFFFFFFFF, 0x00000000, 0x00000001,
+        0xFFFFFFFF, 0xFFFFFFFF]
+    edges_hi: list[int] = [0x80000000, 0xFFFF8000, 0xFFFFFFFF, 0x00000000, 0x00000000,
+        0x00007FFF, 0x7FFFFFFF]
+    counts: list[int] = [0, 1, 2, 31, 64]
+
+    values: list[int] = []
+    cnts: list[int] = []
+    for i in range(len(edges_lo)):
+        ev: int = from_u64(edges_lo[i], edges_hi[i])
+        for c in counts:
+            values.append(ev)
+            cnts.append(c)
+    st: list[int] = [0x53504C50]
+    i = 0
+    while i < 128:
+        lo: int = next32(st)
+        hi: int = next32(st)
+        values.append(from_u64(lo, hi))
+        cnts.append(next32(st) % 65)
+        i += 1
+
+    payload: list[int] = []
+    for idx in range(len(values)):
+        put_i64(payload, values[idx])
+        put_i64(payload, cnts[idx])
+
+    r: ProcResult = proc_run(ProcCommand("qemu-aarch64").arg(original).input(payload).timeout(120000))
+    if not r.success():
+        eprint("qemu failed: " + r.status_text())
+        sys.exit(1)
+    out: list[int] = r.stdout
+    if len(out) != len(values) * 72:
+        eprint("unexpected QEMU output length")
+        sys.exit(1)
+
+    model: list[int] = [0, 0, 0, 0, 0, 0, 0, 0, 0]
+    for idx in range(len(values)):
+        value: int = values[idx]
+        count: int = cnts[idx]
+        expected(value, count, model)
+        off: int = idx * 72
+        actual: list[int] = []
+        for j in range(9):
+            actual.append(rec_i64(out, off + j * 8))
+        same: bool = True
+        for j in range(9):
+            if actual[j] != model[j]:
+                same = False
+        if not same:
+            eprint(tup([value, count]) + ": QEMU=" + tup(actual) + ", expected=" + tup(model))
+            sys.exit(1)
+
+    print("QEMU and Python agree on " + str(len(values)) + " inputs and "
+          + str(len(values) * 9) + " results")
+
+
+main()

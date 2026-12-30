@@ -1,0 +1,139 @@
+# Pure-Tigr port of verify-arm64-stack-branch.py.
+#
+# Runs the AArch64 stack-diamond fixture under qemu-aarch64 (ground truth) with
+# the same packed "<qqq" cases on stdin, reads the packed "<5q" results on
+# stdout, and checks each against a pure-Tigr model of the five branch leaves.
+# The optional Linux x64 candidate libraries are not used (candidate-dir default).
+#
+# Native build only (tigr_process):
+#   daomai build verify-arm64-stack-branch.tg --path modules/tigr_process \
+#       --path modules/tigr_posix -o out && out ORIGINAL_ELF
+#
+# Every result is a selection or comparison, so no wrapping arithmetic is
+# needed; the one subtlety is branch_stack_unsigned, whose flag is compared as
+# an unsigned 64-bit value (a negative i64 flag counts as a large unsigned).
+# Edge operands with the high bit set are assembled through a byte buffer;
+# random pairs use a local 32-bit LCG (each expected value is from its input).
+
+from proc_command import ProcCommand, ProcResult
+from proc_linux import proc_run
+import sys
+
+
+def put_i64(out: list[int], v: int) -> None:
+    b: bytearray = bytearray(8)
+    b.write_i64_le(0, v)
+    for k in range(8):
+        out.append(int(b[k]))
+
+
+def from_u64(lo: int, hi: int) -> int:
+    b: bytearray = bytearray(8)
+    b.write_u32_le(0, lo)
+    b.write_u32_le(4, hi)
+    return b.read_i64_le(0)
+
+
+def rec_i64(data: list[int], off: int) -> int:
+    lo: int = data[off] | (data[off + 1] << 8) | (data[off + 2] << 16) | (data[off + 3] << 24)
+    hi: int = data[off + 4] | (data[off + 5] << 8) | (data[off + 6] << 16) | (data[off + 7] << 24)
+    return from_u64(lo, hi)
+
+
+def next32(st: list[int]) -> int:
+    st[0] = (st[0] * 1103515245 + 12345) & 0xFFFFFFFF
+    return st[0]
+
+
+def tup(vals: list[int]) -> str:
+    parts: list[str] = []
+    for v in vals:
+        parts.append(str(v))
+    return "(" + ", ".join(parts) + ")"
+
+
+def main() -> None:
+    if len(sys.argv) < 1:
+        print("usage: verify-arm64-stack-branch ORIGINAL")
+        sys.exit(1)
+    original: str = sys.argv[0]
+
+    edges_lo: list[int] = [0x00000000, 0xFFFFFFFF, 0x00000000, 0x00000001, 0x00000001, 0xFFFFFFFF]
+    edges_hi: list[int] = [0x80000000, 0xFFFFFFFF, 0x00000000, 0x00000000, 0x00000001, 0x7FFFFFFF]
+    edges: list[int] = []
+    for i in range(len(edges_lo)):
+        edges.append(from_u64(edges_lo[i], edges_hi[i]))
+
+    pa: list[int] = []
+    pb: list[int] = []
+    for a in edges:
+        for b2 in edges:
+            pa.append(a)
+            pb.append(b2)
+    st: list[int] = [0x43425A]
+    i = 0
+    while i < 128:
+        lo: int = next32(st)
+        hi: int = next32(st)
+        av: int = from_u64(lo, hi)
+        lo = next32(st)
+        hi = next32(st)
+        bv: int = from_u64(lo, hi)
+        pa.append(av)
+        pb.append(bv)
+        i += 1
+
+    flags: list[int] = [0, 1, -1, 4294967296, 2147483648, 4096, 4097, 7, 8, 4294967304]
+
+    a_list: list[int] = []
+    b_list: list[int] = []
+    f_list: list[int] = []
+    for p in range(len(pa)):
+        for flag in flags:
+            a_list.append(pa[p])
+            b_list.append(pb[p])
+            f_list.append(flag)
+
+    payload: list[int] = []
+    for idx in range(len(a_list)):
+        put_i64(payload, a_list[idx])
+        put_i64(payload, b_list[idx])
+        put_i64(payload, f_list[idx])
+
+    r: ProcResult = proc_run(ProcCommand("qemu-aarch64").arg(original).input(payload).timeout(120000))
+    if not r.success():
+        eprint("qemu failed: " + r.status_text())
+        sys.exit(1)
+    out: list[int] = r.stdout
+    if len(out) != len(a_list) * 40:
+        eprint("unexpected QEMU output length")
+        sys.exit(1)
+
+    for idx in range(len(a_list)):
+        a: int = a_list[idx]
+        b: int = b_list[idx]
+        flag: int = f_list[idx]
+        signed_word: int = (flag & 0x7FFFFFFF) - (flag & 0x80000000)
+        r0: int = b if (flag & 0xFFFFFFFF) != 0 else a
+        r1: int = a if flag != 0 else b
+        r2: int = b if signed_word > 7 else a
+        r3: int = b if (flag < 0 or flag > 4096) else a
+        r4: int = b if flag < a else a
+        model: list[int] = [r0, r1, r2, r3, r4]
+        off: int = idx * 40
+        actual: list[int] = []
+        for j in range(5):
+            actual.append(rec_i64(out, off + j * 8))
+        same: bool = True
+        for j in range(5):
+            if actual[j] != model[j]:
+                same = False
+        if not same:
+            eprint(tup([a, b, flag]) + ": QEMU=" + tup(actual) + ", expected=" + tup(model))
+            sys.exit(1)
+
+    print("QEMU and Python agree on " + str(len(a_list)) + " input triples and "
+          + str(len(a_list) * 5) + " results")
+
+
+main()

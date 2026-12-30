@@ -1,0 +1,140 @@
+# Pure-Tigr port of verify-arm64-frame-pointer.py.
+#
+# Runs the AArch64 frame-pointer fixture under qemu-aarch64 (ground truth) with
+# the same packed i64 operand pairs on stdin, reads the packed i64 results on
+# stdout, and checks each against a pure-Tigr model. The optional Linux x64
+# candidate libraries of the Python oracle are not used (candidate-dir default).
+#
+# Native build only (tigr_process):
+#   daomai build verify-arm64-frame-pointer.tg --path modules/tigr_process \
+#       --path modules/tigr_posix -o out && out ORIGINAL_ELF
+#
+# fp_mix returns signed_i64(first - second); because a - b can fall outside the
+# signed 64-bit range it is computed with a wrapping 64-bit subtract (wsub) over
+# 32-bit limbs, never a Tigr `-` that would trap on overflow. Edge values with
+# the high bit set are assembled through a byte buffer; random inputs use a
+# local 32-bit LCG (each expected value is computed from its own input).
+
+from proc_command import ProcCommand, ProcResult
+from proc_linux import proc_run
+import sys
+
+
+def put_i64(out: list[int], v: int) -> None:
+    b: bytearray = bytearray(8)
+    b.write_i64_le(0, v)
+    for k in range(8):
+        out.append(int(b[k]))
+
+
+def from_u64(lo: int, hi: int) -> int:
+    b: bytearray = bytearray(8)
+    b.write_u32_le(0, lo)
+    b.write_u32_le(4, hi)
+    return b.read_i64_le(0)
+
+
+def rec_i64(data: list[int], off: int) -> int:
+    lo: int = data[off] | (data[off + 1] << 8) | (data[off + 2] << 16) | (data[off + 3] << 24)
+    hi: int = data[off + 4] | (data[off + 5] << 8) | (data[off + 6] << 16) | (data[off + 7] << 24)
+    return from_u64(lo, hi)
+
+
+def wsub(a: int, b: int) -> int:
+    ba: bytearray = bytearray(8)
+    ba.write_i64_le(0, a)
+    al: int = ba.read_u32_le(0)
+    ah: int = ba.read_u32_le(4)
+    bb: bytearray = bytearray(8)
+    bb.write_i64_le(0, b)
+    bl: int = bb.read_u32_le(0)
+    bh: int = bb.read_u32_le(4)
+    d0: int = al - bl
+    borrow: int = 0
+    if d0 < 0:
+        d0 = d0 + 0x100000000
+        borrow = 1
+    d1: int = ah - bh - borrow
+    if d1 < 0:
+        d1 = d1 + 0x100000000
+    return from_u64(d0 & 0xFFFFFFFF, d1 & 0xFFFFFFFF)
+
+
+def next32(st: list[int]) -> int:
+    st[0] = (st[0] * 1103515245 + 12345) & 0xFFFFFFFF
+    return st[0]
+
+
+def main() -> None:
+    if len(sys.argv) < 1:
+        print("usage: verify-arm64-frame-pointer ORIGINAL")
+        sys.exit(1)
+    original: str = sys.argv[0]
+
+    edges_lo: list[int] = [0x00000000, 0x00000001, 0x00000002, 0xFFFFFFFF, 0x00000000,
+        0xFFFFFFFF, 0x00000000, 0x00000000, 0xFFFFFFFF, 0x00000000,
+        0xFFFFFFFF, 0x7FFF0135, 0x800080A5, 0x12345678]
+    edges_hi: list[int] = [0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000001,
+        0x00007FFF, 0x00008000, 0x0000FFFF, 0x7FFFFFFF, 0x80000000,
+        0xFFFFFFFF, 0x89ABCDEF, 0x01234567, 0x7FFF8001]
+
+    edges: list[int] = []
+    for i in range(len(edges_lo)):
+        edges.append(from_u64(edges_lo[i], edges_hi[i]))
+
+    firsts: list[int] = []
+    seconds: list[int] = []
+    for a in edges:
+        for b2 in edges:
+            firsts.append(a)
+            seconds.append(b2)
+    st: list[int] = [0x4650]
+    i = 0
+    while i < 256:
+        lo: int = next32(st)
+        hi: int = next32(st)
+        f: int = from_u64(lo, hi)
+        lo = next32(st)
+        hi = next32(st)
+        s: int = from_u64(lo, hi)
+        firsts.append(f)
+        seconds.append(s)
+        i += 1
+
+    payload: list[int] = []
+    for idx in range(len(firsts)):
+        put_i64(payload, firsts[idx])
+        put_i64(payload, seconds[idx])
+
+    r: ProcResult = proc_run(ProcCommand("qemu-aarch64").arg(original).input(payload).timeout(60000))
+    if not r.success():
+        if r.code == 3:
+            eprint("QEMU leaf did not restore SP, x29, or x30")
+            sys.exit(1)
+        eprint("qemu failed: " + r.status_text())
+        sys.exit(1)
+    out: list[int] = r.stdout
+    if len(out) != len(firsts) * 16:
+        eprint("unexpected QEMU output length: " + str(len(out)) + " bytes")
+        sys.exit(1)
+
+    symbols: list[str] = ["fp_mix", "fp_narrow_half"]
+    for idx in range(len(firsts)):
+        first: int = firsts[idx]
+        second: int = seconds[idx]
+        hb: bytearray = bytearray(8)
+        hb.write_i64_le(0, first)
+        model: list[int] = [wsub(first, second), hb.read_i16_le(4)]
+        off: int = idx * 16
+        for j in range(2):
+            reference: int = rec_i64(out, off + j * 8)
+            if reference != model[j]:
+                eprint(symbols[j] + "(" + str(first) + ", " + str(second) + "): QEMU="
+                       + str(reference) + ", expected=" + str(model[j]))
+                sys.exit(1)
+
+    print("QEMU and Python agree on " + str(len(firsts)) + " operand pairs and "
+          + str(len(firsts) * 2) + " results")
+
+
+main()

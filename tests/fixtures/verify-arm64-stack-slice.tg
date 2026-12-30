@@ -1,0 +1,104 @@
+# Pure-Tigr port of verify-arm64-stack-slice.py.
+#
+# Runs the AArch64 slice fixture under qemu-aarch64 (ground truth), feeding the
+# same packed i64 corpus on stdin and reading the packed i64 results on stdout,
+# and checks each against a pure-Tigr byte model. The optional Linux x64
+# candidate libraries of the Python oracle are not used (candidate-dir default).
+#
+# Native build only (tigr_process):
+#   daomai build verify-arm64-stack-slice.tg --path modules/tigr_process \
+#       --path modules/tigr_posix -o out && out ORIGINAL_ELF
+#
+# 64-bit edge values are assembled through a byte buffer (write_u32_le low/high
+# then read_i64_le) so a value with the high bit set is exact without an integer
+# overflow trap. Random inputs use a local 32-bit LCG; they need not match the
+# original's Python RNG because each expected value is computed from its input.
+
+from proc_command import ProcCommand, ProcResult
+from proc_linux import proc_run
+import sys
+
+
+def put_i64(out: list[int], v: int) -> None:
+    b: bytearray = bytearray(8)
+    b.write_i64_le(0, v)
+    for k in range(8):
+        out.append(int(b[k]))
+
+
+def rec_i64(data: list[int], off: int) -> int:
+    lo: int = data[off] | (data[off + 1] << 8) | (data[off + 2] << 16) | (data[off + 3] << 24)
+    hi: int = data[off + 4] | (data[off + 5] << 8) | (data[off + 6] << 16) | (data[off + 7] << 24)
+    return from_u64(lo, hi)
+
+
+def from_u64(lo: int, hi: int) -> int:
+    b: bytearray = bytearray(8)
+    b.write_u32_le(0, lo)
+    b.write_u32_le(4, hi)
+    return b.read_i64_le(0)
+
+
+def next32(st: list[int]) -> int:
+    st[0] = (st[0] * 1103515245 + 12345) & 0xFFFFFFFF
+    return st[0]
+
+
+def main() -> None:
+    if len(sys.argv) < 1:
+        print("usage: verify-arm64-stack-slice ORIGINAL")
+        sys.exit(1)
+    original: str = sys.argv[0]
+
+    edges_lo: list[int] = [0x00000000, 0x00000001, 0x000000FF, 0x00000100, 0x00007F00,
+        0x00008000, 0x0000FF00, 0x7FFF0000, 0x80000000, 0xFFFF0000,
+        0x00000000, 0xFFFFFFFF, 0x00000000, 0xFFFFFFFF, 0x7FFF0135,
+        0x800080A5, 0x0001FFA5, 0xFFFF7F42]
+    edges_hi: list[int] = [0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000,
+        0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000,
+        0x00000001, 0x7FFFFFFF, 0x80000000, 0xFFFFFFFF, 0x89ABCDEF,
+        0x01234567, 0xFFFFFFFF, 0x80000000]
+
+    values: list[int] = []
+    for i in range(len(edges_lo)):
+        values.append(from_u64(edges_lo[i], edges_hi[i]))
+    st: list[int] = [0x534C4943]
+    i = 0
+    while i < 256:
+        lo: int = next32(st)
+        hi: int = next32(st)
+        values.append(from_u64(lo, hi))
+        i += 1
+
+    payload: list[int] = []
+    for v in values:
+        put_i64(payload, v)
+
+    r: ProcResult = proc_run(ProcCommand("qemu-aarch64").arg(original).input(payload).timeout(60000))
+    if not r.success():
+        eprint("qemu failed: " + r.status_text())
+        sys.exit(1)
+    out: list[int] = r.stdout
+    if len(out) != len(values) * 24:
+        eprint("unexpected QEMU output length: " + str(len(out)) + " bytes")
+        sys.exit(1)
+
+    symbols: list[str] = ["slice_byte", "slice_half", "slice_word"]
+    for idx in range(len(values)):
+        value: int = values[idx]
+        off: int = idx * 24
+        b: bytearray = bytearray(8)
+        b.write_i64_le(0, value)
+        model: list[int] = [int(b[1]), b.read_i16_le(2), b.read_u32_le(4)]
+        for j in range(3):
+            reference: int = rec_i64(out, off + j * 8)
+            if reference != model[j]:
+                eprint(symbols[j] + "(" + str(value) + "): QEMU=" + str(reference)
+                       + ", expected=" + str(model[j]))
+                sys.exit(1)
+
+    print("QEMU and Python agree on " + str(len(values)) + " inputs and "
+          + str(len(values) * 3) + " results")
+
+
+main()
