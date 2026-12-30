@@ -79,6 +79,35 @@ Signature → indirect declaration mapping follows `docs/ffi.md`'s type table:
 C `long long`/`int64_t` → `i64`, C `int`/`int32_t` → `i32`, pointer → `int`,
 `double` is not callable through FFI (use result files for float cases).
 
+## Running a program (replaces `subprocess`): `tigr_process`
+
+Proven (a native build piped stdin and captured stdout correctly in WSL):
+
+```python
+from proc_command import ProcCommand, ProcResult
+from proc_linux import proc_run          # proc_windows on Windows
+
+# qemu-aarch64 ORIGINAL, feeding packed input bytes on stdin, reading stdout
+payload: list[u8] = bytearray(0)         # fill with write_*_le, or build then pass
+r: ProcResult = proc_run(ProcCommand("qemu-aarch64").arg(original_path)
+                         .input(payload).timeout(60000))
+if not r.success():
+    print("qemu failed: " + r.status_text()); sys.exit(1)
+out: list[int] = r.stdout                # captured bytes; parse with read_*_le
+```
+
+Build with the module paths (installed under `modules/`):
+`daomai build oracle.tg --path modules/tigr_process --path modules/tigr_posix -o out`
+(`proc_linux` needs `tigr_posix`). `ProcCommand.input_text(s)` pipes a string;
+`ProcResult.out_text()` decodes stdout. Smoke reference: `work/smoke/proc_smoke.tg`
+pattern verified 2026-12-31.
+
+The arm64/riscv `verify-*` oracles use this to run the fixture **under qemu**
+(ground truth), compare to a pure-Tigr formula, and optionally FFI-call a
+host-x86 candidate `.so` (the `--candidate-dir` path, loaded with dlopen as
+above). The fixture's arm64/riscv original binary is built with the cross
+compilers (`aarch64-linux-gnu-gcc`, `riscv64-linux-gnu-gcc`) from its source.
+
 ## Reading a qemu/compiler result file
 
 ```python
@@ -110,11 +139,42 @@ port:
 
 ## Toolchain (WSL, checked 2026-12-31)
 
-Present: `gcc`, `qemu-aarch64`, `qemu-riscv64`, `objdump`, `python3`,
-`daomai` (`/usr/local/bin/daomai`). **Missing**: `aarch64-linux-gnu-gcc`,
-`riscv64-linux-gnu-gcc` — needed to build the arm64/riscv candidate `.so` the
-verify-* oracles load. Install with
-`sudo apt-get install -y gcc-aarch64-linux-gnu gcc-riscv64-linux-gnu`.
+Present: `gcc`, `aarch64-linux-gnu-gcc`/`-as`, `riscv64-linux-gnu-gcc`/`-as`,
+`ld`, `qemu-aarch64`, `qemu-riscv64`, `objdump`, `python3`,
+`daomai` (`/usr/local/bin/daomai`). The arm64/riscv cross compilers were
+installed 2026-12-31 (`sudo apt-get install -y gcc-aarch64-linux-gnu
+gcc-riscv64-linux-gnu`), so building fixture ELFs under qemu works.
+
+## Lessons from porting all 18 oracles (2026-12-31)
+
+All 18 Python oracles were ported to `.tg` and differentially validated
+(good accept + bad reject) against the originals. Gotchas found in practice:
+
+- **FFI + `tigr_process` clash on `dlsym`.** `proc_linux` pulls `tigr_posix`,
+  which already declares `@extern(... name="dlsym")`. Declaring your own
+  `dlsym`/`dlopen` extern then fails to build: `conflicting @extern signature
+  for dlsym`. **Reuse `tigr_posix`'s** dlopen/dlsym (e.g. via `posix_cstr` +
+  the module's `c_dlopen`/`c_dlsym`) instead of redeclaring. The riscv ports do
+  this and keep the candidate/indirect-call path; two arm64 groups dropped the
+  optional `--candidate-dir` branch before this was known — restore them the
+  same way if a gate needs candidate checking.
+- **`sys.argv` differs by platform in a native build.** Linux native omits the
+  program name (`argv[0]` is the first real argument); Windows native keeps the
+  exe path at `argv[0]` (matching Python). Pick the convention for where the
+  oracle runs (the qemu/FFI ones run on Linux).
+- **Byte-buffer API.** `list[u8]` integer accessors start at `u16`: there is no
+  `read_u8`/`write_u8` — read one byte with `b[k]` and `int(...)`. `fs.read_bytes`
+  returns a `list[int]` (one byte per element), **not** a `list[u8]`; copy into a
+  `bytearray` to use `read_u32_le`/`read_i64_le`.
+- **Wide integers.** `i128`/`u128` exist for 128-bit products but `>>` is not
+  available on them — use `//`. `u64(negative)` traps; build an unsigned value
+  from two 32-bit limbs.
+- **`str()` takes only `int`** — convert fixed-width values with `int(x)` first.
+- **Not portable in pure Tigr: Python-AST source rewriting.** The `bind` action
+  of `verify-rv64-memory.py` uses `ast.parse`/`walk`/`unparse` to rewrite
+  Python-syntax reconstruction source; that needs a full Python parser+unparser.
+  The port implements `verify` and rejects `bind`. Either keep that one action
+  in Python, or build a Python-subset parser if it must go.
 
 ## Inventory (18 oracles)
 
