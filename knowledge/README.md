@@ -26,7 +26,7 @@ wsl.exe gcc -shared -nostdlib -o "$wslRepo/$work/original.so" "$wslRepo/tests/fi
 .\out\tigrrev.exe decompile-name "$work/original.so" fixture_movsxd "$work/candidate.tg"
 .\tools\package-tigr-candidate.ps1 -CandidatePath "$work/candidate.tg" `
     -FunctionName fixture_movsxd -Arity 1 -ProjectDir "$work/project" -OutputPath "$work/rebuilt.so"
-wsl.exe python3 "$wslRepo/tests/fixtures/x86-dword-sign-extension.py" "$wslRepo/$work/original.so" "$wslRepo/$work/rebuilt.so"
+wsl.exe -- sh -c "daomai build $wslRepo/tests/fixtures/x86-dword-sign-extension.tg --path modules/tigr_process --path modules/tigr_posix -o /tmp/x86-dword-sign-extension && /tmp/x86-dword-sign-extension $wslRepo/$work/original.so $wslRepo/$work/rebuilt.so"
 ```
 
 The memory form keeps the four-byte access and sign extension explicit.

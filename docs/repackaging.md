@@ -32,7 +32,8 @@ harness then calls the checked callback, which must return status `1`
 and leave the result buffer unchanged.
 
 ```text
-python3 tools/candidate_abi_harness.py --cases SO FUNCTION CONTRACT ARITY CSV
+daomai build tools/candidate_abi_harness.tg --path modules/tigr_process --path modules/tigr_posix -o /tmp/candidate_abi_harness
+/tmp/candidate_abi_harness --cases SO FUNCTION CONTRACT ARITY CSV
 ```
 
 This packaging path uses the Linux x86-64 ELF target. The installed
@@ -104,7 +105,7 @@ To check the result, build a CSV with a direct call to the original C
 function for each pair of inputs. Its arguments and result use `uint32_t`.
 The Tigr library uses `tigrrev-i64/1`, consumes the low 32 bits of each
 argument and returns the zero-extended result. In WSL, replay the same
-CSV with `candidate_abi_harness.py --cases` and contract
+CSV with `candidate_abi_harness.tg --cases` and contract
 `tigrrev-i64/1:arithmetic:2`. Include signed host inputs and inputs with
 bits set above bit 31 to exercise truncation and wraparound.
 

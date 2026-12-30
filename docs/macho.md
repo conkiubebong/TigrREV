@@ -265,8 +265,9 @@ exercise instruction analysis.
 To check both universal table layouts with those same compiled slices:
 
 ```bash
-python3 tests/fixtures/macho_universal_fixture.py work/macho-sections
-python3 -B tests/macho_slice_cli_validation.py out/tigrrev-linux work/macho-sections
+daomai run tests/fixtures/macho_universal_fixture.tg work/macho-sections
+daomai build tests/macho_slice_cli_validation.tg --path modules/tigr_process --path modules/tigr_posix -o out/macho_slice_cli_validation
+./out/macho_slice_cli_validation out/tigrrev-linux work/macho-sections
 for table in 32 64; do
     file="work/macho-sections/universal$table.macho"
     llvm-objdump --macho --universal-headers "$file"

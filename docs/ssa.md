@@ -77,7 +77,7 @@ qemu-aarch64 work/arm64-stack-narrow/fixture < work/arm64-stack-narrow/samples.i
 
 Export each symbol by address with `export-tigr` and package it with the
 one-argument `tigrrev-i64/1` contract. Pair each input with the corresponding
-result column as a CSV for `tools/candidate_abi_harness.py --cases`.
+result column as a CSV for `tools/candidate_abi_harness.tg --cases`.
 The direct Linux x86-64 exports and checked ABI callbacks each matched QEMU
 on 4,137 inputs per function, including signed 64-bit boundaries and values
 around the 8-, 16-, and 32-bit truncation boundaries.
@@ -118,7 +118,7 @@ foreach ($name in 'slice_byte', 'slice_half', 'slice_word') {
       -FunctionName $name -Arity 1 -ProjectDir "$dir/$name-project" -OutputPath "$dir/$name.so"
     if ($LASTEXITCODE -ne 0) { throw "Packaging failed for $name" }
 }
-wsl.exe -- python3 tests/fixtures/verify-arm64-stack-slice.py "$dir/fixture" --candidate-dir $dir
+wsl.exe -- sh -c "daomai build tests/fixtures/verify-arm64-stack-slice.tg --path modules/tigr_process --path modules/tigr_posix -o /tmp/verify-arm64-stack-slice && /tmp/verify-arm64-stack-slice $dir/fixture --candidate-dir $dir"
 ```
 
 ### Computed AArch64 indirect targets
@@ -185,7 +185,7 @@ foreach ($name in 'pair_x_first', 'pair_x_second', 'pair_w_first', 'pair_w_secon
       -FunctionName $name -Arity 2 -ProjectDir "$dir/$name-project" -OutputPath "$dir/$name.so"
     if ($LASTEXITCODE -ne 0) { throw "Packaging failed for $name" }
 }
-wsl.exe -- python3 tests/fixtures/verify-arm64-stack-pair.py "$dir/fixture" --candidate-dir $dir
+wsl.exe -- sh -c "daomai build tests/fixtures/verify-arm64-stack-pair.tg --path modules/tigr_process --path modules/tigr_posix -o /tmp/verify-arm64-stack-pair && /tmp/verify-arm64-stack-pair $dir/fixture --candidate-dir $dir"
 ```
 
 ### Scalar pair loads in private AArch64 frames
@@ -225,7 +225,7 @@ foreach ($name in 'pair_load_x_first', 'pair_load_x_second', 'pair_load_x_cross'
       -FunctionName $name -Arity $arity -ProjectDir "$dir/$name-project" -OutputPath "$dir/$name.so"
     if ($LASTEXITCODE -ne 0) { throw "Packaging failed for $name" }
 }
-wsl.exe -- python3 tests/fixtures/verify-arm64-stack-pair-load.py "$dir/fixture" --candidate-dir $dir
+wsl.exe -- sh -c "daomai build tests/fixtures/verify-arm64-stack-pair-load.tg --path modules/tigr_process --path modules/tigr_posix -o /tmp/verify-arm64-stack-pair-load && /tmp/verify-arm64-stack-pair-load $dir/fixture --candidate-dir $dir"
 ```
 
 ### Pair writeback at private frame boundaries
@@ -261,7 +261,7 @@ foreach ($name in 'pair_wb_cross', 'pair_wb_pre', 'pair_wb_post', 'pair_wb_word'
       -FunctionName $name -Arity 2 -ProjectDir "$dir/$name-project" -OutputPath "$dir/$name.so"
     if ($LASTEXITCODE -ne 0) { throw "Packaging failed for $name" }
 }
-wsl.exe -- python3 tests/fixtures/verify-arm64-stack-pair-writeback.py "$dir/fixture" --candidate-dir $dir
+wsl.exe -- sh -c "daomai build tests/fixtures/verify-arm64-stack-pair-writeback.tg --path modules/tigr_process --path modules/tigr_posix -o /tmp/verify-arm64-stack-pair-writeback && /tmp/verify-arm64-stack-pair-writeback $dir/fixture --candidate-dir $dir"
 ```
 
 ### AArch64 private frames with a frame pointer
@@ -308,7 +308,7 @@ foreach ($name in 'fp_mix', 'fp_narrow_half') {
       -FunctionName $name -Arity $arity -ProjectDir "$dir/$name-project" -OutputPath "$dir/$name.so"
     if ($LASTEXITCODE -ne 0) { throw "Packaging failed for $name" }
 }
-wsl.exe -- python3 tests/fixtures/verify-arm64-frame-pointer.py "$dir/fixture" --candidate-dir $dir
+wsl.exe -- sh -c "daomai build tests/fixtures/verify-arm64-frame-pointer.tg --path modules/tigr_process --path modules/tigr_posix -o /tmp/verify-arm64-frame-pointer && /tmp/verify-arm64-frame-pointer $dir/fixture --candidate-dir $dir"
 ```
 
 To replay the separate-allocation variant, assemble with
@@ -366,7 +366,7 @@ foreach ($name in 'branch_stack_sp', 'branch_stack_fp', 'branch_stack_signed', '
       -FunctionName $name -Arity 3 -ProjectDir "$dir/$name-project" -OutputPath "$dir/$name.so"
     if ($LASTEXITCODE -ne 0) { throw "Packaging failed for $name" }
 }
-wsl.exe -- python3 tests/fixtures/verify-arm64-stack-branch.py "$dir/fixture" --candidate-dir $dir
+wsl.exe -- sh -c "daomai build tests/fixtures/verify-arm64-stack-branch.tg --path modules/tigr_process --path modules/tigr_posix -o /tmp/verify-arm64-stack-branch && /tmp/verify-arm64-stack-branch $dir/fixture --candidate-dir $dir"
 ```
 
 ### Private frames across read-only loops
@@ -437,7 +437,7 @@ foreach ($name in 'stack_loop_sp', 'stack_loop_fp', 'stack_loop_scratch', 'stack
       -FunctionName $name -Arity 2 -ProjectDir "$dir/$name-project" -OutputPath "$dir/$name.so"
     if ($LASTEXITCODE -ne 0) { throw "Packaging failed for $name" }
 }
-wsl.exe -- python3 tests/fixtures/verify-arm64-stack-loop.py "$dir/fixture" --candidate-dir $dir
+wsl.exe -- sh -c "daomai build tests/fixtures/verify-arm64-stack-loop.tg --path modules/tigr_process --path modules/tigr_posix -o /tmp/verify-arm64-stack-loop && /tmp/verify-arm64-stack-loop $dir/fixture --candidate-dir $dir"
 ```
 
 ### Register joins and analysis limits

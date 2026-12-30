@@ -264,5 +264,5 @@ Build the assembly fixtures as `x86_64-paths.macho` and
 `arm64-paths.macho` with `ld64.lld -no_exported_symbols` so the symbol-rename
 test only has to edit `LC_SYMTAB`. Keep the corresponding `-stripped.macho`
 variants and pass their directory to
-`tests/macho_slice_cli_validation.py --range-fixtures DIRECTORY` with
+`tests/macho_slice_cli_validation.tg --range-fixtures DIRECTORY` with
 the CLI and thin fixture directory described in the Mach-O guide.

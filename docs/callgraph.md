@@ -141,7 +141,7 @@ mkdir -p work/pe-delay-imports
 x86_64-w64-mingw32-as -o work/pe-delay-imports/fixture.o tests/fixtures/pe-delay-imports.S
 x86_64-w64-mingw32-ld -e fixture_entry -o work/pe-delay-imports/fixture-unpatched.exe \
     work/pe-delay-imports/fixture.o
-python3 tests/fixtures/pe-delay-directory.py work/pe-delay-imports/fixture-unpatched.exe \
+daomai run tests/fixtures/pe-delay-directory.tg work/pe-delay-imports/fixture-unpatched.exe \
     work/pe-delay-imports/fixture.exe
 x86_64-w64-mingw32-objdump -p -d work/pe-delay-imports/fixture.exe
 tigrrev symbols work/pe-delay-imports/fixture.exe

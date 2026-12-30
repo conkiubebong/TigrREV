@@ -143,7 +143,8 @@ From WSL, compile a reference runner with the same `$clang`:
   -nostdlib -static -fuse-ld=lld tests/fixtures/acceptance-compiler.c \
   tests/fixtures/acceptance-compiler-runner.c -o work/compiler-decoder/a32-original
 qemu-arm work/compiler-decoder/a32-original > work/compiler-decoder/a32-results.bin
-python3 tests/fixtures/verify-compiler-arithmetic.py a32 work/compiler-decoder/a32-results.bin \
+daomai build tests/fixtures/verify-compiler-arithmetic.tg --path modules/tigr_process --path modules/tigr_posix -o /tmp/verify-compiler-arithmetic
+/tmp/verify-compiler-arithmetic a32 work/compiler-decoder/a32-results.bin \
   work/compiler-decoder/a32-arithmetic.so
 ```
 
@@ -236,7 +237,8 @@ captures the whole `a0` register, including bits 63 through 32.
   -nostdlib -static -fuse-ld=lld tests/fixtures/acceptance-compiler.c \
   tests/fixtures/acceptance-compiler-runner.c -o work/compiler-decoder/rv64-original
 qemu-riscv64 work/compiler-decoder/rv64-original > work/compiler-decoder/rv64-results.bin
-python3 tests/fixtures/verify-compiler-arithmetic.py rv64 work/compiler-decoder/rv64-results.bin \
+daomai build tests/fixtures/verify-compiler-arithmetic.tg --path modules/tigr_process --path modules/tigr_posix -o /tmp/verify-compiler-arithmetic
+/tmp/verify-compiler-arithmetic rv64 work/compiler-decoder/rv64-results.bin \
   work/compiler-decoder/rv64-arithmetic.so
 ```
 
@@ -247,6 +249,10 @@ compressed shifts and an address addition. Its generated Tigr code passes
 the current SSA base value, displacement and address width to
 `memory_read_u32_at`. Compare the generated candidate to the RV64
 original with a bounded reader over a fixture-owned buffer.
+
+Note: the `bind` action is not yet ported — it still runs the Python
+`verify-rv64-memory.py` (it needs a Python AST parser/unparser). The
+`verify` action uses the ported `verify-rv64-memory.tg`.
 
 ```powershell
 .\out\tigrrev.exe decompile-name work\compiler-decoder\rv64.elf indexed_load work\compiler-decoder\rv64-indexed-load.tg
@@ -262,7 +268,8 @@ wsl.exe -- python3 tests/fixtures/verify-rv64-memory.py bind `
   -nostdlib -static -fuse-ld=lld -DTEST_INDEXED_LOAD tests/fixtures/acceptance-compiler.c \
   tests/fixtures/acceptance-compiler-runner.c -o work/compiler-decoder/rv64-indexed-original
 qemu-riscv64 work/compiler-decoder/rv64-indexed-original > work/compiler-decoder/rv64-indexed-results.bin
-python3 tests/fixtures/verify-rv64-memory.py verify work/compiler-decoder/rv64-indexed-results.bin \
+daomai build tests/fixtures/verify-rv64-memory.tg --path modules/tigr_process --path modules/tigr_posix -o /tmp/verify-rv64-memory
+/tmp/verify-rv64-memory verify work/compiler-decoder/rv64-indexed-results.bin \
   work/compiler-decoder/rv64-indexed.so
 ```
 
@@ -324,7 +331,7 @@ foreach ($width in 32, 64) {
           -FunctionName $name -Arity 2 -ProjectDir "$dir/$name-project" -OutputPath "$dir/$name.so"
         if ($LASTEXITCODE -ne 0) { throw "Packaging failed for $name" }
     }
-    wsl.exe -- python3 tests/fixtures/verify-riscv-multiply.py "$dir/fixture" --bits $width --candidate-dir $dir
+    wsl.exe -- sh -c "daomai build tests/fixtures/verify-riscv-multiply.tg --path modules/tigr_process --path modules/tigr_posix -o /tmp/verify-riscv-multiply && /tmp/verify-riscv-multiply $dir/fixture --bits $width --candidate-dir $dir"
     if ($LASTEXITCODE -ne 0) { throw "Multiplication replay failed for RV$width" }
 }
 ```
@@ -368,8 +375,7 @@ foreach ($suffix in 'div', 'divu', 'rem', 'remu', 'divw', 'divuw', 'remw', 'remu
       -OutputPath "$divisionDir/$name.so"
     if ($LASTEXITCODE -ne 0) { throw "Packaging failed for $name" }
 }
-wsl.exe -- python3 tests/fixtures/verify-rv64-division.py work/rv64-division/fixture `
-  --candidate-dir work/rv64-division
+wsl.exe -- sh -c "daomai build tests/fixtures/verify-rv64-division.tg --path modules/tigr_process --path modules/tigr_posix -o /tmp/verify-rv64-division && /tmp/verify-rv64-division work/rv64-division/fixture --candidate-dir work/rv64-division"
 ```
 
 The strict comparison matched GNU `objdump` on all 16 instructions in the
