@@ -1,6 +1,6 @@
 """Native import prototype evidence tests."""
 
-from engine.import_prototypes import prototype_for, prototype_text
+from tigrrev.engine.import_prototypes import prototype_for, prototype_text
 
 
 def test_known_import() -> None:

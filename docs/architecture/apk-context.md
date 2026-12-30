@@ -59,7 +59,7 @@ The native-set scan supports up to 32 APKs, 256 member body reads,
 32 MiB per library and 128 MiB combined compressed and uncompressed bytes.
 It inventories canonical native paths before reporting edges, including
 paths whose bodies exceed the analysis budget.
-Run `scripts\test-apk-inventory.ps1 -RunNativeSet` for a source-backed
+Run `tools\test-apk-inventory.ps1 -RunNativeSet` for a source-backed
 base and split replay.
 
 Analysis attempts at most 64 bodies, with an 8 MiB limit for either
@@ -70,7 +70,7 @@ budget skips and unreadable bodies. Both commands leave the APK unchanged.
 On Windows, build and run the source-backed inventory smoke test:
 
 ```powershell
-.\scripts\test-apk-inventory.ps1
+.\tools\test-apk-inventory.ps1
 .\out\tigrrev-apk.exe inspect work\app.apk
 .\out\tigrrev-apk.exe analyze work\app.apk
 .\out\tigrrev.exe dex-native work\classes.dex
@@ -150,7 +150,7 @@ the APK index even when both members are named `classes.dex`.
 Duplicate class definitions and incomplete scans keep the target unresolved.
 The scan uses one shared budget of 64 DEX members, 8 MiB per member, and
 32 MiB combined compressed plus uncompressed bytes. Run
-`scripts\test-apk-inventory.ps1` for both directions between the base and
+`tools\test-apk-inventory.ps1` for both directions between the base and
 a feature split.
 
 ### Export a static DEX bundle from a split set
@@ -181,7 +181,7 @@ It also checks that missing call targets, executable class initializers
 and recursive calls leave no Tigr output.
 
 ```powershell
-.\scripts\test-apk-inventory.ps1 -D8Jar 'C:\Android\build-tools\35.0.0\lib\d8.jar' -JdkBin 'C:\Java\jdk\bin'
+.\tools\test-apk-inventory.ps1 -D8Jar 'C:\Android\build-tools\35.0.0\lib\d8.jar' -JdkBin 'C:\Java\jdk\bin'
 ```
 
 ### Draw a method's outgoing calls
@@ -208,8 +208,8 @@ describe the callback binding observed in the trace.
 
 For a Linux x64 build, put the ZIP checkout's `tests/select_linux` directory
 first in the DaoMai `--path` list, followed by TigrREV and the dependency
-paths from `scripts/test-apk-inventory.ps1`. Build
-`apps/cli/apk_inspect.tg` with `--release --target=linux`.
+paths from `tools/test-apk-inventory.ps1`. Build
+`cli/apk_inspect.tg` with `--release --target=linux`.
 
 ### Reconstruct a function directly from an APK
 
@@ -245,7 +245,7 @@ exported source records the member path, ABI, and SHA-256. FDE-bounded
 output remains an incomplete reconstruction because an FDE may cover a
 fragment. [ELF unwind ranges](../functions.md)
 
-Run `scripts\test-apk-inventory.ps1 -RunNativeRanges` to compare a
+Run `tools\test-apk-inventory.ps1 -RunNativeRanges` to compare a
 sectionless AArch64 library inside an APK against GNU `readelf`, compile
 the exported Tigr candidate, and verify the size limit and input digest.
 
@@ -299,7 +299,7 @@ as limitations when that context has not been reproduced.
 
 ## Executable JNI replay fixture
 
-`scripts/test-jni-runtime-replay.ps1` uses OpenJDK 17 or newer and GCC in
+`tools/test-jni-runtime-replay.ps1` uses OpenJDK 17 or newer and GCC in
 x86-64 WSL. It compiles a source-backed native helper, reconstructs that
 ELF symbol in Tigr, and runs the same Java program and JNI bridge with
 each implementation. The bridge calls `RegisterNatives` for two overloads
@@ -321,7 +321,7 @@ Pass an explicit ADB serial for an x86-64 emulator or authorized device,
 and supply the WSL paths for the Android NDK and D8:
 
 ```powershell
-.\scripts\test-jni-runtime-replay.ps1 -AndroidSerial emulator-5582 `
+.\tools\test-jni-runtime-replay.ps1 -AndroidSerial emulator-5582 `
     -WslNdkRoot /path/to/android-sdk/ndk/VERSION `
     -WslD8 /path/to/android-sdk/build-tools/VERSION/d8
 ```
@@ -500,7 +500,7 @@ The second call fails ABI binding even though `a0` has a new SSA name.
 See the [RISC-V integer register convention](https://riscv-non-isa.github.io/riscv-elf-psabi-doc/#_integer_register_convention).
 
 The APK inventory gate can build the Clang fixture with
-`scripts\test-apk-inventory.ps1 -WslRv64Clang PATH`. It checks that
+`tools\test-apk-inventory.ps1 -WslRv64Clang PATH`. It checks that
 `sum_calls` passes its loaded `a0` value to the declared `mix` target,
 builds the generated source, and rejects a wrong hash, address or name.
 
@@ -508,7 +508,7 @@ The ARM64 replay needs GNU AArch64 Binutils, `qemu-aarch64` and Python
 in WSL, plus the DaoMai Linux x86-64 target.
 
 ```powershell
-.\scripts\test-apk-inventory.ps1 -RunArm64DirectCalls
+.\tools\test-apk-inventory.ps1 -RunArm64DirectCalls
 ```
 
 The gate verifies matching caller and leaf encodings with GNU objdump.
@@ -545,7 +545,7 @@ WSL also needs Python 3 and `qemu-riscv64`, and the DaoMai toolchain needs
 the Linux x86-64 target.
 
 ```powershell
-.\scripts\test-apk-inventory.ps1 -WslRv64Clang /path/to/clang -WslRv64Objdump /path/to/riscv64-linux-gnu-objdump
+.\tools\test-apk-inventory.ps1 -WslRv64Clang /path/to/clang -WslRv64Objdump /path/to/riscv64-linux-gnu-objdump
 ```
 
 The gate builds a reference executable from the fixture source and checks

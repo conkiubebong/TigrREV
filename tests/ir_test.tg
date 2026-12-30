@@ -1,8 +1,8 @@
 """TigrIL lifting tests for the x86-64 decoder baseline."""
 
-from architectures.x86_64 import decode_block
-from architectures.arm64 import Instruction as Arm64Instruction
-from engine.ir import (IrInstruction, lift_arm64_instruction, lift_block,
+from tigrrev.architectures.x86_64 import decode_block
+from tigrrev.architectures.arm64 import Instruction as Arm64Instruction
+from tigrrev.engine.ir import (IrInstruction, lift_arm64_instruction, lift_block,
                        parse_ir_number)
 
 

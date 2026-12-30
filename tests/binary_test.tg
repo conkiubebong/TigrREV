@@ -1,6 +1,6 @@
 """Focused V0.1 tests for bounded binary inspection."""
 
-from engine.binary import BinaryInfo, inspect_bytes
+from tigrrev.engine.binary import BinaryInfo, inspect_bytes
 from tests.fixtures.macho_fixture import macho64_fixture, put_word, section64
 
 

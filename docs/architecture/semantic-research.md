@@ -39,7 +39,7 @@ From Windows, with DaoMai and WSL containing GNU AArch64 Binutils,
 `qemu-aarch64` and Python 3:
 
 ```powershell
-.\scripts\test-semantic-pattern.ps1 -Id aarch64-cmp-signed
+.\tools\test-semantic-pattern.ps1 -Id aarch64-cmp-signed
 ```
 
 The runner validates the tracked input, independently assembles and runs the

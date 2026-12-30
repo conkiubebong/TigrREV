@@ -1,9 +1,9 @@
 """Linux native smoke test for process_vm_readv."""
 
 import mem
-from platform.linux_memory import (ReadResult, current_pid, read_process,
+from tigrrev.platform.linux_memory import (ReadResult, current_pid, read_process,
                                    read_procfs, readable_maps)
-from engine.runtime_capture import is_executable_capture
+from tigrrev.engine.runtime_capture import is_executable_capture
 
 
 def main() -> None:

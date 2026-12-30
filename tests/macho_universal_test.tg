@@ -1,8 +1,8 @@
 """Bounded Mach-O universal inventory and exact slice selection."""
 
-from engine.binary import BinaryInfo, inspect_bytes
-from apps.desktop.model import AnalysisSnapshot, snapshot_from_bytes
-from formats.macho_universal import MachoUniversal, copy_macho_slice, read_macho_universal
+from tigrrev.engine.binary import BinaryInfo, inspect_bytes
+from desktop.model import AnalysisSnapshot, snapshot_from_bytes
+from tigrrev.formats.macho_universal import MachoUniversal, copy_macho_slice, read_macho_universal
 from tests.fixtures.macho_fixture import macho64_fixture, put_word
 
 

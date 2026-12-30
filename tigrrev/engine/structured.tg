@@ -1,0 +1,549 @@
+"""Conservative structured rendering for simple CFG diamonds and loops."""
+
+from tigrrev.engine.pseudocode import (arm64_cmp_condition, arm64_select_values, comparison_operands, comparison_operator,
+                               direct_branch_condition, first,
+                               infer_types, render_branch_with_comparison,
+                               render_instruction_with_symbols,
+                               c_function_header, zero_branch_operand)
+from tigrrev.engine.ssa import SsaBlock, SsaFunction, SsaInstruction, arm64_cmp_index, arm64_preserves_flags
+from tigrrev.engine.symbols import SymbolInfo
+
+
+def block_index(function: SsaFunction, start: int) -> int:
+    for index in range(len(function.blocks)):
+        if function.blocks[index].start == start:
+            return index
+    return -1
+
+
+def last_instruction(block: SsaBlock) -> SsaInstruction:
+    if len(block.instructions) == 0:
+        return SsaInstruction(block.start, "unknown")
+    source: SsaInstruction = block.instructions[len(block.instructions) - 1]
+    result: SsaInstruction = SsaInstruction(source.address, source.opcode)
+    for value in source.reads:
+        result.reads.append(value)
+    for value in source.writes:
+        result.writes.append(value)
+    for value in source.effects:
+        result.effects.append(value)
+    for value in source.memory_reads:
+        result.memory_reads.append(value)
+    for value in source.memory_writes:
+        result.memory_writes.append(value)
+    for value in source.memory_values:
+        result.memory_values.append(value)
+    result.memory_shift = source.memory_shift
+    for shift in source.memory_lane_shifts:
+        result.memory_lane_shifts.append(shift)
+    result.condition = source.condition
+    result.immediate = source.immediate
+    result.target = source.target
+    result.arm64_cmp_address = source.arm64_cmp_address
+    return result
+
+
+def is_conditional(instruction: SsaInstruction) -> bool:
+    return instruction.opcode == "control.branch_zero" \
+        or instruction.opcode == "control.branch_nonzero" \
+        or instruction.opcode == "control.branch_condition"
+
+
+def render_phi_lines(block: SsaBlock, lines: list[str], indent: str) -> None:
+    for phi in block.phis:
+        lines.append(indent + phi.result + " = phi(" + ", ".join(phi.incoming)
+                     + ");")
+
+
+def arm64_select_condition(block: SsaBlock, instruction: SsaInstruction) -> str:
+    if "arm64_integer_select" not in instruction.effects or len(instruction.writes) != 1 \
+            or "undef" in instruction.reads:
+        return ""
+    # CSET/CSETM have no scalar source; their condition is the only input.
+    operands: int = 2
+    if instruction.opcode == "reg.cset" or instruction.opcode == "reg.csetm":
+        operands = 0
+    elif instruction.opcode == "reg.cinc" or instruction.opcode == "reg.cinv" or instruction.opcode == "reg.cneg":
+        operands = 1
+    if len(instruction.reads) != operands:
+        return ""
+    producer: int = arm64_cmp_index(block, instruction)
+    if producer < 0:
+        return ""
+    return arm64_cmp_condition(block.instructions[producer], instruction.condition)
+
+
+def render_resolved_arm64_select(block: SsaBlock, instruction: SsaInstruction,
+                                 lines: list[str], indent: str) -> bool:
+    predicate: str = arm64_select_condition(block, instruction)
+    if predicate == "":
+        return False
+    destination: str = instruction.writes[0]
+    choices: list[str] = arm64_select_values(instruction)
+    lines.append(indent + destination + " = 0;")
+    lines.append(indent + "if (" + predicate + ") {")
+    lines.append(indent + "    " + destination + " = " + choices[0] + ";")
+    lines.append(indent + "} else {")
+    lines.append(indent + "    " + destination + " = " + choices[1] + ";")
+    lines.append(indent + "}")
+    return True
+
+
+def render_body(block: SsaBlock, lines: list[str], symbols: list[SymbolInfo],
+                omit_terminal: bool, include_phis: bool = True,
+                indent: str = "        ", omit_instruction: int = -1) -> None:
+    if include_phis:
+        render_phi_lines(block, lines, indent)
+    limit: int = len(block.instructions)
+    if omit_terminal and limit > 0:
+        limit = limit - 1
+    for index in range(limit):
+        if index == omit_instruction:
+            continue
+        instruction: SsaInstruction = block.instructions[index]
+        if not render_resolved_arm64_select(block, instruction, lines, indent):
+            lines.append(indent + render_instruction_with_symbols(instruction, symbols))
+
+
+def condition_text(instruction: SsaInstruction,
+                   comparison: list[str]) -> str:
+    direct: str = direct_branch_condition(instruction)
+    if direct != "":
+        return direct
+    if len(comparison) == 2:
+        operator: str = comparison_operator(instruction.condition)
+        if operator != "":
+            return comparison[0] + " " + operator + " " + comparison[1]
+    source: str = first(instruction.reads, "flags")
+    if instruction.opcode == "control.branch_zero":
+        if instruction.condition == "zero":
+            return zero_branch_operand(instruction, "flags") + " == 0"
+        if instruction.condition == "bit_zero":
+            bit_zero: str = "0"
+            for effect_bit_zero in instruction.effects:
+                if effect_bit_zero.startswith("bit="):
+                    bit_zero = effect_bit_zero[4:]
+            return "(" + source + " & (1 << " + bit_zero + ")) == 0"
+        if instruction.condition == "eq":
+            return "compare_equal"
+        return "flags_zero"
+    if instruction.opcode == "control.branch_nonzero":
+        if instruction.condition == "nonzero":
+            return zero_branch_operand(instruction, "flags") + " != 0"
+        if instruction.condition == "bit_nonzero":
+            bit_nonzero_text: str = "0"
+            for effect_bit_nonzero_text in instruction.effects:
+                if effect_bit_nonzero_text.startswith("bit="):
+                    bit_nonzero_text = effect_bit_nonzero_text[4:]
+            return "(" + source + " & (1 << " + bit_nonzero_text \
+                + ")) != 0"
+        if instruction.condition == "ne":
+            return "compare_not_equal"
+        return "flags_nonzero"
+    return "compare_" + instruction.condition
+
+
+def negate_condition(condition: str) -> str:
+    if condition == "compare_equal":
+        return "compare_not_equal"
+    if condition == "compare_not_equal":
+        return "compare_equal"
+    if condition == "compare_ge":
+        return "compare_lt"
+    if condition == "compare_lt":
+        return "compare_ge"
+    if condition == "compare_gt":
+        return "compare_le"
+    if condition == "compare_le":
+        return "compare_gt"
+    if condition.endswith(" == 0"):
+        return condition[:-5] + " != 0"
+    if condition.endswith(" != 0"):
+        return condition[:-5] + " == 0"
+    return "!(" + condition + ")"
+
+
+def jump_to(block: SsaBlock, target: int) -> bool:
+    last: SsaInstruction = last_instruction(block)
+    return last.opcode == "control.jump" and last.target == target
+
+
+def register_loop_condition(branch: SsaInstruction) -> str:
+    if "undef" in branch.reads or "unknown" in branch.reads:
+        return ""
+    direct: str = direct_branch_condition(branch)
+    if direct != "":
+        return direct
+    if len(branch.reads) == 1 and (branch.condition == "zero" or branch.condition == "nonzero"):
+        return condition_text(branch, [])
+    return ""
+
+
+def falls_through(block: SsaBlock) -> bool:
+    last: SsaInstruction = last_instruction(block)
+    return not is_conditional(last) and last.opcode != "control.jump" \
+        and last.opcode != "control.indirect_jump" and last.opcode != "control.return"
+
+
+def loop_initial_edge(header: SsaBlock, preheader: int, back_edge: int) -> int:
+    if len(header.predecessors) != 2 or preheader not in header.predecessors \
+            or back_edge not in header.predecessors:
+        return -1
+    initial: int = 0 if header.predecessors[0] == preheader else 1
+    names: list[str] = []
+    for phi in header.phis:
+        names.append(phi.result)
+    for phi in header.phis:
+        if len(phi.incoming) != 2 or "undef" in phi.incoming or phi.incoming[initial] in names:
+            return -1
+    return initial
+
+
+def render_loop_initial_values(header: SsaBlock, initial: int, lines: list[str],
+                               indent: str = "    ") -> None:
+    for phi in header.phis:
+        lines.append(indent + phi.result + " = " + phi.incoming[initial] + ";")
+
+
+def render_loop_back_edge(header: SsaBlock, back: int, lines: list[str],
+                          indent: str = "        ") -> None:
+    # Read all old phi values before changing any of them, including swaps.
+    for phi in header.phis:
+        lines.append(indent + phi.result + "_next = " + phi.incoming[back] + ";")
+    for phi in header.phis:
+        lines.append(indent + phi.result + " = " + phi.result + "_next;")
+
+
+def render_loop_break(condition: str, lines: list[str], indent: str = "        ") -> None:
+    lines.append(indent + "if (" + condition + ") {")
+    lines.append(indent + "    break;")
+    lines.append(indent + "}")
+
+
+def render_trailing_loop(header: SsaBlock, initial: int, condition: str,
+                         lines: list[str], symbols: list[SymbolInfo],
+                         indent: str = "    ", omit_instruction: int = -1) -> None:
+    lines.append(indent + "/* structured loop from CFG evidence */")
+    render_loop_initial_values(header, initial, lines, indent)
+    lines.append(indent + "while (1 == 1) {")
+    body_indent: str = indent + "    "
+    render_body(header, lines, symbols, True, False, body_indent, omit_instruction)
+    render_loop_break(negate_condition(condition), lines, body_indent)
+    render_loop_back_edge(header, 1 - initial, lines, body_indent)
+    lines.append(indent + "}")
+
+
+def render_fallback_block(block: SsaBlock, lines: list[str],
+                          symbols: list[SymbolInfo],
+                          include_phis: bool = True, allow_flag_comparison: bool = True,
+                          omit_terminal: bool = False) -> None:
+    lines.append("block_" + str(block.start) + ":")
+    if include_phis:
+        render_phi_lines(block, lines, "    ")
+    comparison: list[str] = []
+    limit: int = len(block.instructions) - 1 if omit_terminal else len(block.instructions)
+    for index in range(limit):
+        instruction: SsaInstruction = block.instructions[index]
+        if render_resolved_arm64_select(block, instruction, lines, "    "):
+            continue
+        rendered: str = render_instruction_with_symbols(instruction, symbols)
+        if not allow_flag_comparison and instruction.opcode == "flags.compare":
+            lines.append("    /* " + rendered + " */")
+            continue
+        if allow_flag_comparison and instruction.opcode == "flags.compare":
+            comparison = comparison_operands(instruction)
+        elif "clobber_flags" in instruction.effects:
+            comparison = []
+        elif (instruction.opcode == "control.branch_zero"
+              or instruction.opcode == "control.branch_nonzero"
+              or instruction.opcode == "control.branch_condition") \
+                and len(comparison) == 2:
+            compared: str = render_branch_with_comparison(
+                instruction, comparison[0], comparison[1])
+            if compared != "":
+                rendered = compared
+        lines.append("    " + rendered)
+
+
+def can_lower_join_phis(join: SsaBlock, header: int, taken: SsaBlock,
+                        fallthrough: SsaBlock) -> bool:
+    if len(taken.predecessors) != 1 or taken.predecessors[0] != header \
+            or len(fallthrough.predecessors) != 1 \
+            or fallthrough.predecessors[0] != header:
+        return False
+    return len(join.phis) > 0 and resolved_join_phis(join, taken.start, fallthrough.start)
+
+
+def resolved_join_phis(join: SsaBlock, taken: int, fallthrough: int) -> bool:
+    if len(join.predecessors) != 2 or taken not in join.predecessors \
+            or fallthrough not in join.predecessors:
+        return False
+    results: list[str] = []
+    for phi in join.phis:
+        results.append(phi.result)
+    for phi_input in join.phis:
+        if len(phi_input.incoming) != 2:
+            return False
+        for value in phi_input.incoming:
+            if value == "undef" or value in results:
+                return False
+    return True
+
+
+def render_join_moves(join: SsaBlock, predecessor: int,
+                      lines: list[str]) -> None:
+    incoming_index: int = 0 if join.predecessors[0] == predecessor else 1
+    for phi in join.phis:
+        lines.append("        " + phi.result + " = "
+                     + phi.incoming[incoming_index] + ";")
+
+
+def has_only_predecessor(block: SsaBlock, predecessor: int) -> bool:
+    return len(block.predecessors) == 1 and block.predecessors[0] == predecessor
+
+
+def render_guarded_loop(function: SsaFunction, index: int, condition: str,
+                        lines: list[str], symbols: list[SymbolInfo],
+                        include_header_phis: bool) -> bool:
+    # Guard -> setup -> self-loop -> jump to join, or guard -> bypass -> join.
+    if condition == "" or index + 5 >= len(function.blocks):
+        return False
+    guard: SsaBlock = function.blocks[index]
+    setup: SsaBlock = function.blocks[index + 1]
+    loop: SsaBlock = function.blocks[index + 2]
+    loop_exit: SsaBlock = function.blocks[index + 3]
+    bypass: SsaBlock = function.blocks[index + 4]
+    join: SsaBlock = function.blocks[index + 5]
+    guard_branch: SsaInstruction = last_instruction(guard)
+    loop_branch: SsaInstruction = last_instruction(loop)
+    loop_condition: str = register_loop_condition(loop_branch)
+    if guard_branch.target != bypass.start or not has_only_predecessor(setup, guard.start) \
+            or not falls_through(setup) or loop_branch.target != loop.start \
+            or not is_conditional(loop_branch) or loop_condition == "" \
+            or not has_only_predecessor(loop_exit, loop.start) \
+            or not jump_to(loop_exit, join.start) \
+            or not has_only_predecessor(bypass, guard.start) or not falls_through(bypass) \
+            or not resolved_join_phis(join, bypass.start, loop_exit.start):
+        return False
+    initial: int = loop_initial_edge(loop, setup.start, loop.start)
+    if initial < 0:
+        return False
+    lines.append("    /* structured guard and loop from CFG evidence */")
+    render_body(guard, lines, symbols, True, include_header_phis, "    ")
+    for phi in join.phis:
+        lines.append("    " + phi.result + " = 0;")
+    lines.append("    if (" + condition + ") {")
+    render_body(bypass, lines, symbols, False)
+    render_join_moves(join, bypass.start, lines)
+    lines.append("    } else {")
+    render_body(setup, lines, symbols, False)
+    render_trailing_loop(loop, initial, loop_condition, lines, symbols, "        ")
+    render_body(loop_exit, lines, symbols, True)
+    render_join_moves(join, loop_exit.start, lines)
+    lines.append("    }")
+    return True
+
+
+def arm_consumes_no_flags(block: SsaBlock) -> bool:
+    for instruction in block.instructions:
+        if not arm64_preserves_flags(instruction) or "arm64_integer_select" in instruction.effects:
+            return False
+    return True
+
+
+def render_structured_function_named_symbols(function: SsaFunction, name: str,
+                                             symbols: list[SymbolInfo]) -> str:
+    lines: list[str] = [c_function_header(name)]
+    facts = infer_types(function)
+    fact_count: int = 0
+    for fact in facts:
+        if fact_count >= 12:
+            break
+        lines.append("    /* type " + fact.value + " = " + fact.type_name
+                     + " [" + fact.confidence + "; " + fact.provenance
+                     + "] */")
+        fact_count = fact_count + 1
+    if len(facts) > fact_count:
+        lines.append("    /* additional type facts omitted from compact view */")
+
+    visited: list[int] = []
+    lowered_join_index: int = -1
+    index: int = 0
+    while index < len(function.blocks):
+        if index in visited:
+            index = index + 1
+            continue
+        block: SsaBlock = function.blocks[index]
+        include_header_phis: bool = index != lowered_join_index
+        last: SsaInstruction = last_instruction(block)
+        arm_flag_branch: bool = function.architecture == "arm64" \
+            and is_conditional(last) and len(last.reads) == 0
+        comparison_structured: list[str] = []
+        for candidate in block.instructions:
+            if candidate.opcode == "flags.compare":
+                comparison_structured = comparison_operands(candidate)
+            elif "clobber_flags" in candidate.effects:
+                comparison_structured = []
+        if is_conditional(last) and index + 1 < len(function.blocks):
+            fallthrough: SsaBlock = function.blocks[index + 1]
+            target_index: int = block_index(function, last.target)
+            loop_condition: str = register_loop_condition(last)
+            if target_index == index + 4 and render_guarded_loop(
+                    function, index, loop_condition, lines, symbols, include_header_phis):
+                for covered in range(index, index + 5):
+                    visited.append(covered)
+                lowered_join_index = index + 5
+                index = lowered_join_index
+                continue
+            unique_fallthrough: bool = len(fallthrough.predecessors) == 1 \
+                and fallthrough.predecessors[0] == block.start
+            loop_compare: int = -1
+            trailing_arm_loop: bool = target_index == index and block.arm64_loop_back == block.start \
+                and arm_consumes_no_flags(fallthrough)
+            leading_arm_loop: bool = target_index == index + 2 \
+                    and block.arm64_loop_back == fallthrough.start \
+                    and arm_consumes_no_flags(fallthrough) and arm_consumes_no_flags(function.blocks[target_index])
+            if arm_flag_branch and (trailing_arm_loop or leading_arm_loop):
+                loop_compare = arm64_cmp_index(block, last)
+                if loop_compare >= 0:
+                    loop_condition = arm64_cmp_condition(block.instructions[loop_compare], last.condition)
+            if index > 0 and (index - 1) in visited and loop_condition != "" \
+                    and falls_through(function.blocks[index - 1]):
+                preheader: int = function.blocks[index - 1].start
+                if target_index == index and unique_fallthrough:
+                    initial: int = loop_initial_edge(block, preheader, block.start)
+                    if initial >= 0:
+                        render_trailing_loop(block, initial, loop_condition, lines, symbols, "    ", loop_compare)
+                        visited.append(index)
+                        index = index + 1
+                        continue
+                if target_index == index + 2 and jump_to(fallthrough, block.start) \
+                        and unique_fallthrough:
+                    initial = loop_initial_edge(block, preheader, fallthrough.start)
+                    if initial >= 0:
+                        lines.append("    /* structured loop from CFG evidence */")
+                        render_loop_initial_values(block, initial, lines)
+                        lines.append("    while (1 == 1) {")
+                        render_body(block, lines, symbols, True, False, "        ", loop_compare)
+                        render_loop_break(loop_condition, lines)
+                        render_body(fallthrough, lines, symbols, True)
+                        render_loop_back_edge(block, 1 - initial, lines)
+                        lines.append("    }")
+                        visited.append(index)
+                        visited.append(index + 1)
+                        index = target_index
+                        continue
+            if target_index > index + 1:
+                target_block: SsaBlock = function.blocks[target_index]
+                # Diamond: the first arm jumps over the second to a join.
+                fallthrough_last: SsaInstruction = last_instruction(fallthrough)
+                target_last: SsaInstruction = last_instruction(target_block)
+                direct_condition: str = direct_branch_condition(last)
+                return_condition: str = direct_condition
+                if len(last.reads) == 1 and last.reads[0] != "undef" \
+                        and ((last.opcode == "control.branch_zero"
+                              and last.condition == "zero")
+                             or (last.opcode == "control.branch_nonzero"
+                                 and last.condition == "nonzero")):
+                    return_condition = condition_text(last, comparison_structured)
+                arm_compare: int = -1
+                arm_condition: str = ""
+                if arm_flag_branch and arm_consumes_no_flags(fallthrough) \
+                        and arm_consumes_no_flags(target_block):
+                    arm_compare = arm64_cmp_index(block, last)
+                    if arm_compare >= 0:
+                        arm_condition = arm64_cmp_condition(block.instructions[arm_compare], last.condition)
+                if arm_flag_branch:
+                    return_condition = arm_condition
+                if target_index == index + 2 and return_condition != "" \
+                        and fallthrough_last.opcode == "control.return" \
+                        and target_last.opcode == "control.return" \
+                        and len(fallthrough.predecessors) == 1 \
+                        and fallthrough.predecessors[0] == block.start \
+                        and len(target_block.predecessors) == 1 \
+                        and target_block.predecessors[0] == block.start:
+                    lines.append("    /* structured branch from CFG evidence */")
+                    render_body(block, lines, symbols, True,
+                                include_header_phis, "    ", arm_compare)
+                    lines.append("    if (" + return_condition + ") {")
+                    render_body(target_block, lines, symbols, False)
+                    lines.append("    } else {")
+                    render_body(fallthrough, lines, symbols, False)
+                    lines.append("    }")
+                    index = target_index + 1
+                    continue
+                if fallthrough_last.opcode == "control.jump":
+                    join_index: int = block_index(function,
+                                                   fallthrough_last.target)
+                    target_jumps: bool = target_last.opcode == "control.jump" \
+                        and target_last.target == fallthrough_last.target
+                    if join_index > target_index:
+                        join: SsaBlock = function.blocks[join_index]
+                        target_falls_through: bool = join_index == target_index + 1 \
+                            and target_index == index + 2 \
+                            and len(fallthrough.predecessors) == 1 \
+                            and fallthrough.predecessors[0] == block.start \
+                            and len(target_block.predecessors) == 1 \
+                            and target_block.predecessors[0] == block.start \
+                            and target_block.start in join.predecessors \
+                            and not is_conditional(target_last) \
+                            and target_last.opcode != "control.jump" \
+                            and target_last.opcode != "control.indirect_jump" \
+                            and target_last.opcode != "control.return"
+                    else:
+                        target_falls_through = False
+                    arm_join_verified: bool = False
+                    if arm_condition != "" and target_index == index + 2 \
+                            and join_index == target_index + 1 \
+                            and has_only_predecessor(fallthrough, block.start) \
+                            and has_only_predecessor(target_block, block.start):
+                        arm_join: SsaBlock = function.blocks[join_index]
+                        arm_exit: SsaInstruction = last_instruction(arm_join)
+                        arm_join_verified = arm_exit.opcode == "control.return" and arm_consumes_no_flags(arm_join) \
+                            and len(arm_join.predecessors) == 2 \
+                            and (len(arm_join.phis) == 0 or can_lower_join_phis(arm_join, block.start, target_block, fallthrough))
+                    if join_index > target_index and (target_jumps or target_falls_through) \
+                            and (not arm_flag_branch or arm_join_verified):
+                        lines.append("    /* structured branch from CFG evidence */")
+                        render_body(block, lines, symbols, True,
+                                    include_header_phis, "    ", arm_compare)
+                        join: SsaBlock = function.blocks[join_index]
+                        lower_phis: bool = target_index == index + 2 \
+                            and join_index == target_index + 1 \
+                            and ((not arm_flag_branch and return_condition != "") or arm_join_verified \
+                                or (len(comparison_structured) == 2 \
+                                    and comparison_operator(last.condition) != "")) \
+                            and can_lower_join_phis(join, block.start,
+                                                    target_block, fallthrough)
+                        if lower_phis:
+                            for phi in join.phis:
+                                lines.append("    " + phi.result + " = 0;")
+                            lowered_join_index = join_index
+                        predicate: str = arm_condition if arm_join_verified else condition_text(last, comparison_structured)
+                        lines.append("    if (" + predicate + ") {")
+                        render_body(target_block, lines, symbols, target_jumps)
+                        if lower_phis:
+                            render_join_moves(join, target_block.start, lines)
+                        lines.append("    } else {")
+                        render_body(fallthrough, lines, symbols, True)
+                        if lower_phis:
+                            render_join_moves(join, fallthrough.start, lines)
+                        lines.append("    }")
+                        visited.append(index)
+                        visited.append(index + 1)
+                        visited.append(target_index)
+                        index = join_index
+                        continue
+        jump_to_next: bool = index + 1 < len(function.blocks) and (index + 1) not in visited \
+            and last.opcode == "control.jump" and last.target == function.blocks[index + 1].start \
+            and has_only_predecessor(function.blocks[index + 1], block.start)
+        render_fallback_block(block, lines, symbols, include_header_phis,
+                              function.architecture != "arm64", jump_to_next)
+        visited.append(index)
+        index = index + 1
+    lines.append("}")
+    return "\n".join(lines)
+
+
+def render_structured_function(function: SsaFunction) -> str:
+    return render_structured_function_named_symbols(function, "reconstructed", [])

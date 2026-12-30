@@ -1,4 +1,4 @@
-from engine.library_pack import (render_library_bridge,
+from tigrrev.engine.library_pack import (render_library_bridge,
                                   render_library_manifest,
                                   validate_library_contract)
 

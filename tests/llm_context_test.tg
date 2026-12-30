@@ -1,10 +1,10 @@
 """Evidence and runtime context tests; no binary or memory bytes are used."""
 
-from engine.callgraph import CallGraph, add_edge
-from engine.functions import FunctionInfo
-from engine.ir import IrInstruction
-from engine.llm_context import build_llm_context, render_llm_context
-from engine.runtime_trace import (RuntimeTrace, add_observation,
+from tigrrev.engine.callgraph import CallGraph, add_edge
+from tigrrev.engine.functions import FunctionInfo
+from tigrrev.engine.ir import IrInstruction
+from tigrrev.engine.llm_context import build_llm_context, render_llm_context
+from tigrrev.engine.runtime_trace import (RuntimeTrace, add_observation,
                                    render_runtime_trace, runtime_code_regions)
 
 

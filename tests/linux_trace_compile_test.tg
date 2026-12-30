@@ -1,6 +1,6 @@
 """Compile/error-path smoke test for the bounded Linux call tracer."""
 
-from platform.linux_trace import TraceResult, trace_calls
+from tigrrev.platform.linux_trace import TraceResult, trace_calls
 
 
 result: TraceResult = trace_calls(0, [], 1)

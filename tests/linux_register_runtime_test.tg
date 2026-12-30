@@ -1,7 +1,7 @@
 """Linux runtime smoke test for authorized child-thread register access."""
 
 import mem
-from platform.linux_registers import RegisterResult, read_thread_registers
+from tigrrev.platform.linux_registers import RegisterResult, read_thread_registers
 
 
 @extern("C", dll="libc.so.6", name="fork")

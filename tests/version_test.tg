@@ -1,6 +1,6 @@
 """Public contract version tests."""
 
-from sdk.version import (CACHE_FORMAT_VERSION, ENGINE_API_VERSION,
+from tigrrev.sdk.version import (CACHE_FORMAT_VERSION, ENGINE_API_VERSION,
                          PLUGIN_SDK_VERSION, PROJECT_FORMAT_VERSION,
                          TIGRIL_VERSION, compatibility_summary)
 

@@ -1,0 +1,267 @@
+"""Android ARM64 process inspector CLI for authorized debug targets."""
+
+import sys
+import fs
+from tigrrev.engine.export_policy import is_export_path_allowed
+from tigrrev.engine.memory import (render_memory_ranges, render_memory_read,
+                            render_register_read, normalize_cli_argument)
+from tigrrev.platform.android_memory import ReadResult, read_process, readable_maps
+from tigrrev.platform.android_registers import RegisterResult, read_thread_registers
+from tigrrev.engine.runtime_regions import (discover_runtime_regions,
+                                    render_runtime_regions,
+                                    discover_dual_mapped_aliases,
+                                    render_runtime_aliases)
+from tigrrev.engine.runtime_capture import (is_executable_capture,
+                                    record_code_digest, record_code_region,
+                                    set_image_range)
+from tigrrev.engine.runtime_trace import RuntimeTrace, render_runtime_trace
+from tigrrev.platform.android_trace import TraceResult, trace_calls_arm64
+
+
+@extern("C", dll="libc.so", name="usleep")
+def sleep_microseconds(value: i32) -> i32:
+    pass
+
+
+def usage() -> None:
+    print("usage: tigrrev-memory-android read PID ADDRESS LENGTH")
+    print("       tigrrev-memory-android capture PID ADDRESS LENGTH OUTPUT")
+    print("       tigrrev-memory-android capture-code PID ADDRESS LENGTH OUTPUT [TRACE] [PATH]")
+    print("       tigrrev-memory-android maps PID")
+    print("       tigrrev-memory-android regions PID")
+    print("       tigrrev-memory-android trace-regions PID OUTPUT [PATH]")
+    print("       tigrrev-memory-android trace-calls TID OUTPUT MAX_STEPS")
+    print("       tigrrev-memory-android code-digest PID ADDRESS LENGTH OUTPUT [PATH]")
+    print("       tigrrev-memory-android watch-code PID ADDRESS LENGTH SAMPLES INTERVAL_US OUTPUT [PATH]")
+    print("       tigrrev-memory-android regs TID")
+
+
+def main() -> None:
+    args: list[str] = sys.argv
+    normalized_args: list[str] = []
+    for argument in args:
+        normalized_args.append(normalize_cli_argument(argument))
+    args = normalized_args
+    base: int = 1
+    if len(args) > 0 and (args[0] == "read" or args[0] == "capture"
+                          or args[0] == "capture-code"
+                          or args[0] == "maps"
+                          or args[0] == "regions" or args[0] == "regs"
+                          or args[0] == "trace-regions"
+                          or args[0] == "trace-calls"
+                          or args[0] == "code-digest"
+                          or args[0] == "watch-code"):
+        base = 0
+    if len(args) == base + 4 and args[base] == "read":
+        read_result: ReadResult = read_process(int(args[base + 1]), int(args[base + 2]), int(args[base + 3]))
+        read_lines = render_memory_read("android", int(args[base + 1]),
+                                        int(args[base + 2]),
+                                        int(args[base + 3]), read_result.ok,
+                                        read_result.transferred,
+                                        read_result.error, read_result.data)
+        for line in read_lines:
+            print(line)
+        return
+    if len(args) == base + 5 and args[base] == "capture":
+        pid_capture: int = int(args[base + 1])
+        address_capture: int = int(args[base + 2])
+        length_capture: int = int(args[base + 3])
+        output_capture: str = args[base + 4]
+        if not is_export_path_allowed(output_capture):
+            print("refusing capture outside ignored work path: "
+                  + output_capture)
+            sys.exit(2)
+        capture_result: ReadResult = read_process(
+            pid_capture, address_capture, length_capture)
+        capture_lines = render_memory_read(
+            "android", pid_capture, address_capture, length_capture,
+            capture_result.ok, capture_result.transferred,
+            capture_result.error, capture_result.data)
+        for line in capture_lines:
+            print(line)
+        if not capture_result.ok:
+            sys.exit(1)
+        captured: list[int] = []
+        for value in capture_result.data:
+            captured.append(value)
+        fs.write_bytes(output_capture, captured)
+        print("captured=" + output_capture + " bytes=" + str(len(captured)))
+        return
+    if (len(args) == base + 5 or len(args) == base + 6
+            or len(args) == base + 7) \
+            and args[base] == "capture-code":
+        pid_code: int = int(args[base + 1])
+        address_code: int = int(args[base + 2])
+        length_code: int = int(args[base + 3])
+        output_code: str = args[base + 4]
+        trace_code: str = args[base + 5] if len(args) >= base + 6 else ""
+        path_code: str = args[base + 6] if len(args) == base + 7 else ""
+        if not is_export_path_allowed(output_code) \
+                or (trace_code != "" and not is_export_path_allowed(trace_code)):
+            print("refusing capture outside ignored work path")
+            sys.exit(2)
+        maps_code = readable_maps(pid_code)
+        if not is_executable_capture(maps_code, address_code, length_code):
+            print("refusing capture outside readable/executable mapping")
+            sys.exit(1)
+        result_code: ReadResult = read_process(pid_code, address_code,
+                                               length_code)
+        if not result_code.ok:
+            print("code capture failed error=" + str(result_code.error))
+            sys.exit(1)
+        captured_code: list[int] = []
+        for value_code in result_code.data:
+            captured_code.append(value_code)
+        fs.write_bytes(output_code, captured_code)
+        if trace_code != "":
+            trace_capture: RuntimeTrace = RuntimeTrace()
+            set_image_range(trace_capture, maps_code, path_code)
+            record_code_region(trace_capture, address_code, length_code,
+                               0, path_code)
+            if not record_code_digest(trace_capture, maps_code, address_code,
+                                      result_code.data, 0, path_code):
+                print("code capture digest rejected")
+                sys.exit(1)
+            fs.write_text(trace_code, render_runtime_trace(trace_capture))
+        print("captured-code=" + output_code + " bytes="
+              + str(len(captured_code)) + " trace=" + trace_code)
+        return
+    if len(args) == base + 2 and args[base] == "maps":
+        ranges = readable_maps(int(args[base + 1]))
+        range_lines = render_memory_ranges("android", int(args[base + 1]), ranges)
+        for line in range_lines:
+            print(line)
+        return
+    if len(args) == base + 2 and args[base] == "regs":
+        register_result: RegisterResult = read_thread_registers(int(args[base + 1]))
+        register_lines = render_register_read(
+            "android", int(args[base + 1]), register_result.ok,
+            register_result.error, register_result.snapshot)
+        for line in register_lines:
+            print(line)
+        return
+    if len(args) == base + 2 and args[base] == "regions":
+        pid: int = int(args[base + 1])
+        maps = readable_maps(pid)
+        regions = discover_runtime_regions(maps)
+        lines = render_runtime_regions("android", pid, regions)
+        for line in lines:
+            print(line)
+        aliases = discover_dual_mapped_aliases(maps)
+        for line in render_runtime_aliases("android", pid, aliases):
+            print(line)
+        return
+    if (len(args) == base + 3 or len(args) == base + 4) \
+            and args[base] == "trace-regions":
+        pid_trace: int = int(args[base + 1])
+        output_trace: str = args[base + 2]
+        path_trace: str = args[base + 3] if len(args) == base + 4 else ""
+        if not is_export_path_allowed(output_trace):
+            print("refusing trace outside ignored work path: " + output_trace)
+            sys.exit(2)
+        trace: RuntimeTrace = RuntimeTrace()
+        maps_trace = readable_maps(pid_trace)
+        set_image_range(trace, maps_trace, path_trace)
+        for item in maps_trace:
+            if item.executable:
+                record_code_region(trace, item.start, item.end - item.start,
+                                   0, item.pathname)
+        fs.write_text(output_trace, render_runtime_trace(trace))
+        print("trace=" + output_trace + " regions="
+              + str(len(trace.observations)))
+        return
+    if len(args) == base + 4 and args[base] == "trace-calls":
+        tid_trace: int = int(args[base + 1])
+        output_calls: str = args[base + 2]
+        max_steps: int = int(args[base + 3])
+        if not is_export_path_allowed(output_calls):
+            print("refusing trace outside ignored work path: " + output_calls)
+            sys.exit(2)
+        ranges_calls = readable_maps(tid_trace)
+        trace_result: TraceResult = trace_calls_arm64(tid_trace,
+                                                      ranges_calls,
+                                                      max_steps)
+        fs.write_text(output_calls, render_runtime_trace(trace_result.trace))
+        print("trace=" + output_calls + " steps="
+              + str(trace_result.steps) + " ok=" + str(trace_result.ok)
+              + " error=" + str(trace_result.error))
+        if not trace_result.ok:
+            sys.exit(1)
+        return
+    if (len(args) == base + 5 or len(args) == base + 6) \
+            and args[base] == "code-digest":
+        pid_digest: int = int(args[base + 1])
+        address_digest: int = int(args[base + 2])
+        length_digest: int = int(args[base + 3])
+        output_digest: str = args[base + 4]
+        path_digest: str = args[base + 5] if len(args) == base + 6 else ""
+        if not is_export_path_allowed(output_digest):
+            print("refusing trace outside ignored work path: " + output_digest)
+            sys.exit(2)
+        maps_digest = readable_maps(pid_digest)
+        result_digest: ReadResult = read_process(pid_digest, address_digest,
+                                                 length_digest)
+        trace_digest: RuntimeTrace = RuntimeTrace()
+        set_image_range(trace_digest, maps_digest, path_digest)
+        if not result_digest.ok or not record_code_digest(
+                trace_digest, maps_digest, address_digest,
+                result_digest.data, 0, path_digest):
+            print("code digest rejected: read or executable-map check failed")
+            sys.exit(1)
+        fs.write_text(output_digest, render_runtime_trace(trace_digest))
+        print("trace=" + output_digest + " digest=recorded bytes="
+              + str(result_digest.transferred))
+        return
+    if (len(args) == base + 7 or len(args) == base + 8) \
+            and args[base] == "watch-code":
+        pid_watch: int = int(args[base + 1])
+        address_watch: int = int(args[base + 2])
+        length_watch: int = int(args[base + 3])
+        samples_watch: int = int(args[base + 4])
+        interval_watch: int = int(args[base + 5])
+        output_watch: str = args[base + 6]
+        path_watch: str = args[base + 7] if len(args) == base + 8 else ""
+        if samples_watch <= 0 or samples_watch > 1000 \
+                or interval_watch < 0 or interval_watch > 5000000:
+            print("samples/interval outside bounded watch contract")
+            sys.exit(2)
+        if not is_export_path_allowed(output_watch):
+            print("refusing trace outside ignored work path: " + output_watch)
+            sys.exit(2)
+        trace_watch: RuntimeTrace = RuntimeTrace()
+        changed_watch: int = 0
+        previous_digest: int = -1
+        region_recorded_watch: bool = False
+        for sample_watch in range(samples_watch):
+            maps_watch = readable_maps(pid_watch)
+            if not is_executable_capture(maps_watch, address_watch,
+                                          length_watch):
+                print("watch range is not readable/executable")
+                sys.exit(1)
+            if not region_recorded_watch:
+                record_code_region(trace_watch, address_watch, length_watch,
+                                   0, path_watch)
+                region_recorded_watch = True
+            result_watch: ReadResult = read_process(pid_watch, address_watch,
+                                                    length_watch)
+            if not result_watch.ok or not record_code_digest(
+                    trace_watch, maps_watch, address_watch,
+                    result_watch.data, 0, path_watch):
+                print("watch digest rejected")
+                sys.exit(1)
+            current_digest: int = trace_watch.observations[
+                len(trace_watch.observations) - 1].target
+            if previous_digest >= 0 and current_digest != previous_digest:
+                changed_watch = changed_watch + 1
+            previous_digest = current_digest
+            if interval_watch > 0 and sample_watch + 1 < samples_watch:
+                sleep_microseconds(i32(interval_watch))
+        fs.write_text(output_watch, render_runtime_trace(trace_watch))
+        print("trace=" + output_watch + " samples=" + str(samples_watch)
+              + " digest_changes=" + str(changed_watch))
+        return
+    usage()
+    sys.exit(2)
+
+
+main()

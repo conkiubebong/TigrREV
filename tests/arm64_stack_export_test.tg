@@ -1,13 +1,13 @@
 """AArch64 export checks for initialized, isolated stack frames."""
 
-from engine.arm64_frame import promote_arm64_private_stack
-from architectures.arm64 import decode_block
-from engine.cfg import build_cfg
-from engine.ir import lift_arm64_block
-from engine.pseudocode import render_function
-from engine.ssa import build_ssa
-from engine.symbols import SymbolInfo
-from engine.tigr_source import render_tigr_source_named_symbols
+from tigrrev.engine.arm64_frame import promote_arm64_private_stack
+from tigrrev.architectures.arm64 import decode_block
+from tigrrev.engine.cfg import build_cfg
+from tigrrev.engine.ir import lift_arm64_block
+from tigrrev.engine.pseudocode import render_function
+from tigrrev.engine.ssa import build_ssa
+from tigrrev.engine.symbols import SymbolInfo
+from tigrrev.engine.tigr_source import render_tigr_source_named_symbols
 
 
 def check_private_frame(halfword_store: int, use_frame_address: bool,

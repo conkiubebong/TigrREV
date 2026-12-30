@@ -1,6 +1,6 @@
 """ARMv7/A32 decoder tests."""
 
-from architectures.arm32 import decode_block, decode_one
+from tigrrev.architectures.arm32 import decode_block, decode_one
 
 
 code: list[int] = [

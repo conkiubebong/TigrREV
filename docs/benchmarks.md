@@ -5,7 +5,7 @@ authorized external input. It never executes the input binary and never copies
 it into the repository:
 
 ```powershell
-.\scripts\benchmark.ps1 `
+.\tools\benchmark.ps1 `
   -InputPath E:\path\to\authorized\lib.so `
   -Iterations 5 `
   -Section .text `
@@ -41,7 +41,7 @@ hash, iteration count, and analysis limit are recorded. The desktop harness
 measures model load, shell startup, and an optional headless input replay:
 
 ```powershell
-.\scripts\benchmark-ui.ps1 `
+.\tools\benchmark-ui.ps1 `
   -InputPath E:\path\to\authorized\lib.so `
   -Iterations 5 -IncludeAnalyzeReplay
 ```
@@ -78,7 +78,7 @@ frames. The run checks that the returned pseudocode and Tigr source match
 the initial snapshot of the same input.
 
 ```powershell
-.\scripts\benchmark-ui.ps1 -InputPath work/arm64-stack-signed/fixture `
+.\tools\benchmark-ui.ps1 -InputPath work/arm64-stack-signed/fixture `
   -Iterations 7 -IncludeAnalyzeReplay -IncludeWorkerReplay `
   -OutputPath work/desktop-worker-bench/arm64-fixture.csv
 ```
@@ -122,7 +122,7 @@ the same selection. The CSV includes the replay arguments, input hash, and
 executable hash alongside the usual worker timing phases.
 
 ```powershell
-.\scripts\benchmark-ui.ps1 -InputPath E:\path\to\authorized\lib.so `
+.\tools\benchmark-ui.ps1 -InputPath E:\path\to\authorized\lib.so `
   -Iterations 7 -IncludeWorkerReplay -IncludeFunctionPageReplay `
   -FunctionFilterReplay jni_onload -FunctionSelectionReplay 1394216
 ```
@@ -174,7 +174,7 @@ decoded instructions cover the supplied byte count. It supports x86-64,
 AArch64 and RISC-V input.
 
 ```powershell
-.\scripts\benchmark.ps1 -InputPath work/arm64-stack-signed/fixture `
+.\tools\benchmark.ps1 -InputPath work/arm64-stack-signed/fixture `
   -FunctionAddress 4194480 -EngineByteCount 20 -Iterations 20 `
   -OutputPath work/bench-engine/arm64.csv
 ```
@@ -276,7 +276,7 @@ GNU ld 2.44. Verify them with `symbols` and `inspect` after rebuilding.
 New-Item -ItemType Directory -Force work/benchmark-v1
 wsl.exe -- aarch64-linux-gnu-as -o work/benchmark-v1/branch.o tests/fixtures/acceptance-aarch64-branch.s
 wsl.exe -- aarch64-linux-gnu-ld -o work/benchmark-v1/branch.elf work/benchmark-v1/branch.o
-.\scripts\benchmark.ps1 -InputPath work/benchmark-v1/branch.elf -Iterations 5 `
+.\tools\benchmark.ps1 -InputPath work/benchmark-v1/branch.elf -Iterations 5 `
   -Section .text -AnalysisLimit 92 -IncludeCallgraph `
   -FunctionAddress 4194424 -DisasmOffset 120 -DisasmCount 6 -OutputPath work/benchmark-v1/native.csv
 ```
@@ -286,9 +286,9 @@ and use the `nestedRethrow` code offset from `symbols`. The sample measured
 `code_off=1416` in a DEX with SHA-256 prefix `3F97401E03A7`.
 
 ```powershell
-.\scripts\benchmark.ps1 -InputPath work/dex-bounds/classes.dex -Iterations 5 `
+.\tools\benchmark.ps1 -InputPath work/dex-bounds/classes.dex -Iterations 5 `
   -FunctionAddress 1416 -OutputPath work/benchmark-v1/dex.csv
-.\scripts\benchmark-ui.ps1 -InputPath work/dex-bounds/classes.dex -Iterations 5 `
+.\tools\benchmark-ui.ps1 -InputPath work/dex-bounds/classes.dex -Iterations 5 `
   -OutputPath work/benchmark-v1/ui.csv
 ```
 
@@ -324,7 +324,7 @@ reports and a CSV with target, tool versions, and executable and input
 SHA-256 digests under ignored `work\rizin-comparison\`.
 
 ```powershell
-.\scripts\compare-rizin.ps1 -Rizin PATH_TO_RIZIN_EXE `
+.\tools\compare-rizin.ps1 -Rizin PATH_TO_RIZIN_EXE `
   -InputPath work/benchmark-v1/branch.elf -FileOffset 120 -Address 4194424 `
   -InstructionCount 6 -Iterations 9
 ```

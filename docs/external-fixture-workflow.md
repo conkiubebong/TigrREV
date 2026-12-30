@@ -1,10 +1,10 @@
 # External fixture workflow
 
-Use `scripts/analyze-external-fixture.ps1` for a local `.so`, executable, or
+Use `tools/analyze-external-fixture.ps1` for a local `.so`, executable, or
 other supported native input:
 
 ```powershell
-.\scripts\analyze-external-fixture.ps1 `
+.\tools\analyze-external-fixture.ps1 `
   -InputPath E:\REA_APP\workspace\comv\libnzxkjmfw.so `
   -Symbol JNI_OnLoad `
   -ObjdumpArchitecture arm64 `
@@ -24,7 +24,7 @@ source and the optional candidate binary are ignored by Git.
 After a build, verify the manifest independently:
 
 ```powershell
-.\scripts\verify-external-fixture-manifest.ps1 `
+.\tools\verify-external-fixture-manifest.ps1 `
   -ManifestPath work\external\JNI_OnLoad.manifest.txt
 ```
 
@@ -46,7 +46,7 @@ mapping.
 To retain graph evidence for a bounded function window, add:
 
 ```powershell
-.\scripts\analyze-external-fixture.ps1 `
+.\tools\analyze-external-fixture.ps1 `
   -InputPath PATH -Symbol JNI_OnLoad -SkipBuild `
   -RecordDispatch -DispatchFileOffset OFFSET `
   -DispatchAddress ADDRESS -DispatchInstructionCount COUNT

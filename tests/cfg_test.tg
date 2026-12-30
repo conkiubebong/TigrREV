@@ -1,8 +1,8 @@
 """CFG tests for conditional fall-through and return blocks."""
 
-from architectures.x86_64 import decode_block
-from engine.cfg import ControlFlowGraph, build_cfg
-from engine.ir import IrInstruction, lift_block
+from tigrrev.architectures.x86_64 import decode_block
+from tigrrev.engine.cfg import ControlFlowGraph, build_cfg
+from tigrrev.engine.ir import IrInstruction, lift_block
 
 
 def test_branch_cfg() -> None:

@@ -1,7 +1,7 @@
 """WebAssembly stack decompiler tests."""
 
-from engine.wasm_decompiler import render_wasm_body, render_wasm_method
-from engine.wasm_functions import WasmFunction, WasmFunctionIndex, WasmSignature
+from tigrrev.engine.wasm_decompiler import render_wasm_body, render_wasm_method
+from tigrrev.engine.wasm_functions import WasmFunction, WasmFunctionIndex, WasmSignature
 
 
 data: list[int] = [0x41, 3, 0x41, 4, 0x6A, 0x21, 0, 0x20, 0, 0x0F]

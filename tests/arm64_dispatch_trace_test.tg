@@ -1,9 +1,9 @@
-from engine.arm64_dispatch_trace import (compare_arm64_dispatch_trace, dispatch_trace_status,
+from tigrrev.engine.arm64_dispatch_trace import (compare_arm64_dispatch_trace, dispatch_trace_status,
                                           has_unique_trace_image, mapped_arm64_trace_address)
-from engine.binary import BinaryInfo, SectionInfo
-from engine.indirect_flow import IndirectFlowEvidence
-from engine.memory import parse_maps
-from engine.runtime_trace import RuntimeTrace, add_observation
+from tigrrev.engine.binary import BinaryInfo, SectionInfo
+from tigrrev.engine.indirect_flow import IndirectFlowEvidence
+from tigrrev.engine.memory import parse_maps
+from tigrrev.engine.runtime_trace import RuntimeTrace, add_observation
 
 
 def test_computed_target_trace_join() -> None:

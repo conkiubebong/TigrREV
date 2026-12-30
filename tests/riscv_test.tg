@@ -1,13 +1,13 @@
 """RISC-V decoder tests for common RV64I instructions."""
 
-from architectures.riscv import decode_block, decode_one
-from engine.ir import IrInstruction, lift_riscv_block
-from engine.cfg import build_cfg
-from engine.ssa import build_ssa
-from engine.pseudocode import render_function
-from engine.tigr_source import render_tigr_source
-from engine.callgraph import indirect_slot_target
-from engine.indirect_flow import detect_indirect_flow
+from tigrrev.architectures.riscv import decode_block, decode_one
+from tigrrev.engine.ir import IrInstruction, lift_riscv_block
+from tigrrev.engine.cfg import build_cfg
+from tigrrev.engine.ssa import build_ssa
+from tigrrev.engine.pseudocode import render_function
+from tigrrev.engine.tigr_source import render_tigr_source
+from tigrrev.engine.callgraph import indirect_slot_target
+from tigrrev.engine.indirect_flow import detect_indirect_flow
 
 
 def test_register_shifts() -> None:

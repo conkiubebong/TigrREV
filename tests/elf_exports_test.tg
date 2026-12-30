@@ -1,5 +1,5 @@
-from engine.elf_exports import ElfExportComparison, elf_export_names, read_elf_jni_exports
-from engine.symbols import parse_symbols
+from tigrrev.engine.elf_exports import ElfExportComparison, elf_export_names, read_elf_jni_exports
+from tigrrev.engine.symbols import parse_symbols
 
 
 def put32(data: list[int], offset: int, value: int) -> None:

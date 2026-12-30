@@ -22,10 +22,10 @@ can make names, boundaries, types, comments, and source structure unrecoverable.
 6. Report provenance, confidence, unresolved targets, warnings, and test
    limits with every conclusion.
 
-Useful entry points are `scripts\compare-objdump.ps1`,
-`scripts\analyze-external-fixture.ps1`,
-`scripts\package-android-shim.ps1`, and
-`scripts\validate-tigr-candidate.ps1`. The detailed contracts live in
+Useful entry points are `tools\compare-objdump.ps1`,
+`tools\analyze-external-fixture.ps1`,
+`tools\package-android-shim.ps1`, and
+`tools\validate-tigr-candidate.ps1`. The detailed contracts live in
 [`external-fixture-workflow.md`](external-fixture-workflow.md),
 [`objdump-comparison.md`](objdump-comparison.md), and
 [`android-shared-library-audit.md`](android-shared-library-audit.md).
@@ -37,5 +37,5 @@ candidate libraries, traces, manifests, and WSL/NDK build outputs are local
 analysis artifacts. Keep them under ignored `work\`, `analysis\`,
 `artifacts\`, or `fixtures-local\` (or outside the repository); never use
 `git add -f` for them. Before committing, run
-`scripts\verify-repository-hygiene.ps1`, `git diff --check`, and
+`tools\verify-repository-hygiene.ps1`, `git diff --check`, and
 `git ls-files --others --exclude-standard`.

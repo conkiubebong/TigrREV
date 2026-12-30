@@ -1,18 +1,18 @@
 """Table-driven indirect-control evidence tests."""
 
-from engine.indirect_flow import (detect_indirect_flow,
+from tigrrev.engine.indirect_flow import (detect_indirect_flow,
                                   annotate_static_targets,
                                   annotate_relocations,
                                   annotate_slot_symbols,
                                   render_indirect_flow)
-from engine.binary import BinaryInfo, SectionInfo
-from architectures.arm64 import decode_block
-from engine.arm64_indirect import annotate_arm64_computed_targets
-from engine.memory import MemoryRange
-from engine.runtime_relocations import annotate_runtime_targets
-from engine.symbols import SymbolInfo
-from engine.symbols import RelocationInfo
-from engine.ir import IrInstruction, lift_arm64_block
+from tigrrev.engine.binary import BinaryInfo, SectionInfo
+from tigrrev.architectures.arm64 import decode_block
+from tigrrev.engine.arm64_indirect import annotate_arm64_computed_targets
+from tigrrev.engine.memory import MemoryRange
+from tigrrev.engine.runtime_relocations import annotate_runtime_targets
+from tigrrev.engine.symbols import SymbolInfo
+from tigrrev.engine.symbols import RelocationInfo
+from tigrrev.engine.ir import IrInstruction, lift_arm64_block
 
 
 def test_arm64_dispatch_chain() -> None:

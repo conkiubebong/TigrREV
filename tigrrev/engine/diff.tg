@@ -1,0 +1,696 @@
+"""Deterministic symbol-level binary diff for authorized analysis."""
+
+from tigrrev.engine.binary import BinaryInfo, SectionInfo, inspect_bytes
+from tigrrev.engine.dex_diff import DexDiffBody, DexDiffIndex, read_dex_diff_body
+from tigrrev.engine.functions import executable_file_offset, is_executable, macho_start_index
+from tigrrev.engine.macho_ranges import cached_macho_body_size, recover_macho_body_sizes, supports_macho_body_recovery
+from tigrrev.engine.symbols import SymbolInfo, parse_symbols
+from tigrrev.engine.unwind import UnwindEvidence, read_unwind_evidence, supports_unwind
+from tigrrev.engine.wasm_exports import WasmExports, read_wasm_exports
+from tigrrev.engine.wasm_functions import WasmFunction, WasmFunctionIndex, WasmSignature, equal_types, read_wasm_functions
+
+
+class DiffEntry:
+    name: str
+    address: int
+    left_address: int
+    right_address: int
+    left_size: int
+    right_size: int
+    left_hash: int
+    right_hash: int
+    status: str
+    content: str
+    left_size_source: str
+    right_size_source: str
+
+    def __init__(self, name: str, address: int, left_size: int,
+                 right_size: int, status: str, left_hash: int = 0,
+                 right_hash: int = 0, left_address: int = -1,
+                 right_address: int = -1, content: str = "unavailable") -> None:
+        self.name = name
+        self.address = address
+        self.left_address = address if left_address < 0 else left_address
+        self.right_address = address if right_address < 0 else right_address
+        self.left_size = left_size
+        self.right_size = right_size
+        self.left_hash = left_hash
+        self.right_hash = right_hash
+        self.status = status
+        self.content = content
+        self.left_size_source = ""
+        self.right_size_source = ""
+
+
+class FunctionMatch:
+    left_name: str
+    right_name: str
+    left_address: int
+    right_address: int
+    size: int
+    left_size_source: str
+    right_size_source: str
+
+    def __init__(self, left: SymbolInfo, right: SymbolInfo) -> None:
+        self.left_name = left.name
+        self.right_name = right.name
+        self.left_address = left.address
+        self.right_address = right.address
+        self.size = left.size
+        self.left_size_source = ""
+        self.right_size_source = ""
+
+
+class LinkerEntry:
+    section_offset: int
+    comparison: DiffEntry
+
+    def __init__(self, section_offset: int, comparison: DiffEntry) -> None:
+        self.section_offset = section_offset
+        self.comparison = comparison
+
+
+class ByteRangeMatch:
+    left_address: int
+    right_address: int
+    size: int
+
+    def __init__(self, left_address: int, right_address: int, size: int) -> None:
+        self.left_address = left_address
+        self.right_address = right_address
+        self.size = size
+
+
+class WasmBodyDiff:
+    index: int
+    comparison: DiffEntry
+    signature: str
+
+    def __init__(self, index: int, comparison: DiffEntry, signature: str) -> None:
+        self.index = index
+        self.comparison = comparison
+        self.signature = signature
+
+
+class WasmExportDiff:
+    comparison: DiffEntry
+    signature: str
+    left_index: int
+    right_index: int
+    left_kind: str
+    right_kind: str
+
+    def __init__(self, comparison: DiffEntry, signature: str, left_index: int,
+                 right_index: int, left_kind: str, right_kind: str) -> None:
+        self.comparison = comparison
+        self.signature = signature
+        self.left_index = left_index
+        self.right_index = right_index
+        self.left_kind = left_kind
+        self.right_kind = right_kind
+
+
+class DexMethodDiff:
+    comparison: DiffEntry
+    frame: str
+    handlers: str
+
+    def __init__(self, comparison: DiffEntry, frame: str, handlers: str) -> None:
+        self.comparison = comparison
+        self.frame = frame
+        self.handlers = handlers
+
+
+class BinaryDiff:
+    left: BinaryInfo
+    right: BinaryInfo
+    file_content: str
+    entries: list[DiffEntry]
+    section_entries: list[DiffEntry]
+    linker_entries: list[LinkerEntry]
+    linker_matches: list[ByteRangeMatch]
+    unwind_entries: list[DiffEntry]
+    unwind_matches: list[ByteRangeMatch]
+    function_matches: list[FunctionMatch]
+    wasm_bodies: list[WasmBodyDiff]
+    wasm_error: str
+    wasm_exports: list[WasmExportDiff]
+    wasm_export_error: str
+    dex_methods: list[DexMethodDiff]
+
+    def __init__(self, left: BinaryInfo, right: BinaryInfo) -> None:
+        self.left = left
+        self.right = right
+        self.file_content = "unavailable"
+        self.entries = []
+        self.section_entries = []
+        self.linker_entries = []
+        self.linker_matches = []
+        self.unwind_entries = []
+        self.unwind_matches = []
+        self.function_matches = []
+        self.wasm_bodies = []
+        self.wasm_error = ""
+        self.wasm_exports = []
+        self.wasm_export_error = ""
+        self.dex_methods = []
+
+
+def symbol_file_offset(info: BinaryInfo, symbol: SymbolInfo,
+                       require_executable: bool = False) -> int:
+    if symbol.address < 0 or symbol.size <= 0:
+        return -1
+    address: int = symbol.address
+    if info.machine == "arm" and symbol.kind == "func":
+        address = address & -2
+    offset: int = -1
+    executable: bool = False
+    for section in info.sections:
+        if address < section.address or section.file_offset < 0:
+            continue
+        delta: int = address - section.address
+        if delta < 0 or delta >= section.size or delta >= section.file_size \
+                or symbol.size > section.size - delta \
+                or symbol.size > section.file_size - delta:
+            continue
+        if section.file_offset > 9223372036854775807 - delta:
+            return -1
+        candidate: int = section.file_offset + delta
+        if offset >= 0 and offset != candidate:
+            return -1
+        offset = candidate
+        executable = executable or is_executable(section)
+    if require_executable and not executable:
+        return -1
+    return offset
+
+
+def valid_file_range(data: list[int], offset: int, length: int) -> bool:
+    return offset >= 0 and offset <= len(data) and length > 0 \
+        and length <= len(data) - offset
+
+
+def section_hash(data: list[int], offset: int, length: int) -> int:
+    """Fingerprint an entirely file-backed range."""
+    if not valid_file_range(data, offset, length):
+        return 0
+    value: int = 2166136261
+    for index in range(length):
+        value = (value * 16777619 + data[offset + index]) % 4294967296
+    return value
+
+
+def symbol_hash(data: list[int], info: BinaryInfo, symbol: SymbolInfo) -> int:
+    return section_hash(data, symbol_file_offset(info, symbol), symbol.size)
+
+
+def equal_bytes(left: list[int], left_offset: int, right: list[int],
+                right_offset: int, length: int) -> bool:
+    for index in range(length):
+        if left[left_offset + index] != right[right_offset + index]:
+            return False
+    return True
+
+
+def compare_content(entry: DiffEntry, left: list[int], left_offset: int, left_length: int,
+                    right: list[int], right_offset: int, right_length: int) -> None:
+    entry.left_hash = section_hash(left, left_offset, left_length)
+    entry.right_hash = section_hash(right, right_offset, right_length)
+    if not valid_file_range(left, left_offset, left_length) \
+            or not valid_file_range(right, right_offset, right_length):
+        return
+    entry.content = "different"
+    if left_length == right_length and entry.left_hash == entry.right_hash \
+            and equal_bytes(left, left_offset, right, right_offset, left_length):
+        entry.content = "equal"
+
+
+def record_index(names: list[str], seen: dict[str, int], other: dict[str, int],
+                 name: str, index: int) -> None:
+    if name in seen:
+        seen[name] = -2
+    else:
+        seen[name] = index
+        if name not in other:
+            names.append(name)
+
+
+def match_entry(name: str, left_index: int, right_index: int, left_address: int,
+                right_address: int, left_size: int, right_size: int) -> DiffEntry:
+    address: int = right_address if right_index >= 0 else left_address
+    status: str = "unchanged"
+    if left_index == -2 or right_index == -2:
+        status = "ambiguous"
+    elif left_index == -1:
+        status = "added"
+    elif right_index == -1:
+        status = "removed"
+    elif left_address != right_address or left_size != right_size:
+        status = "changed"
+    return DiffEntry(name, address, left_size, right_size, status,
+                     0, 0, left_address, right_address)
+
+
+def section_at(sections: list[SectionInfo], index: int) -> SectionInfo:
+    if index < 0:
+        return SectionInfo("", 0, 0, -1, 0, 0)
+    section: SectionInfo = sections[index]
+    return SectionInfo(section.name, section.address, section.size, section.file_offset,
+                       section.file_size, section.flags)
+
+
+def symbol_at(symbols: list[SymbolInfo], index: int) -> SymbolInfo:
+    if index < 0:
+        return SymbolInfo("", 0, 0, "", "", False)
+    symbol: SymbolInfo = symbols[index]
+    return symbol.copy()
+
+
+def append_section_diffs(result: BinaryDiff, left_data: list[int],
+                         right_data: list[int]) -> None:
+    """Compare named sections without requiring a symbol table."""
+    names: list[str] = []
+    left_indices: dict[str, int] = {}
+    right_indices: dict[str, int] = {}
+    for index in range(len(result.left.sections)):
+        section: SectionInfo = result.left.sections[index]
+        if section.size > 0:
+            record_index(names, left_indices, right_indices, section.name, index)
+    for index in range(len(result.right.sections)):
+        section = result.right.sections[index]
+        if section.size > 0:
+            record_index(names, right_indices, left_indices, section.name, index)
+    for name in names:
+        left_index: int = left_indices[name] if name in left_indices else -1
+        right_index: int = right_indices[name] if name in right_indices else -1
+        left: SectionInfo = section_at(result.left.sections, left_index)
+        right: SectionInfo = section_at(result.right.sections, right_index)
+        entry: DiffEntry = match_entry(name, left_index, right_index, left.address,
+                                      right.address, left.size, right.size)
+        compare_content(entry, left_data, left.file_offset, left.file_size,
+                        right_data, right.file_offset, right.file_size)
+        if entry.status == "unchanged" and (entry.content == "different" \
+                or left.file_size != right.file_size or left.flags != right.flags):
+            entry.status = "changed"
+        result.section_entries.append(entry)
+
+
+def function_body_index(data: list[int], info: BinaryInfo,
+                        symbols: list[SymbolInfo]) -> dict[str, int]:
+    """Index complete named code ranges. A repeated fingerprint is ambiguous."""
+    bodies: dict[str, int] = {}
+    for index in range(len(symbols)):
+        symbol: SymbolInfo = symbols[index]
+        if not symbol.defined or symbol.kind != "func" or symbol.name == "":
+            continue
+        offset: int = symbol_file_offset(info, symbol, True)
+        if not valid_file_range(data, offset, symbol.size):
+            continue
+        mode: int = (symbol.address & 1) if info.machine == "arm" else 0
+        key: str = str(symbol.size) + "/" + str(mode) + "/" \
+            + str(section_hash(data, offset, symbol.size))
+        bodies[key] = -1 if key in bodies else index
+    return bodies
+
+
+def append_function_matches(result: BinaryDiff, left_data: list[int], right_data: list[int],
+                            left_symbols: list[SymbolInfo], right_symbols: list[SymbolInfo],
+                            left_names: dict[str, int], right_names: dict[str, int],
+                            left_recovered: dict[int, int] = {}, right_recovered: dict[int, int] = {}) -> None:
+    if result.left.format != result.right.format or result.left.machine != result.right.machine \
+            or result.left.bits != result.right.bits or result.left.machine == "unknown":
+        return
+    left_bodies: dict[str, int] = function_body_index(left_data, result.left, left_symbols)
+    right_bodies: dict[str, int] = function_body_index(right_data, result.right, right_symbols)
+    for key in left_bodies.keys():
+        left_index: int = left_bodies[key]
+        right_index: int = right_bodies[key] if key in right_bodies else -1
+        if left_index < 0 or right_index < 0:
+            continue
+        left: SymbolInfo = left_symbols[left_index]
+        right: SymbolInfo = right_symbols[right_index]
+        if left_names[left.name] != left_index or right_names[right.name] != right_index \
+                or left.name in right_names or right.name in left_names:
+            continue
+        left_offset: int = symbol_file_offset(result.left, left, True)
+        right_offset: int = symbol_file_offset(result.right, right, True)
+        if equal_bytes(left_data, left_offset, right_data, right_offset, left.size):
+            match: FunctionMatch = FunctionMatch(left, right)
+            match.left_size_source = recovered_size_source(left, left_recovered)
+            match.right_size_source = recovered_size_source(right, right_recovered)
+            result.function_matches.append(match)
+
+
+def recovered_size_source(symbol: SymbolInfo, recovered: dict[int, int]) -> str:
+    if symbol.size > 0 and symbol.address in recovered and recovered[symbol.address] == symbol.size:
+        return "reachable-return"
+    return ""
+
+
+def compatible_macho_starts(left: BinaryInfo, right: BinaryInfo) -> bool:
+    return supports_macho_body_recovery(left) and supports_macho_body_recovery(right) \
+        and left.machine == right.machine and left.bits == right.bits \
+        and len(left.function_starts) > 0 and len(right.function_starts) > 0
+
+
+def append_linker_entries(result: BinaryDiff, left_data: list[int], right_data: list[int],
+                          left_named: dict[int, bool], right_named: dict[int, bool],
+                          left_recovered: dict[int, int], right_recovered: dict[int, int]) -> None:
+    names: list[str] = []
+    left_indices: dict[str, int] = {}
+    right_indices: dict[str, int] = {}
+    for index in range(len(result.left.sections)):
+        record_index(names, left_indices, right_indices, result.left.sections[index].name, index)
+    for index in range(len(result.right.sections)):
+        record_index(names, right_indices, left_indices, result.right.sections[index].name, index)
+    for section_name in names:
+        if section_name not in left_indices or left_indices[section_name] < 0 \
+                or section_name not in right_indices or right_indices[section_name] < 0:
+            continue
+        left: SectionInfo = result.left.sections[left_indices[section_name]]
+        right: SectionInfo = result.right.sections[right_indices[section_name]]
+        if not is_executable(left) or not is_executable(right):
+            continue
+        limit: int = min(min(left.size, left.file_size), min(right.size, right.file_size))
+        start_index: int = macho_start_index(result.left.function_starts, left.address)
+        for index in range(start_index, len(result.left.function_starts)):
+            left_address: int = result.left.function_starts[index]
+            offset: int = left_address - left.address
+            if offset >= limit:
+                break
+            right_address: int = right.address + offset
+            right_index: int = macho_start_index(result.right.function_starts, right_address)
+            if right_index >= len(result.right.function_starts) \
+                    or result.right.function_starts[right_index] != right_address \
+                    or (left_address in left_named and right_address in right_named):
+                continue
+            left_size: int = cached_macho_body_size(left_data, result.left, left_address, left_recovered)
+            right_size: int = cached_macho_body_size(right_data, result.right, right_address, right_recovered)
+            comparison: DiffEntry = DiffEntry(section_name, right_address, left_size, right_size,
+                                               "", left_address=left_address, right_address=right_address)
+            compare_content(comparison, left_data,
+                            executable_file_offset(result.left, left_address, left_size, len(left_data)), left_size,
+                            right_data,
+                            executable_file_offset(result.right, right_address, right_size, len(right_data)), right_size)
+            comparison.left_size_source = "reachable-return" if left_size > 0 else ""
+            comparison.right_size_source = "reachable-return" if right_size > 0 else ""
+            result.linker_entries.append(LinkerEntry(offset, comparison))
+
+
+def linker_body_index(data: list[int], info: BinaryInfo, recovered: dict[int, int]) -> dict[str, int]:
+    bodies: dict[str, int] = {}
+    for address in info.function_starts:
+        size: int = cached_macho_body_size(data, info, address, recovered)
+        index_body_range(bodies, data, info, address, size)
+    return bodies
+
+
+def index_body_range(bodies: dict[str, int], data: list[int],
+                     info: BinaryInfo, address: int, size: int) -> None:
+    offset: int = executable_file_offset(info, address, size, len(data))
+    if valid_file_range(data, offset, size):
+        key: str = str(size) + "/" + str(section_hash(data, offset, size))
+        bodies[key] = -1 if key in bodies else address
+
+
+def equal_executable_range(left_data: list[int], left_info: BinaryInfo, left: int,
+                           right_data: list[int], right_info: BinaryInfo, right: int, size: int) -> bool:
+    left_offset: int = executable_file_offset(left_info, left, size, len(left_data))
+    right_offset: int = executable_file_offset(right_info, right, size, len(right_data))
+    return left_offset >= 0 and right_offset >= 0 \
+        and equal_bytes(left_data, left_offset, right_data, right_offset, size)
+
+
+def append_linker_matches(result: BinaryDiff, left_data: list[int], right_data: list[int],
+                          left_named: dict[int, bool], right_named: dict[int, bool],
+                          left_recovered: dict[int, int], right_recovered: dict[int, int]) -> None:
+    left_bodies: dict[str, int] = linker_body_index(left_data, result.left, left_recovered)
+    right_bodies: dict[str, int] = linker_body_index(right_data, result.right, right_recovered)
+    positional: dict[int, int] = {}
+    for linker in result.linker_entries:
+        positional[linker.comparison.left_address] = linker.comparison.right_address
+    for key in left_bodies.keys():
+        left: int = left_bodies[key]
+        right: int = right_bodies[key] if key in right_bodies else -1
+        if left < 0 or right < 0 or left == right \
+                or (left in positional and positional[left] == right) \
+                or (left in left_named and right in right_named):
+            continue
+        size: int = left_recovered[left]
+        if equal_executable_range(left_data, result.left, left, right_data, result.right, right, size):
+            result.linker_matches.append(ByteRangeMatch(left, right, size))
+
+
+def unwind_diff_sizes(evidence: UnwindEvidence) -> dict[int, int]:
+    sizes: dict[int, int] = {}
+    earlier_end: int = -1
+    for index in range(len(evidence.starts)):
+        start: int = evidence.starts[index]
+        if index + 1 < len(evidence.starts) and evidence.starts[index + 1] <= start:
+            return {}
+        if start not in evidence.pc_ends:
+            continue
+        end: int = evidence.pc_ends[start]
+        if end <= start:
+            continue
+        if start >= earlier_end and (index + 1 == len(evidence.starts) or end <= evidence.starts[index + 1]):
+            sizes[start] = end - start
+        # A rejected outer span can still cover multiple later starts.
+        earlier_end = max(earlier_end, end)
+    return sizes
+
+
+def unwind_body_index(data: list[int], info: BinaryInfo, sizes: dict[int, int]) -> dict[str, int]:
+    bodies: dict[str, int] = {}
+    for address in sizes.keys():
+        index_body_range(bodies, data, info, address, sizes[address])
+    return bodies
+
+
+def append_unwind_diffs(result: BinaryDiff, left_data: list[int], right_data: list[int],
+                        match_ranges: bool) -> None:
+    if result.left.format != result.right.format or not supports_unwind(result.left) \
+            or result.left.machine == "unknown" or result.left.machine != result.right.machine \
+            or result.left.bits != result.right.bits:
+        return
+    left: UnwindEvidence = read_unwind_evidence(left_data, result.left, include_ranges=True)
+    right: UnwindEvidence = read_unwind_evidence(right_data, result.right, include_ranges=True)
+    left_sizes: dict[int, int] = unwind_diff_sizes(left)
+    right_sizes: dict[int, int] = unwind_diff_sizes(right)
+    right_starts: dict[int, bool] = {}
+    for address in right.starts:
+        right_starts[address] = True
+    for address in left.starts:
+        if address not in right_starts:
+            continue
+        left_size: int = left_sizes[address] if address in left_sizes else 0
+        right_size: int = right_sizes[address] if address in right_sizes else 0
+        entry: DiffEntry = DiffEntry("", address, left_size, right_size, "")
+        compare_content(entry,
+                        left_data, executable_file_offset(result.left, address, left_size, len(left_data)), left_size,
+                        right_data, executable_file_offset(result.right, address, right_size, len(right_data)), right_size)
+        entry.left_size_source = left.range_source if left_size > 0 else ""
+        entry.right_size_source = right.range_source if right_size > 0 else ""
+        result.unwind_entries.append(entry)
+    if match_ranges:
+        left_bodies: dict[str, int] = unwind_body_index(left_data, result.left, left_sizes)
+        right_bodies: dict[str, int] = unwind_body_index(right_data, result.right, right_sizes)
+        for key in left_bodies.keys():
+            left_address: int = left_bodies[key]
+            right_address: int = right_bodies[key] if key in right_bodies else -1
+            if left_address < 0 or right_address < 0 or left_address == right_address:
+                continue
+            size: int = left_sizes[left_address]
+            if equal_executable_range(left_data, result.left, left_address,
+                                      right_data, result.right, right_address, size):
+                result.unwind_matches.append(ByteRangeMatch(left_address, right_address, size))
+
+
+def wasm_body_at(module: WasmFunctionIndex, position: int) -> WasmFunction:
+    if position >= 0 and position < len(module.functions):
+        body: WasmFunction = module.functions[position]
+        return WasmFunction(body.index, body.address, body.size, body.type_index, body.locals_offset)
+    return WasmFunction(-1, -1, 0)
+
+
+def wasm_signature_diff(left: WasmFunctionIndex, left_type: int,
+                        right: WasmFunctionIndex, right_type: int) -> str:
+    if left_type < 0 or left_type >= len(left.signatures) or right_type < 0 or right_type >= len(right.signatures):
+        return "unavailable"
+    a: WasmSignature = left.signatures[left_type]
+    b: WasmSignature = right.signatures[right_type]
+    if equal_types(a.parameters, b.parameters) and equal_types(a.results, b.results):
+        return "equal"
+    return "different"
+
+
+def wasm_export_kind(index: int, imported: int) -> str:
+    if index < 0:
+        return "missing"
+    return "import" if index < imported else "defined"
+
+
+def compare_wasm_body(name: str, left_index: int, right_index: int, a: WasmFunction,
+                      b: WasmFunction, left_data: list[int], right_data: list[int]) -> DiffEntry:
+    left_size: int = a.address + a.size - a.locals_offset
+    right_size: int = b.address + b.size - b.locals_offset
+    entry: DiffEntry = match_entry(name, left_index, right_index,
+                                  a.locals_offset, b.locals_offset, left_size, right_size)
+    entry.left_address = a.locals_offset
+    entry.right_address = b.locals_offset
+    compare_content(entry, left_data, a.locals_offset, left_size, right_data, b.locals_offset, right_size)
+    return entry
+
+
+def append_wasm_export_diffs(result: BinaryDiff, left: WasmFunctionIndex, right: WasmFunctionIndex,
+                             left_data: list[int], right_data: list[int]) -> None:
+    a: WasmExports = read_wasm_exports(left_data, result.left.sections, len(left.function_types))
+    b: WasmExports = read_wasm_exports(right_data, result.right.sections, len(right.function_types))
+    if a.error != "" or b.error != "":
+        result.wasm_export_error = "left: " + a.error if a.error != "" else "right: " + b.error
+        return
+    names: list[str] = a.names[:len(a.names)]
+    for name in b.names:
+        if name not in a.indices:
+            names.append(name)
+    for name in names:
+        left_index: int = a.indices[name] if name in a.indices else -1
+        right_index: int = b.indices[name] if name in b.indices else -1
+        left_body: WasmFunction = wasm_body_at(left, left_index - left.imported_functions)
+        right_body: WasmFunction = wasm_body_at(right, right_index - right.imported_functions)
+        entry: DiffEntry = compare_wasm_body(name, left_index, right_index,
+                                            left_body, right_body, left_data, right_data)
+        left_type: int = left.function_types[left_index] if left_index >= 0 else -1
+        right_type: int = right.function_types[right_index] if right_index >= 0 else -1
+        signature: str = wasm_signature_diff(left, left_type, right, right_type)
+        left_kind: str = wasm_export_kind(left_index, left.imported_functions)
+        right_kind: str = wasm_export_kind(right_index, right.imported_functions)
+        if entry.status == "unchanged" and (left_index != right_index or left_kind != right_kind \
+                or entry.content == "different" or signature == "different"):
+            entry.status = "changed"
+        result.wasm_exports.append(WasmExportDiff(entry, signature, left_index, right_index, left_kind, right_kind))
+
+
+def append_wasm_body_diffs(result: BinaryDiff, left_data: list[int], right_data: list[int]) -> None:
+    left: WasmFunctionIndex = read_wasm_functions(left_data)
+    right: WasmFunctionIndex = read_wasm_functions(right_data)
+    if left.error != "" or right.error != "":
+        result.wasm_error = "left: " + left.error if left.error != "" else "right: " + right.error
+        return
+    first: int = min(left.imported_functions, right.imported_functions)
+    end: int = max(left.imported_functions + len(left.functions), right.imported_functions + len(right.functions))
+    for index in range(first, end):
+        a: WasmFunction = wasm_body_at(left, index - left.imported_functions)
+        b: WasmFunction = wasm_body_at(right, index - right.imported_functions)
+        if a.index < 0 and b.index < 0:
+            continue
+        entry: DiffEntry = compare_wasm_body("wasm_function_" + str(index), a.index, b.index,
+                                            a, b, left_data, right_data)
+        signature: str = wasm_signature_diff(left, a.type_index, right, b.type_index)
+        if entry.status == "unchanged" and (entry.content == "different" or signature == "different"):
+            entry.status = "changed"
+        result.wasm_bodies.append(WasmBodyDiff(index, entry, signature))
+    append_wasm_export_diffs(result, left, right, left_data, right_data)
+
+
+def compare_dex_metadata(left: str, right: str) -> str:
+    if left == "?" or right == "?":
+        return "unavailable"
+    return "equal" if left == right else "different"
+
+
+def append_dex_method_diffs(result: BinaryDiff, left_data: list[int], right_data: list[int],
+                            left_symbols: list[SymbolInfo], right_symbols: list[SymbolInfo]) -> None:
+    left: DexDiffIndex = DexDiffIndex(left_data, left_symbols)
+    right: DexDiffIndex = DexDiffIndex(right_data, right_symbols)
+    names: list[str] = []
+    for name in left.methods.keys():
+        names.append(name)
+    for name in right.methods.keys():
+        if name not in left.methods:
+            names.append(name)
+    for name in names:
+        left_index: int = left.methods[name] if name in left.methods else -1
+        right_index: int = right.methods[name] if name in right.methods else -1
+        a: DexDiffBody = read_dex_diff_body(left_data, left, left_symbols, left_index)
+        b: DexDiffBody = read_dex_diff_body(right_data, right, right_symbols, right_index)
+        entry: DiffEntry = match_entry(name, left_index, right_index, a.offset, b.offset, a.size, b.size)
+        entry.left_address = a.offset
+        entry.right_address = b.offset
+        compare_content(entry, left_data, a.instructions, a.size, right_data, b.instructions, b.size)
+        frame: str = compare_dex_metadata(a.frame, b.frame)
+        handlers: str = compare_dex_metadata(a.handlers, b.handlers)
+        if entry.status == "unchanged":
+            if entry.content == "different" or frame == "different" or handlers == "different":
+                entry.status = "changed"
+            elif entry.content == "unavailable" or frame == "unavailable" or handlers == "unavailable":
+                entry.status = "unavailable"
+        result.dex_methods.append(DexMethodDiff(entry, frame, handlers))
+
+
+def diff_bytes(left_data: list[int], right_data: list[int],
+               match_functions: bool = False, compare_unwind: bool = False) -> BinaryDiff:
+    left_info: BinaryInfo = inspect_bytes(left_data)
+    right_info: BinaryInfo = inspect_bytes(right_data)
+    result: BinaryDiff = BinaryDiff(left_info, right_info)
+    if result.left.format == "unknown" or result.right.format == "unknown":
+        return result
+    result.file_content = "different"
+    if len(left_data) == len(right_data) and equal_bytes(left_data, 0, right_data, 0, len(left_data)):
+        result.file_content = "equal"
+    left_symbols: list[SymbolInfo] = parse_symbols(left_data)
+    right_symbols: list[SymbolInfo] = parse_symbols(right_data)
+    if result.left.format == "DEX" and result.right.format == "DEX":
+        append_dex_method_diffs(result, left_data, right_data, left_symbols, right_symbols)
+        append_section_diffs(result, left_data, right_data)
+        return result
+    left_recovered: dict[int, int] = recover_macho_body_sizes(left_data, result.left, left_symbols)
+    right_recovered: dict[int, int] = recover_macho_body_sizes(right_data, result.right, right_symbols)
+    names: list[str] = []
+    left_indices: dict[str, int] = {}
+    right_indices: dict[str, int] = {}
+    left_named: dict[int, bool] = {}
+    right_named: dict[int, bool] = {}
+    for index in range(len(left_symbols)):
+        symbol: SymbolInfo = left_symbols[index]
+        if symbol.defined and symbol.name != "":
+            record_index(names, left_indices, right_indices, symbol.name, index)
+            if result.left.format == "Mach-O" and symbol.kind == "func":
+                left_named[symbol.address] = True
+    for index in range(len(right_symbols)):
+        symbol = right_symbols[index]
+        if symbol.defined and symbol.name != "":
+            record_index(names, right_indices, left_indices, symbol.name, index)
+            if result.right.format == "Mach-O" and symbol.kind == "func":
+                right_named[symbol.address] = True
+    for name in names:
+        left_index: int = left_indices[name] if name in left_indices else -1
+        right_index: int = right_indices[name] if name in right_indices else -1
+        left: SymbolInfo = symbol_at(left_symbols, left_index)
+        right: SymbolInfo = symbol_at(right_symbols, right_index)
+        entry: DiffEntry = match_entry(name, left_index, right_index, left.address,
+                                      right.address, left.size, right.size)
+        entry.left_size_source = recovered_size_source(left, left_recovered)
+        entry.right_size_source = recovered_size_source(right, right_recovered)
+        compare_content(entry, left_data, symbol_file_offset(result.left, left), left.size,
+                        right_data, symbol_file_offset(result.right, right), right.size)
+        if entry.status == "unchanged" and (entry.content == "different" \
+                or left.kind != right.kind or left.binding != right.binding \
+                or left.pe_ordinal != right.pe_ordinal):
+            entry.status = "changed"
+        result.entries.append(entry)
+    append_section_diffs(result, left_data, right_data)
+    if result.left.format == "WASM" and result.right.format == "WASM":
+        append_wasm_body_diffs(result, left_data, right_data)
+    if compare_unwind:
+        append_unwind_diffs(result, left_data, right_data, match_functions)
+    if compatible_macho_starts(result.left, result.right):
+        append_linker_entries(result, left_data, right_data, left_named, right_named,
+                              left_recovered, right_recovered)
+        if match_functions:
+            append_linker_matches(result, left_data, right_data, left_named, right_named,
+                                  left_recovered, right_recovered)
+    if match_functions:
+        append_function_matches(result, left_data, right_data, left_symbols, right_symbols,
+                                left_indices, right_indices, left_recovered, right_recovered)
+    return result

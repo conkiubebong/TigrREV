@@ -15,9 +15,9 @@ each frame:
 | Runtime Evidence | metadata-only trace panel |
 | RE Skills | evidence-driven playbook recommendations |
 
-`apps/desktop/ui_smoke.tg` is the headless render check. `apps/desktop/main.tg`
+`desktop/ui_smoke.tg` is the headless render check. `desktop/main.tg`
 is the native Win32 entry point. The file/machine/section/function panels bind
-to `apps/desktop/model.tg`, which uses the real loader and ELF symbol parser.
+to `desktop/model.tg`, which uses the real loader and ELF symbol parser.
 The Assembly and Pseudocode panes decode the selected sized function through
 TigrIL, CFG, SSA, and semantic rendering. CFG and Call Graph rows are now
 rendered into bounded DaoMaiUI graph canvases with deterministic node

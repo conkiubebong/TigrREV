@@ -1,0 +1,1244 @@
+"""Semantic-equivalent C-like rendering from TigrRev SSA."""
+
+from tigrrev.engine.ssa import SsaBlock, SsaFunction, SsaInstruction, narrow_transfer_mask
+from tigrrev.engine.symbols import SymbolInfo
+from tigrrev.engine.types import TypeFact, infer_types
+from tigrrev.engine.import_prototypes import (prototype_for, prototype_text, rendered_prototype,
+                                      contracted_call_name)
+from tigrrev.engine.abi import call_argument_registers
+from tigrrev.engine.ir import parse_ir_number
+
+
+def first(values: list[str], fallback: str) -> str:
+    return values[0] if len(values) > 0 else fallback
+
+
+def second(values: list[str], fallback: str) -> str:
+    return values[1] if len(values) > 1 else fallback
+
+
+def third(values: list[str], fallback: str) -> str:
+    return values[2] if len(values) > 2 else fallback
+
+
+def scalar_literal(value: int) -> str:
+    # Express the minimum signed value without a positive out-of-range token.
+    if value == -9223372036854775807 - 1:
+        return "(-9223372036854775807 - 1)"
+    return str(value)
+
+
+def result_expression(instruction: SsaInstruction, expression: str) -> str:
+    if "wrap_u32" in instruction.effects:
+        return "(" + expression + ") & 4294967295"
+    if "sign_extend_i32_result" in instruction.effects:
+        return "sign_extend_i32(" + expression + ")"
+    return expression
+
+
+def arithmetic_operand(instruction: SsaInstruction, operand: str) -> str:
+    # Normalize before arithmetic so the host i64 operation cannot overflow
+    # while computing a result that small-width machine arithmetic truncates.
+    if "sign_extend_i32_result" in instruction.effects:
+        return "sign_extend_i32(" + operand + ")"
+    if "arm64_word_operands" in instruction.effects or "x86_dword_arithmetic" in instruction.effects:
+        return "(" + operand + " & 4294967295)"
+    return operand
+
+
+def riscv_shift_expression(instruction: SsaInstruction, source: str) -> str:
+    wide: bool = "riscv_shift64" in instruction.effects
+    if "riscv_register_shift" in instruction.effects:
+        operation: str = "0" if instruction.opcode == "reg.lsl" else "1" if instruction.opcode == "reg.lsr" else "2"
+        return "riscv_register_shift(" + source + ", " + second(instruction.reads, "undef") \
+            + ", " + ("64" if wide else "32") + ", " + operation + ")"
+    return integer_shift_expression(instruction.opcode[4:], source, instruction.immediate, wide)
+
+
+def riscv_m_expression(instruction: SsaInstruction, source: str) -> str:
+    width: str = "32" if "width=32" in instruction.effects else "64"
+    operands: str = source + ", " + second(instruction.reads, "undef") + ", " + width
+    if instruction.opcode == "reg.riscv_multiply":
+        high: str = "True" if "high_product" in instruction.effects else "False"
+        signed_left: str = "True" if "signed_left_operand" in instruction.effects else "False"
+        signed_right: str = "True" if "signed_right_operand" in instruction.effects else "False"
+        return result_expression(instruction, "riscv_multiply(" + operands + ", "
+                                 + high + ", " + signed_left + ", " + signed_right + ")")
+    unsigned: str = "True" if "unsigned" in instruction.effects else "False"
+    remainder: str = "True" if "remainder" in instruction.effects else "False"
+    return result_expression(instruction, "riscv_division(" + operands + ", " + unsigned + ", " + remainder + ")")
+
+
+def integer_shift_expression(operation: str, source: str, amount: int, wide: bool) -> str:
+    if amount == 0:
+        return source if wide else "(" + source + " & 4294967295)"
+    shift: str = str(amount)
+    if operation == "lsl":
+        if not wide:
+            return "((" + source + " & " + str(4294967295 >> amount) + ") << " + shift + ")"
+        # Form the sign bit separately so the left shift fits in signed i64.
+        low_mask: int = 9223372036854775807 >> amount
+        sign: str = "((" + source + " >> " + str(63 - amount) + ") & 1)"
+        return "((" + source + " & " + str(low_mask) + ") << " + shift + ") | (" \
+            + sign + " * " + scalar_literal(-9223372036854775807 - 1) + ")"
+    mask: int = (9223372036854775807 >> (amount - 1)) if wide else (4294967295 >> amount)
+    result: str = "((" + source + " >> " + shift + ") & " + str(mask) + ")"
+    if operation == "asr":
+        fill: int = -mask - 1 if wide else (4294967295 ^ mask)
+        sign_bit: str = "63" if wide else "31"
+        result = result + " | (((" + source + " >> " + sign_bit + ") & 1) * " \
+            + scalar_literal(fill) + ")"
+    return result
+
+
+def extended_register_operand(source: str, mode: str, amount: int, wide: bool) -> str:
+    widths: dict[str, int] = {"b": 8, "h": 16, "w": 32, "x": 64}
+    if len(mode) != 4 or mode[3:] not in widths or amount < 0 or amount > 4:
+        return "undef"
+    width: int = 64 if wide else 32
+    bits: int = widths[mode[3:]]
+    operand: str = source
+    # Extending to the same width preserves its bits. The shift below
+    # truncates at the destination width, including UXTX/SXTX on W forms.
+    if bits < width:
+        sign_bit: int = 1 << (bits - 1)
+        if mode.startswith("sxt"):
+            operand = "((" + source + " & " + str(sign_bit - 1) + ") - (" \
+                + source + " & " + str(sign_bit) + "))"
+        else:
+            operand = "(" + source + " & " + str((1 << bits) - 1) + ")"
+    if amount > 0:
+        return "(" + integer_shift_expression("lsl", operand, amount, wide) + ")"
+    return operand
+
+
+def register_operand(instruction: SsaInstruction, source: str) -> str:
+    wide: bool = "wrap_u32" not in instruction.effects
+    width: int = 64 if wide else 32
+    for effect in instruction.effects:
+        if effect.startswith("immediate="):
+            return "#" + effect[10:]
+        if effect.startswith("arm64_extend="):
+            return extended_register_operand(source, effect[13:], instruction.immediate, wide)
+        if effect.startswith("logical_") or effect.startswith("rotate="):
+            rotate: bool = effect.startswith("rotate=")
+            amount: int = parse_ir_number(effect[7:] if rotate else effect[12:])
+            if amount < 0 or amount >= width:
+                return "undef"
+            if rotate and amount != 0:
+                right: str = integer_shift_expression("lsr", source, amount, wide)
+                left: str = integer_shift_expression("lsl", source, width - amount, wide)
+                return "((" + right + ") | (" + left + "))"
+            operation: str = "lsr" if rotate else effect[8:11]
+            return "(" + integer_shift_expression(operation, source, amount, wide) + ")"
+    return source
+
+
+def comparison_operands(instruction: SsaInstruction) -> list[str]:
+    if instruction.opcode != "flags.compare" \
+            or "unmodeled_compare_operand" in instruction.effects:
+        return []
+    left: str = first(instruction.reads, "unknown")
+    right: str = second(instruction.reads, "unknown")
+    for effect in instruction.effects:
+        if effect.startswith("immediate="):
+            right = effect[10:]
+    return [left, right]
+
+
+def comparison_operator(condition: str) -> str:
+    if condition == "eq":
+        return "=="
+    if condition == "ne":
+        return "!="
+    if condition == "l" or condition == "lt":
+        return "<"
+    if condition == "ge":
+        return ">="
+    if condition == "le":
+        return "<="
+    if condition == "g" or condition == "gt":
+        return ">"
+    if condition == "b":
+        return "<u"
+    if condition == "ae":
+        return ">=u"
+    if condition == "be":
+        return "<=u"
+    if condition == "a":
+        return ">u"
+    return ""
+
+
+def arm64_cmp_condition(producer: SsaInstruction, condition: str) -> str:
+    if "arm64_cmp" not in producer.effects:
+        return ""
+    operands: list[str] = comparison_operands(producer)
+    if len(operands) != 2 or "undef" in operands or "unknown" in operands:
+        return ""
+    left: str = operands[0]
+    right: str = operands[1]
+    if len(producer.reads) == 2:
+        right = register_operand(producer, right)
+    if right == "undef":
+        return ""
+    # CMP computes subtraction flags. Carry conditions compare unsigned
+    # operands; signed conditions use N and V together.
+    unsigned_operators: dict[str, str] = {"hi": ">", "ls": "<=", "cs": ">=", "hs": ">=",
+                                          "cc": "<", "lo": "<"}
+    signed_conditions: list[str] = ["eq", "ne", "lt", "ge", "gt", "le"]
+    unsigned: bool = condition in unsigned_operators
+    if not unsigned and condition not in signed_conditions:
+        return ""
+    operator: str = unsigned_operators[condition] if unsigned else comparison_operator(condition)
+    if operator == "":
+        return ""
+    if "wrap_u32" in producer.effects:
+        if unsigned or condition == "eq" or condition == "ne":
+            left = "(" + left + " & 4294967295)"
+            right = "(" + right + " & 4294967295)"
+        else:
+            left = "((" + left + " & 2147483647) - (" + left + " & 2147483648))"
+            right = "((" + right + " & 2147483647) - (" + right + " & 2147483648))"
+    elif unsigned:
+        sign: str = scalar_literal(-9223372036854775807 - 1)
+        left = "(" + left + " ^ " + sign + ")"
+        right = "(" + right + " ^ " + sign + ")"
+    return left + " " + operator + " " + right
+
+
+def arm64_select_values(instruction: SsaInstruction) -> list[str]:
+    opcode: str = instruction.opcode
+    yes: str = first(instruction.reads, "undef")
+    no: str = second(instruction.reads, "undef")
+    word: bool = "wrap_u32" in instruction.effects
+    if opcode == "reg.cset" or opcode == "reg.csetm":
+        yes = "1" if opcode == "reg.cset" else "-1"
+        no = "0"
+    else:
+        alias: bool = opcode == "reg.cinc" or opcode == "reg.cinv" or opcode == "reg.cneg"
+        transformed: str = yes if alias else no
+        if opcode == "reg.csinc" or opcode == "reg.cinc":
+            transformed = "((" + transformed + " & 4294967295) + 1)" if word \
+                else "wrap_add_i64(" + transformed + ", 1)"
+        elif opcode == "reg.csinv" or opcode == "reg.cinv":
+            transformed = "~(" + transformed + ")"
+        elif opcode == "reg.csneg" or opcode == "reg.cneg":
+            transformed = "(0 - (" + transformed + " & 4294967295))" if word \
+                else "wrap_sub_i64(0, " + transformed + ")"
+        if alias:
+            no = yes
+            yes = transformed
+        else:
+            no = transformed
+    if word:
+        yes = result_expression(instruction, yes)
+        no = result_expression(instruction, no)
+    return [yes, no]
+
+
+def direct_branch_condition(instruction: SsaInstruction) -> str:
+    if "compare_registers" not in instruction.effects or len(instruction.reads) != 2:
+        return ""
+    operator: str = comparison_operator(instruction.condition)
+    if operator == "":
+        return ""
+    return instruction.reads[0] + " " + operator + " " + instruction.reads[1]
+
+
+def zero_branch_operand(instruction: SsaInstruction, fallback: str) -> str:
+    source: str = first(instruction.reads, fallback)
+    if "test_width=32" in instruction.effects:
+        return "(" + source + " & 4294967295)"
+    return source
+
+
+def render_branch_with_comparison(instruction: SsaInstruction,
+                                  left: str, right: str) -> str:
+    condition: str = instruction.condition
+    if instruction.opcode == "control.branch_zero" and condition == "eq":
+        condition = "eq"
+    elif instruction.opcode == "control.branch_nonzero" and condition == "ne":
+        condition = "ne"
+    operator: str = comparison_operator(condition)
+    if operator == "":
+        return ""
+    return "if (" + left + " " + operator + " " + right \
+        + ") goto block_" + str(instruction.target) + ";"
+
+
+def memory_access_name(instruction: SsaInstruction) -> str:
+    width: str = ""
+    signed: bool = False
+    for effect in instruction.effects:
+        if effect.startswith("width="):
+            width = effect[6:]
+        elif effect == "sign_extend":
+            signed = True
+    if signed and width == "32":
+        return "memory_i32"
+    if width == "8":
+        return "memory_i8" if signed else "memory_u8"
+    if width == "16":
+        return "memory_i16" if signed else "memory_u16"
+    if width == "32":
+        return "memory_u32"
+    if width == "128":
+        return "memory_v128"
+    return "memory"
+
+
+def callee_name(symbols: list[SymbolInfo], target: int) -> str:
+    for symbol in symbols:
+        if symbol.address == target and symbol.abi_arity >= 0:
+            return contracted_call_name(symbol)
+    for symbol in symbols:
+        if symbol.address == target and symbol.name != "" \
+                and (symbol.defined or symbol.kind == "import"):
+            return safe_function_name(symbol.name)
+    return "sub_" + str(target)
+
+
+def call_argument_text(instruction: SsaInstruction,
+                       symbols: list[SymbolInfo], name: str) -> str:
+    prototype = rendered_prototype(symbols, name)
+    if prototype.name == "":
+        return ""
+    count: int = len(prototype.arguments)
+    if count == 0:
+        return ""
+    values: list[str] = []
+    for index in range(count):
+        if index < len(instruction.call_arguments):
+            values.append(instruction.call_arguments[index])
+        else:
+            values.append("unknown")
+    return ", ".join(values)
+
+
+def call_result_prefix(instruction: SsaInstruction) -> str:
+    if instruction.call_result_used and len(instruction.writes) > 0:
+        return instruction.writes[0] + " = "
+    return ""
+
+
+def direct_call_evidence(instruction: SsaInstruction, symbols: list[SymbolInfo], name: str) -> str:
+    for symbol in symbols:
+        if symbol.address != instruction.target:
+            continue
+        if symbol.link_slot < 0:
+            if symbol.abi_arity >= 0:
+                declared = rendered_prototype(symbols, name)
+                return " /* " + declared.provenance + ": " + prototype_text(declared) + " */"
+            continue
+        evidence: str = " /* x86-64 import thunk via GOT slot " + str(symbol.link_slot)
+        prototype = rendered_prototype(symbols, name)
+        if prototype.name != "":
+            return evidence + "; " + prototype.provenance + ": " + prototype_text(prototype) + " */"
+        registers: list[str] = call_argument_registers("x86-64")
+        values: list[str] = []
+        for index in range(min(len(registers), len(instruction.call_arguments))):
+            current: str = instruction.call_arguments[index]
+            if current != "undef":
+                values.append(registers[index] + "=" + current)
+        evidence = evidence + "; ABI prototype unresolved"
+        if len(values) > 0:
+            evidence = evidence + "; register inputs " + ", ".join(values)
+        return evidence + " */"
+    return ""
+
+
+def indirect_memory_target(slot: str) -> int:
+    marker: str = "memory[rip+"
+    if not slot.startswith(marker):
+        return -1
+    end: int = slot.find("]", len(marker))
+    if end < 0:
+        return -1
+    return int(slot[len(marker):end])
+
+
+def render_pointer_auth(instruction: SsaInstruction) -> str:
+    operation: str = ""
+    prefix: str = "pointer_auth_operation="
+    for effect in instruction.effects:
+        if effect.startswith(prefix):
+            operation = effect[len(prefix):]
+            break
+    returns: bool = instruction.opcode == "control.return"
+    link_index: int = 1 if returns else 0
+    if len(instruction.reads) < link_index + 2:
+        return "/* incomplete AArch64 pointer authentication operands */"
+    call: str = "arm64_pointer_auth(\"" + operation + "\", " + instruction.reads[link_index]
+    value: str = instruction.reads[0] if returns else "0"
+    call = call + ", " + instruction.reads[link_index + 1] + ", " + value + ")"
+    return "return " + call + ";" if returns else first(instruction.writes, "unknown") + " = " + call + ";"
+
+
+def extended_load_value(source: str, mask: int, effects: list[str], shift: int) -> str:
+    extracted: str = "(" + source + " >> " + str(shift) + ")" if shift > 0 else source
+    value: str = extracted + " & " + str(mask)
+    if "sign_extend" in effects:
+        sign: str = str((mask >> 1) + 1)
+        value = "((" + value + ") ^ " + sign + ") - " + sign
+        if "arm64_w_load" in effects:
+            value = "(" + value + ") & 4294967295"
+    return value
+
+
+def render_stack_restore(instruction: SsaInstruction) -> str:
+    if "arm64_stack_pair_load" not in instruction.effects or len(instruction.writes) != 2 \
+            or len(instruction.memory_values) != 2 or len(instruction.memory_lane_shifts) != 2:
+        return "stack_restore();"
+    for value in instruction.memory_values:
+        if value == "undef" or value.startswith("memory_"):
+            return "stack_restore(); /* unresolved pair at " + ", ".join(instruction.memory_reads) + " */"
+    values: list[str] = []
+    mask: int = narrow_transfer_mask(instruction.effects)
+    for lane in range(2):
+        source: str = instruction.memory_values[lane]
+        values.append(extended_load_value(source, mask, instruction.effects, instruction.memory_lane_shifts[lane])
+                      if mask != 0 else source)
+    return ", ".join(instruction.writes) + " = (" + ", ".join(values) + ");"
+
+
+def render_memory_load(instruction: SsaInstruction, destination: str, source: str) -> str:
+    memory_read: str = first(instruction.memory_reads, "memory")
+    resolved_memory: str = first(instruction.memory_values, "undef")
+    memory_name: str = memory_access_name(instruction)
+    if "word_load_at" in instruction.effects:
+        address_width: str = "32" if "address_width=32" in instruction.effects else "64"
+        value_at: str = "memory_read_u32_at(" + source + ", " \
+            + str(instruction.immediate) + ", " + address_width + ")"
+        if len(instruction.writes) == 0:
+            return value_at + ";"
+        value_at = result_expression(instruction, value_at) \
+            if "sign_extend_i32_result" in instruction.effects \
+            else "(" + value_at + " & 4294967295)"
+        return destination + " = " + value_at + ";"
+    if "x86_dword" in instruction.effects:
+        value: str = "memory_read_u32_slot(\"" + memory_read + "\")"
+        if "sign_extend" in instruction.effects:
+            value = "sign_extend_i32(" + value + ")"
+        else:
+            value = "(" + value + " & 4294967295)"
+        return destination + " = " + value + ";"
+    if resolved_memory.startswith("memory_phi_"):
+        return destination + " = memory_read(0); /* uncertain memory join: " \
+            + memory_read + " */"
+    if resolved_memory.startswith("memory_call_unknown_"):
+        return destination + " = memory_read(0); /* uncertain memory after call: " \
+            + memory_read + " */"
+    if resolved_memory != "undef":
+        mask: int = narrow_transfer_mask(instruction.effects)
+        if "arm64_w_load" in instruction.effects or "arm64_signed_load" in instruction.effects:
+            return destination + " = " + extended_load_value(
+                resolved_memory, mask, instruction.effects, instruction.memory_shift) \
+                + "; /* " + memory_read + " */"
+        if memory_name == "memory":
+            return destination + " = " + resolved_memory + "; /* " \
+                + memory_read + " */"
+        return destination + " = " + memory_name + "(" \
+                + resolved_memory + "); /* " \
+                + memory_read + " */"
+    expression: str = memory_name + "[" + memory_read + "]"
+    if "sign_extend" in instruction.effects and "arm64_w_load" in instruction.effects:
+        expression = "(" + expression + ") & 4294967295"
+    return destination + " = " + expression + ";"
+
+
+def render_move(instruction: SsaInstruction, destination: str, source: str) -> str:
+    if len(instruction.reads) == 0:
+        source = scalar_literal(instruction.immediate)
+    return destination + " = " + result_expression(instruction, source) + ";"
+
+
+def render_instruction_with_symbols(instruction: SsaInstruction,
+                                    symbols: list[SymbolInfo]) -> str:
+    if "pointer_auth" in instruction.effects:
+        return render_pointer_auth(instruction)
+    destination: str = first(instruction.writes, "unknown")
+    source: str = first(instruction.reads, "unknown")
+    memory_read: str = first(instruction.memory_reads, "memory")
+    memory_write: str = first(instruction.memory_writes, "memory")
+    memory_name: str = memory_access_name(instruction)
+    if instruction.opcode == "reg.move":
+        return render_move(instruction, destination, source)
+    if instruction.opcode == "reg.extend_load":
+        return destination + " = " + extended_load_value(
+            source, instruction.immediate, instruction.effects, instruction.memory_shift) + ";"
+    if instruction.opcode == "reg.mvn":
+        return destination + " = " + result_expression(
+            instruction, "~(" + register_operand(instruction, source) + ")") + ";"
+    if instruction.opcode == "reg.fmove":
+        return destination + " = float_bits_move(" + source + ");"
+    if instruction.opcode == "fp.add" or instruction.opcode == "fp.sub" \
+            or instruction.opcode == "fp.mul" or instruction.opcode == "fp.div" \
+            or instruction.opcode == "fp.min" or instruction.opcode == "fp.maxnm" \
+            or instruction.opcode == "fp.minnm":
+        fp_operation: str = "+"
+        if instruction.opcode == "fp.sub":
+            fp_operation = "-"
+        elif instruction.opcode == "fp.mul":
+            fp_operation = "*"
+        elif instruction.opcode == "fp.div":
+            fp_operation = "/"
+        elif instruction.opcode == "fp.min":
+            fp_operation = "min"
+        elif instruction.opcode == "fp.maxnm":
+            fp_operation = "max_num"
+        elif instruction.opcode == "fp.minnm":
+            fp_operation = "min_num"
+        return destination + " = " + source + " " + fp_operation + " " \
+            + second(instruction.reads, "unknown") + ";"
+    if instruction.opcode == "fp.ucvtf" or instruction.opcode == "fp.scvtf" \
+            or instruction.opcode == "fp.fcvt" \
+            or instruction.opcode == "fp.fcvtzu" \
+            or instruction.opcode == "fp.fcvtzs":
+        return destination + " = " + instruction.opcode[3:] + "(" \
+            + source + ");"
+    if instruction.opcode == "flags.fp_compare":
+        if len(instruction.reads) >= 2:
+            return "fp_compare(" + instruction.reads[0] + ", " \
+                + instruction.reads[1] + ");"
+        return "fp_compare(" + source + ", 0.0);"
+    if instruction.opcode == "fp.select":
+        return destination + " = select(" + instruction.condition + ", " \
+            + source + ", " + second(instruction.reads, "unknown") + ");"
+    if instruction.opcode == "reg.dup":
+        broadcast_name: str = "vector_broadcast_64"
+        for broadcast_effect in instruction.effects:
+            if broadcast_effect == "broadcast_32":
+                broadcast_name = "vector_broadcast_32"
+        return destination + " = " + broadcast_name + "(" + source + ");"
+    if instruction.opcode == "reg.vector_lane_dup":
+        lane_dup: str = "?"
+        for lane_dup_effect in instruction.effects:
+            if lane_dup_effect.startswith("lane="):
+                lane_dup = lane_dup_effect[5:]
+        return destination + " = vector_broadcast_lane(" + source + ", " \
+            + lane_dup + ");"
+    if instruction.opcode == "vector.uxtl":
+        return destination + " = vector_widen_low_32_to_64(" + source + ");"
+    if instruction.opcode == "vector.uxtl2":
+        return destination + " = vector_widen_high_32_to_64(" + source + ");"
+    if instruction.opcode == "vector.cmlt":
+        return destination + " = vector_compare_less_zero(" + source + ");"
+    if instruction.opcode == "vector.xtn":
+        return destination + " = vector_narrow_low(" + source + ");"
+    if instruction.opcode == "vector.tbl":
+        return destination + " = vector_table_lookup(" + source + ", " \
+            + second(instruction.reads, "unknown") + ");"
+    if instruction.opcode == "vector.ld4":
+        return destination + " = vector_load_interleaved4(" \
+            + memory_read + ");"
+    if instruction.opcode == "vector.ld1r":
+        return destination + " = vector_load_replicated(" + memory_read + ");"
+    if instruction.opcode == "vector.ld2":
+        return destination + " = vector_load_interleaved2(" \
+            + memory_read + ");"
+    if instruction.opcode == "vector.st2":
+        return "vector_store_interleaved2(" + source + ", " \
+            + second(instruction.reads, "unknown") + ", " \
+            + memory_write + ");"
+    if instruction.opcode == "vector.ld1_lane":
+        lane_load: str = "?"
+        element_load: str = "?"
+        for lane_load_effect in instruction.effects:
+            if lane_load_effect.startswith("lane="):
+                lane_load = lane_load_effect[5:]
+            elif lane_load_effect.startswith("element="):
+                element_load = lane_load_effect[8:]
+        return destination + " = vector_load_lane(" + memory_read + ", " \
+            + element_load + ", " + lane_load + ");"
+    if instruction.opcode == "reg.vector_zero":
+        return destination + " = vector_zero();"
+    if instruction.opcode == "reg.vector_movi":
+        immediate_vector: str = "?"
+        for vector_immediate_effect in instruction.effects:
+            if vector_immediate_effect.startswith("immediate="):
+                immediate_vector = vector_immediate_effect[10:]
+        return destination + " = vector_broadcast_byte(" \
+            + immediate_vector + ");"
+    if instruction.opcode == "reg.vector_mvni":
+        immediate_mvni: str = "?"
+        for mvni_effect in instruction.effects:
+            if mvni_effect.startswith("immediate="):
+                immediate_mvni = mvni_effect[10:]
+        return destination + " = vector_broadcast_not(" \
+            + immediate_mvni + ");"
+    if instruction.opcode == "reg.vector_lane_move":
+        lane: str = "?"
+        for lane_effect in instruction.effects:
+            if lane_effect.startswith("lane="):
+                lane = lane_effect[5:]
+        return destination + " = vector_lane_insert(" + source + ", " \
+            + lane + ");"
+    if instruction.opcode == "reg.vector_lane_extract":
+        lane_extract: str = "?"
+        for extract_effect in instruction.effects:
+            if extract_effect.startswith("lane="):
+                lane_extract = extract_effect[5:]
+        return destination + " = vector_lane_extract(" + source + ", " \
+            + lane_extract + ");"
+    if instruction.opcode == "vector.shl":
+        shift_vector: str = "?"
+        for shift_effect in instruction.effects:
+            if shift_effect.startswith("shift="):
+                shift_vector = shift_effect[6:]
+        return destination + " = vector_shl(" + source + ", " \
+            + shift_vector + ");"
+    if instruction.opcode == "vector.ushr":
+        shift_vector_right: str = "?"
+        for shift_right_effect in instruction.effects:
+            if shift_right_effect.startswith("shift="):
+                shift_vector_right = shift_right_effect[6:]
+        return destination + " = vector_ushr(" + source + ", " \
+            + shift_vector_right + ");"
+    if instruction.opcode == "vector.zip1":
+        return destination + " = vector_zip_low(" + source + ", " \
+            + second(instruction.reads, "unknown") + ");"
+    if instruction.opcode == "vector.zip2":
+        return destination + " = vector_zip_high(" + source + ", " \
+            + second(instruction.reads, "unknown") + ");"
+    if instruction.opcode == "vector.rev64":
+        return destination + " = vector_reverse_64(" + source + ");"
+    if instruction.opcode == "vector.addp":
+        return destination + " = vector_pairwise_add(" + source + ");"
+    if instruction.opcode == "vector.add" or instruction.opcode == "vector.sub":
+        vector_rhs: str = second(instruction.reads, "unknown")
+        return destination + " = vector_" + instruction.opcode[7:] \
+            + "(" + source + ", " + vector_rhs + ");"
+    if instruction.opcode == "vector.ushl":
+        return destination + " = vector_ushl(" + source + ", " \
+            + second(instruction.reads, "unknown") + ");"
+    if instruction.opcode == "vector.ext":
+        offset_ext: str = "?"
+        for ext_effect in instruction.effects:
+            if ext_effect.startswith("offset="):
+                offset_ext = ext_effect[7:]
+        return destination + " = vector_extract_bytes(" + source + ", " \
+            + second(instruction.reads, "unknown") + ", " + offset_ext + ");"
+    if instruction.opcode == "vector.and" or instruction.opcode == "vector.orr" \
+            or instruction.opcode == "vector.eor" or instruction.opcode == "vector.bsl" \
+            or instruction.opcode == "vector.bif":
+        vector_right: str = second(instruction.reads, "unknown")
+        vector_operation: str = instruction.opcode[7:]
+        return destination + " = vector_" + vector_operation + "(" \
+            + source + ", " + vector_right + ");"
+    if instruction.opcode == "vector.bit":
+        return destination + " = vector_bit(" + source + ", " \
+            + second(instruction.reads, "unknown") + ");"
+    if instruction.opcode == "vector.bif":
+        return destination + " = vector_bif(" + source + ", " \
+            + second(instruction.reads, "unknown") + ");"
+    if instruction.opcode == "vector.cmhi":
+        return destination + " = vector_compare_high(" + source + ", " \
+            + second(instruction.reads, "unknown") + ");"
+    if instruction.opcode == "vector.uzp1":
+        return destination + " = vector_unzip_low(" + source + ", " \
+            + second(instruction.reads, "unknown") + ");"
+    if instruction.opcode == "vector.mla":
+        return destination + " = vector_multiply_add(" + source + ", " \
+            + second(instruction.reads, "unknown") + ", " \
+            + third(instruction.reads, "unknown") + ");"
+    if instruction.opcode == "vector.uaddw":
+        return destination + " = vector_unsigned_add_widen(" + source + ", " \
+            + second(instruction.reads, "unknown") + ");"
+    if instruction.opcode == "vector.smin" or instruction.opcode == "vector.smax":
+        return destination + " = vector_" + instruction.opcode[7:] \
+            + "(" + source + ", " + second(instruction.reads, "unknown") + ");"
+    if instruction.opcode == "vector.cmge":
+        return destination + " = vector_compare_greater_equal_zero(" \
+            + source + ");"
+    if instruction.opcode == "vector.addv":
+        return destination + " = vector_add_across(" + source + ");"
+    if instruction.opcode == "vector.shll":
+        vector_shll_shift: str = "?"
+        for shll_effect in instruction.effects:
+            if shll_effect.startswith("shift="):
+                vector_shll_shift = shll_effect[6:]
+        return destination + " = vector_shift_left_long(" + source + ", #" \
+            + vector_shll_shift + ");"
+    if instruction.opcode == "vector.usra":
+        vector_usra_shift: str = "?"
+        for usra_effect in instruction.effects:
+            if usra_effect.startswith("shift="):
+                vector_usra_shift = usra_effect[6:]
+        return destination + " = vector_shift_right_accumulate(" + source \
+            + ", #" + vector_usra_shift + ");"
+    if instruction.opcode == "vector.smaxv" or instruction.opcode == "vector.sminv":
+        return destination + " = vector_" + instruction.opcode[7:] \
+            + "(" + source + ");"
+    if instruction.opcode == "vector.cmeq":
+        return destination + " = vector_compare_equal(" + source + ", " \
+            + second(instruction.reads, "unknown") + ");"
+    if instruction.opcode == "system.call":
+        return "system_call();"
+    if instruction.opcode == "reg.insert_wide":
+        for lane_effect in instruction.effects:
+            if lane_effect.startswith("preserve_mask="):
+                return destination + " = (" + source + " & " + lane_effect[14:] \
+                    + ") | " + scalar_literal(instruction.immediate) + ";"
+    if instruction.opcode == "reg.neg":
+        shifted_source: str = register_operand(instruction, source)
+        if "wrap_sub_i64" in instruction.effects:
+            return destination + " = wrap_sub_i64(0, " + shifted_source + ");"
+        return destination + " = " + result_expression(
+            instruction, "0 - " + arithmetic_operand(instruction, shifted_source)) + ";"
+    if instruction.opcode == "reg.lsl" or instruction.opcode == "reg.lsr" \
+            or instruction.opcode == "reg.asr":
+        if "riscv_shift32" in instruction.effects or "riscv_shift64" in instruction.effects:
+            return destination + " = " + result_expression(
+                instruction, riscv_shift_expression(instruction, source)) + ";"
+        shift_name: str = ">>"
+        if instruction.opcode == "reg.lsl":
+            shift_name = "<<"
+        if instruction.opcode == "reg.asr":
+            shift_name = ">>s"
+        shift_amount: str = str(instruction.immediate)
+        if len(instruction.reads) >= 2:
+            shift_amount = instruction.reads[1]
+        return destination + " = " + source + " " + shift_name + " " \
+            + shift_amount + ";"
+    if instruction.opcode == "reg.ror":
+        return destination + " = rotate_right(" + source + ", " \
+            + str(instruction.immediate) + ");"
+    if instruction.opcode == "reg.cset":
+        return destination + " = condition(" + instruction.condition + ");"
+    if instruction.opcode == "reg.csel" or instruction.opcode == "reg.csinc" \
+            or instruction.opcode == "reg.csinv" \
+            or instruction.opcode == "reg.csneg" \
+            or instruction.opcode == "reg.cinc" \
+            or instruction.opcode == "reg.cinv" \
+            or instruction.opcode == "reg.cneg":
+        alternatives: list[str] = arm64_select_values(instruction)
+        return destination + " = select(" + instruction.condition + ", " \
+            + alternatives[0] + ", " + alternatives[1] + ");"
+    if instruction.opcode == "reg.csetm":
+        return destination + " = condition_mask(" + instruction.condition + ");"
+    if instruction.opcode == "reg.sxtw":
+        return destination + " = sign_extend_i32(" + source + ");"
+    if instruction.opcode == "reg.clz":
+        return destination + " = count_leading_zeroes(" + source + ");"
+    if instruction.opcode == "reg.rev":
+        return destination + " = byte_reverse(" + source + ");"
+    if instruction.opcode == "reg.rbit":
+        return destination + " = reverse_bits(" + source + ");"
+    if instruction.opcode == "reg.rev16":
+        return destination + " = byte_reverse16(" + source + ");"
+    if instruction.opcode == "reg.extr":
+        return destination + " = extract(" + source + ", " \
+            + second(instruction.reads, "unknown") + ", " \
+            + str(instruction.immediate) + ");"
+    if instruction.opcode == "reg.ubfx":
+        lsb: str = "0"
+        width: str = "0"
+        for effect_ubfx in instruction.effects:
+            if effect_ubfx.startswith("lsb="):
+                lsb = effect_ubfx[4:]
+            elif effect_ubfx.startswith("width="):
+                width = effect_ubfx[6:]
+        return destination + " = bit_extract(" + source + ", " + lsb \
+            + ", " + width + ");"
+    if instruction.opcode == "reg.sbfx":
+        lsb_sbfx: str = "0"
+        width_sbfx: str = "0"
+        for effect_sbfx in instruction.effects:
+            if effect_sbfx.startswith("lsb="):
+                lsb_sbfx = effect_sbfx[4:]
+            elif effect_sbfx.startswith("width="):
+                width_sbfx = effect_sbfx[6:]
+        return destination + " = sign_extend_bits(" + source + ", " \
+            + lsb_sbfx + ", " + width_sbfx + ");"
+    if instruction.opcode == "reg.bfxil" or instruction.opcode == "reg.bfi":
+        lsb_bfi: str = "0"
+        width_bfi: str = "0"
+        for effect_bfi in instruction.effects:
+            if effect_bfi.startswith("lsb="):
+                lsb_bfi = effect_bfi[4:]
+            elif effect_bfi.startswith("width="):
+                width_bfi = effect_bfi[6:]
+        return destination + " = bit_insert(" + source + ", " \
+            + lsb_bfi + ", " + width_bfi + ");"
+    if instruction.opcode == "reg.sxtb":
+        return destination + " = sign_extend_i8(" + source + ");"
+    if instruction.opcode == "reg.sxth":
+        return destination + " = sign_extend_i16(" + source + ");"
+    if instruction.opcode == "reg.uxth":
+        return destination + " = (" + source + " & 65535);"
+    if instruction.opcode == "reg.ubfiz":
+        lsb_ubfiz: str = "0"
+        width_ubfiz: str = "0"
+        for effect_ubfiz in instruction.effects:
+            if effect_ubfiz.startswith("lsb="):
+                lsb_ubfiz = effect_ubfiz[4:]
+            elif effect_ubfiz.startswith("width="):
+                width_ubfiz = effect_ubfiz[6:]
+        return destination + " = bit_insert(" + source + ", " \
+            + lsb_ubfiz + ", " + width_ubfiz + ");"
+    if instruction.opcode == "reg.mul" or instruction.opcode == "reg.umulh" \
+            or instruction.opcode == "reg.smulh" or instruction.opcode == "reg.smull":
+        right_multiply: str = second(instruction.reads, "unknown")
+        operation_multiply: str = "*" if instruction.opcode == "reg.mul" \
+            else "smulh" if instruction.opcode == "reg.smulh" \
+            else "smull" if instruction.opcode == "reg.smull" else "umulh"
+        return destination + " = " + source + " " + operation_multiply \
+            + " " + right_multiply + ";"
+    if instruction.opcode == "reg.adc" or instruction.opcode == "reg.adcs" \
+            or instruction.opcode == "reg.sbc" or instruction.opcode == "reg.sbcs":
+        right_carry: str = second(instruction.reads, "unknown")
+        carry_operation: str = "+" if instruction.opcode == "reg.adc" \
+            or instruction.opcode == "reg.adcs" else "-"
+        return destination + " = " + source + " " + carry_operation \
+            + " " + right_carry + " " + carry_operation + " carry;"
+    if instruction.opcode == "reg.madd" or instruction.opcode == "reg.msub":
+        right_multiply: str = second(instruction.reads, "unknown")
+        accumulator: str = "unknown"
+        if len(instruction.reads) >= 3:
+            accumulator = instruction.reads[2]
+        multiply_operation: str = "+" if instruction.opcode == "reg.madd" \
+            else "-"
+        return destination + " = " + source + " * " + right_multiply \
+            + " " + multiply_operation + " " + accumulator + ";"
+    if instruction.opcode == "reg.umaddl":
+        accumulator_long: str = second(instruction.reads, "unknown")
+        if len(instruction.reads) >= 3:
+            accumulator_long = instruction.reads[2]
+        return destination + " = umaddl(" + source + ", " \
+            + second(instruction.reads, "unknown") + ", " \
+            + accumulator_long + ");"
+    if instruction.opcode == "reg.riscv_multiply" or instruction.opcode == "reg.riscv_division":
+        return destination + " = " + riscv_m_expression(instruction, source) + ";"
+    if instruction.opcode == "reg.smaddl" or instruction.opcode == "reg.umull" \
+            or instruction.opcode == "reg.udiv" or instruction.opcode == "reg.sdiv":
+        if instruction.opcode == "reg.udiv":
+            return destination + " = unsigned_divide(" + source + ", " \
+                + second(instruction.reads, "unknown") + ");"
+        if instruction.opcode == "reg.sdiv":
+            return destination + " = signed_divide(" + source + ", " \
+                + second(instruction.reads, "unknown") + ");"
+        if instruction.opcode == "reg.umull":
+            return destination + " = umull(" + source + ", " \
+                + second(instruction.reads, "unknown") + ");"
+        return destination + " = smaddl(" + source + ", " \
+            + second(instruction.reads, "unknown") + ", " \
+            + (instruction.reads[2] if len(instruction.reads) >= 3
+               else "unknown") + ");"
+    if instruction.opcode == "reg.ngc":
+        return destination + " = negate_with_carry(" + source + ");"
+    if instruction.opcode == "reg.add_reg" or instruction.opcode == "reg.sub_reg":
+        operation: str = "+" if instruction.opcode == "reg.add_reg" else "-"
+        if "unmodeled_arithmetic_operand" in instruction.effects:
+            return destination + " = undef;"
+        right: str = register_operand(instruction, second(instruction.reads, "unknown"))
+        if "wrap_add_i64" in instruction.effects:
+            return destination + " = wrap_add_i64(" + source + ", " + right + ");"
+        if "wrap_sub_i64" in instruction.effects:
+            return destination + " = wrap_sub_i64(" + source + ", " + right + ");"
+        for effect in instruction.effects:
+            if effect.startswith("shift="):
+                right = "(" + right + " << " + effect[6:] + ")"
+        return destination + " = " + result_expression(
+            instruction, arithmetic_operand(instruction, source) + " " + operation
+            + " " + arithmetic_operand(instruction, right)) + ";"
+    if instruction.opcode == "reg.and" or instruction.opcode == "reg.bic" \
+            or instruction.opcode == "reg.orr" or instruction.opcode == "reg.orn" \
+            or instruction.opcode == "reg.eor" or instruction.opcode == "reg.eon" or instruction.opcode == "reg.ands" \
+            or instruction.opcode == "reg.bics":
+        operation_logic: str = "&"
+        invert_logic: bool = instruction.opcode == "reg.bic" \
+            or instruction.opcode == "reg.bics"
+        if instruction.opcode == "reg.orr" or instruction.opcode == "reg.orn":
+            operation_logic = "|"
+        elif instruction.opcode == "reg.eor" or instruction.opcode == "reg.eon":
+            operation_logic = "^"
+        right_logic: str = register_operand(instruction, second(instruction.reads, "unknown"))
+        if invert_logic or "invert_right" in instruction.effects:
+            right_logic = "~(" + right_logic + ")"
+        return destination + " = " + result_expression(
+            instruction, source + " " + operation_logic + " " + right_logic) + ";"
+    if instruction.opcode == "reg.tst":
+        return "test(" + source + ", " + register_operand(instruction,
+            second(instruction.reads, "unknown")) + ");"
+    if instruction.opcode == "address.make":
+        if "x86_lea_u32" in instruction.effects:
+            scale: int = 0
+            for effect in instruction.effects:
+                if effect.startswith("x86_lea_scale="):
+                    scale = parse_ir_number(effect[14:])
+            expression: str = ""
+            if len(instruction.reads) > (1 if scale > 0 else 0):
+                expression = "(" + instruction.reads[0] + " & 4294967295)"
+            if scale > 0:
+                if expression != "":
+                    expression = expression + " + "
+                expression = expression + "(" + instruction.reads[len(instruction.reads) - 1] \
+                    + " & 4294967295) * " + str(scale)
+            if expression == "":
+                expression = str(instruction.immediate)
+            elif instruction.immediate < 0:
+                expression = expression + " - " + str(-instruction.immediate)
+            elif instruction.immediate > 0:
+                expression = expression + " + " + str(instruction.immediate)
+            return destination + " = " + result_expression(instruction, expression) + ";"
+        for effect_address in instruction.effects:
+            if effect_address.startswith("address_of="):
+                return destination + " = " + result_expression(instruction, "&" + effect_address[11:]) + ";"
+        return destination + " = address(" + str(instruction.immediate) + ");"
+    if instruction.opcode == "reg.add_imm":
+        if "wrap_add_i64" in instruction.effects:
+            return destination + " = wrap_add_i64(" + source + ", " + str(instruction.immediate) + ");"
+        return destination + " = " + result_expression(
+            instruction, arithmetic_operand(instruction, source)
+            + " + " + str(instruction.immediate)) + ";"
+    if instruction.opcode == "reg.sub_imm":
+        if "wrap_sub_i64" in instruction.effects:
+            return destination + " = wrap_sub_i64(" + source + ", " + str(instruction.immediate) + ");"
+        return destination + " = " + result_expression(
+            instruction, arithmetic_operand(instruction, source) + " - " + str(instruction.immediate)) + ";"
+    if instruction.opcode == "reg.xor":
+        return destination + " = xor(" + source + ");"
+    if instruction.opcode == "stack.push":
+        return "stack_push(" + source + ");"
+    if instruction.opcode == "stack.pop":
+        return destination + " = stack_pop();"
+    if instruction.opcode == "stack.leave":
+        return "stack_leave();"
+    if instruction.opcode == "memory.store":
+        if "x86_dword" in instruction.effects:
+            return "memory_write_u32_slot(\"" + memory_write + "\", (" + source + " & 4294967295));"
+        return memory_name + "[" + memory_write + "] = " + source + ";"
+    if instruction.opcode == "memory.exclusive_load":
+        exclusive_load_name: str = "exclusive_load_u32"
+        exclusive_load_acquire: bool = False
+        for exclusive_load_effect in instruction.effects:
+            if exclusive_load_effect == "width=64":
+                exclusive_load_name = "exclusive_load_u64"
+            elif exclusive_load_effect == "acquire":
+                exclusive_load_acquire = True
+        if exclusive_load_acquire:
+            exclusive_load_name = exclusive_load_name + "_acquire"
+        return destination + " = " + exclusive_load_name + "(" \
+            + memory_read + ");"
+    if instruction.opcode == "memory.exclusive_store":
+        exclusive_store_name: str = "exclusive_store_u32"
+        exclusive_store_release: bool = False
+        for exclusive_store_effect in instruction.effects:
+            if exclusive_store_effect == "width=64":
+                exclusive_store_name = "exclusive_store_u64"
+            elif exclusive_store_effect == "release":
+                exclusive_store_release = True
+        if exclusive_store_release:
+            exclusive_store_name = exclusive_store_name + "_release"
+        return destination + " = " + exclusive_store_name + "(" \
+            + memory_write + ", " + source + ");"
+    if instruction.opcode == "memory.atomic_compare_exchange":
+        compare_exchange_name: str = "atomic_cas_u32_release"
+        compare_exchange_acquire: bool = False
+        for compare_exchange_effect in instruction.effects:
+            if compare_exchange_effect == "width=64":
+                compare_exchange_name = "atomic_cas_u64_release"
+            elif compare_exchange_effect == "acquire":
+                compare_exchange_acquire = True
+        if compare_exchange_acquire:
+            compare_exchange_name = compare_exchange_name + "_acquire"
+        return destination + " = " + compare_exchange_name + "(" \
+            + memory_read + ", " + source + ", " \
+            + second(instruction.reads, "unknown") + ");"
+    if instruction.opcode == "memory.atomic_swap":
+        swap_name: str = "atomic_swap_u64_acquire_release"
+        return destination + " = " + swap_name + "(" + memory_write \
+            + ", " + second(instruction.reads, "unknown") + ");"
+    if instruction.opcode == "memory.atomic_rmw":
+        atomic_add_name: str = "atomic_add_u32"
+        atomic_add_width64: bool = False
+        atomic_add_ordered: bool = False
+        for atomic_add_effect in instruction.effects:
+            if atomic_add_effect == "width=64":
+                atomic_add_width64 = True
+            elif atomic_add_effect == "acquire":
+                atomic_add_ordered = True
+        if atomic_add_width64:
+            atomic_add_name = "atomic_add_u64"
+        if atomic_add_ordered:
+            atomic_add_name = atomic_add_name + "_acquire_release"
+        return destination + " = " + atomic_add_name + "(" \
+            + memory_write + ", " \
+            + second(instruction.reads, "unknown") + ");"
+    if instruction.opcode == "memory.atomic_load":
+        atomic_load_name: str = "atomic_load_u8_acquire"
+        for atomic_load_effect in instruction.effects:
+            if atomic_load_effect == "width=32":
+                atomic_load_name = "atomic_load_u32_acquire"
+            elif atomic_load_effect == "width=64":
+                atomic_load_name = "atomic_load_u64_acquire"
+        return destination + " = " + atomic_load_name + "(" \
+            + memory_read + ");"
+    if instruction.opcode == "memory.atomic_store":
+        atomic_store_name: str = "atomic_store_u8_release"
+        for atomic_store_effect in instruction.effects:
+            if atomic_store_effect == "width=32":
+                atomic_store_name = "atomic_store_u32_release"
+            elif atomic_store_effect == "width=64":
+                atomic_store_name = "atomic_store_u64_release"
+        return atomic_store_name + "(" + memory_write + ", " \
+            + source + ");"
+    if instruction.opcode == "memory.load":
+        return render_memory_load(instruction, destination, source)
+    if instruction.opcode == "stack.save":
+        return "stack_save();"
+    if instruction.opcode == "stack.restore":
+        return render_stack_restore(instruction)
+    if instruction.opcode == "nop":
+        return "nop;"
+    if instruction.opcode == "control.call":
+        direct_name: str = callee_name(symbols, instruction.target)
+        arguments: str = call_argument_text(instruction, symbols, direct_name)
+        return call_result_prefix(instruction) + "call " + direct_name \
+            + "(" + arguments + ");" + direct_call_evidence(instruction, symbols, direct_name)
+    if instruction.opcode == "control.indirect_call":
+        if instruction.indirect_target >= 0:
+            for symbol in symbols:
+                if symbol.address == instruction.indirect_target \
+                        and symbol.name != "" \
+                        and (symbol.defined or symbol.kind == "import"):
+                    prototype = prototype_for(symbol.name)
+                    suffix: str = ""
+                    if prototype.name != "":
+                        suffix = "; prototype=" + prototype_text(prototype)
+                    imported_name: str = safe_function_name(symbol.name)
+                    arguments_resolved: str = call_argument_text(
+                        instruction, symbols, imported_name)
+                    return call_result_prefix(instruction) + "call " \
+                        + imported_name + "(" + arguments_resolved \
+                        + "); /* indirect via resolved slot" + suffix \
+                        + " */"
+        if len(instruction.memory_reads) > 0:
+            indirect_target: int = indirect_memory_target(
+                instruction.memory_reads[0])
+            if indirect_target >= 0:
+                for symbol in symbols:
+                    if symbol.address == indirect_target \
+                            and symbol.name != "" \
+                            and (symbol.defined or symbol.kind == "import"):
+                        prototype = prototype_for(symbol.name)
+                        suffix_iat: str = ""
+                        if prototype.name != "":
+                            suffix_iat = "; prototype=" \
+                                + prototype_text(prototype)
+                        imported_iat: str = safe_function_name(symbol.name)
+                        arguments_iat: str = call_argument_text(
+                            instruction, symbols, imported_iat)
+                        return call_result_prefix(instruction) + "call " \
+                            + imported_iat + "(" + arguments_iat \
+                            + "); /* indirect via IAT" + suffix_iat \
+                            + " */"
+            return call_result_prefix(instruction) \
+                + "call_indirect(memory[" + instruction.memory_reads[0] \
+                + "]);"
+        return call_result_prefix(instruction) \
+            + "call_indirect(" + source + ");"
+    if instruction.opcode == "control.jump":
+        return "goto block_" + str(instruction.target) + ";"
+    if instruction.opcode == "control.indirect_jump":
+        return "goto_indirect(" + source + ");"
+    direct_condition: str = direct_branch_condition(instruction)
+    if direct_condition != "":
+        return "if (" + direct_condition + ") goto block_" \
+            + str(instruction.target) + ";"
+    if instruction.opcode == "control.branch_zero":
+        if instruction.condition == "zero":
+            return "if (" + zero_branch_operand(instruction, "unknown") \
+                + " == 0) goto block_" \
+                + str(instruction.target) + ";"
+        if instruction.condition == "bit_zero":
+            bit: str = "0"
+            for effect_bit in instruction.effects:
+                if effect_bit.startswith("bit="):
+                    bit = effect_bit[4:]
+            return "if ((" + source + " & (1 << " + bit \
+                + ")) == 0) goto block_" + str(instruction.target) + ";"
+        if instruction.condition == "eq":
+            return "if (compare_equal) goto block_" \
+                + str(instruction.target) + ";"
+        return "if (flags_zero) goto block_" + str(instruction.target) + ";"
+    if instruction.opcode == "control.branch_nonzero":
+        if instruction.condition == "nonzero":
+            return "if (" + zero_branch_operand(instruction, "unknown") \
+                + " != 0) goto block_" \
+                + str(instruction.target) + ";"
+        if instruction.condition == "bit_nonzero":
+            bit_nonzero: str = "0"
+            for effect_bit_nonzero in instruction.effects:
+                if effect_bit_nonzero.startswith("bit="):
+                    bit_nonzero = effect_bit_nonzero[4:]
+            return "if ((" + source + " & (1 << " + bit_nonzero \
+                + ")) != 0) goto block_" + str(instruction.target) + ";"
+        if instruction.condition == "ne":
+            return "if (compare_not_equal) goto block_" \
+                + str(instruction.target) + ";"
+        return "if (flags_nonzero) goto block_" + str(instruction.target) + ";"
+    if instruction.opcode == "control.branch_condition":
+        return "if (compare_" + instruction.condition + ") goto block_" \
+            + str(instruction.target) + ";"
+    if instruction.opcode == "control.return":
+        if len(instruction.reads) > 0:
+            return "return " + instruction.reads[0] + ";"
+        return "return;"
+    if instruction.opcode == "flags.compare":
+        right_compare: str = second(instruction.reads, "unknown")
+        add_compare: bool = False
+        for effect_compare in instruction.effects:
+            if effect_compare.startswith("immediate="):
+                right_compare = "#" + effect_compare[10:]
+            elif effect_compare == "add_compare":
+                add_compare = True
+        if add_compare:
+            return "compare_add(" + source + ", " + right_compare + ");"
+        return "compare(" + source + ", " + right_compare + ");"
+    if instruction.opcode == "flags.conditional_compare":
+        compare_operand: str = second(instruction.reads, "unknown")
+        fallback_nzcv: str = "unknown"
+        for conditional_effect in instruction.effects:
+            if conditional_effect.startswith("operand="):
+                if compare_operand == "unknown":
+                    compare_operand = conditional_effect[8:]
+                else:
+                    fallback_nzcv = conditional_effect[8:]
+        return "conditional_compare(" + source + ", " + compare_operand \
+            + ", " + instruction.condition + ", " + fallback_nzcv + ");"
+    if instruction.opcode == "system.read":
+        name: str = "unknown"
+        for effect in instruction.effects:
+            if effect.startswith("system_register="):
+                name = effect[16:]
+                break
+        read: str = 'system_register("' + safe_function_name(name) + '");'
+        return destination + " = " + read if len(instruction.writes) > 0 else read
+    if instruction.opcode == "system.write_flags":
+        return "write_flags(" + source + ");"
+    if instruction.opcode == "data.byte":
+        return "data_byte(" + str(instruction.immediate) + ");"
+    if instruction.opcode == "data.word":
+        return "data_word(" + str(instruction.immediate) + ");"
+    return "/* unknown " + instruction.opcode + " */"
+
+
+def render_instruction(instruction: SsaInstruction) -> str:
+    return render_instruction_with_symbols(instruction, [])
+
+
+def render_block_with_symbols(block: SsaBlock, lines: list[str],
+                              symbols: list[SymbolInfo]) -> None:
+    lines.append("block_" + str(block.start) + ":")
+    for phi in block.phis:
+        lines.append("    " + phi.result + " = phi(" + ", ".join(phi.incoming) + ");")
+    comparison: list[str] = []
+    for instruction in block.instructions:
+        rendered: str = render_instruction_with_symbols(instruction, symbols)
+        if instruction.opcode == "flags.compare":
+            comparison = comparison_operands(instruction)
+        elif "clobber_flags" in instruction.effects:
+            comparison = []
+        elif (instruction.opcode == "control.branch_zero"
+              or instruction.opcode == "control.branch_nonzero"
+              or instruction.opcode == "control.branch_condition") \
+                and len(comparison) == 2:
+            compared: str = render_branch_with_comparison(instruction,
+                                                          comparison[0],
+                                                          comparison[1])
+            if compared != "":
+                rendered = compared
+        lines.append("    " + rendered)
+
+
+def render_block(block: SsaBlock, lines: list[str]) -> None:
+    render_block_with_symbols(block, lines, [])
+
+
+def identifier_char(value: str) -> bool:
+    return (value >= "a" and value <= "z") \
+        or (value >= "A" and value <= "Z") \
+        or (value >= "0" and value <= "9") or value == "_"
+
+
+def safe_function_name(name: str) -> str:
+    if name == "":
+        return "reconstructed"
+    result: str = ""
+    for value in name:
+        result = result + (value if identifier_char(value) else "_")
+    if result == "":
+        return "reconstructed"
+    first_value: str = result[0]
+    if first_value >= "0" and first_value <= "9":
+        result = "fn_" + result
+    return result
+
+
+def c_function_header(name: str) -> str:
+    safe_name: str = safe_function_name(name)
+    if name == "JNI_OnLoad":
+        return "int " + safe_name + "(void* vm, void* reserved) {"
+    if name == "JNI_OnUnload":
+        return "void " + safe_name + "(void* vm, void* reserved) {"
+    return "void " + safe_name + "() {"
+
+
+def render_function_named(function: SsaFunction, name: str) -> str:
+    lines: list[str] = [c_function_header(name)]
+    for block in function.blocks:
+        render_block(block, lines)
+    lines.append("}")
+    return "\n".join(lines)
+
+
+def render_function(function: SsaFunction) -> str:
+    return render_function_named(function, "reconstructed")
+
+
+def render_function_typed_named(function: SsaFunction, name: str) -> str:
+    return render_function_typed_named_symbols(function, name, [])
+
+
+def render_function_typed_named_symbols(function: SsaFunction, name: str,
+                                        symbols: list[SymbolInfo]) -> str:
+    lines: list[str] = [c_function_header(name)]
+    facts: list[TypeFact] = infer_types(function)
+    type_count: int = 0
+    for fact in facts:
+        if type_count >= 12:
+            break
+        lines.append("    /* type " + fact.value + " = " + fact.type_name
+                     + " [" + fact.confidence + "; " + fact.provenance + "] */")
+        type_count = type_count + 1
+    if len(facts) > type_count:
+        lines.append("    /* additional type facts omitted from compact view */")
+    for block in function.blocks:
+        lines.append("block_" + str(block.start) + ":")
+        for phi in block.phis:
+            lines.append("    " + phi.result + " = phi(" + ", ".join(phi.incoming) + ");")
+        comparison_typed: list[str] = []
+        for instruction in block.instructions:
+            rendered_typed: str = render_instruction_with_symbols(instruction,
+                                                                   symbols)
+            if instruction.opcode == "flags.compare":
+                comparison_typed = comparison_operands(instruction)
+            elif "clobber_flags" in instruction.effects:
+                comparison_typed = []
+            elif (instruction.opcode == "control.branch_zero"
+                  or instruction.opcode == "control.branch_nonzero"
+                  or instruction.opcode == "control.branch_condition") \
+                    and len(comparison_typed) == 2:
+                compared_typed: str = render_branch_with_comparison(
+                    instruction, comparison_typed[0], comparison_typed[1])
+                if compared_typed != "":
+                    rendered_typed = compared_typed
+            lines.append("    " + rendered_typed)
+    lines.append("}")
+    return "\n".join(lines)
+
+
+def render_function_typed(function: SsaFunction) -> str:
+    return render_function_typed_named(function, "reconstructed")

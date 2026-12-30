@@ -27,6 +27,6 @@ New-Item -ItemType Directory -Force work/cfg-index
 wsl.exe -- aarch64-linux-gnu-as tests/fixtures/cfg-branch-chain-aarch64.s -o work/cfg-index/branch-chain.o
 wsl.exe -- aarch64-linux-gnu-ld -e cfg_branch_chain work/cfg-index/branch-chain.o -o work/cfg-index/branch-chain.elf
 .\out\tigrrev.exe symbols work/cfg-index/branch-chain.elf
-.\scripts\benchmark.ps1 -InputPath work/cfg-index/branch-chain.elf `
+.\tools\benchmark.ps1 -InputPath work/cfg-index/branch-chain.elf `
   -FunctionAddress 4194480 -EngineByteCount 4092 -Iterations 20
 ```

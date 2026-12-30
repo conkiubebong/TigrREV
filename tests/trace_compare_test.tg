@@ -1,6 +1,6 @@
-from engine.runtime_trace import (RuntimeTrace, add_observation,
+from tigrrev.engine.runtime_trace import (RuntimeTrace, add_observation,
                                   parse_runtime_trace, render_runtime_trace)
-from engine.trace_compare import (compare_runtime_calls,
+from tigrrev.engine.trace_compare import (compare_runtime_calls,
                                   render_trace_comparison)
 
 

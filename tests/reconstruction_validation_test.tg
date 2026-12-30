@@ -1,9 +1,9 @@
 """Evidence grading tests for original/rebuilt comparisons."""
 
-from engine.binary import BinaryInfo, SectionInfo
-from engine.diff import BinaryDiff
-from engine.reconstruction_validation import ReconstructionValidation
-from engine.runtime_trace import RuntimeTrace, add_observation
+from tigrrev.engine.binary import BinaryInfo, SectionInfo
+from tigrrev.engine.diff import BinaryDiff
+from tigrrev.engine.reconstruction_validation import ReconstructionValidation
+from tigrrev.engine.runtime_trace import RuntimeTrace, add_observation
 
 
 def test_empty_runtime_evidence_does_not_pass() -> None:

@@ -1,12 +1,12 @@
 # Independent objdump comparison
 
 TigrRev does not depend on GNU binutils at runtime. For decoder acceptance,
-`scripts\compare-objdump.ps1` can run the same ARM32, ARM32 Thumb, ARM64,
+`tools\compare-objdump.ps1` can run the same ARM32, ARM32 Thumb, ARM64,
 RISC-V, or x86-64 window through the native TigrRev decoder and WSL GNU
 `objdump`.
 
 ```powershell
-.\scripts\compare-objdump.ps1 `
+.\tools\compare-objdump.ps1 `
   -InputPath E:\REA_APP\workspace\comv\libnzxkjmfw.so `
   -FileOffset 1394216 `
   -Address 1394216 `
@@ -43,7 +43,7 @@ arm64,E:\\path\\sample.so,HEX_SHA256,1394216,1394216,32
 Run:
 
 ```powershell
-.\scripts\validate-architecture-acceptance.ps1 `
+.\tools\validate-architecture-acceptance.ps1 `
   -ManifestPath work\architecture-acceptance.csv
 ```
 
@@ -57,7 +57,7 @@ work products.
 The native Windows CLI PE was compared through WSL at its `.text` entry:
 
 ```powershell
-.\scripts\compare-objdump.ps1 `
+.\tools\compare-objdump.ps1 `
   -InputPath out\tigrrev.exe `
   -FileOffset 1024 `
   -Address 0x140001000 `
@@ -127,11 +127,11 @@ GNU Binutils 2.44 and TigrRev agreed across the 25 instructions in
 `.text`, starting at file offset 252 and virtual address `0x200FC`.
 
 ```powershell
-.\scripts\compare-objdump.ps1 -InputPath work\compiler-decoder\a32.elf `
+.\tools\compare-objdump.ps1 -InputPath work\compiler-decoder\a32.elf `
   -FileOffset 252 -Address 0x200FC -InstructionCount 25 `
   -Architecture arm32 -StrictCount -ArtifactLabel clang-a32
 .\out\tigrrev.exe decompile-name work\compiler-decoder\a32.elf arithmetic work\compiler-decoder\a32-arithmetic.tg
-.\scripts\package-tigr-candidate.ps1 -CandidatePath work\compiler-decoder\a32-arithmetic.tg `
+.\tools\package-tigr-candidate.ps1 -CandidatePath work\compiler-decoder\a32-arithmetic.tg `
   -FunctionName arithmetic -Arity 2 -ProjectDir work\compiler-decoder\a32-candidate `
   -OutputPath work\compiler-decoder\a32-arithmetic.so
 ```
@@ -175,7 +175,7 @@ sha256sum work/compiler-decoder/thumb.elf
 ```
 
 ```powershell
-.\scripts\compare-objdump.ps1 -InputPath work\compiler-decoder\thumb.elf `
+.\tools\compare-objdump.ps1 -InputPath work\compiler-decoder\thumb.elf `
   -FileOffset 252 -Address 0x200FC -InstructionCount 24 `
   -Architecture arm32-thumb -StrictCount -ArtifactLabel clang-thumb
 ```
@@ -203,7 +203,7 @@ riscv64-linux-gnu-objdump -dh work/compiler-decoder/rv64.elf
 ```
 
 ```powershell
-.\scripts\compare-objdump.ps1 -InputPath work\compiler-decoder\rv64.elf `
+.\tools\compare-objdump.ps1 -InputPath work\compiler-decoder\rv64.elf `
   -FileOffset 344 -Address 0x11158 -InstructionCount 37 `
   -Architecture riscv -StrictCount -ArtifactLabel clang-rv64
 .\out\tigrrev.exe callgraph work\compiler-decoder\rv64.elf 84
@@ -226,7 +226,7 @@ captures the whole `a0` register, including bits 63 through 32.
 
 ```powershell
 .\out\tigrrev.exe decompile-name work\compiler-decoder\rv64.elf arithmetic work\compiler-decoder\rv64-arithmetic.tg
-.\scripts\package-tigr-candidate.ps1 -CandidatePath work\compiler-decoder\rv64-arithmetic.tg `
+.\tools\package-tigr-candidate.ps1 -CandidatePath work\compiler-decoder\rv64-arithmetic.tg `
   -FunctionName arithmetic -Arity 2 -ProjectDir work\compiler-decoder\rv64-candidate `
   -OutputPath work\compiler-decoder\rv64-arithmetic.so
 ```
@@ -252,7 +252,7 @@ original with a bounded reader over a fixture-owned buffer.
 .\out\tigrrev.exe decompile-name work\compiler-decoder\rv64.elf indexed_load work\compiler-decoder\rv64-indexed-load.tg
 wsl.exe -- python3 tests/fixtures/verify-rv64-memory.py bind `
   work/compiler-decoder/rv64-indexed-load.tg work/compiler-decoder/rv64-indexed-bound.tg
-.\scripts\package-tigr-candidate.ps1 -CandidatePath work\compiler-decoder\rv64-indexed-bound.tg `
+.\tools\package-tigr-candidate.ps1 -CandidatePath work\compiler-decoder\rv64-indexed-bound.tg `
   -FunctionName indexed_load -Arity 2 -ProjectDir work\compiler-decoder\rv64-indexed-project `
   -OutputPath work\compiler-decoder\rv64-indexed.so
 ```
@@ -283,7 +283,7 @@ when following a later load. [RV64I](https://docs.riscv.org/reference/isa/unpriv
 
 The [upper-immediate fixture](../tests/fixtures/acceptance-riscv-upper.s)
 checks both negative constants and a backward PC-relative address under
-QEMU. `scripts\test-riscv-reconstruction.ps1` also packages the two
+QEMU. `tools\test-riscv-reconstruction.ps1` also packages the two
 generated Tigr constant functions and calls them through the Linux x64 ABI.
 The full-width return values are `-2147483648` and `-131072`.
 
@@ -308,9 +308,9 @@ riscv64-linux-gnu-ld -m elf64lriscv -static -o work/rv64-multiply/fixture work/r
 Run the Windows CLI and package the exported scalar functions for Linux x64:
 
 ```powershell
-.\scripts\compare-objdump.ps1 -InputPath work/rv32-multiply/fixture.o -FileOffset 52 `
+.\tools\compare-objdump.ps1 -InputPath work/rv32-multiply/fixture.o -FileOffset 52 `
   -Address 0 -InstructionCount 8 -Architecture riscv -StrictCount
-.\scripts\compare-objdump.ps1 -InputPath work/rv64-multiply/fixture.o -FileOffset 64 `
+.\tools\compare-objdump.ps1 -InputPath work/rv64-multiply/fixture.o -FileOffset 64 `
   -Address 0 -InstructionCount 10 -Architecture riscv -StrictCount
 foreach ($width in 32, 64) {
     $dir = "work/rv$width-multiply"
@@ -320,7 +320,7 @@ foreach ($width in 32, 64) {
         $name = "rv_$suffix"
         .\out\tigrrev.exe decompile-name "$dir/fixture" $name "$dir/$name.tg"
         if ($LASTEXITCODE -ne 0) { throw "Export failed for $name" }
-        .\scripts\package-tigr-candidate.ps1 -CandidatePath "$dir/$name.tg" `
+        .\tools\package-tigr-candidate.ps1 -CandidatePath "$dir/$name.tg" `
           -FunctionName $name -Arity 2 -ProjectDir "$dir/$name-project" -OutputPath "$dir/$name.so"
         if ($LASTEXITCODE -ne 0) { throw "Packaging failed for $name" }
     }
@@ -357,13 +357,13 @@ function under the two-scalar argument ABI:
 
 ```powershell
 $divisionDir = 'work/rv64-division'
-.\scripts\compare-objdump.ps1 -InputPath "$divisionDir/fixture.o" -FileOffset 64 `
+.\tools\compare-objdump.ps1 -InputPath "$divisionDir/fixture.o" -FileOffset 64 `
   -Address 0 -InstructionCount 16 -Architecture riscv -StrictCount
 foreach ($suffix in 'div', 'divu', 'rem', 'remu', 'divw', 'divuw', 'remw', 'remuw') {
     $name = "rv_$suffix"
     .\out\tigrrev.exe decompile-name "$divisionDir/fixture" $name "$divisionDir/$name.tg"
     if ($LASTEXITCODE -ne 0) { throw "Export failed for $name" }
-    .\scripts\package-tigr-candidate.ps1 -CandidatePath "$divisionDir/$name.tg" `
+    .\tools\package-tigr-candidate.ps1 -CandidatePath "$divisionDir/$name.tg" `
       -FunctionName $name -Arity 2 -ProjectDir "$divisionDir/$name-project" `
       -OutputPath "$divisionDir/$name.so"
     if ($LASTEXITCODE -ne 0) { throw "Packaging failed for $name" }
@@ -381,7 +381,7 @@ library comparison covers the eight isolated RV64 fixture functions.
 
 ### Arithmetic and ABI fixtures
 
-`scripts\test-riscv-reconstruction.ps1` includes a compressed conditional
+`tools\test-riscv-reconstruction.ps1` includes a compressed conditional
 branch and checks both outcomes against the original under QEMU and the
 generated Tigr library on Linux x86-64. The full-width arithmetic cases
 exercise `ADD`, `ADDI` and `SUB` across both signed 64-bit limits.
@@ -438,7 +438,7 @@ Linux x86-64 shared-library ABI harness:
 
 ```powershell
 .\out\tigrrev.exe decompile-region work\cross-binutils\rv.o 82 6 work\cross-binutils\rv-mixed.tg 18
-.\scripts\test-tigr-candidate-abi.ps1 -CandidatePath work\cross-binutils\rv-mixed.tg `
+.\tools\test-tigr-candidate-abi.ps1 -CandidatePath work\cross-binutils\rv-mixed.tg `
   -FunctionName runtime_18 -Arity 0 -ExpectedValue 40 `
   -ProjectDir work\cross-binutils\rv-candidate-project -OutputPath work\cross-binutils\rv-candidate.so
 ```

@@ -1,6 +1,6 @@
 """Generated-source export path policy tests."""
 
-from engine.export_policy import is_export_path_allowed
+from tigrrev.engine.export_policy import is_export_path_allowed
 
 
 def test_export_path_policy() -> None:

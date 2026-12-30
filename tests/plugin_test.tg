@@ -1,6 +1,6 @@
 """TigrRev plugin registry and strings plugin tests."""
 
-from sdk.plugin import (PLUGIN_SDK_VERSION, PluginDescriptor, PluginInput, PluginOutput,
+from tigrrev.sdk.plugin import (PLUGIN_SDK_VERSION, PluginDescriptor, PluginInput, PluginOutput,
                         PluginRegistry, builtin_plugins, find_plugin,
                         plugin_descriptors, plugin_has_capability,
                         plugin_sdk_compatible, run_plugin)

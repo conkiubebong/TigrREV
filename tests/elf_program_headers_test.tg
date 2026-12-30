@@ -1,5 +1,5 @@
-from engine.binary import inspect_bytes
-from engine.symbols import elf_sections
+from tigrrev.engine.binary import inspect_bytes
+from tigrrev.engine.symbols import elf_sections
 
 
 def put_u16(data: list[int], offset: int, value: int) -> None:

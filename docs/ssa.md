@@ -77,7 +77,7 @@ qemu-aarch64 work/arm64-stack-narrow/fixture < work/arm64-stack-narrow/samples.i
 
 Export each symbol by address with `export-tigr` and package it with the
 one-argument `tigrrev-i64/1` contract. Pair each input with the corresponding
-result column as a CSV for `scripts/candidate_abi_harness.py --cases`.
+result column as a CSV for `tools/candidate_abi_harness.py --cases`.
 The direct Linux x86-64 exports and checked ABI callbacks each matched QEMU
 on 4,137 inputs per function, including signed 64-bit boundaries and values
 around the 8-, 16-, and 32-bit truncation boundaries.
@@ -109,12 +109,12 @@ aarch64-linux-gnu-ld -static work/arm64-stack-slice/fixture.o -o work/arm64-stac
 
 ```powershell
 $dir = 'work/arm64-stack-slice'
-.\scripts\compare-objdump.ps1 -InputPath "$dir/fixture" -FileOffset 0xb0 `
+.\tools\compare-objdump.ps1 -InputPath "$dir/fixture" -FileOffset 0xb0 `
   -Address 0x4000b0 -InstructionCount 15 -Architecture arm64 -StrictCount
 foreach ($name in 'slice_byte', 'slice_half', 'slice_word') {
     .\out\tigrrev.exe decompile-name "$dir/fixture" $name "$dir/$name.tg"
     if ($LASTEXITCODE -ne 0) { throw "Export failed for $name" }
-    .\scripts\package-tigr-candidate.ps1 -CandidatePath "$dir/$name.tg" `
+    .\tools\package-tigr-candidate.ps1 -CandidatePath "$dir/$name.tg" `
       -FunctionName $name -Arity 1 -ProjectDir "$dir/$name-project" -OutputPath "$dir/$name.so"
     if ($LASTEXITCODE -ne 0) { throw "Packaging failed for $name" }
 }
@@ -176,12 +176,12 @@ aarch64-linux-gnu-ld -static work/arm64-stack-pair/fixture.o -o work/arm64-stack
 
 ```powershell
 $dir = 'work/arm64-stack-pair'
-.\scripts\compare-objdump.ps1 -InputPath "$dir/fixture" -FileOffset 0xb0 `
+.\tools\compare-objdump.ps1 -InputPath "$dir/fixture" -FileOffset 0xb0 `
   -Address 0x4000b0 -InstructionCount 25 -Architecture arm64 -StrictCount
 foreach ($name in 'pair_x_first', 'pair_x_second', 'pair_w_first', 'pair_w_second', 'pair_w_second_signed_half') {
     .\out\tigrrev.exe decompile-name "$dir/fixture" $name "$dir/$name.tg"
     if ($LASTEXITCODE -ne 0) { throw "Export failed for $name" }
-    .\scripts\package-tigr-candidate.ps1 -CandidatePath "$dir/$name.tg" `
+    .\tools\package-tigr-candidate.ps1 -CandidatePath "$dir/$name.tg" `
       -FunctionName $name -Arity 2 -ProjectDir "$dir/$name-project" -OutputPath "$dir/$name.so"
     if ($LASTEXITCODE -ne 0) { throw "Packaging failed for $name" }
 }
@@ -215,13 +215,13 @@ aarch64-linux-gnu-ld -static work/arm64-stack-pair-load/fixture.o -o work/arm64-
 
 ```powershell
 $dir = 'work/arm64-stack-pair-load'
-.\scripts\compare-objdump.ps1 -InputPath "$dir/fixture" -FileOffset 0xb0 `
+.\tools\compare-objdump.ps1 -InputPath "$dir/fixture" -FileOffset 0xb0 `
   -Address 0x4000b0 -InstructionCount 29 -Architecture arm64 -StrictCount
 foreach ($name in 'pair_load_x_first', 'pair_load_x_second', 'pair_load_x_cross', 'pair_load_w_low', 'pair_load_w_high') {
     $arity = if ($name -like 'pair_load_x_*') { 2 } else { 1 }
     .\out\tigrrev.exe decompile-name "$dir/fixture" $name "$dir/$name.tg"
     if ($LASTEXITCODE -ne 0) { throw "Export failed for $name" }
-    .\scripts\package-tigr-candidate.ps1 -CandidatePath "$dir/$name.tg" `
+    .\tools\package-tigr-candidate.ps1 -CandidatePath "$dir/$name.tg" `
       -FunctionName $name -Arity $arity -ProjectDir "$dir/$name-project" -OutputPath "$dir/$name.so"
     if ($LASTEXITCODE -ne 0) { throw "Packaging failed for $name" }
 }
@@ -252,12 +252,12 @@ aarch64-linux-gnu-ld -static work/arm64-stack-pair-writeback/fixture.o -o work/a
 
 ```powershell
 $dir = 'work/arm64-stack-pair-writeback'
-.\scripts\compare-objdump.ps1 -InputPath "$dir/fixture" -FileOffset 0xb0 `
+.\tools\compare-objdump.ps1 -InputPath "$dir/fixture" -FileOffset 0xb0 `
   -Address 0x4000b0 -InstructionCount 18 -Architecture arm64 -StrictCount
 foreach ($name in 'pair_wb_cross', 'pair_wb_pre', 'pair_wb_post', 'pair_wb_word') {
     .\out\tigrrev.exe decompile-name "$dir/fixture" $name "$dir/$name.tg"
     if ($LASTEXITCODE -ne 0) { throw "Export failed for $name" }
-    .\scripts\package-tigr-candidate.ps1 -CandidatePath "$dir/$name.tg" `
+    .\tools\package-tigr-candidate.ps1 -CandidatePath "$dir/$name.tg" `
       -FunctionName $name -Arity 2 -ProjectDir "$dir/$name-project" -OutputPath "$dir/$name.so"
     if ($LASTEXITCODE -ne 0) { throw "Packaging failed for $name" }
 }
@@ -298,13 +298,13 @@ aarch64-linux-gnu-ld -static work/arm64-frame-pointer/fixture.o -o work/arm64-fr
 
 ```powershell
 $dir = 'work/arm64-frame-pointer'
-.\scripts\compare-objdump.ps1 -InputPath "$dir/fixture" -FileOffset 0xb0 `
+.\tools\compare-objdump.ps1 -InputPath "$dir/fixture" -FileOffset 0xb0 `
   -Address 0x4000b0 -InstructionCount 16 -Architecture arm64 -StrictCount
 foreach ($name in 'fp_mix', 'fp_narrow_half') {
     $arity = if ($name -eq 'fp_mix') { 2 } else { 1 }
     .\out\tigrrev.exe decompile-name "$dir/fixture" $name "$dir/$name.tg"
     if ($LASTEXITCODE -ne 0) { throw "Export failed for $name" }
-    .\scripts\package-tigr-candidate.ps1 -CandidatePath "$dir/$name.tg" `
+    .\tools\package-tigr-candidate.ps1 -CandidatePath "$dir/$name.tg" `
       -FunctionName $name -Arity $arity -ProjectDir "$dir/$name-project" -OutputPath "$dir/$name.so"
     if ($LASTEXITCODE -ne 0) { throw "Packaging failed for $name" }
 }
@@ -357,12 +357,12 @@ aarch64-linux-gnu-ld -static work/arm64-stack-branch/fixture.o -o work/arm64-sta
 
 ```powershell
 $dir = 'work/arm64-stack-branch'
-.\scripts\compare-objdump.ps1 -InputPath "$dir/fixture" -FileOffset 0xb0 `
+.\tools\compare-objdump.ps1 -InputPath "$dir/fixture" -FileOffset 0xb0 `
   -Address 0x4000b0 -InstructionCount 46 -Architecture arm64 -StrictCount
 foreach ($name in 'branch_stack_sp', 'branch_stack_fp', 'branch_stack_signed', 'branch_stack_unsigned', 'branch_stack_cmp_live') {
     .\out\tigrrev.exe decompile-name "$dir/fixture" $name "$dir/$name.tg"
     if ($LASTEXITCODE -ne 0) { throw "Export failed for $name" }
-    .\scripts\package-tigr-candidate.ps1 -CandidatePath "$dir/$name.tg" `
+    .\tools\package-tigr-candidate.ps1 -CandidatePath "$dir/$name.tg" `
       -FunctionName $name -Arity 3 -ProjectDir "$dir/$name-project" -OutputPath "$dir/$name.so"
     if ($LASTEXITCODE -ne 0) { throw "Packaging failed for $name" }
 }
@@ -426,14 +426,14 @@ aarch64-linux-gnu-ld -static work/arm64-stack-loop/fixture.o -o work/arm64-stack
 
 ```powershell
 $dir = 'work/arm64-stack-loop'
-.\scripts\compare-objdump.ps1 -InputPath "$dir/fixture" -FileOffset 0xb0 `
+.\tools\compare-objdump.ps1 -InputPath "$dir/fixture" -FileOffset 0xb0 `
   -Address 0x4000b0 -InstructionCount 111 -Architecture arm64 -StrictCount
 foreach ($name in 'stack_loop_sp', 'stack_loop_fp', 'stack_loop_scratch', 'stack_loop_fp_scratch',
                   'stack_loop_cmp_signed', 'stack_loop_cmp_unsigned', 'stack_loop_tail_cbnz',
                   'stack_loop_tail_cmp', 'stack_loop_pairs') {
     .\out\tigrrev.exe decompile-name "$dir/fixture" $name "$dir/$name.tg"
     if ($LASTEXITCODE -ne 0) { throw "Export failed for $name" }
-    .\scripts\package-tigr-candidate.ps1 -CandidatePath "$dir/$name.tg" `
+    .\tools\package-tigr-candidate.ps1 -CandidatePath "$dir/$name.tg" `
       -FunctionName $name -Arity 2 -ProjectDir "$dir/$name-project" -OutputPath "$dir/$name.so"
     if ($LASTEXITCODE -ne 0) { throw "Packaging failed for $name" }
 }

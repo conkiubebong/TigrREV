@@ -1,10 +1,10 @@
 """ARM64 pointer provenance tests."""
 
-from architectures.arm64 import Instruction
-from engine.cfg import build_cfg
-from engine.ir import IrInstruction, lift_arm64_instruction
-from engine.ssa import build_ssa
-from engine.types import TypeFact, infer_types
+from tigrrev.architectures.arm64 import Instruction
+from tigrrev.engine.cfg import build_cfg
+from tigrrev.engine.ir import IrInstruction, lift_arm64_instruction
+from tigrrev.engine.ssa import build_ssa
+from tigrrev.engine.types import TypeFact, infer_types
 
 
 def find(facts: list[TypeFact], value: str) -> TypeFact:

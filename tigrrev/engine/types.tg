@@ -1,0 +1,185 @@
+"""Evidence-based type facts for SSA values."""
+
+from tigrrev.engine.ssa import SsaFunction, SsaInstruction
+
+
+class TypeFact:
+    value: str
+    type_name: str
+    confidence: str
+    provenance: str
+
+    def __init__(self, value: str, type_name: str, confidence: str,
+                 provenance: str) -> None:
+        self.value = value
+        self.type_name = type_name
+        self.confidence = confidence
+        self.provenance = provenance
+
+
+def base_register(value: str) -> str:
+    marker: int = value.find("#")
+    return value[:marker] if marker >= 0 else value
+
+
+def add_fact(facts: list[TypeFact], value: str, type_name: str,
+             confidence: str, provenance: str) -> None:
+    if value == "undef":
+        return
+    for fact in facts:
+        if fact.value == value:
+            if fact.type_name == "unknown" and type_name != "unknown":
+                fact.type_name = type_name
+                fact.confidence = confidence
+                fact.provenance = provenance
+            return
+    facts.append(TypeFact(value, type_name, confidence, provenance))
+
+
+def known_type(facts: list[TypeFact], value: str) -> str:
+    for fact in facts:
+        if fact.value == value:
+            return fact.type_name
+    return "unknown"
+
+
+def memory_base_register(slot: str) -> str:
+    bracket: int = slot.find("[")
+    if bracket < 0:
+        return ""
+    start: int = bracket + 1
+    end: int = slot.find("]", start)
+    if end < 0:
+        end = len(slot)
+    token: str = slot[start:end]
+    comma: int = token.find(",")
+    if comma >= 0:
+        token = token[:comma]
+    plus: int = token.find("+")
+    if plus >= 0:
+        token = token[:plus]
+    return token.strip()
+
+
+def is_memory_address_value(instruction: SsaInstruction, value: str) -> bool:
+    base: str = base_register(value)
+    if base.startswith("arg_"):
+        base = base[4:]
+    for slot in instruction.memory_reads:
+        if memory_base_register(slot) == base:
+            return True
+    for slot in instruction.memory_writes:
+        if memory_base_register(slot) == base:
+            return True
+    return False
+
+
+def instruction_type(instruction: SsaInstruction, value: str) -> str:
+    register: str = base_register(value)
+    if register == "rsp" or register == "rbp" or register == "rip" \
+            or register == "sp" or register == "x29":
+        return "ptr"
+    if register == "eax":
+        return "u32"
+    if register.startswith("q"):
+        return "v128"
+    if instruction.opcode == "address.make":
+        return "ptr"
+    if instruction.opcode == "reg.add_imm" or instruction.opcode == "reg.sub_imm":
+        if len(instruction.reads) > 0:
+            source: str = base_register(instruction.reads[0])
+            if source == "sp" or source == "rsp" or source == "rbp" \
+                    or source == "rip" or source == "x29":
+                return "ptr"
+    if instruction.opcode == "reg.move" and len(instruction.reads) > 0:
+        source: str = base_register(instruction.reads[0])
+        if source == "rsp" or source == "rbp" or source == "rip" \
+                or source == "sp":
+            return "ptr"
+    if instruction.opcode == "memory.load":
+        return "unknown"
+    if instruction.opcode == "control.call":
+        return "i64"
+    return "u64"
+
+
+def infer_types(function: SsaFunction) -> list[TypeFact]:
+    facts: list[TypeFact] = []
+    # Establish address evidence before propagating writes. This lets a call
+    # result or an ABI argument become a pointer even when the memory use is
+    # several instructions after its definition.
+    for address_block in function.blocks:
+        for address_instruction in address_block.instructions:
+            for address_value in address_instruction.reads:
+                if is_memory_address_value(address_instruction,
+                                           address_value):
+                    add_fact(facts, address_value, "ptr", "high",
+                             "memory address base")
+    for block in function.blocks:
+        for phi in block.phis:
+            kind: str = "unknown"
+            provenance: str = "phi"
+            if len(phi.incoming) > 0:
+                kind = "u64"
+                first: str = base_register(phi.incoming[0])
+                same: bool = True
+                all_known: bool = True
+                known: str = "unknown"
+                for incoming in phi.incoming:
+                    if base_register(incoming) != first:
+                        same = False
+                    incoming_type: str = known_type(facts, incoming)
+                    if incoming_type == "unknown":
+                        all_known = False
+                    elif known == "unknown":
+                        known = incoming_type
+                    elif known != incoming_type:
+                        all_known = False
+                if all_known and known != "unknown":
+                    kind = known
+                    provenance = "phi data-flow"
+                if same and (first == "rsp" or first == "rbp" \
+                        or first == "rip" or first == "sp" \
+                        or first == "x29"):
+                    kind = "ptr"
+            add_fact(facts, phi.result, kind, "inferred", provenance)
+        for instruction in block.instructions:
+            for value in instruction.writes:
+                type_name: str = instruction_type(instruction, value)
+                provenance: str = "register semantics"
+                if "wrap_u32" in instruction.effects:
+                    type_name = "u32"
+                    provenance = "32-bit result"
+                elif "sign_extend_i32_result" in instruction.effects:
+                    type_name = "i64"
+                    provenance = "sign-extended 32-bit result"
+                elif "riscv_shift32" in instruction.effects:
+                    type_name = "u32"
+                    provenance = "32-bit shift result"
+                elif "word_load_at" in instruction.effects:
+                    type_name = "u32"
+                    provenance = "32-bit memory read"
+                elif len(instruction.reads) > 0 and \
+                        (instruction.opcode == "reg.move"
+                         or instruction.opcode == "reg.add_imm"
+                         or instruction.opcode == "reg.sub_imm"
+                         or instruction.opcode == "reg.add_reg"
+                         or instruction.opcode == "reg.sub_reg"):
+                    source_type: str = known_type(facts,
+                                                   instruction.reads[0])
+                    if source_type != "unknown":
+                        type_name = source_type
+                        provenance = "data-flow propagation"
+                if instruction.opcode == "memory.load" \
+                        and len(instruction.memory_values) > 0:
+                    memory_type: str = known_type(facts,
+                                                   instruction.memory_values[0])
+                    if memory_type != "unknown":
+                        type_name = memory_type
+                        provenance = "memory data-flow"
+                confidence: str = "high" if type_name != "unknown" else "low"
+                if instruction.opcode == "control.call":
+                    confidence = "medium"
+                    provenance = "call return ABI"
+                add_fact(facts, value, type_name, confidence, provenance)
+    return facts

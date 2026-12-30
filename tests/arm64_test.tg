@@ -1,10 +1,10 @@
 """AArch64 decoder tests for Android shared-library prologues and branches."""
 
-from architectures.arm64 import Instruction, decode_block, decode_one
-from engine.cfg import build_cfg
-from engine.ir import lift_arm64_block
-from engine.ssa import build_ssa
-from engine.tigr_source import render_tigr_source
+from tigrrev.architectures.arm64 import Instruction, decode_block, decode_one
+from tigrrev.engine.cfg import build_cfg
+from tigrrev.engine.ir import lift_arm64_block
+from tigrrev.engine.ssa import build_ssa
+from tigrrev.engine.tigr_source import render_tigr_source
 
 
 def test_prologue_and_memory() -> None:

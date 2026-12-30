@@ -6,7 +6,7 @@ upstream module branches; merge it only after the gates below pass.
 
 TigrREV uses DaoMaiUI `v0.3.13`'s opt-in, read-only inspector. The production
 desktop entry point does not import `daomaiui.debug`; debug builds use the
-separate `apps/desktop/ui_debug_smoke.tg` harness.
+separate `desktop/ui_debug_smoke.tg` harness.
 
 Check the compiler capability contract with:
 
@@ -17,13 +17,13 @@ daomai mcp --json
 The paired toolkit MCP contract can also be exercised live:
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File scripts/test-compiler-mcp.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File tools/test-compiler-mcp.ps1
 ```
 
 Run the inspector and MCP integration check with:
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File scripts/test-daomaiui-debug.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File tools/test-daomaiui-debug.ps1
 ```
 
 That default check is compiler-compatible and validates the headless snapshot
@@ -112,7 +112,7 @@ selection, the displayed bytes, pagination, and reset on a replacement view.
 Validate the MCP tool advertisement separately with:
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File scripts/test-daomaiui-mcp-contract.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File tools/test-daomaiui-mcp-contract.ps1
 ```
 
 The portable desktop model smoke uses an ELF image assembled in memory. It
@@ -121,13 +121,13 @@ an analysis limit, and a short section. Run the same test with the authorized
 ARM64 JNI reference file to include the external acceptance assertions:
 
 ```powershell
-daomai run --strict --path . apps/desktop/model_smoke.tg E:/path/to/libnzxkjmfw.so
+daomai run --strict --path . desktop/model_smoke.tg E:/path/to/libnzxkjmfw.so
 ```
 
 For the full app-attached gate, including real `tools/call` requests, run:
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File scripts/test-daomaiui-mcp-live.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File tools/test-daomaiui-mcp-live.ps1
 ```
 
 It starts the debug shell, calls `ui.inspect_tree`, the legacy `ui_snapshot`

@@ -1,13 +1,13 @@
 """Call-graph tests for direct and indirect ARM64 calls."""
 
-from architectures.arm64 import decode_block
-from engine.binary import SectionInfo
-from engine.callgraph import (CallGraph, build_call_graph,
+from tigrrev.architectures.arm64 import decode_block
+from tigrrev.engine.binary import SectionInfo
+from tigrrev.engine.callgraph import (CallGraph, build_call_graph,
                                callee_label, indirect_memory_target)
-from engine.functions import FunctionInfo, discover_functions
-from engine.ir import IrInstruction, lift_arm64_block
-from engine.symbols import SymbolInfo
-from engine.symbols import RelocationInfo
+from tigrrev.engine.functions import FunctionInfo, discover_functions
+from tigrrev.engine.ir import IrInstruction, lift_arm64_block
+from tigrrev.engine.symbols import SymbolInfo
+from tigrrev.engine.symbols import RelocationInfo
 
 
 def test_call_graph() -> None:

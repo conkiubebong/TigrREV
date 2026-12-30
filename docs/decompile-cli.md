@@ -128,7 +128,7 @@ For a reproducible Windows workflow that adds the input SHA-256 without
 requiring a crypto API in the native CLI, use:
 
 ```powershell
-.\scripts\export-tigr-index.ps1 `
+.\tools\export-tigr-index.ps1 `
   -InputPath E:\authorized\lib.so `
   -OutputIndex work\lib-export\index.txt `
   -MaxFunctions 32 `

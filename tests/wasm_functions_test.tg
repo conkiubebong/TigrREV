@@ -1,7 +1,7 @@
 """WASM code-section function index tests."""
 
-from engine.binary import BinaryInfo, inspect_bytes
-from engine.wasm_functions import WasmFunctionIndex, read_wasm_functions
+from tigrrev.engine.binary import BinaryInfo, inspect_bytes
+from tigrrev.engine.wasm_functions import WasmFunctionIndex, read_wasm_functions
 
 
 data: list[int] = [

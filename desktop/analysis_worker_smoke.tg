@@ -1,0 +1,309 @@
+"""Drive DaoMaiUI input while a real snapshot worker is pending."""
+
+import fs
+import sys
+from desktop.analysis_worker import AnalysisJob, analysis_worker
+from desktop.model import AnalysisSnapshot
+from desktop.navigation import DesktopNavigation, FunctionLocation
+from desktop.shell import ShellState, shell_frame, WORKSPACE_CODE, WORKSPACE_REFERENCES
+from daomaiui.core.context import Ui
+from daomaiui.core.types import DUI_BTN_PRIMARY, DUI_KEY_ENTER, UiInput
+from tests.fixtures.arm64_stack_elf import arm64_computed_dispatch_elf, arm64_stack_elf, put_field
+from tests.fixtures.macho_fixture import macho_function_gallery
+from win32.clock import Sleep
+from win32.file import remove_file
+from win32.path import join, temp_dir
+from win32.process import process_id
+
+
+def frame(ui: Ui, input_state: UiInput, state: ShellState) -> int:
+    ui.begin_frame(input_state)
+    selected: int = shell_frame(ui, state)
+    ui.end_frame()
+    input_state.frame_done()
+    return selected
+
+
+def click(ui: Ui, input_state: UiInput, state: ShellState, label: str, scope: str = "") -> int:
+    if scope != "":
+        scroll_id: int = ui.make_id(scope)
+        ui.id_stack.append(scroll_id)
+    control: int = ui.make_id(label)
+    if scope != "":
+        ui.pop_id()
+    for hit in range(0, len(ui.hits), 6):
+        if ui.hits[hit] == control:
+            input_state.pointer_move(ui.hits[hit + 1] + ui.hits[hit + 3] // 2,
+                                     ui.hits[hit + 2] + ui.hits[hit + 4] // 2)
+            input_state.pointer_button(DUI_BTN_PRIMARY, True)
+            frame(ui, input_state, state)
+            input_state.pointer_button(DUI_BTN_PRIMARY, False)
+            return frame(ui, input_state, state)
+    assert False, "visible control not found"
+    return 0
+
+
+def await_snapshot(job: AnalysisJob) -> AnalysisSnapshot:
+    for _ in range(1000):
+        snapshot = job.poll()
+        if snapshot is not None:
+            return snapshot
+        Sleep(u32(10))
+    assert False, "analysis worker did not finish"
+    return AnalysisSnapshot()
+
+
+def exercise_job() -> None:
+    path: str = join(temp_dir(), "tigrrev-ảnh " + str(process_id()) + ".elf")
+    fs.write_bytes(path, arm64_stack_elf())
+    job: AnalysisJob = AnalysisJob()
+    state: ShellState = ShellState()
+    ui: Ui = Ui()
+    input_state: UiInput = UiInput()
+    input_state.screen_w = 1280
+    input_state.screen_h = 800
+    state.tab_paths = ["delayed-fixture", path]
+    job.submit("delayed-fixture", 0, "", 0, "", "", -1)
+    assert job.poll() is None and job.working()
+    cancelled_path: str = job.result_path
+    state.analysis_busy = True
+    state.tigr_source = "old source"
+    frame(ui, input_state, state)
+    click(ui, input_state, state, "Export pseudocode")
+    assert state.action == ""
+    click(ui, input_state, state, "[2] " + path)
+    assert state.action == "tab:1" and job.working()
+    state.active_tab = 1
+    job.submit("failed-fixture", 0, "", 0, "", "", -1)
+    job.submit(path, 0, ".text", 24, "", "", -1)
+    loaded: AnalysisSnapshot = await_snapshot(job)
+    assert loaded.file_name == path and loaded.format == "ELF" and loaded.machine == "arm64"
+    assert loaded.status == "Loaded ELF / arm64" and loaded.tigr_source != ""
+    assert not job.working() and not fs.exists(cancelled_path)
+    state.apply_snapshot(loaded)
+    state.analysis_busy = job.working()
+    frame(ui, input_state, state)
+    click(ui, input_state, state, "Export pseudocode")
+    assert state.action == "export"
+
+    selected: int = click(ui, input_state, state, state.function_lines[1])
+    assert selected == 0x4018
+    job.submit(path, selected, "", 0, "", "", -1)
+    selected_snapshot: AnalysisSnapshot = await_snapshot(job)
+    assert selected_snapshot.pseudocode_lines[0] == "Function: overlapping_slots"
+    assert not selected_snapshot.tigr_complete and selected_snapshot.tigr_source != ""
+
+    job.submit("failed-fixture", 0, "", 0, "", "", -1)
+    failed: AnalysisSnapshot = await_snapshot(job)
+    assert failed.status == "Analysis worker exited with code 7"
+    assert not job.working() and job.result_path == ""
+
+    job.submit("delayed-fixture", 0, "", 0, "", "", -1)
+    assert job.poll() is None and job.working()
+    closing_path: str = job.result_path
+    job.close()
+    assert not job.working() and not fs.exists(closing_path)
+    remove_file(path)
+    print("TigrRev analysis worker and UI replay: ok")
+
+
+def exercise_function_pages() -> None:
+    path: str = join(temp_dir(), "tigrrev-functions-" + str(process_id()) + ".macho")
+    fs.write_bytes(path, macho_function_gallery())
+    job: AnalysisJob = AnalysisJob()
+    state: ShellState = ShellState()
+    ui: Ui = Ui()
+    input_state: UiInput = UiInput()
+    input_state.screen_w = 1280
+    input_state.screen_h = 800
+    state.tab_paths = [path]
+    job.submit(path, 0, "", 0, "", "", -1, 56)
+    previous: AnalysisSnapshot = await_snapshot(job)
+    assert previous.function_count == 70 and previous.function_offset == 56
+    assert len(previous.function_lines) == 8
+    state.apply_snapshot(previous)
+    frame(ui, input_state, state)
+    click(ui, input_state, state, "Next functions")
+    assert state.action == "functions:64"
+    job.submit(path, 0, "", 0, "", "", -1, 64)
+    loaded: AnalysisSnapshot = await_snapshot(job)
+    assert loaded.function_count == 70 and loaded.function_offset == 64
+    assert len(loaded.function_lines) == 6
+    assert loaded.pseudocode_lines[0] == previous.pseudocode_lines[0]
+    state.apply_snapshot(loaded)
+    frame(ui, input_state, state)
+    selected: int = click(ui, input_state, state, state.function_lines[0])
+    assert selected == 0x100000400
+    job.submit(path, selected, "", 0, "", "", -1, state.function_offset)
+    selection: AnalysisSnapshot = await_snapshot(job)
+    assert selection.function_offset == 64
+    assert selection.pseudocode_lines[0] == "Function: sub_" + str(selected)
+    state.apply_snapshot(selection)
+    frame(ui, input_state, state)
+    click(ui, input_state, state, "Previous functions")
+    assert state.action == "functions:56"
+
+    click(ui, input_state, state, "Function filter")
+    input_state.text("0X100000400")
+    frame(ui, input_state, state)
+    assert state.function_filter_input == "0X100000400"
+    input_state.key(DUI_KEY_ENTER, True)
+    frame(ui, input_state, state)
+    assert state.action == "filter-functions" and state.function_query == "0X100000400"
+    input_state.key(DUI_KEY_ENTER, False)
+    job.submit(path, 0, "", 0, "", "", -1, 0, state.function_query)
+    filtered: AnalysisSnapshot = await_snapshot(job)
+    assert filtered.function_count == 1 and filtered.function_offset == 0
+    assert filtered.function_addresses[0] == selected
+    assert filtered.pseudocode_lines[0] == previous.pseudocode_lines[0]
+    state.apply_snapshot(filtered)
+    frame(ui, input_state, state)
+    assert click(ui, input_state, state, state.function_lines[0]) == selected
+    job.submit(path, selected, "", 0, "", "", -1, state.function_offset, state.function_query)
+    filtered_selection: AnalysisSnapshot = await_snapshot(job)
+    assert filtered_selection.function_count == 1
+    assert filtered_selection.pseudocode_lines[0] == "Function: sub_" + str(selected)
+    state.apply_snapshot(filtered_selection)
+    frame(ui, input_state, state)
+    click(ui, input_state, state, "Clear function filter")
+    assert state.action == "filter-functions" and state.function_query == "" and state.function_filter_input == ""
+    job.close()
+    remove_file(path)
+    print("TigrRev function page navigation and filtering: ok")
+
+
+def exercise_call_navigation() -> None:
+    path: str = join(temp_dir(), "tigrrev-call-navigation-" + str(process_id()) + ".elf")
+    image: list[int] = arm64_stack_elf()
+    put_field(image, 0x40, 0x94000006, 4)  # bl 0x4018, a defined function.
+    put_field(image, 0x44, 0x94000010, 4)  # bl 0x4044, outside the executable section.
+    put_field(image, 0x48, 0xD63F0060, 4)  # blr x3, unresolved.
+    put_field(image, 0x4C, 0x14000003, 4)  # b 0x4018, retained as a non-call cross-reference.
+    fs.write_bytes(path, image)
+    job: AnalysisJob = AnalysisJob()
+    job.submit(path, 0x4000, "", 0, "", "", -1)
+    loaded: AnalysisSnapshot = await_snapshot(job)
+    targets: list[int] = [0x4018, 0, 0]
+    assert loaded.call_targets == targets and loaded.xref_targets == targets
+    state: ShellState = ShellState()
+    state.tab_paths = [path]
+    state.apply_snapshot(loaded)
+    navigation: DesktopNavigation = DesktopNavigation()
+    trail: int = navigation.history_index(path, -1)
+    navigation.histories[trail].set_initial(0x4000, ".text", 24)
+    caller_view: FunctionLocation = navigation.histories[trail].update_view(0, "stable")
+    assert caller_view.address == 0x4000 and not navigation.histories[trail].can_back()
+    ui: Ui = Ui()
+    input_state: UiInput = UiInput()
+    input_state.screen_w = 1280
+    input_state.screen_h = 800
+    state.workspace_view = WORKSPACE_REFERENCES
+    frame(ui, input_state, state)
+    assert click(ui, input_state, state, state.call_lines[0], "Call Graph") == 0x4018
+    assert state.workspace_view == WORKSPACE_CODE
+    state.workspace_view = WORKSPACE_REFERENCES
+    frame(ui, input_state, state)
+    assert click(ui, input_state, state, state.xref_lines[0], "Cross-references") == 0x4018
+    state.workspace_view = WORKSPACE_REFERENCES
+    frame(ui, input_state, state)
+    selected: int = click(ui, input_state, state, "Open callee 16408")
+    assert selected == 0x4018
+    callee_view: FunctionLocation = navigation.histories[trail].visit(selected)
+    job.submit(path, callee_view.address, callee_view.section, callee_view.analysis_limit,
+               "", "", -1, callee_view.function_offset, callee_view.function_query)
+    selection: AnalysisSnapshot = await_snapshot(job)
+    assert selection.pseudocode_lines[0] == "Function: overlapping_slots"
+    updated: FunctionLocation = navigation.histories[trail].update_view(0, "overlapping")
+    assert updated.address == selected
+    state.apply_snapshot(selection)
+    state.can_navigate_back = navigation.histories[trail].can_back()
+    state.analysis_busy = True
+    frame(ui, input_state, state)
+    click(ui, input_state, state, "Back to function")
+    assert state.action == ""
+    state.analysis_busy = False
+    frame(ui, input_state, state)
+    click(ui, input_state, state, "Back to function")
+    assert state.action == "function-back"
+    restored: FunctionLocation = navigation.histories[trail].move(-1)
+    assert restored.address == 0x4000 and restored.section == ".text"
+    assert restored.analysis_limit == 24 and restored.function_query == "stable"
+    job.submit(path, restored.address, restored.section, restored.analysis_limit,
+               "", "", -1, restored.function_offset, restored.function_query)
+    caller: AnalysisSnapshot = await_snapshot(job)
+    assert caller.pseudocode_lines[0] == "Function: stable_slots"
+    assert len(caller.function_lines) == 1 and caller.function_addresses[0] == 0x4000
+    state.apply_snapshot(caller)
+    state.can_navigate_back = navigation.histories[trail].can_back()
+    state.can_navigate_forward = navigation.histories[trail].can_forward()
+    frame(ui, input_state, state)
+    click(ui, input_state, state, "Forward to function")
+    assert state.action == "function-forward"
+    forward: FunctionLocation = navigation.histories[trail].move(1)
+    assert forward.address == selected and forward.function_query == "overlapping"
+    job.submit(path, forward.address, forward.section, forward.analysis_limit,
+               "", "", -1, forward.function_offset, forward.function_query)
+    selection = await_snapshot(job)
+    assert selection.pseudocode_lines[0] == "Function: overlapping_slots"
+    assert len(selection.function_lines) == 1 and selection.function_addresses[0] == selected
+
+    other_tab: int = navigation.history_index("other.elf", -1)
+    other_slice: int = navigation.history_index(path, 0)
+    separate_tab: FunctionLocation = navigation.histories[other_tab].current()
+    separate_slice: FunctionLocation = navigation.histories[other_slice].current()
+    assert separate_tab.address == 0 and separate_slice.address == 0
+    assert not navigation.histories[other_tab].can_back() and not navigation.histories[other_slice].can_back()
+    assert navigation.history_index(path, -1) == trail
+    restored = navigation.histories[trail].move(-1)
+    assert restored.address == 0x4000 and navigation.histories[trail].can_forward()
+    updated = navigation.histories[trail].update_view(8, "stable")
+    assert updated.function_offset == 8 and navigation.histories[trail].can_forward()
+    branched: FunctionLocation = navigation.histories[trail].visit(0)
+    assert branched.address == 0 and not navigation.histories[trail].can_forward()
+    repeated: FunctionLocation = navigation.histories[trail].visit(0)
+    assert repeated.address == 0 and len(navigation.histories[trail].entries) == 2
+    job.close()
+    remove_file(path)
+    print("TigrRev call and cross-reference navigation with history: ok")
+
+
+def exercise_prologue_navigation() -> None:
+    path: str = join(temp_dir(), "tigrrev-prologue-navigation-" + str(process_id()) + ".elf")
+    image: list[int] = arm64_computed_dispatch_elf(True)
+    fs.write_bytes(path, image)
+    job: AnalysisJob = AnalysisJob()
+    job.submit(path, 0x4000, "", 0, "", "", -1)
+    caller: AnalysisSnapshot = await_snapshot(job)
+    assert caller.call_targets[0] == 0x4020 and "preview=frame-prologue" in caller.call_lines[0]
+    state: ShellState = ShellState()
+    state.tab_paths = [path]
+    state.apply_snapshot(caller)
+    state.workspace_view = WORKSPACE_REFERENCES
+    ui: Ui = Ui()
+    input_state: UiInput = UiInput()
+    input_state.screen_w = 1280
+    input_state.screen_h = 800
+    frame(ui, input_state, state)
+    selected: int = click(ui, input_state, state, "Open callee 16416")
+    assert selected == 0x4020
+    job.submit(path, selected, "", 0, "", "", -1)
+    preview: AnalysisSnapshot = await_snapshot(job)
+    assert preview.pseudocode_lines[0] == "AArch64 prologue preview · 16416"
+    assert len(preview.assembly_lines) == 6 and not preview.tigr_complete
+    job.close()
+    remove_file(path)
+    print("TigrRev SSA candidate prologue navigation: ok")
+
+
+args: list[str] = sys.argv
+if len(args) > 1 and args[1] == "--analysis-worker":
+    if args[2] == "delayed-fixture":
+        Sleep(u32(20000))
+    if args[2] == "failed-fixture":
+        sys.exit(7)
+    sys.exit(analysis_worker(args))
+else:
+    exercise_job()
+    exercise_function_pages()
+    exercise_call_navigation()
+    exercise_prologue_navigation()

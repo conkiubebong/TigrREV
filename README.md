@@ -36,7 +36,7 @@ V0.1 has a working `tigrrev inspect FILE` command. It safely identifies
 little-endian PE and ELF headers, reports bitness, normalized machine name,
 entry point, named section metadata, and file size, and returns `unknown` for malformed or unsupported
 input. The core inspection logic is separate from the CLI in
-`engine/binary.tg`.
+`tigrrev/engine/binary.tg`.
 
 The bounded loader also recognizes little-endian thin Mach-O 32/64, WASM
 version 1 modules, and DEX 035-style headers/tables. Mach-O inspection reports
@@ -165,12 +165,12 @@ binaries belong under ignored local-work paths such as `work/` or
 `analysis/`; they are not repository fixtures.
 
 For repeatable external-fixture validation, run
-`scripts\analyze-external-fixture.ps1 -InputPath PATH -Symbol NAME`. It hashes
+`tools\analyze-external-fixture.ps1 -InputPath PATH -Symbol NAME`. It hashes
 the input, writes under `work\external\`, and can compile the candidate
 without copying the binary into the repository.
 
 To compare a decoded window with WSL GNU objdump, use
-`scripts\compare-objdump.ps1`; both outputs are local ignored artifacts.
+`tools\compare-objdump.ps1`; both outputs are local ignored artifacts.
 
 `tigrrev decompile-name FILE SYMBOL [OUTPUT]` resolves a defined function
 symbol such as `JNI_OnLoad` directly, then uses the same decompiler. Supplying
@@ -204,7 +204,7 @@ unavailable. This also provides byte evidence for stripped images. See
 [TigrDiff](docs/diff.md) for result fields and bounds, including
 `--match-functions` to find uniquely matching function bodies across names.
 
-The versioned read-only plugin contract is in `sdk/plugin.tg`. Built-in Tigr
+The versioned read-only plugin contract is in `tigrrev/sdk/plugin.tg`. Built-in Tigr
 plugins can be listed with `tigrrev plugins` (including SDK version and
 capabilities) and run with `tigrrev plugin FILE NAME`. Tigr applications can
 register compiled plugins in their own [Plugin SDK registry](docs/plugins.md).
@@ -339,11 +339,11 @@ remain explicit unknowns.
 
 For the limited signed-64-bit ABI, `tigrrev package-candidate CANDIDATE
 FUNCTION ARITY PROJECT_DIR` creates a scratch `--lib` project. The helper
-`scripts\package-tigr-candidate.ps1` then builds the selected native target.
+`tools\package-tigr-candidate.ps1` then builds the selected native target.
 This is an ABI packaging experiment, not proof that an arbitrary recovered
 function has the original shared-library ABI.
 For a single packaging-plus-validation workflow, use
-`scripts\validate-tigr-candidate.ps1`; pass `-OriginalTrace` and
+`tools\validate-tigr-candidate.ps1`; pass `-OriginalTrace` and
 `-RebuiltTrace` together to require an exact metadata comparison after the
 candidate builds.
 
@@ -361,16 +361,16 @@ Engine, TigrIL, plugin, project, and cache contract versions are reported by
 Analysis state can be saved as a portable manifest with
 `tigrrev project-save FILE PROJECT ADDRESS NAME [SECTION] [MAX_BYTES] [SHA256]`
 and inspected with `tigrrev project-show PROJECT`. The helper
-`scripts\save-project.ps1` computes the input SHA-256 without copying the
+`tools\save-project.ps1` computes the input SHA-256 without copying the
 binary into the repository.
 
 Metadata-only indexes can be created with `tigrrev cache-build FILE CACHE
 [SHA256]` and inspected with `tigrrev cache-show CACHE`; keep both cache and
 manifest under ignored local-work paths.
 
-The first DaoMaiUI desktop shell is in `apps/desktop/`. Run its headless smoke
-frame with `daomai run --strict --path . apps\desktop\ui_smoke.tg`, or build the
-native Win32 shell with `daomai build --strict --release apps\desktop\main.tg --path .
+The first DaoMaiUI desktop shell is in `desktop/`. Run its headless smoke
+frame with `daomai run --strict --path . desktop\ui_smoke.tg`, or build the
+native Win32 shell with `daomai build --strict --release desktop\main.tg --path .
 -o out\tigrrev-desktop.exe`. Its `Open binary` action uses the native
 `tigr_dialog` picker and loads the selected binary read-only; command-line
 arguments remain available for scripted workflows. `Export pseudocode` saves
@@ -385,7 +385,7 @@ behavioral effects, and static caller/target/confidence joins in the `Runtime
 Evidence` panel. The trace and maps remain external/ignored inputs; the UI
 does not copy or expose captured memory bytes.
 
-Target-specific process inspection CLIs are in `apps/cli/`. Build the matching
+Target-specific process inspection CLIs are in `cli/`. Build the matching
 entry point for `windows-x64`, `linux-x64`, or `android-arm64`; commands are
 explicitly scoped to `read`, `maps` (Linux/Android), `regs`, and bounded
 `capture`/`capture-code` workflows for an approved PID/TID. `capture-code`
@@ -398,7 +398,7 @@ without storing sampled bytes.
 Run the portable strict suite and native build with:
 
 ```powershell
-.\scripts\test.ps1
+.\tools\test.ps1
 .\out\tigrrev.exe inspect path\to\program.exe
 ```
 
@@ -411,24 +411,24 @@ indirect-flow, runtime and string-lifecycle analysis only when the selected
 signals are present or explicitly supplied.
 
 Repeatable external-input baselines are available through
-`scripts\benchmark.ps1`; reports are written under ignored
+`tools\benchmark.ps1`; reports are written under ignored
 `work\benchmarks\` and include the input SHA-256.
 
 The documented release target matrix is checked by
-`scripts\release-check.ps1`; all binaries remain local under ignored `out\`.
+`tools\release-check.ps1`; all binaries remain local under ignored `out\`.
 See [milestone coverage](docs/roadmap.md#milestone-coverage) for the code,
 tests, and documentation behind the framework scope.
 
 The project uses standalone Tigr source entrypoints; the CLI entrypoint is
-`apps/cli/main.tg`. A package manifest is not required. `tigr.modules.lock`
+`cli/main.tg`. A package manifest is not required. `tigr.modules.lock`
 only pins the DaoMaiUI dependency used by the desktop target.
 
 The Linux/Android process-memory tests can be included explicitly with
-`.\scripts\test.ps1 -IncludeTargetSpecific`; this cross-builds them for
+`.\tools\test.ps1 -IncludeTargetSpecific`; this cross-builds them for
 `linux-x64` and `android-arm64`. Executing the resulting binaries still
 requires the matching runtime or Android device. The target gate covers both
 Android ARM64 and ARMv7 builds. With WSL available,
-`.\scripts\test.ps1 -IncludeTargetSpecific -RunLinuxTarget` also executes the
+`.\tools\test.ps1 -IncludeTargetSpecific -RunLinuxTarget` also executes the
 Linux memory/register binaries inside WSL. The same target-specific run also
 cross-builds the main CLI for Linux, Android, and macOS x64/ARM64, plus the
 WASM decoder/decompiler tests. The filesystem CLI is intentionally not built
@@ -440,8 +440,8 @@ DaoMaiUI's updated inspector path is validated separately from the production
 desktop build:
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File scripts/test-daomaiui-debug.ps1
-powershell -NoProfile -ExecutionPolicy Bypass -File scripts/test-daomaiui-mcp-contract.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File tools/test-daomaiui-debug.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File tools/test-daomaiui-mcp-contract.ps1
 ```
 
 See [docs/daomaiui-mcp-workflow.md](docs/daomaiui-mcp-workflow.md) for the
@@ -450,16 +450,28 @@ read-only snapshot contract and compiler capability check.
 ## Repository layout
 
 ```text
-apps/          CLI entrypoints, memory tools, and desktop UI
-engine/        Binary, decoder, IR, analysis, and decompiler libraries
-architectures/ Architecture-specific decoders
-formats/       PE, ELF, Mach-O, DEX, and WASM readers
-platform/      OS-specific memory and register backends
-sdk/           Plugin and integration contracts
-plugins/       Built-in read-only analysis plugins
+tigrrev/       Importable analysis core (one package):
+  engine/        Binary, decoder, IR, analysis, and decompiler libraries
+  architectures/ Architecture-specific decoders
+  formats/       PE, ELF, Mach-O, DEX, and WASM readers
+  platform/      OS-specific memory and register backends
+  sdk/           Plugin and integration contracts
+  plugins/       Built-in read-only analysis plugins
+cli/           tigrrev entrypoint and memory-inspection CLIs
+mcp/           DaoMaiUI MCP entrypoint
+desktop/       DaoMaiUI desktop shell
+skills/        RE playbook skills
+knowledge/     Verified-pattern reference data
+tools/         Repeatable build/test gates and maintenance scripts
+patches/       Vendored upstream compatibility patches
 tests/         Fixtures and end-to-end tests
 docs/          Design notes and development roadmap
 ```
+
+Frontends (`cli/`, `mcp/`, `desktop/`) import the core as
+`from tigrrev.engine. ...`; the core never imports a frontend. See
+[`docs/repository-layout.md`](docs/repository-layout.md) and
+[`MODULE_MAP.md`](MODULE_MAP.md).
 
 The active milestone and acceptance criteria are maintained in
 [`docs/roadmap.md`](docs/roadmap.md).

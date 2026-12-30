@@ -1,7 +1,7 @@
 """Printable string extraction tests."""
 
-from engine.binary import SectionInfo
-from engine.strings import StringInfo, extract_strings
+from tigrrev.engine.binary import SectionInfo
+from tigrrev.engine.strings import StringInfo, extract_strings
 
 
 def test_strings() -> None:

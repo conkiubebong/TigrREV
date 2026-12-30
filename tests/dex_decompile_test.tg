@@ -1,8 +1,8 @@
 """DEX code-item pseudocode rendering tests."""
 
-from engine.dex_cfg import DexGraph, build_dex_cfg, dex_cfg_preview
-from engine.dex_decompiler import decode_dex_method, render_dex_method
-from formats.dex_code import DexCodeItem, DexCursor, read_dex_code_item
+from tigrrev.engine.dex_cfg import DexGraph, build_dex_cfg, dex_cfg_preview
+from tigrrev.engine.dex_decompiler import decode_dex_method, render_dex_method
+from tigrrev.formats.dex_code import DexCodeItem, DexCursor, read_dex_code_item
 from tests.fixtures.dex_native_fixture import native_dex_fixture, put_text, put_word
 
 

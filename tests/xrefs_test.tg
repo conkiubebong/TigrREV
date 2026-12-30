@@ -1,7 +1,7 @@
 """Direct cross-reference tests."""
 
-from engine.ir import IrInstruction
-from engine.xrefs import XrefInfo, build_xrefs
+from tigrrev.engine.ir import IrInstruction
+from tigrrev.engine.xrefs import XrefInfo, build_xrefs
 
 
 def test_direct_xrefs() -> None:

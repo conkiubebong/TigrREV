@@ -1,7 +1,7 @@
 """Exercise class metadata that can or cannot justify a scalar static call."""
 
-from engine.dex_class_init import DexClassInitialization
-from engine.dex_native import DexTables
+from tigrrev.engine.dex_class_init import DexClassInitialization
+from tigrrev.engine.dex_native import DexTables
 from tests.fixtures.dex_native_fixture import put_text, put_word
 
 

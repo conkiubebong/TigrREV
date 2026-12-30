@@ -1,6 +1,6 @@
 """WebAssembly bytecode decoder tests."""
 
-from architectures.wasm import decode_block
+from tigrrev.architectures.wasm import decode_block
 
 
 code: list[int] = [

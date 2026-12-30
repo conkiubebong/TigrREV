@@ -1,10 +1,10 @@
 """Deterministic binary diff model tests."""
 
-from engine.diff import (DiffEntry, BinaryDiff, symbol_hash, section_hash,
+from tigrrev.engine.diff import (DiffEntry, BinaryDiff, symbol_hash, section_hash,
                          append_function_matches, append_section_diffs, diff_bytes)
-from engine.binary import BinaryInfo, SectionInfo
-from engine.symbols import SymbolInfo
-from apps.desktop.comparison import ComparisonInput, ComparisonView, comparison_view
+from tigrrev.engine.binary import BinaryInfo, SectionInfo
+from tigrrev.engine.symbols import SymbolInfo
+from desktop.comparison import ComparisonInput, ComparisonView, comparison_view
 from tests.fixtures.dex_native_fixture import caught_division_fixture, cross_member_dex_fixture
 
 

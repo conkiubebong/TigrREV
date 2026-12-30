@@ -1,13 +1,13 @@
 """Linker start offsets, bounded decoding and desktop function windows."""
 
-from apps.desktop.comparison import ComparisonInput, ComparisonView, comparison_input, comparison_view
-from apps.desktop.model import macho_preview_window
-from engine.binary import BinaryInfo, inspect_bytes
-from engine.diff import BinaryDiff, diff_bytes
-from engine.functions import FunctionInfo, add_macho_functions
-from engine.macho_ranges import macho_body_size
-from engine.ranges import FunctionRange, infer_ranges
-from sdk.plugin import PluginOutput, function_starts_report, run_plugin
+from desktop.comparison import ComparisonInput, ComparisonView, comparison_input, comparison_view
+from desktop.model import macho_preview_window
+from tigrrev.engine.binary import BinaryInfo, inspect_bytes
+from tigrrev.engine.diff import BinaryDiff, diff_bytes
+from tigrrev.engine.functions import FunctionInfo, add_macho_functions
+from tigrrev.engine.macho_ranges import macho_body_size
+from tigrrev.engine.ranges import FunctionRange, infer_ranges
+from tigrrev.sdk.plugin import PluginOutput, function_starts_report, run_plugin
 from tests.fixtures.macho_fixture import macho64_fixture, put_name, put_word
 
 

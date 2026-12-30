@@ -1,6 +1,6 @@
 """Baseline DEX bytecode decoder tests."""
 
-from architectures.dex import decode_block, decode_one
+from tigrrev.architectures.dex import decode_block, decode_one
 
 
 def put_u16(data: list[int], value: int) -> None:

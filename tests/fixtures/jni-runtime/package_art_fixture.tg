@@ -2,10 +2,10 @@
 
 import fs
 import sys
-from engine.binary import read_u16, read_u32
-from engine.elf_dependencies import (ElfDynamicSegment, ElfLoadWindow, elf_load_window, elf_value,
+from tigrrev.engine.binary import read_u16, read_u32
+from tigrrev.engine.elf_dependencies import (ElfDynamicSegment, ElfLoadWindow, elf_load_window, elf_value,
                                      read_elf_dynamic_segment)
-from engine.export_policy import is_export_path_allowed
+from tigrrev.engine.export_policy import is_export_path_allowed
 
 
 def append_word(data: list[int], value: int, width: int) -> None:

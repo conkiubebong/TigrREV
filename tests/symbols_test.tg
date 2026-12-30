@@ -1,9 +1,9 @@
 """Synthetic ELF64 symbol-table parser tests."""
 
-from engine.symbols import (RelocationInfo, SymbolInfo, parse_elf_relocations,
+from tigrrev.engine.symbols import (RelocationInfo, SymbolInfo, parse_elf_relocations,
                             parse_symbols, append_x86_plt_imports, parse_symbol_section,
                             elf_sections)
-from engine.binary import BinaryInfo, SectionInfo, inspect_bytes
+from tigrrev.engine.binary import BinaryInfo, SectionInfo, inspect_bytes
 
 
 def put_u16(data: list[int], offset: int, value: int) -> None:

@@ -5,8 +5,11 @@ target/
 work/
 planning/
 __tgcache__/
+__pycache__/
+*.pyc
 package/
 modules/
+modules-replaced/
 *.exe
 *.dll
 *.pdb

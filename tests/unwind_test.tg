@@ -1,11 +1,11 @@
 """Bounded function-start ingestion from ELF unwind sections and segments."""
 
-from apps.desktop.model import AnalysisSnapshot, snapshot_from_bytes
-from apps.desktop.comparison import ComparisonInput, ComparisonView, comparison_input, comparison_view
-from engine.binary import BinaryInfo, SectionInfo, inspect_bytes
-from engine.diff import BinaryDiff, diff_bytes, unwind_diff_sizes
-from engine.unwind import UnwindEvidence, decode_pointer, parse_eh_frame_hdr, read_unwind_evidence
-from sdk.plugin import PluginOutput, function_starts_report, run_plugin
+from desktop.model import AnalysisSnapshot, snapshot_from_bytes
+from desktop.comparison import ComparisonInput, ComparisonView, comparison_input, comparison_view
+from tigrrev.engine.binary import BinaryInfo, SectionInfo, inspect_bytes
+from tigrrev.engine.diff import BinaryDiff, diff_bytes, unwind_diff_sizes
+from tigrrev.engine.unwind import UnwindEvidence, decode_pointer, parse_eh_frame_hdr, read_unwind_evidence
+from tigrrev.sdk.plugin import PluginOutput, function_starts_report, run_plugin
 
 
 def put_field(data: list[int], offset: int, width: int, value: int) -> None:

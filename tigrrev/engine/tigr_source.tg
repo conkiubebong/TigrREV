@@ -1,0 +1,955 @@
+"""Tigr source candidate emitter from the architecture-neutral SSA model."""
+
+from tigrrev.engine.arm64_frame import promote_arm64_private_stack
+from tigrrev.engine.binary import BinaryInfo
+from tigrrev.engine.functions import executable_file_offset
+from tigrrev.engine.pseudocode import render_instruction_with_symbols, safe_function_name
+from tigrrev.engine.ssa import SsaBlock, SsaFunction, build_ssa
+from tigrrev.engine.structured import (arm64_select_condition, render_resolved_arm64_select,
+                                render_structured_function_named_symbols)
+from tigrrev.engine.symbols import SymbolInfo
+from tigrrev.engine.import_prototypes import rendered_prototype
+from tigrrev.engine.abi import argument_value, call_argument_registers
+from tigrrev.engine.cfg import build_cfg
+from tigrrev.engine.ir import IrInstruction
+from tigrrev.architectures.x86_64 import full_register_for_dword
+
+
+class TigrSourceResult:
+    source: str
+    complete: bool
+    warnings: list[str]
+
+    def __init__(self) -> None:
+        self.source = ""
+        self.complete = True
+        self.warnings = []
+
+
+def normalize_value(text: str) -> str:
+    result: str = ""
+    for index in range(len(text)):
+        character: str = text[index]
+        negative_immediate: bool = character == "#" \
+            and index + 2 < len(text) and text[index + 1] == "-" \
+            and text[index + 2] >= "0" and text[index + 2] <= "9"
+        positive_immediate: bool = character == "#" \
+            and index + 1 < len(text) \
+            and text[index + 1] >= "0" and text[index + 1] <= "9"
+        if negative_immediate or positive_immediate:
+            previous: str = text[index - 1] if index > 0 else ""
+            if (previous >= "a" and previous <= "z") \
+                    or (previous >= "A" and previous <= "Z") \
+                    or (previous >= "0" and previous <= "9") \
+                    or previous == "_":
+                result = result + "_v"
+            # An immediate marker such as #42 is omitted in Tigr source.
+        else:
+            result = result + character
+    return result
+
+
+def last_closing_bracket(text: str, start: int) -> int:
+    result: int = -1
+    cursor: int = start
+    while cursor < len(text):
+        found: int = text.find("]", cursor)
+        if found < 0:
+            break
+        result = found
+        cursor = found + 1
+    return result
+
+
+def tigr_line(text: str) -> str:
+    normalized: str = normalize_value(text)
+    normalized = normalized.replace(";", "")
+    condition_names: list[str] = ["eq", "ne", "lt", "le", "gt", "ge",
+                                  "cs", "cc", "mi", "pl", "vs", "vc",
+                                  "hi", "ls", "al"]
+    for condition_name in condition_names:
+        normalized = normalized.replace("condition(" + condition_name + ")",
+                                        "condition(\"" + condition_name
+                                        + "\")")
+        normalized = normalized.replace("condition_mask(" + condition_name
+                                        + ")", "condition_mask(\""
+                                        + condition_name + "\")")
+        normalized = normalized.replace("select(" + condition_name + ",",
+                                        "select(\"" + condition_name + "\",")
+    comment_start: int = normalized.find("/*")
+    if comment_start >= 0:
+        normalized = normalized[:comment_start].strip()
+    equals: int = -1
+    rhs: str = ""
+    memory_marker: int = normalized.find("memory")
+    if memory_marker >= 0:
+        equals = normalized.find(" = ")
+        lhs_prefix: int = memory_prefix_length(normalized, memory_marker)
+        rhs = normalized[equals + 3:] if equals > 0 else ""
+        rhs_marker: int = rhs.find("memory")
+        rhs_prefix: int = memory_prefix_length(rhs, rhs_marker) \
+            if rhs_marker >= 0 else 0
+        if equals > 0 and rhs_prefix > 0:
+            rhs_end: int = last_closing_bracket(rhs, 0)
+            if rhs_end > rhs_prefix:
+                slot_rhs: str = rhs[rhs_prefix:rhs_end]
+                return normalized[:equals] \
+                    + " = memory_read_slot(\"" + slot_rhs + "\")"
+        if lhs_prefix > 0 and memory_marker == 0 and equals > 0:
+            slot_end: int = last_closing_bracket(normalized, 0)
+            if slot_end > lhs_prefix:
+                slot_write: str = normalized[lhs_prefix:slot_end]
+                return "memory_write_slot(\"" + slot_write + "\", " \
+                    + normalized[equals + 3:] + ")"
+    if equals > 0:
+        typed_read_prefix: int = typed_memory_call_prefix(rhs)
+        if typed_read_prefix > 0:
+            open_parenthesis: int = rhs.find("(", typed_read_prefix)
+            close_parenthesis: int = last_closing_parenthesis(
+                rhs, open_parenthesis)
+            if open_parenthesis >= typed_read_prefix \
+                    and close_parenthesis > open_parenthesis:
+                slot_read: str = rhs[open_parenthesis + 1:close_parenthesis]
+                return normalized[:equals] \
+                    + " = memory_read_slot(\"" + slot_read + "\")"
+    phi_marker: int = normalized.find(" = phi(")
+    if phi_marker > 0:
+        return normalized[:phi_marker] + " = undef"
+    if normalized.startswith("    block_"):
+        return "    # " + normalized.strip()
+    if normalized.startswith("call "):
+        return normalized[5:]
+    call_marker: int = normalized.find(" = call ")
+    if call_marker > 0:
+        return normalized[:call_marker + 3] \
+            + normalized[call_marker + 8:]
+    if normalized.strip() == "return":
+        return "    return"
+    return normalized
+
+
+def memory_prefix_length(text: str, start: int) -> int:
+    if start < 0:
+        return 0
+    prefixes: list[str] = [
+        "memory[", "memory_u8[", "memory_i8[", "memory_u16[",
+        "memory_i16[", "memory_u32[", "memory_i32[", "memory_u64[",
+        "memory_i64[", "memory_v128["
+    ]
+    for prefix in prefixes:
+        if text.find(prefix, start) == start:
+            return len(prefix)
+    return 0
+
+
+def typed_memory_call_prefix(text: str) -> int:
+    prefixes: list[str] = [
+        "memory_u8", "memory_i8", "memory_u16", "memory_i16",
+        "memory_u32", "memory_i32", "memory_u64", "memory_i64",
+        "memory_v128"
+    ]
+    for prefix in prefixes:
+        if text.startswith(prefix + "("):
+            return len(prefix)
+    return 0
+
+
+def last_closing_parenthesis(text: str, start: int) -> int:
+    result: int = -1
+    cursor: int = start
+    while cursor < len(text):
+        found: int = text.find(")", cursor)
+        if found < 0:
+            break
+        result = found
+        cursor = found + 1
+    return result
+
+
+def is_control_flow(opcode: str) -> bool:
+    return opcode == "control.jump" \
+        or opcode == "control.branch_zero" \
+        or opcode == "control.branch_nonzero" \
+        or opcode == "control.branch_condition" \
+        or opcode == "control.indirect_jump"
+
+
+def structured_tigr_lines(text: str, result: TigrSourceResult, discard_return_value: bool = False) \
+        -> list[str]:
+    """Translate conservative structured C-like output to Tigr syntax."""
+    source_lines: list[str] = text.split("\n")
+    output: list[str] = []
+    if len(source_lines) < 2:
+        return output
+    for index in range(1, len(source_lines) - 1):
+        raw: str = source_lines[index]
+        stripped: str = normalize_value(raw.strip())
+        if stripped == "":
+            continue
+        indent_count: int = 0
+        while indent_count < len(raw) and raw[indent_count] == " ":
+            indent_count = indent_count + 1
+        indent: str = raw[:indent_count]
+        if discard_return_value and stripped.startswith("return "):
+            output.append(indent + "return")
+            continue
+        comment_start: int = stripped.find("/*")
+        if comment_start >= 0:
+            comment_end: int = stripped.find("*/", comment_start + 2)
+            code_part: str = stripped[:comment_start].strip()
+            comment_text: str = stripped[comment_start + 2:]
+            if comment_end >= 0:
+                comment_text = stripped[comment_start + 2:comment_end]
+            converted_comment: str = tigr_line(code_part) \
+                if code_part != "" else ""
+            if converted_comment != "":
+                output.append(indent + converted_comment + " #"
+                              + comment_text)
+            else:
+                output.append(indent + "#" + comment_text)
+            continue
+        if stripped == "} else {":
+            output.append(indent + "else:")
+            next_line: str = ""
+            if index + 1 < len(source_lines):
+                next_line = normalize_value(source_lines[index + 1].strip())
+            if next_line == "}":
+                output.append(indent + "    pass")
+            continue
+        if stripped == "}":
+            continue
+        if stripped.endswith("{") and (stripped.startswith("if (")
+                or stripped.startswith("while (")):
+            header: str = stripped[:len(stripped) - 1].rstrip().replace("(!(", "(not (")
+            output.append(indent + header + ":")
+            next_line: str = ""
+            if index + 1 < len(source_lines):
+                next_line = normalize_value(source_lines[index + 1].strip())
+            if next_line == "}" or next_line == "} else {":
+                output.append(indent + "    pass")
+            continue
+        if stripped.startswith("block_") and stripped.endswith(":"):
+            output.append(indent + "# " + stripped)
+            continue
+        if stripped.startswith("goto ") or (stripped.startswith("if (")
+                and stripped.find(" goto ") >= 0):
+            add_warning(result,
+                        "unstructured control flow remains an evidence comment")
+            output.append(indent + "# evidence comment: " + stripped)
+            output.append(indent + 'raise RuntimeError("Unresolved control flow in Tigr reconstruction")')
+            continue
+        if stripped.find(" = phi(") >= 0:
+            add_warning(result, "register phi requires a resolved predecessor")
+        converted: str = tigr_line(stripped)
+        if converted != "":
+            output.append(indent + converted)
+    return output
+
+
+def add_warning(result: TigrSourceResult, warning: str) -> None:
+    for existing in result.warnings:
+        if existing == warning:
+            return
+    result.complete = False
+    result.warnings.append(warning)
+
+
+def legacy_x86_dword_value(values: list[str]) -> bool:
+    for value in values:
+        version: int = value.find("#")
+        name: str = value[:version] if version >= 0 else value
+        if full_register_for_dword(name) != name:
+            return True
+    return False
+
+
+def discovered_arguments(function: SsaFunction, symbols: list[SymbolInfo]) -> list[str]:
+    result: list[str] = []
+    bound_arities: dict[int, int] = {}
+    for symbol in symbols:
+        if symbol.abi_arity >= 0 and symbol.link_slot < 0:
+            bound_arities[symbol.address] = symbol.abi_arity
+    for block in function.blocks:
+        for phi in block.phis:
+            for value in phi.incoming:
+                if value.startswith("arg_") and value not in result:
+                    result.append(value)
+        for instruction in block.instructions:
+            if instruction.opcode == "control.call" and instruction.target in bound_arities:
+                arity: int = min(bound_arities[instruction.target], len(instruction.call_arguments))
+                for index in range(arity):
+                    value: str = instruction.call_arguments[index]
+                    if value.startswith("arg_") and value not in result:
+                        result.append(value)
+            for value in instruction.reads:
+                if value.startswith("arg_") and value not in result:
+                    result.append(value)
+            for value in instruction.memory_values:
+                if value.startswith("arg_") and value not in result:
+                    result.append(value)
+    if function.architecture == "x86-64" or function.architecture == "riscv" or function.architecture == "arm64" \
+            or function.architecture == "arm32" or function.architecture == "thumb":
+        # Preserve the positional ABI even when a register is read out of
+        # order or an earlier argument slot is unused by the body.
+        ordered: list[str] = []
+        used_count: int = 0
+        registers: list[str] = call_argument_registers(function.architecture, function.convention)
+        for register in registers:
+            argument: str = argument_value(register)
+            ordered.append(argument)
+            if argument in result:
+                used_count = len(ordered)
+        if function.architecture == "x86-64":
+            for value_found in result:
+                if value_found not in ordered:
+                    return result
+        return ordered[:used_count]
+    return result
+
+
+def known_abi_arguments(name: str, convention: str = "") -> list[str]:
+    """Keep mandatory entry-point arity when the body never reads an argument."""
+    if name == "JNI_OnLoad" or name == "JNI_OnUnload":
+        if convention == "windows-x64":
+            return ["arg_rcx", "arg_rdx"]
+        return ["arg_x0", "arg_x1"]
+    return []
+
+
+def discovered_call_stubs(function: SsaFunction,
+                           symbols: list[SymbolInfo]) -> list[str]:
+    result: list[str] = []
+    for block in function.blocks:
+        for instruction in block.instructions:
+            if instruction.opcode != "control.call" \
+                    and instruction.opcode != "control.indirect_call":
+                continue
+            rendered: str = render_instruction_with_symbols(instruction,
+                                                            symbols)
+            call_marker: int = rendered.find("call ")
+            if call_marker < 0:
+                continue
+            call_text: str = rendered[call_marker + 5:]
+            open_parenthesis: int = call_text.find("(")
+            if open_parenthesis <= 0:
+                continue
+            name: str = call_text[:open_parenthesis]
+            found: bool = False
+            for existing in result:
+                if existing == name:
+                    found = True
+            if not found:
+                result.append(name)
+    return result
+
+
+def render_register_leaf(instructions: list[IrInstruction], name: str, arity: int,
+                         architecture: str = "riscv") -> str:
+    """Render a straight-line, register-only body for a declared scalar ABI."""
+    if architecture != "riscv" and architecture != "arm64":
+        return ""
+    registers: list[str] = call_argument_registers(architecture)
+    if arity < 0 or arity > len(registers) or len(instructions) == 0:
+        return ""
+    temporaries: list[str] = []
+    operations: list[str] = ["reg.move", "reg.mvn", "reg.eor", "reg.eon",
+                             "reg.orr", "reg.orn", "reg.and", "reg.bic", "nop"]
+    arithmetic: list[str] = ["reg.add_reg", "reg.add_imm", "reg.sub_reg", "reg.sub_imm", "reg.neg"]
+    defined: list[str] = []
+    if architecture == "riscv":
+        defined.append("x0")
+        temporaries = ["x5", "x6", "x7", "x28", "x29", "x30", "x31"]
+    else:
+        defined.append("zero")
+        for index in range(8, 18):
+            temporaries.append("x" + str(index))
+    arguments: list[str] = []
+    for argument in range(arity):
+        register: str = registers[argument]
+        defined.append(register)
+        arguments.append(argument_value(register) + ": int")
+    for index in range(len(instructions)):
+        instruction: IrInstruction = instructions[index]
+        if instruction.architecture != architecture or "pointer_auth" in instruction.effects:
+            return ""
+        if index == len(instructions) - 1:
+            if instruction.opcode != "control.return":
+                return ""
+        elif instruction.opcode not in operations and "arm64_cmp" not in instruction.effects \
+                and "arm64_integer_select" not in instruction.effects:
+            if instruction.opcode not in arithmetic or "sets_flags" in instruction.effects \
+                    or "unmodeled_arithmetic_operand" in instruction.effects or (
+                    "wrap_add_i64" not in instruction.effects
+                    and "wrap_sub_i64" not in instruction.effects
+                    and "sign_extend_i32_result" not in instruction.effects
+                    and "wrap_u32" not in instruction.effects):
+                return ""
+        if architecture == "arm64" and instruction.opcode == "reg.move" and instruction.immediate > 2147483647:
+            return ""
+        for read in instruction.reads:
+            if read not in defined:
+                return ""
+        for write in instruction.writes:
+            if write not in registers and write not in temporaries:
+                return ""
+            if write not in defined:
+                defined.append(write)
+    function: SsaFunction = build_ssa(build_cfg(instructions), instructions)
+    if len(function.blocks) != 1:
+        return ""
+    lines: list[str] = ["def " + name + "(" + ", ".join(arguments) + ") -> int:"]
+    symbols: list[SymbolInfo] = []
+    body: list[str] = ["int " + name + "() {"]
+    block: SsaBlock = function.blocks[0]
+    for instruction_ssa in block.instructions:
+        if "arm64_integer_select" in instruction_ssa.effects:
+            if not render_resolved_arm64_select(block, instruction_ssa, body, "    "):
+                return ""
+        elif instruction_ssa.opcode != "nop" and "arm64_cmp" not in instruction_ssa.effects:
+            body.append("    " + render_instruction_with_symbols(instruction_ssa, symbols))
+    body.append("}")
+    validation: TigrSourceResult = TigrSourceResult()
+    converted: list[str] = structured_tigr_lines("\n".join(body), validation)
+    if len(validation.warnings) > 0:
+        return ""
+    for line in converted:
+        lines.append(line)
+    return "\n".join(lines)
+
+
+def emit_riscv_register_shift(lines: list[str]) -> None:
+    helper: list[str] = [
+        "",
+        "def riscv_register_shift(value: int, count: int, width: int, op: int) -> int:",
+        "    shift: int = count & (width - 1)",
+        "    if width == 32:",
+        "        low: int = value & 4294967295",
+        "        if op == 0:",
+        "            return (low & (4294967295 >> shift)) << shift",
+        "        result: int = low >> shift",
+        "        if op == 2:",
+        "            result = result | ((low >> 31) * (4294967295 ^ (4294967295 >> shift)))",
+        "        return result",
+        "    if shift == 0:",
+        "        return value",
+        "    if op == 0:",
+        "        low_bits: int = (value & (9223372036854775807 >> shift)) << shift",
+        "        sign: int = (value >> (63 - shift)) & 1",
+        "        return low_bits | (sign * (-9223372036854775807 - 1))",
+        "    mask: int = 9223372036854775807 >> (shift - 1)",
+        "    shifted: int = (value >> shift) & mask",
+        "    if op == 2:",
+        "        shifted = shifted | (((value >> 63) & 1) * (-mask - 1))",
+        "    return shifted",
+    ]
+    lines.extend(helper)
+
+
+def emit_riscv_i64_bits(lines: list[str]) -> None:
+    lines.append("")
+    lines.append("def riscv_i64_bits(value: u64) -> int:")
+    lines.append("    low: int = int(value & u64(9223372036854775807))")
+    lines.append("    return low + (-9223372036854775807 - 1) if (value >> 63) != u64(0) else low")
+
+
+def emit_riscv_multiply(lines: list[str]) -> None:
+    helpers: list[str] = [
+        "",
+        "def riscv_multiply(left: int, right: int, width: int, high: bool,",
+        "                   signed_left: bool, signed_right: bool) -> int:",
+        "    mask: u64 = u64(4294967295)",
+        "    a: u64 = u64(left & 4294967295)",
+        "    b: u64 = u64(right & 4294967295)",
+        "    low_product: u64 = a * b",
+        "    if width == 32:",
+        "        if not high:",
+        "            return int(low_product & mask)",
+        "        upper_word: int = int(low_product >> 32)",
+        "        if signed_left and (a >> 31) != u64(0):",
+        "            upper_word = upper_word - int(b)",
+        "        if signed_right and (b >> 31) != u64(0):",
+        "            upper_word = upper_word - int(a)",
+        "        return upper_word & 4294967295",
+        "    a_high: u64 = u64((left >> 32) & 4294967295)",
+        "    b_high: u64 = u64((right >> 32) & 4294967295)",
+        "    # Carry each 32-bit column before adding the next partial product.",
+        "    first_cross: u64 = a_high * b + (low_product >> 32)",
+        "    second_cross: u64 = a * b_high + (first_cross & mask)",
+        "    if not high:",
+        "        return riscv_i64_bits(((second_cross & mask) << 32) | (low_product & mask))",
+        "    upper: int = riscv_i64_bits(a_high * b_high + (first_cross >> 32) + (second_cross >> 32))",
+        "    # A negative operand is its unsigned value minus 2**64.",
+        "    if signed_left and left < 0:",
+        "        upper = wrap_sub_i64(upper, right)",
+        "    if signed_right and right < 0:",
+        "        upper = wrap_sub_i64(upper, left)",
+        "    return upper",
+    ]
+    lines.extend(helpers)
+
+
+def emit_riscv_division(lines: list[str]) -> None:
+    helpers: list[str] = [
+        "",
+        "def riscv_unsigned_bits(value: int) -> u64:",
+        "    low: u64 = u64(value & 9223372036854775807)",
+        "    return low | (u64(1) << 63) if value < 0 else low",
+        "",
+        "def riscv_division(left: int, right: int, width: int, unsigned: bool, remainder: bool) -> int:",
+        "    dividend: int = left",
+        "    divisor: int = right",
+        "    if width == 32:",
+        "        dividend = left & 4294967295 if unsigned else sign_extend_i32(left)",
+        "        divisor = right & 4294967295 if unsigned else sign_extend_i32(right)",
+        "    if divisor == 0:",
+        "        return dividend if remainder else -1",
+        "    if unsigned:",
+        "        a: u64 = riscv_unsigned_bits(dividend)",
+        "        b: u64 = riscv_unsigned_bits(divisor)",
+        "        value: u64 = a % b if remainder else a // b",
+        "        return riscv_i64_bits(value)",
+        "    if dividend == (-9223372036854775807 - 1) and divisor == -1:",
+        "        return 0 if remainder else dividend",
+        "    quotient: int = dividend // divisor",
+        "    rest: int = dividend % divisor",
+        "    # Tigr rounds integer division down. RISC-V truncates toward zero.",
+        "    if (dividend < 0) != (divisor < 0) and rest != 0:",
+        "        return rest - divisor if remainder else quotient + 1",
+        "    return rest if remainder else quotient",
+    ]
+    lines.extend(helpers)
+
+
+def bind_arm64_tpidr_replay(function: SsaFunction) -> bool:
+    """Bind a single executed TPIDR_EL0 read to an observed replay input."""
+    if function.architecture != "arm64" or len(function.blocks) != 1:
+        return False
+    block: SsaBlock = function.blocks[0]
+    count: int = len(block.instructions)
+    if len(block.predecessors) != 0 or count < 2 or block.instructions[count - 1].opcode != "control.return":
+        return False
+    read_index: int = -1
+    for index in range(count - 1):
+        instruction = block.instructions[index]
+        if instruction.opcode.startswith("control.") or "call" in instruction.effects \
+                or instruction.opcode == "unknown" or instruction.opcode.startswith("data.") \
+                or instruction.opcode == "system.write_flags":
+            return False
+        if instruction.opcode == "system.read":
+            if read_index >= 0 or "system_register=tpidr_el0" not in instruction.effects \
+                    or len(instruction.writes) != 1:
+                return False
+            read_index = index
+    if read_index < 0:
+        return False
+    read = block.instructions[read_index]
+    read.opcode = "reg.move"
+    replay_value: list[str] = ["observed_tpidr_el0"]
+    replay_effects: list[str] = ["replayed_tpidr_el0"]
+    read.reads = replay_value
+    read.effects = replay_effects
+    return True
+
+
+def render_tigr_source_named_symbols(function: SsaFunction, name: str,
+                                     symbols: list[SymbolInfo],
+                                     linked_calls: dict[str, str] = {},
+                                     linked_effects: list[str] = [],
+                                     minimum_argument_slots: int = 0) \
+        -> TigrSourceResult:
+    result: TigrSourceResult = TigrSourceResult()
+    return_type: str = "None"
+    discard_return_value: bool = name == "JNI_OnUnload"
+    has_wrapped_addition: bool = "wrap_add_i64" in linked_effects
+    has_wrapped_subtraction: bool = "wrap_sub_i64" in linked_effects
+    has_sign_extension: bool = "sign_extend_i32_result" in linked_effects
+    has_x86_dword_memory: bool = False
+    has_x86_dword_value: bool = False
+    has_word_load_at: bool = False
+    has_pointer_auth: bool = False
+    has_system_read: bool = False
+    has_system_write_flags: bool = False
+    has_tpidr_replay: bool = False
+    has_riscv_register_shift: bool = False
+    has_riscv_division: bool = False
+    has_riscv_multiply: bool = False
+    for block_return in function.blocks:
+        for instruction_return in block_return.instructions:
+            if not discard_return_value and instruction_return.opcode == "control.return" \
+                    and len(instruction_return.reads) > 0:
+                return_type = "int"
+            if "wrap_add_i64" in instruction_return.effects:
+                has_wrapped_addition = True
+            if "wrap_sub_i64" in instruction_return.effects:
+                has_wrapped_subtraction = True
+            if "x86_dword" in instruction_return.effects:
+                has_x86_dword_memory = True
+                if "sign_extend" in instruction_return.effects:
+                    has_sign_extension = True
+            if function.architecture == "x86-64" and "wrap_u32" in instruction_return.effects:
+                has_x86_dword_value = True
+            if instruction_return.opcode == "reg.sxtw" \
+                    or "sign_extend_i32_result" in instruction_return.effects:
+                has_sign_extension = True
+            if "word_load_at" in instruction_return.effects:
+                has_word_load_at = True
+            if "pointer_auth" in instruction_return.effects:
+                has_pointer_auth = True
+            if instruction_return.opcode == "system.read":
+                has_system_read = True
+            if instruction_return.opcode == "system.write_flags":
+                has_system_write_flags = True
+            if "replayed_tpidr_el0" in instruction_return.effects:
+                has_tpidr_replay = True
+            if "riscv_register_shift" in instruction_return.effects:
+                has_riscv_register_shift = True
+            if instruction_return.opcode == "reg.riscv_division":
+                has_riscv_division = True
+            if instruction_return.opcode == "reg.riscv_multiply":
+                has_riscv_multiply = True
+    arguments: list[str] = known_abi_arguments(name, function.convention)
+    if minimum_argument_slots > len(arguments):
+        registers: list[str] = call_argument_registers(function.architecture, function.convention)
+        for index in range(len(arguments), min(minimum_argument_slots, len(registers))):
+            arguments.append(argument_value(registers[index]))
+    discovered: list[str] = discovered_arguments(function, symbols)
+    for argument in discovered:
+        if argument not in arguments:
+            arguments.append(argument)
+    if has_tpidr_replay:
+        arguments.append("observed_tpidr_el0")
+    argument_text: str = ""
+    for argument in arguments:
+        if argument_text != "":
+            argument_text = argument_text + ", "
+        argument_text = argument_text + argument + ": int"
+    lines: list[str] = [
+        "# Generated by TigrRev from bounded machine-code evidence.",
+        "# This is a reconstruction candidate; warnings below are semantic gaps.",
+        "undef: int = 0",
+    ]
+    if name == "JNI_OnLoad":
+        lines.append("# ABI contract: JNI_OnLoad(JavaVM*, void*) -> jint")
+    if name == "JNI_OnUnload":
+        lines.append("# ABI contract: JNI_OnUnload(JavaVM*, void*) -> void")
+    if has_tpidr_replay:
+        lines.append("# Replay signature: the final argument supplies TPIDR_EL0 from the reference invocation.")
+    if has_riscv_register_shift:
+        emit_riscv_register_shift(lines)
+    if has_riscv_division or has_riscv_multiply:
+        emit_riscv_i64_bits(lines)
+    if has_riscv_multiply:
+        emit_riscv_multiply(lines)
+        has_wrapped_subtraction = True
+    if has_riscv_division:
+        emit_riscv_division(lines)
+        has_sign_extension = True
+    if has_pointer_auth:
+        lines.append("")
+        lines.append("def arm64_pointer_auth(op: str, link: int, sp: int, value: int) -> int:")
+        lines.append("    raise RuntimeError(\"AArch64 pointer authentication needs a target runtime adapter\")")
+        add_warning(result, "AArch64 pointer authentication requires a target runtime adapter")
+    if has_system_read:
+        lines.append("")
+        lines.append("def system_register(name: str) -> int:")
+        lines.append('    raise RuntimeError("AArch64 system register read requires a runtime adapter: " + name)')
+        add_warning(result, "AArch64 system register read requires a target runtime adapter")
+    if has_system_write_flags:
+        lines.append("")
+        lines.append("def write_flags(value: int) -> None:")
+        lines.append('    raise RuntimeError("AArch64 NZCV write requires a runtime adapter")')
+        add_warning(result, "AArch64 NZCV write requires a target runtime adapter")
+    if has_wrapped_addition:
+        lines.append("")
+        lines.append("def wrap_add_i64(left: int, right: int) -> int:")
+        lines.append("    # Add the two halves without overflowing a signed host value.")
+        lines.append("    low: int = (left & 4294967295) + (right & 4294967295)")
+        lines.append("    high: int = (left >> 32) + (right >> 32) + (low >> 32)")
+        lines.append("    sign: int = (high & 2147483648) * -4294967296")
+        lines.append("    return ((high & 2147483647) << 32) | sign | (low & 4294967295)")
+    if has_wrapped_subtraction:
+        lines.append("")
+        lines.append("def wrap_sub_i64(left: int, right: int) -> int:")
+        lines.append("    # The low-bit subtraction fits in i64; its sign is the borrow.")
+        lines.append("    mask: int = 9223372036854775807")
+        lines.append("    low: int = (left & mask) - (right & mask)")
+        lines.append("    sign: int = (left ^ right ^ low) & (-9223372036854775807 - 1)")
+        lines.append("    return (low & mask) | sign")
+    if has_sign_extension:
+        lines.append("")
+        lines.append("def sign_extend_i32(value: int) -> int:")
+        lines.append("    return (value & 2147483647) - (value & 2147483648)")
+    if has_x86_dword_memory:
+        lines.append("")
+        lines.append("# Read or write exactly four bytes through a runtime adapter.")
+        lines.append("def memory_read_u32_slot(slot: str) -> int:")
+        lines.append('    raise RuntimeError("Unbound 32-bit memory read: " + slot)')
+        lines.append("")
+        lines.append("def memory_write_u32_slot(slot: str, value: int) -> None:")
+        lines.append('    raise RuntimeError("Unbound 32-bit memory write: " + slot)')
+    if has_word_load_at:
+        lines.append("")
+        lines.append("# Supply a four-byte little-endian read at base + displacement, modulo address_bits.")
+        lines.append("def memory_read_u32_at(base: int, displacement: int, address_bits: int) -> int:")
+        lines.append('    raise RuntimeError("Unbound 32-bit memory read at a runtime address")')
+    support_lines: list[str] = [
+        "# Symbolic incoming stack base; concrete value requires a runtime adapter.",
+        "stack_entry: int = 0",
+        "frame_entry: int = 0",
+        "return_link: int = 0",
+        "entry_rbx: int = 0",
+        "entry_r12: int = 0",
+        "entry_r13: int = 0",
+        "entry_r14: int = 0",
+        "entry_r15: int = 0",
+        "entry_x19: int = 0",
+        "entry_x20: int = 0",
+        "entry_x21: int = 0",
+        "entry_x22: int = 0",
+        "entry_x23: int = 0",
+        "entry_x24: int = 0",
+        "entry_x25: int = 0",
+        "entry_x26: int = 0",
+        "entry_x27: int = 0",
+        "entry_x28: int = 0",
+        "",
+        "def memory_read(address: int) -> int:",
+        '    raise RuntimeError("Unbound memory read at a runtime address")',
+        "",
+        "def memory_write(address: int, value: int) -> None:",
+        '    raise RuntimeError("Unbound memory write at a runtime address")',
+        "",
+        "def memory_read_slot(slot: str) -> int:",
+        '    raise RuntimeError("Unbound memory read: " + slot)',
+        "",
+        "def memory_write_slot(slot: str, value: int) -> None:",
+        '    raise RuntimeError("Unbound memory write: " + slot)',
+        "",
+        "def vector_zero() -> int:",
+        "    return 0",
+        "",
+        "def select(condition: str, left: int, right: int) -> int:",
+        "    if condition_value(condition) != 0:",
+        "        return left",
+        "    return right",
+        "",
+        "flag_n: int = 0",
+        "flag_z: int = 0",
+        "flag_c: int = 0",
+        "flag_v: int = 0",
+        "",
+        "def condition_value(name: str) -> int:",
+        "    if name == \"eq\":",
+        "        return flag_z",
+        "    if name == \"ne\":",
+        "        return 1 - flag_z",
+        "    if name == \"mi\":",
+        "        return flag_n",
+        "    if name == \"pl\":",
+        "        return 1 - flag_n",
+        "    return runtime_condition(name)",
+        "",
+        "def condition(name: str) -> int:",
+        "    return condition_value(name)",
+        "",
+        "def condition_mask(name: str) -> int:",
+        "    if condition_value(name) != 0:",
+        "        return -1",
+        "    return 0",
+        "",
+        "def runtime_condition(name: str) -> int:",
+        "    # Unsupported NZCV conditions require a target runtime adapter.",
+        "    return 0",
+        "",
+        "unknown: int = 0",
+        "mi: int = 0",
+        "",
+        "def address(value: int) -> int:",
+        "    return value",
+        "",
+        "def call_indirect(target: int) -> int:",
+        '    raise RuntimeError("Unresolved indirect call in Tigr reconstruction")',
+        "",
+        "def goto_indirect(target: int) -> None:",
+        '    raise RuntimeError("Unresolved indirect jump in Tigr reconstruction")',
+        "",
+        "def compare(left: int, right: int) -> None:",
+        "    difference: int = left - right",
+        "    if difference == 0:",
+        "        flag_z = 1",
+        "    else:",
+        "        flag_z = 0",
+        "    if difference < 0:",
+        "        flag_n = 1",
+        "    else:",
+        "        flag_n = 0",
+        "",
+        "def compare_equal() -> bool:",
+        "    return False",
+        "",
+        "def compare_not_equal() -> bool:",
+        "    return False",
+        "",
+        "def compare_ge() -> bool:",
+        "    return False",
+        "",
+        "def compare_lt() -> bool:",
+        "    return False",
+        "",
+        "def compare_gt() -> bool:",
+        "    return False",
+        "",
+        "def compare_le() -> bool:",
+        "    return False",
+        "",
+        "def stack_save() -> None:",
+        "    pass",
+        "",
+        "def stack_push(value: int) -> None:",
+        "    pass",
+        "",
+        "def stack_pop() -> int:",
+        "    return 0",
+        "",
+        "def stack_leave() -> None:",
+        "    pass",
+        "",
+        "def stack_restore() -> None:",
+        "    pass",
+        "",
+        "def __stack_chk_fail() -> None:",
+        "    pass",
+        "",
+        "def nop() -> None:",
+        "    pass",
+        "",
+        "def " + safe_function_name(name) + "(" + argument_text + ") -> "
+        + return_type + ":",
+    ]
+    for support_line in support_lines:
+        lines.append(support_line)
+    built_in_stubs: list[str] = [
+        "memory_read", "memory_write", "memory_read_slot",
+        "memory_write_slot", "memory_read_u32_slot", "memory_write_u32_slot",
+        "memory_read_u32_at", "sign_extend_i32",
+        "system_register", "address", "call_indirect",
+        "goto_indirect",
+        "compare", "compare_equal", "compare_not_equal", "compare_ge",
+        "compare_lt", "compare_gt", "compare_le", "stack_save",
+        "stack_restore", "__stack_chk_fail", "nop", "wrap_add_i64", "wrap_sub_i64",
+        "vector_zero", "select", "condition", "condition_mask"
+    ]
+    call_stubs: list[str] = discovered_call_stubs(function, symbols)
+    for call_stub in call_stubs:
+        known: bool = call_stub == safe_function_name(name) or (has_system_write_flags and call_stub == "write_flags")
+        for built_in in built_in_stubs:
+            if call_stub == built_in:
+                known = True
+        if known:
+            continue
+        if call_stub in linked_calls:
+            lines.insert(len(lines) - 1, "")
+            lines.insert(len(lines) - 1, linked_calls[call_stub])
+            continue
+        prototype = rendered_prototype(symbols, call_stub)
+        stub_arguments: str = ""
+        if prototype.name != "":
+            for argument_index in range(len(prototype.arguments)):
+                if stub_arguments != "":
+                    stub_arguments = stub_arguments + ", "
+                stub_arguments = stub_arguments + "arg" \
+                    + str(argument_index) + ": int"
+        stub_return: str = "int"
+        if prototype.return_type == "void":
+            stub_return = "None"
+        lines.insert(len(lines) - 1, "")
+        lines.insert(len(lines) - 1, "def " + call_stub + "("
+                     + stub_arguments + ") -> " + stub_return + ":")
+        if stub_return == "None":
+            lines.insert(len(lines) - 1, "    pass")
+        else:
+            lines.insert(len(lines) - 1, "    return 0")
+        add_warning(result, "external call stub requires a target runtime adapter")
+    for block in function.blocks:
+        for instruction in block.instructions:
+            if function.architecture == "x86-64" and (has_x86_dword_memory or has_sign_extension or has_x86_dword_value) \
+                    and (legacy_x86_dword_value(instruction.reads) or legacy_x86_dword_value(instruction.writes)):
+                add_warning(result, "mixed x86 register aliases require a complete subregister model")
+            rendered: str = render_instruction_with_symbols(instruction,
+                                                            symbols)
+            if rendered.find("undef") >= 0:
+                add_warning(result, "undefined SSA input remains in source")
+            if "unmodeled_compare_operand" in instruction.effects:
+                add_warning(result, "shifted or extended compare operand is unresolved")
+            if "unmodeled_arithmetic_operand" in instruction.effects:
+                add_warning(result, "extended arithmetic operand is unresolved")
+            if instruction.opcode == "address.make" and function.architecture == "x86-64" \
+                    and "x86_lea_u32" not in instruction.effects:
+                add_warning(result, "x86 effective address requires a target runtime adapter")
+            if function.architecture == "x86-64" \
+                    and ("entry_rsp" in instruction.reads or "entry_rbp" in instruction.reads
+                         or "stack_entry" in instruction.reads):
+                add_warning(result, "x86 entry stack state requires a target runtime adapter")
+            if instruction.opcode == "memory.load" \
+                    or instruction.opcode == "memory.store" or instruction.opcode == "stack.push" \
+                    or instruction.opcode == "stack.pop" or instruction.opcode == "stack.leave":
+                add_warning(result, "memory operations require a target runtime adapter")
+            if instruction.opcode == "control.indirect_jump":
+                add_warning(result, "indirect jump requires a resolved runtime target")
+            if instruction.opcode == "control.indirect_call":
+                add_warning(result, "indirect call requires a bound runtime adapter")
+            if function.architecture == "arm64" and (instruction.opcode == "stack.save"
+                    or instruction.opcode == "stack.restore"):
+                add_warning(result, "ARM64 stack frame requires a target runtime adapter")
+            if (instruction.opcode == "reg.cset" \
+                    or instruction.opcode == "reg.csetm" \
+                    or instruction.opcode == "reg.csel" \
+                    or instruction.opcode == "reg.csinc" \
+                    or instruction.opcode == "reg.csinv" \
+                    or instruction.opcode == "reg.csneg" \
+                    or instruction.opcode == "reg.cinc" \
+                    or instruction.opcode == "reg.cneg" \
+                    or instruction.opcode == "reg.cinv" \
+                    or instruction.opcode == "fp.select") and arm64_select_condition(block, instruction) == "":
+                add_warning(result,
+                            "condition evaluation is partial; unsupported flags require target runtime adapter")
+            for memory_value in instruction.memory_values:
+                if memory_value.startswith("memory_phi_"):
+                    add_warning(result,
+                                "conflicting memory values remain at a CFG join")
+                if memory_value.startswith("memory_call_unknown_"):
+                    add_warning(result,
+                                "memory effects after an opaque call remain unknown")
+            if instruction.opcode == "unknown" \
+                    or instruction.opcode == "data.byte" \
+                    or instruction.opcode == "data.word":
+                add_warning(result, "unsupported operation at "
+                            + str(instruction.address))
+    structured: str = render_structured_function_named_symbols(function,
+                                                               name, symbols)
+    structured_lines: list[str] = structured_tigr_lines(structured, result, discard_return_value)
+    lines.extend(structured_lines)
+    lines.append("")
+    lines.append("# Warnings:")
+    for warning in result.warnings:
+        lines.append("# - " + warning)
+    result.source = "\n".join(lines)
+    return result
+
+
+def render_file_tigr_source(function: SsaFunction, name: str, symbols: list[SymbolInfo],
+                            data: list[int], info: BinaryInfo, offset: int, byte_size: int,
+                            linked_calls: dict[str, str] = {}, linked_effects: list[str] = []) -> TigrSourceResult:
+    stack_arguments: int = -1
+    if info.format == "ELF" and info.machine == "arm64" and offset >= 0 \
+            and offset == executable_file_offset(info, function.entry, byte_size, len(data)):
+        stack_arguments = promote_arm64_private_stack(data, offset, byte_size, function, name, symbols)
+    source: TigrSourceResult = render_tigr_source_named_symbols(
+        function, name, symbols, linked_calls, linked_effects, max(0, stack_arguments))
+    if stack_arguments >= 0:
+        source.source = "# AArch64 private stack accesses resolved from the ELF instruction range.\n" + source.source
+    return source
+
+
+def render_tigr_source(function: SsaFunction) -> TigrSourceResult:
+    return render_tigr_source_named_symbols(function, "reconstructed", [])

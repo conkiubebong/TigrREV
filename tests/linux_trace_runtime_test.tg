@@ -1,7 +1,7 @@
 """Linux runtime smoke test for the bounded ptrace call tracer."""
 
-from platform.linux_memory import readable_maps
-from platform.linux_trace import trace_calls
+from tigrrev.platform.linux_memory import readable_maps
+from tigrrev.platform.linux_trace import trace_calls
 
 
 @extern("C", dll="libc.so.6", name="fork")

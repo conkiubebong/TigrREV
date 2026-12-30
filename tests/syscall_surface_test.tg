@@ -1,9 +1,9 @@
 """Raw syscall evidence tests."""
 
-from engine.ssa import SsaBlock, SsaFunction, SsaInstruction
-from engine.syscall_surface import infer_syscalls, render_syscalls
-from architectures.arm64 import decode_one
-from architectures.x86_64 import decode_one as decode_x86_one
+from tigrrev.engine.ssa import SsaBlock, SsaFunction, SsaInstruction
+from tigrrev.engine.syscall_surface import infer_syscalls, render_syscalls
+from tigrrev.architectures.arm64 import decode_one
+from tigrrev.architectures.x86_64 import decode_one as decode_x86_one
 
 
 decoded = decode_one([0x01, 0x00, 0x00, 0xD4], 0, 0x2000)

@@ -1,12 +1,12 @@
-from engine.memory import MemoryRange
-from engine.runtime_capture import (contains_range, record_code_region,
+from tigrrev.engine.memory import MemoryRange
+from tigrrev.engine.runtime_capture import (contains_range, record_code_region,
                                     record_execute, record_memory_effect,
                                     record_register, record_return,
                                     record_code_digest,
                                     record_decrypt_write,
                                     set_image_range,
                                     is_executable_capture)
-from engine.runtime_trace import RuntimeTrace, runtime_effect_sequence
+from tigrrev.engine.runtime_trace import RuntimeTrace, runtime_effect_sequence
 
 
 def mapped(start: int, end: int, read: bool, write: bool, execute: bool,

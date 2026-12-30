@@ -1,0 +1,262 @@
+"""Native Windows DaoMaiUI shell entry point."""
+
+from daomaiui.core.context import Ui
+from daomaiui.core.types import UiInput
+from daomaiui.platform.win32 import UiWindow
+from daomaiui.render.raster import UiFramebuffer
+import dialog_win as dialog
+import fs
+from desktop.shell import ShellState, draw_shell_frame
+from desktop.model import AnalysisSnapshot
+from desktop.navigation import DesktopNavigation, FunctionLocation
+from desktop.analysis_worker import AnalysisJob, analysis_worker
+from desktop.comparison import ComparisonView
+from desktop.comparison_worker import ComparisonJob, comparison_worker
+from tigrrev.engine.memory import (parse_hex, render_memory_read,
+                           render_register_read)
+from tigrrev.engine.project import ProjectState, parse_project
+from tigrrev.platform.windows_memory import (ReadResult, RegisterResult, read_process,
+                                     read_thread_registers)
+import sys
+
+
+def main() -> None:
+    win = UiWindow()
+    if not win.open("TigrRev", 1280, 800):
+        print("TigrRev: unable to open native window")
+        return
+    ui = Ui()
+    inp = UiInput()
+    fb = UiFramebuffer()
+    state = ShellState()
+    comparison_job = ComparisonJob()
+    analysis_job = AnalysisJob()
+    live_after_snapshot: bool = False
+    binary_path: str = ""
+    slice_by_path: dict[str, int] = {}
+    navigation: DesktopNavigation = DesktopNavigation()
+    args: list[str] = sys.argv
+
+    def number_value(text: str) -> int:
+        if text.startswith("0x") or text.startswith("0X"):
+            return parse_hex(text[2:])
+        return int(text)
+
+    def option_value(values: list[str], option: str) -> str:
+        for index in range(len(values) - 1):
+            if values[index] == option:
+                return values[index + 1]
+        return ""
+
+    runtime_trace_path: str = option_value(args, "--trace")
+    runtime_maps_path: str = option_value(args, "--maps")
+
+    def append_live_memory(pid: int, tid: int, address: int, length: int) -> None:
+        if pid > 0 and address >= 0 and length > 0:
+            read_result: ReadResult = read_process(pid, address, length)
+            lines: list[str] = render_memory_read("windows", pid, address, length,
+                                                  read_result.ok, read_result.transferred,
+                                                  read_result.error, read_result.data)
+            for line in lines:
+                state.memory_lines.append(line)
+        if tid > 0:
+            register_result: RegisterResult = read_thread_registers(tid)
+            register_lines: list[str] = render_register_read("windows", tid,
+                                                              register_result.ok,
+                                                              register_result.error,
+                                                              register_result.snapshot)
+            for line in register_lines:
+                state.memory_lines.append(line)
+
+    def history_for(path: str) -> int:
+        slice_index: int = slice_by_path[path] if path in slice_by_path else -1
+        return navigation.history_index(path, slice_index)
+
+    def request_snapshot(path: str, location: FunctionLocation, reset_view: bool = False) -> None:
+        slice_index: int = slice_by_path[path] if path in slice_by_path else -1
+        if reset_view:
+            loading: AnalysisSnapshot = AnalysisSnapshot()
+            loading.file_name = path
+            state.apply_snapshot(loading)
+        trail: int = history_for(path)
+        state.can_navigate_back = navigation.histories[trail].can_back()
+        state.can_navigate_forward = navigation.histories[trail].can_forward()
+        state.function_query = location.function_query
+        state.function_filter_input = location.function_query
+        state.status = "Analyzing file…"
+        state.analysis_busy = True
+        analysis_job.submit(path, location.address, location.section, location.analysis_limit,
+                            runtime_trace_path, runtime_maps_path, slice_index, location.function_offset,
+                            location.function_query)
+
+    def tab_index_for(path: str) -> int:
+        for index in range(len(state.tab_paths)):
+            if state.tab_paths[index] == path:
+                return index
+        return -1
+
+    def activate_path(path: str) -> None:
+        index: int = tab_index_for(path)
+        if index < 0:
+            state.tab_paths.append(path)
+            index = len(state.tab_paths) - 1
+        state.active_tab = index
+        trail: int = history_for(path)
+        location: FunctionLocation = navigation.histories[trail].current()
+        request_snapshot(path, location, True)
+    live_pid: int = 0
+    live_tid: int = 0
+    live_address: int = -1
+    live_length: int = 0
+    pid_text: str = option_value(args, "--pid")
+    tid_text: str = option_value(args, "--tid")
+    address_text: str = option_value(args, "--address")
+    length_text: str = option_value(args, "--length")
+    if pid_text != "":
+        live_pid = number_value(pid_text)
+    if tid_text != "":
+        live_tid = number_value(tid_text)
+    if address_text != "":
+        live_address = number_value(address_text)
+    if length_text != "":
+        live_length = number_value(length_text)
+    if len(args) > 1:
+        binary_path = args[1]
+        requested_address: int = 0
+        project_section: str = ""
+        project_analysis_limit: int = 0
+        if binary_path.find(".tigrproj") >= 0 and fs.exists(binary_path):
+            project: ProjectState = parse_project(fs.read_text(binary_path))
+            if project.valid:
+                binary_path = project.binary_path
+                requested_address = project.selected_address
+                project_section = project.selected_section
+                project_analysis_limit = project.analysis_limit
+        state.tab_paths.append(binary_path)
+        state.active_tab = 0
+        startup: int = history_for(binary_path)
+        navigation.histories[startup].set_initial(requested_address, project_section, project_analysis_limit)
+        initial: FunctionLocation = navigation.histories[startup].current()
+        request_snapshot(binary_path, initial, True)
+        live_after_snapshot = True
+    while win.poll(inp, 16):
+        refreshed = analysis_job.poll()
+        if refreshed is not None:
+            state.apply_snapshot(refreshed)
+            if live_after_snapshot:
+                append_live_memory(live_pid, live_tid, live_address, live_length)
+            live_after_snapshot = False
+        state.analysis_busy = analysis_job.working()
+        if comparison_job.ready():
+            finished: ComparisonView = comparison_job.finish()
+            if state.comparing and not comparison_job.discarded:
+                state.comparison = finished
+                state.compare_page = 0
+        state.compare_busy = comparison_job.busy
+        requested_address: int = draw_shell_frame(ui, inp, state)
+        inp.frame_done()
+        win.apply(ui.out)
+        win.render_and_present(fb, ui.draw)
+        if state.action == "open":
+            native_filters: list[str] = ["Native binaries", "*.exe;*.dll;*.so;*.dylib;*.elf;*.macho",
+                                         "Android packages", "*.apk;*.dex", "All files", "*.*"]
+            chosen_path: str = dialog.open_file(
+                title="Open binary or Android artifact",
+                filter=native_filters)
+            if chosen_path != "":
+                binary_path = chosen_path
+                live_after_snapshot = False
+                activate_path(chosen_path)
+            else:
+                state.status = "Open cancelled"
+        if state.action.startswith("tab:"):
+            selected_tab: int = int(state.action[4:])
+            if selected_tab >= 0 and selected_tab < len(state.tab_paths):
+                binary_path = state.tab_paths[selected_tab]
+                live_after_snapshot = False
+                activate_path(binary_path)
+        if state.action == "analyze" and binary_path != "":
+            refresh_trail: int = history_for(binary_path)
+            refreshed_location: FunctionLocation = navigation.histories[refresh_trail].visit(0)
+            first_page: FunctionLocation = navigation.histories[refresh_trail].update_view(0, refreshed_location.function_query)
+            request_snapshot(binary_path, first_page)
+        if state.action.startswith("slice:") and binary_path != "":
+            slice_by_path[binary_path] = int(state.action[6:])
+            live_after_snapshot = False
+            architecture_trail: int = history_for(binary_path)
+            architecture_location: FunctionLocation = navigation.histories[architecture_trail].current()
+            request_snapshot(binary_path, architecture_location, True)
+        if (state.action == "function-back" or state.action == "function-forward") and binary_path != "":
+            trail: int = history_for(binary_path)
+            delta: int = -1 if state.action == "function-back" else 1
+            place: FunctionLocation = navigation.histories[trail].move(delta)
+            request_snapshot(binary_path, place)
+            live_after_snapshot = True
+        elif state.action == "filter-functions" and binary_path != "":
+            filter_trail: int = history_for(binary_path)
+            filtered_location: FunctionLocation = navigation.histories[filter_trail].update_view(0, state.function_query)
+            request_snapshot(binary_path, filtered_location)
+            live_after_snapshot = True
+        elif state.action.startswith("functions:") and binary_path != "":
+            page_trail: int = history_for(binary_path)
+            offset: int = int(state.action[10:])
+            paged_location: FunctionLocation = navigation.histories[page_trail].update_view(offset, state.function_query)
+            request_snapshot(binary_path, paged_location)
+            live_after_snapshot = True
+        if state.action == "compare":
+            left_path: str = state.tab_paths[state.compare_left]
+            right_path: str = state.tab_paths[state.compare_right]
+            left_slice: int = slice_by_path[left_path] if left_path in slice_by_path else -1
+            right_slice: int = slice_by_path[right_path] if right_path in slice_by_path else -1
+            error: str = comparison_job.start(left_path, right_path, left_slice, right_slice)
+            state.comparison = ComparisonView()
+            if error != "":
+                state.comparison.status = error
+            state.compare_page = 0
+        if state.action == "compare-cancel":
+            comparison_job.cancel()
+        if state.action == "compare-page":
+            page_view: ComparisonView = comparison_job.page(state.compare_page)
+            state.comparison = page_view
+        if state.action == "memory":
+            if live_pid > 0 or live_tid > 0:
+                if state.analysis_busy:
+                    live_after_snapshot = True
+                    state.status = "Live memory refresh queued"
+                else:
+                    append_live_memory(live_pid, live_tid, live_address, live_length)
+                    state.status = "Live memory/registers refreshed (read-only)"
+            else:
+                state.status = "No live PID/TID configured"
+        if state.action == "export" and not state.analysis_busy and state.tigr_source != "":
+            source_filters: list[str] = ["Tigr source", "*.tg", "All files", "*.*"]
+            output_path: str = dialog.save_file(
+                title="Export Tigr reconstruction",
+                default_ext="tg",
+                filter=source_filters)
+            if output_path != "":
+                fs.write_text(output_path, state.tigr_source)
+                warning_text: str = "complete" if state.tigr_complete \
+                    else "with semantic warnings"
+                state.status = "Exported Tigr source " + warning_text
+            else:
+                state.status = "Export cancelled"
+        if requested_address != 0 and binary_path != "" and state.action == "":
+            expected_slice: int = slice_by_path[binary_path] if binary_path in slice_by_path else -1
+            if expected_slice == state.selected_slice:
+                selection_trail: int = history_for(binary_path)
+                selected_location: FunctionLocation = navigation.histories[selection_trail].visit(requested_address)
+                request_snapshot(binary_path, selected_location)
+                live_after_snapshot = True
+    analysis_job.close()
+    comparison_job.close()
+    win.close()
+
+
+desktop_args: list[str] = sys.argv
+if len(desktop_args) > 1 and desktop_args[1] == "--comparison-worker":
+    sys.exit(comparison_worker(desktop_args))
+elif len(desktop_args) > 1 and desktop_args[1] == "--analysis-worker":
+    sys.exit(analysis_worker(desktop_args))
+else:
+    main()

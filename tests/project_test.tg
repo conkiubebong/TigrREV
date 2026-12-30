@@ -1,6 +1,6 @@
 """TigrRev project manifest round-trip tests."""
 
-from engine.project import ProjectState, parse_project, serialize_project
+from tigrrev.engine.project import ProjectState, parse_project, serialize_project
 
 
 project: ProjectState = ProjectState()

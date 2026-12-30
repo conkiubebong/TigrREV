@@ -1,0 +1,289 @@
+"""Bounded WebAssembly module function index."""
+
+from tigrrev.engine.binary import BinaryInfo, SectionInfo, inspect_wasm
+from tigrrev.formats.wasm_leb import read_wasm_u32
+
+
+class WasmFunction:
+    index: int
+    type_index: int
+    address: int
+    size: int
+    locals_offset: int
+
+    def __init__(self, index: int, address: int, size: int, type_index: int = -1,
+                 locals_offset: int = -1) -> None:
+        self.index = index
+        self.type_index = type_index
+        self.address = address
+        self.size = size
+        self.locals_offset = locals_offset
+
+
+class WasmSignature:
+    parameters: list[str]
+    results: list[str]
+
+    def __init__(self) -> None:
+        self.parameters = []
+        self.results = []
+
+
+class WasmFunctionIndex:
+    functions: list[WasmFunction]
+    imported_functions: int
+    function_types: list[int]
+    signatures: list[WasmSignature]
+    table_types: list[str]
+    tables_known: bool
+    error: str
+
+    def __init__(self) -> None:
+        self.functions = []
+        self.imported_functions = 0
+        self.function_types = []
+        self.signatures = []
+        self.table_types = []
+        self.tables_known = True
+        self.error = ""
+
+
+def equal_types(left: list[str], right: list[str]) -> bool:
+    if len(left) != len(right):
+        return False
+    for index in range(len(left)):
+        if left[index] != right[index]:
+            return False
+    return True
+
+
+def skip_name(data: list[int], start: int, end: int) -> int:
+    size, offset = read_wasm_u32(data, start, end)
+    if offset < 0 or size > end - offset:
+        return -1
+    return offset + size
+
+
+def supported_reference_type(value: int) -> bool:
+    return value == 0x70 or value == 0x6F
+
+
+def supported_value_type(value: int) -> bool:
+    return (value >= 0x7B and value <= 0x7F) or supported_reference_type(value)
+
+
+def value_type_name(value: int) -> str:
+    numeric: list[str] = ["v128", "f64", "f32", "i64", "i32"]
+    if value >= 0x7B and value <= 0x7F:
+        return numeric[value - 0x7B]
+    return "funcref" if value == 0x70 else "externref"
+
+
+def read_value_types(data: list[int], start: int, end: int, values: list[str]) -> int:
+    count, cursor = read_wasm_u32(data, start, end)
+    if cursor < 0 or count > 10000 or count > end - cursor:
+        return -1
+    for index in range(count):
+        value: int = data[cursor + index]
+        if not supported_value_type(value):
+            return -1
+        values.append(value_type_name(value))
+    return cursor + count
+
+
+def read_signatures(data: list[int], start: int, end: int) -> list[WasmSignature]:
+    count, cursor = read_wasm_u32(data, start, end)
+    if cursor < 0 or count > 100000:
+        return []
+    signatures: list[WasmSignature] = []
+    for _index in range(count):
+        if cursor >= end or data[cursor] != 0x60:
+            return []
+        signature: WasmSignature = WasmSignature()
+        cursor = read_value_types(data, cursor + 1, end, signature.parameters)
+        if cursor < 0:
+            return []
+        cursor = read_value_types(data, cursor, end, signature.results)
+        if cursor < 0:
+            return []
+        signatures.append(signature)
+    if cursor != end:
+        return []
+    return signatures
+
+
+def skip_limits(data: list[int], start: int, end: int, memory: bool) -> int:
+    if start >= end:
+        return -1
+    flags: int = data[start]
+    if flags != 0 and flags != 1 and (not memory or flags != 3):
+        return -1
+    minimum, cursor = read_wasm_u32(data, start + 1, end)
+    if cursor < 0:
+        return -1
+    if flags & 1 != 0:
+        maximum, next_cursor = read_wasm_u32(data, cursor, end)
+        if next_cursor < 0 or maximum < minimum:
+            return -1
+        return next_cursor
+    return cursor
+
+
+def read_table_type(data: list[int], cursor: int, end: int, tables: list[str]) -> int:
+    if cursor >= end or not supported_reference_type(data[cursor]):
+        return -1
+    next_cursor: int = skip_limits(data, cursor + 1, end, False)
+    if next_cursor >= 0:
+        tables.append(value_type_name(data[cursor]))
+    return next_cursor
+
+
+def read_defined_table_types(data: list[int], start: int, end: int, tables: list[str]) -> bool:
+    count, cursor = read_wasm_u32(data, start, end)
+    if cursor < 0 or count > 100000 or count > (end - cursor) // 3:
+        return False
+    for _index in range(count):
+        cursor = read_table_type(data, cursor, end, tables)
+        if cursor < 0:
+            return False
+    return cursor == end
+
+
+def read_function_import_types(data: list[int], start: int, end: int,
+                               function_types: list[int], tables: list[str]) -> int:
+    count, cursor = read_wasm_u32(data, start, end)
+    if cursor < 0 or count > 100000:
+        return -1
+    for _index in range(count):
+        module_end: int = skip_name(data, cursor, end)
+        if module_end < 0:
+            return -1
+        name_end: int = skip_name(data, module_end, end)
+        if name_end < 0 or name_end >= end:
+            return -1
+        kind: int = data[name_end]
+        cursor = name_end + 1
+        if kind == 0:
+            import_type, cursor = read_wasm_u32(data, cursor, end)
+            if cursor >= 0:
+                function_types.append(import_type)
+        elif kind == 1:
+            cursor = read_table_type(data, cursor, end, tables)
+        elif kind == 2:
+            cursor = skip_limits(data, cursor, end, True)
+        elif kind == 3 and end - cursor >= 2 \
+                and supported_value_type(data[cursor]) and data[cursor + 1] <= 1:
+            cursor = cursor + 2
+        elif kind == 4 and cursor < end and data[cursor] == 0:
+            _tag_type, cursor = read_wasm_u32(data, cursor + 1, end)
+        else:
+            return -1
+        if cursor < 0:
+            return -1
+    return len(function_types) if cursor == end else -1
+
+
+def local_declaration_end(data: list[int], body_start: int, body_end: int,
+                          parameter_count: int = 0, limits: list[int] = [],
+                          types: list[str] = [], capture: bool = False) -> int:
+    count, cursor = read_wasm_u32(data, body_start, body_end)
+    if cursor < 0 or count > 100000 or count > (body_end - cursor) // 2:
+        return -1
+    locals_count: int = parameter_count
+    for _index in range(count):
+        run, cursor = read_wasm_u32(data, cursor, body_end)
+        if cursor < 0 or cursor >= body_end or not supported_value_type(data[cursor]):
+            return -1
+        locals_count = locals_count + run
+        if locals_count > 4294967295:
+            return -1
+        if capture:
+            limits.append(locals_count)
+            types.append(value_type_name(data[cursor]))
+        cursor = cursor + 1
+    return cursor
+
+
+def read_wasm_functions(data: list[int]) -> WasmFunctionIndex:
+    result: WasmFunctionIndex = WasmFunctionIndex()
+    info: BinaryInfo = inspect_wasm(data)
+    if info.format != "WASM":
+        result.error = "invalid WebAssembly header or section layout"
+        return result
+    types: list[int] = []
+    functions: list[WasmFunction] = []
+    phase: int = 1
+    for section in info.sections:
+        start: int = section.file_offset
+        end: int = start + section.file_size
+        if section.flags == 1:
+            if phase != 1:
+                result.error = "WebAssembly type section is out of order"
+                return result
+            result.signatures = read_signatures(data, start, end)
+        elif section.flags == 2:
+            if phase > 1:
+                result.error = "WebAssembly import section is out of order"
+                return result
+            result.imported_functions = read_function_import_types(data, start, end,
+                                                                  result.function_types, result.table_types)
+            if result.imported_functions < 0:
+                result.error = "malformed or unsupported WebAssembly imports"
+                return result
+            phase = 2
+        elif section.flags == 3:
+            if phase > 2:
+                result.error = "WebAssembly function section is out of order"
+                return result
+            count, declaration = read_wasm_u32(data, start, end)
+            if declaration < 0 or count > 100000:
+                result.error = "invalid WebAssembly function count"
+                return result
+            for _index in range(count):
+                type_index, declaration = read_wasm_u32(data, declaration, end)
+                if declaration < 0:
+                    break
+                types.append(type_index)
+            if declaration != end:
+                result.error = "invalid WebAssembly function declarations"
+                return result
+            phase = 3
+        elif section.flags == 4:
+            if phase >= 4:
+                result.tables_known = False
+            else:
+                result.tables_known = read_defined_table_types(data, start, end, result.table_types)
+                phase = 4
+        elif section.flags == 10:
+            body_count, cursor = read_wasm_u32(data, start, end)
+            if cursor < 0 or body_count != len(types):
+                result.error = "WebAssembly function and body counts differ"
+                return result
+            for index in range(body_count):
+                body_size, body_start = read_wasm_u32(data, cursor, end)
+                if body_start < 0 or body_size > end - body_start:
+                    result.error = "invalid WebAssembly body size"
+                    return result
+                body_end: int = body_start + body_size
+                first_instruction: int = local_declaration_end(data, body_start, body_end)
+                if first_instruction < 0 or first_instruction >= body_end or data[body_end - 1] != 0x0B:
+                    result.error = "invalid WebAssembly locals or body terminator"
+                    return result
+                functions.append(WasmFunction(result.imported_functions + index, first_instruction,
+                                              body_end - first_instruction, types[index], body_start))
+                cursor = body_end
+            if cursor != end:
+                result.error = "trailing bytes in WebAssembly code section"
+                return result
+            phase = 5
+    if len(functions) != len(types):
+        result.error = "missing WebAssembly code section"
+        return result
+    result.function_types.extend(types)
+    result.functions = functions
+    return result
+
+
+def parse_wasm_functions(data: list[int]) -> list[WasmFunction]:
+    result: WasmFunctionIndex = read_wasm_functions(data)
+    return result.functions[:len(result.functions)]

@@ -1,6 +1,6 @@
 """Compile/error-path smoke test for Android ARM64 register access."""
 
-from platform.android_registers import RegisterResult, read_thread_registers
+from tigrrev.platform.android_registers import RegisterResult, read_thread_registers
 
 
 result: RegisterResult = read_thread_registers(0)

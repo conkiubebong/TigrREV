@@ -48,7 +48,7 @@ the original address as provenance for semantic reconstruction.
 
 ```powershell
 tigrrev decompile-name INPUT.so SYMBOL work/candidate.tg --replay-tpidr-el0
-.\scripts\test-android-tpidr-replay.ps1 -DeviceSerial SERIAL
+.\tools\test-android-tpidr-replay.ps1 -DeviceSerial SERIAL
 ```
 
 The opt-in export requires an exact file-backed, named AArch64 ELF leaf

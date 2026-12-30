@@ -125,9 +125,9 @@ list, because a missing later executable mapping could otherwise turn a valid
 RAM read into a false permission failure or unsafe provenance decision.
 
 The target-specific CLI entry points expose the same read-only operations:
-`apps/cli/windows_memory.tg` supports `read`, `capture`, `capture-code`,
+`cli/windows_memory.tg` supports `read`, `capture`, `capture-code`,
 `code-digest`, `watch-code`, and `regs`, while
-`apps/cli/linux_memory.tg` and `apps/cli/android_memory.tg` support `read`,
+`cli/linux_memory.tg` and `cli/android_memory.tg` support `read`,
 `maps`, and `regs`. They also support `regions`, which only classifies
 executable mappings from `/proc/<pid>/maps`; it does not read process bytes.
 Anonymous, `memfd:` and deleted executable mappings are surfaced as candidates

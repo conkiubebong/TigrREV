@@ -1,9 +1,9 @@
 """Struct-field evidence tests."""
 
-from engine.cfg import build_cfg
-from engine.ir import IrInstruction
-from engine.ssa import build_ssa
-from engine.structs import (infer_struct_fields, render_struct_fields)
+from tigrrev.engine.cfg import build_cfg
+from tigrrev.engine.ir import IrInstruction
+from tigrrev.engine.ssa import build_ssa
+from tigrrev.engine.structs import (infer_struct_fields, render_struct_fields)
 
 
 load: IrInstruction = IrInstruction(0x1000, 4, "memory.load")

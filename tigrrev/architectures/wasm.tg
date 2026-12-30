@@ -1,0 +1,169 @@
+"""Bounded baseline WebAssembly bytecode decoder."""
+
+from tigrrev.formats.wasm_leb import read_wasm_integer, read_wasm_u32
+
+
+class Instruction:
+    address: int
+    size: int
+    mnemonic: str
+    operands: str
+    type_index: int
+    table_index: int
+    memory_operands: int
+    memory_alignment: int
+
+    def __init__(self, address: int, size: int, mnemonic: str,
+                 operands: str, type_index: int = -1, table_index: int = -1) -> None:
+        self.address = address
+        self.size = size
+        self.mnemonic = mnemonic
+        self.operands = operands
+        self.type_index = type_index
+        self.table_index = table_index
+        self.memory_operands = 0
+        self.memory_alignment = -1
+
+
+def invalid(address: int) -> Instruction:
+    return Instruction(address, 0, "invalid", "")
+
+
+def decode_integer_memory(data: list[int], offset: int, address: int, end: int,
+                          opcode: int) -> Instruction:
+    names: list[str] = ["i32.load", "i64.load", "", "", "i32.load8_s", "i32.load8_u",
+                        "i32.load16_s", "i32.load16_u", "i64.load8_s", "i64.load8_u",
+                        "i64.load16_s", "i64.load16_u", "i64.load32_s", "i64.load32_u",
+                        "i32.store", "i64.store", "", "", "i32.store8", "i32.store16",
+                        "i64.store8", "i64.store16", "i64.store32"]
+    natural_alignments: list[int] = [2, 3, 0, 0, 0, 0, 1, 1, 0, 0, 1, 1, 2, 2,
+                                     2, 3, 0, 0, 0, 1, 0, 1, 2]
+    index: int = opcode - 0x28
+    if names[index] == "":
+        return Instruction(address, 1, "byte", str(opcode))
+    alignment, offset_at = read_wasm_u32(data, offset + 1, end)
+    if offset_at < 0 or alignment > natural_alignments[index]:
+        return invalid(address)
+    displacement, next_offset = read_wasm_u32(data, offset_at, end)
+    if next_offset < 0:
+        return invalid(address)
+    result = Instruction(address, next_offset - offset, names[index], "offset=" + str(displacement))
+    result.memory_operands = 1 if opcode < 0x36 else 2
+    result.memory_alignment = alignment
+    return result
+
+
+def decode_one(data: list[int], offset: int, address: int, limit: int = -1) -> Instruction:
+    end: int = len(data) if limit < 0 or limit > len(data) else limit
+    if offset < 0 or offset >= end:
+        return invalid(address)
+    opcode: int = data[offset]
+    if opcode == 0x00:
+        return Instruction(address, 1, "unreachable", "")
+    if opcode == 0x01:
+        return Instruction(address, 1, "nop", "")
+    if opcode == 0x02 or opcode == 0x03 or opcode == 0x04:
+        block_name: str = "block" if opcode == 0x02 else ("loop" if opcode == 0x03 else "if")
+        block_type, block_end = read_wasm_integer(data, offset + 1, end, 33, True)
+        if block_end < 0 or (block_type < 0 and block_end != offset + 2):
+            return invalid(address)
+        block_text: str = "type=" + str(block_type)
+        if block_type == -64:
+            block_text = "void"
+        elif block_type >= -5 and block_type <= -1:
+            numeric_types: list[str] = ["v128", "f64", "f32", "i64", "i32"]
+            block_text = numeric_types[block_type + 5]
+        elif block_type == -16 or block_type == -17:
+            block_text = "funcref" if block_type == -16 else "externref"
+        elif block_type < 0:
+            return invalid(address)
+        return Instruction(address, block_end - offset, block_name, block_text)
+    if opcode == 0x05:
+        return Instruction(address, 1, "else", "")
+    if opcode == 0x0B:
+        return Instruction(address, 1, "end", "")
+    if opcode == 0x0F:
+        return Instruction(address, 1, "return", "")
+    if opcode == 0x1A:
+        return Instruction(address, 1, "drop", "")
+    if opcode == 0x0C or opcode == 0x0D:
+        depth, branch_end = read_wasm_u32(data, offset + 1, end)
+        if branch_end < 0:
+            return invalid(address)
+        return Instruction(address, branch_end - offset, "br" if opcode == 0x0C else "br_if",
+                           str(depth))
+    if opcode == 0x0E:
+        count, cursor = read_wasm_u32(data, offset + 1, end)
+        if cursor < 0 or count >= end - cursor or count > 4096:
+            return invalid(address)
+        depths: list[str] = []
+        for _index in range(count + 1):
+            entry, cursor = read_wasm_u32(data, cursor, end)
+            if cursor < 0:
+                return invalid(address)
+            depths.append(str(entry))
+        return Instruction(address, cursor - offset, "br_table", ", ".join(depths))
+    if opcode == 0x11:
+        type_index, table_at = read_wasm_u32(data, offset + 1, end)
+        if table_at < 0:
+            return invalid(address)
+        table_index, next_offset = read_wasm_u32(data, table_at, end)
+        if next_offset < 0:
+            return invalid(address)
+        return Instruction(address, next_offset - offset, "call_indirect",
+                           "type=" + str(type_index) + ", table=" + str(table_index),
+                           type_index, table_index)
+    if opcode == 0x10 or opcode == 0x20 or opcode == 0x21 or opcode == 0x22:
+        value, next_offset = read_wasm_u32(data, offset + 1, end)
+        if next_offset < 0:
+            return invalid(address)
+        name: str = "local.get" if opcode == 0x20 else "local.set"
+        if opcode == 0x22:
+            name = "local.tee"
+        elif opcode == 0x10:
+            name = "call"
+        return Instruction(address, next_offset - offset, name, str(value))
+    if opcode == 0x41 or opcode == 0x42:
+        signed_bits_count: int = 32 if opcode == 0x41 else 64
+        immediate, next_offset = read_wasm_integer(data, offset + 1, end, signed_bits_count, True)
+        if next_offset < 0:
+            return invalid(address)
+        name = "i32.const" if opcode == 0x41 else "i64.const"
+        return Instruction(address, next_offset - offset, name, str(immediate))
+    if opcode >= 0x45 and opcode <= 0x4F:
+        comparisons: list[str] = ["i32.eqz", "i32.eq", "i32.ne", "i32.lt_s", "i32.lt_u",
+                                  "i32.gt_s", "i32.gt_u", "i32.le_s", "i32.le_u", "i32.ge_s", "i32.ge_u"]
+        return Instruction(address, 1, comparisons[opcode - 0x45], "")
+    arithmetic: str = ""
+    if opcode == 0x6A:
+        arithmetic = "i32.add"
+    elif opcode == 0x6B:
+        arithmetic = "i32.sub"
+    elif opcode == 0x6C:
+        arithmetic = "i32.mul"
+    elif opcode == 0x7C:
+        arithmetic = "i64.add"
+    if arithmetic != "":
+        return Instruction(address, 1, arithmetic, "")
+    if opcode >= 0x28 and opcode <= 0x3E:
+        return decode_integer_memory(data, offset, address, end, opcode)
+    return Instruction(address, 1, "byte", str(opcode))
+
+
+def decode_block(data: list[int], offset: int, address: int,
+                 count: int, max_bytes: int = -1) -> list[Instruction]:
+    result: list[Instruction] = []
+    cursor: int = offset
+    pc: int = address
+    limit: int = len(data)
+    if offset >= 0 and offset < len(data) and max_bytes >= 0 and max_bytes < len(data) - offset:
+        limit = offset + max_bytes
+    for _i in range(count):
+        instruction: Instruction = decode_one(data, cursor, pc, limit)
+        if instruction.size == 0:
+            break
+        step: int = instruction.size
+        result.append(instruction)
+        cursor = cursor + step
+        pc = pc + step
+    return result

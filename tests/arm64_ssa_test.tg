@@ -1,11 +1,11 @@
 """AArch64 CFG/SSA and semantic rendering smoke test."""
 
-from architectures.arm64 import decode_block
-from engine.cfg import build_cfg
-from engine.ir import IrInstruction, lift_arm64_block
-from engine.pseudocode import render_function
-from engine.ssa import SsaFunction, build_ssa
-from engine.types import TypeFact, infer_types
+from tigrrev.architectures.arm64 import decode_block
+from tigrrev.engine.cfg import build_cfg
+from tigrrev.engine.ir import IrInstruction, lift_arm64_block
+from tigrrev.engine.pseudocode import render_function
+from tigrrev.engine.ssa import SsaFunction, build_ssa
+from tigrrev.engine.types import TypeFact, infer_types
 
 
 def test_arm64_ssa() -> None:

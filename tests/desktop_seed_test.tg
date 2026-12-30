@@ -1,7 +1,7 @@
 """Fallback seed contract for stripped native desktop inputs."""
 
-from apps.desktop.model import bounded_entry_seed
-from engine.binary import SectionInfo
+from desktop.model import bounded_entry_seed
+from tigrrev.engine.binary import SectionInfo
 
 
 text: SectionInfo = SectionInfo(".text", 0x1000, 0x3000, 0, 0x2000, 5)

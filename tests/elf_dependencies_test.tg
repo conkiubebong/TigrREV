@@ -1,4 +1,4 @@
-from engine.elf_dependencies import compare_elf_linkage, read_elf_dependencies, render_elf_linkage_comparison
+from tigrrev.engine.elf_dependencies import compare_elf_linkage, read_elf_dependencies, render_elf_linkage_comparison
 
 
 def set_u32(data: list[int], offset: int, value: int) -> None:

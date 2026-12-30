@@ -1,10 +1,10 @@
 """AArch64 to TigrIL lifting tests."""
 
-from architectures.arm64 import decode_block
-from engine.ir import IrInstruction, lift_arm64_block, lift_arm64_instruction
-from architectures.arm64 import Instruction
-from engine.cfg import build_cfg
-from engine.ssa import build_ssa
+from tigrrev.architectures.arm64 import decode_block
+from tigrrev.engine.ir import IrInstruction, lift_arm64_block, lift_arm64_instruction
+from tigrrev.architectures.arm64 import Instruction
+from tigrrev.engine.cfg import build_cfg
+from tigrrev.engine.ssa import build_ssa
 
 
 def test_arm64_lift() -> None:

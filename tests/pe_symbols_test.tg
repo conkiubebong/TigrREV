@@ -1,11 +1,11 @@
 """Synthetic PE export-table parser tests."""
 
-from apps.desktop.model import snapshot_from_bytes
-from engine.binary import BinaryInfo, SectionInfo, inspect_bytes
-from engine.diff import BinaryDiff, diff_bytes
-from engine.symbols import SymbolInfo, parse_symbols
-from engine.unwind import UnwindEvidence, read_unwind_evidence
-from sdk.plugin import PluginOutput, run_plugin
+from desktop.model import snapshot_from_bytes
+from tigrrev.engine.binary import BinaryInfo, SectionInfo, inspect_bytes
+from tigrrev.engine.diff import BinaryDiff, diff_bytes
+from tigrrev.engine.symbols import SymbolInfo, parse_symbols
+from tigrrev.engine.unwind import UnwindEvidence, read_unwind_evidence
+from tigrrev.sdk.plugin import PluginOutput, run_plugin
 
 
 def put_u16(data: list[int], offset: int, value: int) -> None:

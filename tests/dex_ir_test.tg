@@ -1,10 +1,10 @@
 """Bounded Dalvik lifting, register SSA and control-flow joins."""
 
-from engine.dex_ir import DexScalarAnalysis, analyze_dex_scalar
-from engine.dex_tigr import render_dex_tigr
-from engine.symbols import SymbolInfo, parse_symbols
-from engine.tigr_source import TigrSourceResult
-from formats.dex_code import DexCodeItem, read_dex_code_item
+from tigrrev.engine.dex_ir import DexScalarAnalysis, analyze_dex_scalar
+from tigrrev.engine.dex_tigr import render_dex_tigr
+from tigrrev.engine.symbols import SymbolInfo, parse_symbols
+from tigrrev.engine.tigr_source import TigrSourceResult
+from tigrrev.formats.dex_code import DexCodeItem, read_dex_code_item
 from tests.fixtures.dex_native_fixture import (caught_call_fixture, caught_division_fixture, cross_member_dex_fixture,
                                                 local_dex_calls_fixture, locally_rethrown_division_fixture,
                                                 put_word, wide_dex_calls_fixture)

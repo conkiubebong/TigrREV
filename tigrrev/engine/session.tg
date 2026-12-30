@@ -1,0 +1,66 @@
+"""Shared, deterministic analysis index for CLI and desktop consumers."""
+
+from tigrrev.engine.binary import BinaryInfo
+from tigrrev.engine.callgraph import CallGraph, build_call_graph
+from tigrrev.engine.functions import (FunctionInfo, add_function, add_macho_functions, add_symbol_functions,
+                              contains_function, discover_functions)
+from tigrrev.engine.ir import IrInstruction
+from tigrrev.engine.ranges import (FunctionRange, infer_ranges_from_instructions)
+from tigrrev.engine.symbols import SymbolInfo
+from tigrrev.engine.symbols import RelocationInfo
+
+
+class AnalysisSession:
+    """The architecture-neutral part of a loaded analysis pipeline.
+
+    Decoding and lifting remain architecture-specific. Once instructions are
+    lifted to TigrIL, every consumer receives the same function, range and
+    call-graph evidence through this object.
+    """
+
+    functions: list[FunctionInfo]
+    ranges: list[FunctionRange]
+    call_graph: CallGraph
+
+    def __init__(self, functions: list[FunctionInfo],
+                 ranges: list[FunctionRange],
+                 call_graph: CallGraph) -> None:
+        self.functions = functions
+        self.ranges = ranges
+        self.call_graph = call_graph
+
+
+def build_analysis_session(instructions: list[IrInstruction],
+                           info: BinaryInfo,
+                           symbols: list[SymbolInfo],
+                           requested_address: int = 0,
+                           relocations: list[RelocationInfo] = [],
+                           unwind_starts: list[int] = [],
+                           infer_symbol_sizes: bool = True,
+                           computed_targets: dict[int, int] = {}) \
+        -> AnalysisSession:
+    """Build one shared analysis index from lifted instructions and metadata."""
+    functions: list[FunctionInfo] = discover_functions(instructions,
+                                                        info.sections,
+                                                        info.entry,
+                                                        relocations,
+                                                        unwind_starts)
+    if len(info.function_starts) > 0 and len(instructions) > 0:
+        first: int = instructions[0].address
+        last: int = first
+        for instruction in instructions:
+            if instruction.address < first:
+                first = instruction.address
+            if instruction.address > last:
+                last = instruction.address
+        add_macho_functions(functions, info, first, last, True)
+    add_symbol_functions(functions, symbols, info.sections,
+                         infer_symbol_sizes and len(info.function_starts) == 0)
+    if requested_address > 0 and not contains_function(functions,
+                                                        requested_address):
+        add_function(functions, requested_address, "requested", "low")
+    ranges: list[FunctionRange] = infer_ranges_from_instructions(
+        functions, info.sections, instructions, info.function_starts)
+    call_graph: CallGraph = build_call_graph(instructions, functions, symbols,
+                                             relocations, info.sections, computed_targets)
+    return AnalysisSession(functions, ranges, call_graph)

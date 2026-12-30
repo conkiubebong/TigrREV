@@ -1,16 +1,16 @@
 """APK-scoped import ABI parsing and call-site binding tests."""
 
-from architectures.riscv import decode_block
-from architectures.arm64 import decode_block as decode_arm64
-from engine.cfg import build_cfg
-from engine.import_contract import (ApkImportContract, CallAbiEntry, ElfDirectCallContract,
+from tigrrev.architectures.riscv import decode_block
+from tigrrev.architectures.arm64 import decode_block as decode_arm64
+from tigrrev.engine.cfg import build_cfg
+from tigrrev.engine.import_contract import (ApkImportContract, CallAbiEntry, ElfDirectCallContract,
                                     bind_call_abis, parse_apk_import_contract,
                                     parse_elf_direct_call_contract)
-from engine.ir import lift_arm64_block, lift_riscv_block
-from engine.pseudocode import render_instruction_with_symbols
-from engine.ssa import SsaBlock, SsaFunction, SsaInstruction, build_ssa
-from engine.symbols import SymbolInfo
-from engine.tigr_source import render_tigr_source_named_symbols
+from tigrrev.engine.ir import lift_arm64_block, lift_riscv_block
+from tigrrev.engine.pseudocode import render_instruction_with_symbols
+from tigrrev.engine.ssa import SsaBlock, SsaFunction, SsaInstruction, build_ssa
+from tigrrev.engine.symbols import SymbolInfo
+from tigrrev.engine.tigr_source import render_tigr_source_named_symbols
 
 
 def contract_bytes(row: str) -> list[int]:

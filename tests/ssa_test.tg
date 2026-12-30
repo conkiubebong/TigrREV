@@ -1,9 +1,9 @@
 """SSA tests for register versions, join phis, and call boundaries."""
 
-from architectures.x86_64 import decode_block
-from engine.cfg import BasicBlock, ControlFlowGraph, build_cfg
-from engine.ir import IrInstruction, lift_block
-from engine.ssa import SsaFunction, build_ssa
+from tigrrev.architectures.x86_64 import decode_block
+from tigrrev.engine.cfg import BasicBlock, ControlFlowGraph, build_cfg
+from tigrrev.engine.ir import IrInstruction, lift_block
+from tigrrev.engine.ssa import SsaFunction, build_ssa
 
 
 def test_versions_and_phi() -> None:

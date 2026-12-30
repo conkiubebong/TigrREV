@@ -1,9 +1,9 @@
 """Focused tests for conservative ELF/AArch64 JNI evidence."""
 
-from engine.binary import BinaryInfo, SectionInfo
-from engine.jni_evidence import (analyze_jni_evidence, indirect_load_register,
+from tigrrev.engine.binary import BinaryInfo, SectionInfo
+from tigrrev.engine.jni_evidence import (analyze_jni_evidence, indirect_load_register,
                                  indirect_load_slot, safe_pointer)
-from engine.symbols import RelocationInfo, SymbolInfo
+from tigrrev.engine.symbols import RelocationInfo, SymbolInfo
 
 
 def put_u64(data: list[int], offset: int, value: int) -> None:

@@ -1,5 +1,5 @@
-from engine.dex_native import DexNativeDeclaration
-from engine.jni_names import jni_short_name, jni_long_name
+from tigrrev.engine.dex_native import DexNativeDeclaration
+from tigrrev.engine.jni_names import jni_short_name, jni_long_name
 
 
 def test_ascii_jni_name_and_overload_suffix() -> None:

@@ -1,0 +1,173 @@
+"""Conservative ABI signature evidence from lifted TigrIL instructions."""
+
+from tigrrev.engine.ir import IrInstruction
+from tigrrev.engine.abi import call_argument_registers
+
+
+class AbiArgument:
+    register: str
+    type_name: str
+    confidence: str
+    provenance: str
+
+    def __init__(self, register: str, type_name: str, confidence: str,
+                 provenance: str) -> None:
+        self.register = register
+        self.type_name = type_name
+        self.confidence = confidence
+        self.provenance = provenance
+
+
+class AbiSignature:
+    architecture: str
+    convention: str
+    arguments: list[AbiArgument]
+    return_register: str
+    return_type: str
+    return_confidence: str
+
+    def __init__(self, architecture: str) -> None:
+        self.architecture = architecture
+        self.convention = ""
+        self.arguments = []
+        self.return_register = "unknown"
+        self.return_type = "unknown"
+        self.return_confidence = "unknown"
+
+
+def abi_registers(architecture: str, convention: str = "") -> list[str]:
+    return call_argument_registers(architecture, convention)
+
+
+def return_register(architecture: str) -> str:
+    if architecture == "arm64":
+        return "x0"
+    if architecture == "arm32" or architecture == "thumb":
+        return "r0"
+    if architecture == "riscv":
+        return "x10"
+    return "rax"
+
+
+def contains(values: list[str], value: str) -> bool:
+    for item in values:
+        if item == value:
+            return True
+    return False
+
+
+def register_used_as_memory_base(instructions: list[IrInstruction],
+                                 register: str, start: int, stop: int) -> bool:
+    for index in range(start, stop):
+        instruction: IrInstruction = instructions[index]
+        for memory in instruction.memory_reads:
+            if memory.find("[" + register) >= 0:
+                return True
+        for memory_write in instruction.memory_writes:
+            if memory_write.find("[" + register) >= 0:
+                return True
+    return False
+
+
+def infer_argument_type(instructions: list[IrInstruction],
+                        register: str, start: int, stop: int) -> str:
+    if register_used_as_memory_base(instructions, register, start, stop):
+        return "ptr"
+    for index in range(start, stop):
+        instruction: IrInstruction = instructions[index]
+        if instruction.opcode == "address.make" and register in instruction.writes:
+            return "ptr"
+    for index_read in range(start, stop):
+        instruction_read: IrInstruction = instructions[index_read]
+        if register in instruction_read.reads:
+            return "i64"
+    return "unknown"
+
+
+def infer_abi_signature(instructions: list[IrInstruction],
+                        architecture: str, start: int = 0,
+                        stop: int = -1, convention: str = "") -> AbiSignature:
+    """Infer ABI facts from the borrowed instruction window [start, stop)."""
+    if start < 0:
+        start = 0
+    if stop == -1 or stop > len(instructions):
+        stop = len(instructions)
+    result: AbiSignature = AbiSignature(architecture)
+    result.convention = convention
+    registers: list[str] = abi_registers(architecture, convention)
+    written: list[str] = []
+    used: list[str] = []
+    for index in range(start, stop):
+        instruction: IrInstruction = instructions[index]
+        for register in registers:
+            if register in instruction.reads and not contains(written, register):
+                if not contains(used, register):
+                    used.append(register)
+        for register_written in instruction.writes:
+            if contains(registers, register_written) \
+                    and not contains(written, register_written):
+                written.append(register_written)
+    for register in registers:
+        if contains(used, register):
+            type_name: str = infer_argument_type(instructions, register,
+                                                 start, stop)
+            confidence: str = "medium" if type_name != "unknown" else "low"
+            provenance: str = "pre-write ABI use"
+            result.arguments.append(AbiArgument(register, type_name,
+                                                confidence, provenance))
+    result.return_register = return_register(architecture)
+    for index_return in range(start, stop):
+        instruction_return: IrInstruction = instructions[index_return]
+        if instruction_return.opcode == "control.return" \
+                and contains(instruction_return.reads, result.return_register):
+            result.return_type = "ptr" if register_used_as_memory_base(
+                instructions, result.return_register, start, stop) else "i64"
+            result.return_confidence = "medium"
+    return result
+
+
+def apply_known_abi_contract(signature: AbiSignature, name: str) -> None:
+    """Add an exact, caller-supplied ABI contract without hiding raw evidence."""
+    if name != "JNI_OnLoad" and name != "JNI_OnUnload":
+        return
+    registers: list[str] = abi_registers(signature.architecture, signature.convention)
+    if len(registers) < 2:
+        return
+    required: list[str] = [registers[0], registers[1]]
+    for register in required:
+        found: bool = False
+        for argument in signature.arguments:
+            if argument.register == register:
+                argument.type_name = "ptr"
+                argument.confidence = "high"
+                argument.provenance = "JNI entry-point ABI contract: " + name
+                found = True
+        if not found:
+            signature.arguments.append(AbiArgument(
+                register, "ptr", "high",
+                "JNI entry-point ABI contract: " + name))
+    signature.return_register = return_register(signature.architecture)
+    signature.return_type = "int" if name == "JNI_OnLoad" else "void"
+    signature.return_confidence = "high"
+    # Keep the two mandatory JNI parameters in ABI order even when raw
+    # evidence discovered x1 before the contract added x0.
+    if len(signature.arguments) >= 2:
+        if signature.arguments[0].register == required[1] \
+                and signature.arguments[1].register == required[0]:
+            signature.arguments[0].register = required[0]
+            signature.arguments[1].register = required[1]
+
+
+def render_abi_signature(signature: AbiSignature) -> str:
+    lines: list[str] = ["architecture=" + signature.architecture]
+    if signature.convention != "":
+        lines.append("calling_convention=" + signature.convention)
+    for argument in signature.arguments:
+        lines.append("argument=" + argument.register + " type="
+                     + argument.type_name + " confidence="
+                     + argument.confidence + " provenance="
+                     + argument.provenance)
+    lines.append("return=" + signature.return_register + " type="
+                 + signature.return_type + " confidence="
+                 + signature.return_confidence)
+    return "\n".join(lines)

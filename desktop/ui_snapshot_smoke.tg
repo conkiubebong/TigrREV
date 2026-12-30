@@ -1,0 +1,258 @@
+"""Headless test for DaoMaiUI v0.3.7's read-only snapshot contract."""
+
+from daomaiui.core.context import Ui
+from daomaiui.core.types import UiInput, DUI_BTN_PRIMARY, DUI_KEY_DOWN, DUI_KEY_ESCAPE, DUI_KEY_RIGHT, DUI_KEY_UP
+from daomaiui.debug.snapshot import dui_debug_snapshot
+from daomaiui.render.raster import UiFramebuffer, dui_render
+from daomaiui.text.labels import dui_hash_int, dui_hash_str
+from desktop.shell import (ShellState, draw_shell_frame, WORKSPACE_BYTES, WORKSPACE_CODE,
+                                WORKSPACE_REFERENCES)
+from desktop.model import AnalysisSnapshot
+
+
+ui = Ui()
+ui.inspect = True
+inp = UiInput()
+inp.screen_w = 1280
+inp.screen_h = 800
+state = ShellState()
+state.tab_paths = ["snapshot-fixture.so"]
+state.cfg_lines = ["block_4096 -> 4120"]
+state.call_lines = ["4096 -> 8192 [indirect-ssa-candidate confidence=medium]"]
+state.abi_lines = ["architecture=arm64",
+                   "argument=x0 type=ptr confidence=high"]
+state.memory_lines = ["Live process: not attached"]
+state.knowledge_lines = ["static-triage -> inspect bounded format and section evidence"]
+draw_shell_frame(ui, inp, state)
+snapshot = dui_debug_snapshot(ui)
+assert snapshot.find('"widgets"') >= 0
+assert snapshot.find('"texts"') >= 0
+assert snapshot.find("Function Explorer") >= 0
+assert snapshot.find("RE Skills") >= 0
+assert snapshot.find("ABI Evidence") >= 0
+assert snapshot.find("SSA = computed candidate") < 0
+assert snapshot.find("argument=x0 type=ptr") >= 0
+assert len(ui.draw.cmds) > 0
+
+
+def replay_frame(ui: Ui, input_state: UiInput, shell: ShellState) -> None:
+    draw_shell_frame(ui, input_state, shell)
+    input_state.frame_done()
+
+
+def test_macho_slice_control() -> None:
+    view: Ui = Ui()
+    view.inspect = True
+    input_state: UiInput = UiInput()
+    input_state.screen_w = 1280
+    input_state.screen_h = 800
+    shell: ShellState = ShellState()
+    shell.file_name = "universal.macho"
+    shell.machine = "universal"
+    shell.slice_choices = ["Choose an architecture", "0 · x86-64", "1 · arm64"]
+    replay_frame(view, input_state, shell)
+    widget_index: int = view.kinds.index("combo")
+    assert widget_index >= 0, "slice selector missing"
+    widget_id: int = view.kind_ids[widget_index]
+    hit: int = 0
+    while hit < len(view.hits) and view.hits[hit] != widget_id:
+        hit = hit + 6
+    assert hit < len(view.hits), "slice selector has no visible hit bounds"
+    input_state.pointer_move(view.hits[hit + 1] + 5, view.hits[hit + 2] + 5)
+    input_state.pointer_button(DUI_BTN_PRIMARY, True)
+    replay_frame(view, input_state, shell)
+    input_state.pointer_button(DUI_BTN_PRIMARY, False)
+    replay_frame(view, input_state, shell)
+    assert view.focus_id == widget_id, "click did not focus slice selector"
+    assert view.popup_id != 0, "selector click did not open the list"
+    replay_frame(view, input_state, shell)
+    assert dui_debug_snapshot(view).find("1 · arm64") >= 0, "open list does not show arm64"
+    input_state.key(DUI_KEY_ESCAPE, True)
+    replay_frame(view, input_state, shell)
+    assert shell.action == "", "Escape should keep the current slice"
+    input_state.key(DUI_KEY_DOWN, True)
+    replay_frame(view, input_state, shell)
+    assert shell.action == "slice:0", "Down should select the first slice"
+    shell.selected_slice = 0
+    input_state.key(DUI_KEY_DOWN, True)
+    replay_frame(view, input_state, shell)
+    assert shell.action == "slice:1", "Down should select the second slice"
+    shell.selected_slice = 1
+    replay_frame(view, input_state, shell)
+    assert dui_debug_snapshot(view).find('"value_text":"1 · arm64"') >= 0, "arm64 selection missing from snapshot"
+    input_state.key(DUI_KEY_UP, True)
+    replay_frame(view, input_state, shell)
+    assert shell.action == "slice:0", "Up should select the first slice"
+
+
+test_macho_slice_control()
+
+
+def click_widget(ui: Ui, input_state: UiInput, shell: ShellState, button: int) -> None:
+    hit: int = 0
+    while hit < len(ui.hits) and ui.hits[hit] != button:
+        hit = hit + 6
+    assert hit < len(ui.hits)
+    input_state.pointer_move(ui.hits[hit + 1] + 5, ui.hits[hit + 2] + 5)
+    input_state.pointer_button(DUI_BTN_PRIMARY, True)
+    replay_frame(ui, input_state, shell)
+    input_state.pointer_button(DUI_BTN_PRIMARY, False)
+    replay_frame(ui, input_state, shell)
+
+
+def click_button(ui: Ui, input_state: UiInput, shell: ShellState, label: str) -> None:
+    click_widget(ui, input_state, shell, ui.make_id(label))
+
+
+def click_workspace_tab(ui: Ui, input_state: UiInput, shell: ShellState, label: str) -> None:
+    tab: int = dui_hash_int(dui_hash_str(ui.make_id("Workspace views"), label), 0)
+    click_widget(ui, input_state, shell, tab)
+
+
+click_workspace_tab(ui, inp, state, "References")
+assert state.workspace_view == WORKSPACE_REFERENCES
+snapshot = dui_debug_snapshot(ui)
+assert "SSA = computed candidate" in snapshot and "argument=x0 type=ptr" not in snapshot
+click_workspace_tab(ui, inp, state, "Code")
+assert state.workspace_view == WORKSPACE_CODE
+snapshot = dui_debug_snapshot(ui)
+assert "argument=x0 type=ptr" in snapshot and "SSA = computed candidate" not in snapshot
+inp.key(DUI_KEY_RIGHT, True)
+replay_frame(ui, inp, state)
+assert state.workspace_view == WORKSPACE_REFERENCES
+
+
+def test_comparison_control() -> None:
+    view: Ui = Ui()
+    view.inspect = True
+    input_state: UiInput = UiInput()
+    input_state.screen_w = 1280
+    input_state.screen_h = 800
+    shell: ShellState = ShellState()
+    shell.tab_paths = ["baseline.elf", "updated.elf"]
+    shell.active_tab = 1
+    replay_frame(view, input_state, shell)
+    assert "Compare tabs" in dui_debug_snapshot(view)
+    click_button(view, input_state, shell, "Compare tabs")
+    assert shell.comparing and shell.compare_left == 0 and shell.compare_right == 1
+    replay_frame(view, input_state, shell)
+    assert "Binary comparison" in dui_debug_snapshot(view)
+    click_button(view, input_state, shell, "Run comparison")
+    assert shell.action == "compare"
+    shell.comparison.left = "baseline.elf"
+    shell.comparison.right = "updated.elf"
+    shell.comparison.status = "Image bytes different"
+    shell.comparison.rows = ["Section · .text · changed"]
+    shell.comparison.pages = 2
+    replay_frame(view, input_state, shell)
+    snapshot: str = dui_debug_snapshot(view)
+    assert "Section · .text · changed" in snapshot
+    assert "Image bytes different" in snapshot
+    assert "Page 1 of 2" in snapshot
+    click_button(view, input_state, shell, "Next page")
+    assert shell.action == "compare-page" and shell.compare_page == 1
+    assert not ("Section · .text · changed" in dui_debug_snapshot(view))
+    shell.comparison.rows = ["Section · .data · changed"]
+    replay_frame(view, input_state, shell)
+    assert "Page 2 of 2" in dui_debug_snapshot(view)
+    assert "Section · .data · changed" in dui_debug_snapshot(view)
+    shell.compare_busy = True
+    replay_frame(view, input_state, shell)
+    assert "Cancel comparison" in dui_debug_snapshot(view)
+    assert "Comparing binaries" in dui_debug_snapshot(view)
+    click_button(view, input_state, shell, "Cancel comparison")
+    assert shell.action == "compare-cancel" and len(shell.comparison.rows) == 0
+    shell.compare_busy = False
+    replay_frame(view, input_state, shell)
+    assert "Comparison cancelled" in dui_debug_snapshot(view)
+    shell.compare_busy = True
+    click_button(view, input_state, shell, "Back to analysis")
+    assert shell.action == "compare-cancel" and not shell.comparing and shell.active_tab == 1
+
+
+def test_string_hex_control() -> None:
+    view: Ui = Ui()
+    view.inspect = True
+    input_state: UiInput = UiInput()
+    input_state.screen_w = 900
+    input_state.screen_h = 720
+    shell: ShellState = ShellState()
+    fixture: AnalysisSnapshot = AnalysisSnapshot()
+    fixture.hex_lines = ["4096: C3"]
+    for index in range(10):
+        fixture.strings_lines.append("file+" + str(64 + index * 4) + "  String " + str(index))
+        fixture.string_hex_previews.append("file+" + str(64 + index * 4) + ": 41 42 43 44")
+    shell.apply_snapshot(fixture)
+    replay_frame(view, input_state, shell)
+    click_workspace_tab(view, input_state, shell, "Bytes")
+    assert shell.workspace_view == WORKSPACE_BYTES
+    assert "4096: C3" in dui_debug_snapshot(view), "function bytes are missing"
+    widget_id: int = view.kind_ids[view.kinds.index("combo")]
+    hit: int = 0
+    while hit < len(view.hits) and view.hits[hit] != widget_id:
+        hit = hit + 6
+    assert hit < len(view.hits), "hex source has no hit target"
+    input_state.pointer_move(view.hits[hit + 1] + 5, view.hits[hit + 2] + 5)
+    input_state.pointer_button(DUI_BTN_PRIMARY, True)
+    replay_frame(view, input_state, shell)
+    input_state.pointer_button(DUI_BTN_PRIMARY, False)
+    replay_frame(view, input_state, shell)
+    assert view.focus_id == widget_id and view.popup_id != 0, "hex source did not open"
+    replay_frame(view, input_state, shell)
+    assert "file+64  String 0" in dui_debug_snapshot(view), "first string missing from menu"
+    input_state.key(DUI_KEY_ESCAPE, True)
+    replay_frame(view, input_state, shell)
+    input_state.key(DUI_KEY_DOWN, True)
+    replay_frame(view, input_state, shell)
+    assert shell.hex_choice == 1 and "file+64: 41 42 43 44" in dui_debug_snapshot(view), "wrong selected bytes"
+    click_button(view, input_state, shell, "Next strings")
+    assert shell.string_page == 1 and shell.hex_choice == 0, "next page failed"
+    replay_frame(view, input_state, shell)
+    assert "Strings 2 / 2" in dui_debug_snapshot(view), "second page missing"
+    new_image: AnalysisSnapshot = AnalysisSnapshot()
+    new_image.hex_lines = ["8192: C3"]
+    shell.apply_snapshot(new_image)
+    replay_frame(view, input_state, shell)
+    assert shell.string_page == 0 and shell.hex_choice == 0
+    assert "8192: C3" in dui_debug_snapshot(view)
+    assert not ("file+64: 41 42 43 44" in dui_debug_snapshot(view))
+
+
+def test_workspace_theme_switching() -> None:
+    view: Ui = Ui()
+    view.inspect = True
+    input_state: UiInput = UiInput()
+    input_state.screen_w = 900
+    input_state.screen_h = 720
+    shell: ShellState = ShellState()
+    shell.tab_paths = ["baseline.elf", "modified.elf"]
+    shell.function_query = "entry"
+    shell.function_filter_input = "entry"
+    original_background: int = view.style.col_window
+    original_text: int = view.style.col_text
+    original_spacing: int = view.style.spacing_pt
+    replay_frame(view, input_state, shell)
+    click_button(view, input_state, shell, "Light theme")
+    assert shell.light_theme and view.style.col_window != original_background
+    assert view.style.col_text != original_text and view.style.spacing_pt == original_spacing
+    replay_frame(view, input_state, shell)
+    fb = UiFramebuffer()
+    fb.resize(900, 720)
+    dui_render(fb, view.draw)
+    assert fb.pix[0] == view.style.col_window
+    assert "Dark theme" in dui_debug_snapshot(view)
+    click_button(view, input_state, shell, "Compare tabs")
+    replay_frame(view, input_state, shell)
+    assert shell.comparing and shell.light_theme
+    click_button(view, input_state, shell, "Dark theme")
+    replay_frame(view, input_state, shell)
+    assert shell.comparing and not shell.light_theme
+    assert view.style.col_window == original_background and view.style.col_text == original_text
+    click_button(view, input_state, shell, "Back to analysis")
+    assert shell.function_query == "entry" and len(shell.tab_paths) == 2
+
+
+test_comparison_control()
+test_string_hex_control()
+test_workspace_theme_switching()
+print("TigrRev DaoMaiUI snapshot smoke: ok")

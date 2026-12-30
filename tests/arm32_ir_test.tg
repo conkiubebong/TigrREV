@@ -1,11 +1,11 @@
 """ARM32 to TigrIL lifting tests."""
 
-from architectures.arm32 import Instruction
-from engine.cfg import build_cfg
-from engine.ir import lift_arm32_block
-from engine.pseudocode import render_function
-from engine.ssa import build_ssa
-from engine.tigr_source import render_tigr_source
+from tigrrev.architectures.arm32 import Instruction
+from tigrrev.engine.cfg import build_cfg
+from tigrrev.engine.ir import lift_arm32_block
+from tigrrev.engine.pseudocode import render_function
+from tigrrev.engine.ssa import build_ssa
+from tigrrev.engine.tigr_source import render_tigr_source
 
 
 instructions: list[Instruction] = [

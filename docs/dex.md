@@ -203,7 +203,7 @@ the repository's checked integer ABI.
 ### Replay narrow integer methods against the JVM
 
 ```powershell
-.\scripts\test-dex-narrow-scalars.ps1 -D8Jar 'C:\Android\build-tools\35.0.0\lib\d8.jar' -JdkBin 'C:\Java\jdk\bin' -RunLinuxTarget
+.\tools\test-dex-narrow-scalars.ps1 -D8Jar 'C:\Android\build-tools\35.0.0\lib\d8.jar' -JdkBin 'C:\Java\jdk\bin' -RunLinuxTarget
 ```
 
 This test assembles the Java fixture to DEX and compares the exported Tigr

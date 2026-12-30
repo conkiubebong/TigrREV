@@ -1,5 +1,5 @@
 $ErrorActionPreference = "Stop"
-$benchmark = Join-Path $PSScriptRoot "..\scripts\benchmark.ps1"
+$benchmark = Join-Path $PSScriptRoot "..\tools\benchmark.ps1"
 
 function Assert-InvalidBenchmarkOption([string[]]$arguments, [string]$message) {
     $previousPreference = $ErrorActionPreference

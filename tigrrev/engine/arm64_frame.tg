@@ -1,0 +1,373 @@
+"""Verify the encoded AArch64 instructions used in scalar reconstruction."""
+
+from tigrrev.engine.binary import read_u32
+from tigrrev.engine.cfg import is_branch
+from tigrrev.engine.ir import arm64_stack_slot
+from tigrrev.engine.pseudocode import arm64_cmp_condition
+from tigrrev.engine.ssa import SsaBlock, SsaFunction, SsaInstruction, apply_stack_local_promotion, arm64_cmp_index
+from tigrrev.engine.symbols import SymbolInfo
+
+
+def arm64_scalar_register_word(word: int) -> bool:
+    if word == 0xD503201F:
+        return True
+    move_wide: int = word & 0x7F800000
+    if move_wide == 0x12800000 or move_wide == 0x52800000 or move_wide == 0x72800000:
+        # MOVN/MOVZ/MOVK only write a register. W forms have two halfword lanes.
+        return (word & 31) <= 17 and ((word & 0x80000000) != 0 or (word & 0x00400000) == 0)
+    if (word & 0x3F800000) == 0x11000000:
+        # Register 31 in the immediate form denotes SP, not the zero register.
+        return (word & 31) <= 17 and ((word >> 5) & 31) <= 17
+    if (word & 0x3FE00000) == 0x0B200000:
+        # Rn and Rd may encode SP in this form, while Rm may encode ZR.
+        extended_source: int = (word >> 16) & 31
+        return (word & 31) <= 17 and ((word >> 5) & 31) <= 17 \
+            and (extended_source <= 17 or extended_source == 31) and ((word >> 10) & 7) <= 4
+    shifted_arithmetic: bool = (word & 0x3F200000) == 0x0B000000
+    logical: int = word & 0x7F000000
+    if not shifted_arithmetic and logical != 0x0A000000 and logical != 0x2A000000 and logical != 0x4A000000:
+        return False
+    if shifted_arithmetic and ((word >> 22) & 3) == 3:
+        return False
+    if (word & 0x80000000) == 0 and (word & 0x8000) != 0:
+        return False
+    # Sources may also be the zero register. Preserve the scalar ABI by
+    # allowing writes only to argument and scratch registers.
+    first: int = (word >> 5) & 31
+    second: int = (word >> 16) & 31
+    return (word & 31) <= 17 and (first <= 17 or first == 31) \
+        and (second <= 17 or second == 31)
+
+
+def exact_named_function(symbols: list[SymbolInfo], name: str, address: int,
+                         size: int) -> bool:
+    found: bool = False
+    for symbol in symbols:
+        if symbol.defined and symbol.kind == "func" and symbol.name == name \
+                and symbol.address == address:
+            if symbol.size != size:
+                return False
+            found = True
+    return found
+
+
+def arm64_private_stack_access(word: int, frame_size: int, item: SsaInstruction,
+                               saved_offset: int) -> bool:
+    """Validate effective byte range and transfer against the encoded instruction."""
+    width: int = 1 << ((word >> 30) & 3)
+    base: int = (word >> 5) & 31
+    if base != 31 and (saved_offset < 0 or base != 29):
+        return False
+    offset: int = 0
+    if (word & 0x3F000000) == 0x39000000:
+        offset = ((word >> 10) & 4095) * width
+    elif (word & 0x3F200C00) == 0x38000000:
+        offset = (word >> 12) & 511
+        if offset >= 256:
+            offset = offset - 512
+    else:
+        return False
+    physical: int = offset + saved_offset if base == 29 else offset
+    if (word & 31) > 17 or physical % width != 0 or physical < 0 or physical > frame_size - width \
+            or (saved_offset >= 0 and physical < saved_offset + 16 and physical + width > saved_offset) \
+            or "width=" + str(width * 8) not in item.effects:
+        return False
+    slot: str = arm64_stack_slot(offset)
+    if base == 29:
+        slot = "memory[x29]" if offset == 0 else "memory[x29, #" + str(offset) + "]"
+    operation: int = (word >> 22) & 3
+    if operation == 0 and item.opcode == "memory.store":
+        return len(item.memory_writes) == 1 and item.memory_writes[0] == slot
+    signed_load: bool = (operation == 2 and width <= 4) or (operation == 3 and width <= 2)
+    if (operation != 1 and not signed_load) or item.opcode != "memory.load" \
+            or signed_load != ("sign_extend" in item.effects) \
+            or (width < 8 and (operation != 2) != ("arm64_w_load" in item.effects)) \
+            or len(item.memory_reads) != 1 or item.memory_reads[0] != slot \
+            or len(item.memory_values) != 1:
+        return False
+    value: str = item.memory_values[0]
+    return value != "undef" and not value.startswith("memory_")
+
+
+def arm64_stack_pair_width(word: int) -> int:
+    encoding: int = word & 0xFE0003E0
+    if encoding == 0xA80003E0:
+        return 8
+    return 4 if encoding == 0x280003E0 else 0
+
+
+def arm64_stack_pair_delta(word: int, width: int) -> int:
+    immediate: int = (word >> 15) & 127
+    return (immediate - 128 if immediate >= 64 else immediate) * width
+
+
+def arm64_private_stack_pair(word: int, frame_size: int, item: SsaInstruction, mode: int,
+                             saved_offset: int, link_pair: bool) -> bool:
+    # Writeback is accepted only for the verified frame endpoints.
+    load: bool = item.opcode == "stack.restore"
+    width: int = arm64_stack_pair_width(word)
+    if width == 0 or load != ((word & 0x00400000) != 0) or ((word >> 23) & 3) != mode:
+        return False
+    first: int = word & 31
+    second: int = (word >> 10) & 31
+    if link_pair:
+        if width != 8 or first != 29 or second != 30:
+            return False
+    elif (first > 17 and first != 31) or (second > 17 and second != 31):
+        return False
+    delta: int = arm64_stack_pair_delta(word, width)
+    offset: int = delta
+    if mode == 3:
+        if load or delta != -frame_size or "writeback=pre" not in item.effects:
+            return False
+        offset = 0
+    elif mode == 1:
+        if not load or delta != frame_size or "writeback=" + str(delta) not in item.effects:
+            return False
+        offset = 0
+    if offset < 0 or offset > frame_size - 2 * width:
+        return False
+    if link_pair and offset != saved_offset:
+        return False
+    if not link_pair and saved_offset >= 0 \
+            and offset < saved_offset + 16 and offset + 2 * width > saved_offset:
+        return False
+    if "width=" + str(width * 8) not in item.effects:
+        return False
+    encoded_offset: int = delta if mode == 3 else offset
+    first_slot: str = arm64_stack_slot(encoded_offset)
+    second_slot: str = arm64_stack_slot(encoded_offset + width)
+    if load:
+        if first == second or first == 31 or second == 31 or "arm64_stack_pair_load" not in item.effects \
+                or len(item.memory_values) != 2 or len(item.memory_lane_shifts) != 2 \
+                or len(item.writes) != (3 if mode == 1 else 2) \
+                or (width == 4) != ("arm64_w_load" in item.effects):
+            return False
+        for value in item.memory_values:
+            if value == "undef" or value.startswith("memory_"):
+                return False
+        if link_pair and (item.memory_values[0] != "frame_entry" or item.memory_values[1] != "return_link" \
+                or item.memory_lane_shifts[0] != 0 or item.memory_lane_shifts[1] != 0):
+            return False
+        return len(item.memory_reads) == 2 and item.memory_reads[0] == first_slot and item.memory_reads[1] == second_slot
+    return "arm64_stack_pair" in item.effects and len(item.memory_writes) == 2 \
+        and item.memory_writes[0] == first_slot and item.memory_writes[1] == second_slot
+
+
+def count_arm64_store_arguments(item: SsaInstruction, lanes: int, observed: int) -> int:
+    for lane in range(min(lanes, len(item.reads))):
+        value: str = item.reads[lane]
+        if len(value) == 6 and value.startswith("arg_x") and value[5] >= "0" and value[5] <= "7":
+            observed = max(observed, ord(value[5]) - ord("0") + 1)
+    return observed
+
+
+def arm64_frame_release_index(data: list[int], offset: int, count: int, frame_size: int) -> int:
+    # A register-only suffix may follow SP restoration, such as arithmetic on the restored pair.
+    for index in range(count - 2, 0, -1):
+        word: int = read_u32(data, offset + index * 4)
+        if word == (0x910003FF | (frame_size << 10)) or (arm64_stack_pair_width(word) > 0 \
+                and ((word >> 23) & 3) == 1 and (word & 0x00400000) != 0):
+            return index
+        if not arm64_scalar_register_word(word):
+            return -1
+    return -1
+
+
+def arm64_frame_edge(function: SsaFunction, indices: dict[int, int], counts: list[int],
+                     source: int, target: int) -> bool:
+    if target not in indices:
+        return False
+    target_index: int = indices[target]
+    if target_index <= source and (target_index < source - 1 \
+            or function.blocks[target_index].arm64_loop_back != function.blocks[source].start):
+        return False
+    if function.blocks[source].start not in function.blocks[target_index].predecessors:
+        return False
+    counts[target_index] = counts[target_index] + 1
+    return True
+
+
+def index_arm64_private_frame(function: SsaFunction, count: int, blocks: list[int],
+                              positions: list[int]) -> bool:
+    starts: dict[int, int] = {}
+    expected: list[int] = []
+    for index in range(len(function.blocks)):
+        block = function.blocks[index]
+        if len(block.instructions) == 0 or block.start != function.entry + len(blocks) * 4:
+            return False
+        starts[block.start] = index
+        expected.append(0)
+        for position in range(len(block.instructions)):
+            if block.instructions[position].address != function.entry + len(blocks) * 4:
+                return False
+            blocks.append(index)
+            positions.append(position)
+    if len(blocks) != count:
+        return False
+    for index in range(len(function.blocks)):
+        block = function.blocks[index]
+        tail: SsaInstruction = block.instructions[len(block.instructions) - 1]
+        if index == len(function.blocks) - 1:
+            if tail.opcode != "control.return":
+                return False
+            break
+        branch: bool = is_branch(tail.opcode)
+        if branch or tail.opcode == "control.jump":
+            if not arm64_frame_edge(function, starts, expected, index, tail.target):
+                return False
+        if tail.opcode != "control.jump":
+            fallthrough: int = function.blocks[index + 1].start
+            if (not branch or tail.target != fallthrough) \
+                    and not arm64_frame_edge(function, starts, expected, index, fallthrough):
+                return False
+    for index in range(len(function.blocks)):
+        block = function.blocks[index]
+        if len(block.predecessors) != expected[index]:
+            return False
+        forward_entry: bool = index == 0
+        for predecessor in block.predecessors:
+            if predecessor < block.start:
+                forward_entry = True
+        if not forward_entry:
+            return False
+    return len(function.blocks) > 0
+
+
+def arm64_private_compare(word: int, item: SsaInstruction) -> bool:
+    if item.opcode != "flags.compare" or "arm64_cmp" not in item.effects \
+            or "unmodeled_compare_operand" in item.effects:
+        return False
+    first: int = (word >> 5) & 31
+    if (word & 0x7F80001F) == 0x7100001F:
+        return first <= 17
+    if (word & 0x7F20001F) != 0x6B00001F or ((word >> 22) & 3) == 3 \
+            or ((word & 0x80000000) == 0 and (word & 0x8000) != 0):
+        return False
+    second: int = (word >> 16) & 31
+    return (first <= 17 or first == 31) and (second <= 17 or second == 31)
+
+
+def arm64_private_frame_branch(word: int, block: SsaBlock, item: SsaInstruction, release_address: int) -> bool:
+    # Backward jumps have already been restricted to proven loop latches.
+    if item.target > release_address:
+        return False
+    if item.opcode == "control.jump":
+        delta: int = word & 0x03FFFFFF
+        if delta >= 0x02000000:
+            delta = delta - 0x04000000
+        return (word & 0xFC000000) == 0x14000000 \
+            and item.target - item.address == delta * 4
+    displacement: int = (word >> 5) & 0x7FFFF
+    if displacement >= 0x40000:
+        displacement = displacement - 0x80000
+    if item.target - item.address != displacement * 4 \
+            or (item.target <= item.address and (item.target != block.start or block.arm64_loop_back != block.start)):
+        return False
+    if (word & 0xFF000010) == 0x54000000:
+        conditions: list[str] = ["eq", "ne", "cs", "cc", "mi", "pl", "vs", "vc",
+                                 "hi", "ls", "ge", "lt", "gt", "le", "al", "nv"]
+        if len(item.reads) != 0 or item.condition != conditions[word & 15]:
+            return False
+        producer: int = arm64_cmp_index(block, item)
+        return producer >= 0 and arm64_cmp_condition(block.instructions[producer], item.condition) != ""
+    nonzero: bool = (word & 0x01000000) != 0
+    return (word & 0x7E000000) == 0x34000000 and (word & 31) <= 17 \
+        and item.opcode == ("control.branch_nonzero" if nonzero else "control.branch_zero") \
+        and len(item.reads) == 1 and item.reads[0] != "undef"
+
+
+def promote_arm64_private_stack(data: list[int], offset: int, size: int,
+                                function: SsaFunction, name: str, symbols: list[SymbolInfo]) -> int:
+    """Promote a proven frame and return its observed incoming store-argument count."""
+    if size < 12 or size % 4 != 0 or function.entry % 4 != 0 \
+            or not exact_named_function(symbols, name, function.entry, size):
+        return -1
+    count: int = size // 4
+    blocks: list[int] = []
+    positions: list[int] = []
+    if not index_arm64_private_frame(function, count, blocks, positions):
+        return -1
+    allocate: int = read_u32(data, offset)
+    allocate_pair: bool = (allocate & 0xFFC003FF) != 0xD10003FF
+    frame_size: int = (allocate >> 10) & 4095
+    if allocate_pair:
+        frame_size = -arm64_stack_pair_delta(allocate, arm64_stack_pair_width(allocate))
+    if frame_size <= 0 or frame_size % 16 != 0 \
+            or read_u32(data, offset + size - 4) != 0xD65F03C0:
+        return -1
+    release_index: int = arm64_frame_release_index(data, offset, count, frame_size)
+    if release_index < 0:
+        return -1
+    release_pair: bool = read_u32(data, offset + release_index * 4) != (0x910003FF | (frame_size << 10))
+    if (allocate_pair and function.blocks[0].instructions[0].opcode != "stack.save") \
+            or (release_pair and function.blocks[blocks[release_index]].instructions[positions[release_index]].opcode != "stack.restore"):
+        return -1
+    saved_offset: int = -1
+    link_save: int = -1
+    link_restore: int = -1
+    bind_index: int = -1
+    if allocate_pair and (allocate & 31) == 29 and ((allocate >> 10) & 31) == 30:
+        if release_index <= 1 or not release_pair or read_u32(data, offset + 4) != 0x910003FD:
+            return -1
+        saved_offset = 0
+        link_save = 0
+        link_restore = release_index
+        bind_index = 1
+    elif not allocate_pair:
+        save_word: int = read_u32(data, offset + 4)
+        if (save_word & 0xFFC07FFF) == 0xA9007BFD:
+            saved_offset = arm64_stack_pair_delta(save_word, 8)
+            if release_pair or release_index <= 3 or saved_offset < 0 \
+                    or read_u32(data, offset + 8) != (0x910003FD | (saved_offset << 10)) \
+                    or read_u32(data, offset + (release_index - 1) * 4) != (save_word | 0x00400000):
+                return -1
+            link_save = 1
+            link_restore = release_index - 1
+            bind_index = 2
+    branch_limit: int = link_restore if link_restore >= 0 else release_index
+    has_load: bool = False
+    preserved_arguments: int = 0
+    for index in range(0 if allocate_pair else 1, release_index + 1 if release_pair else release_index):
+        word: int = read_u32(data, offset + index * 4)
+        block = function.blocks[blocks[index]]
+        item: SsaInstruction = block.instructions[positions[index]]
+        if item.opcode == "control.jump" or is_branch(item.opcode):
+            if positions[index] != len(block.instructions) - 1 \
+                    or not arm64_private_frame_branch(word, block, item, function.entry + branch_limit * 4):
+                return -1
+            continue
+        if index == bind_index:
+            if item.opcode != ("reg.move" if saved_offset == 0 else "reg.add_imm") \
+                    or len(item.reads) != 1 or len(item.writes) != 1:
+                return -1
+            continue
+        if item.opcode == "stack.save" or item.opcode == "stack.restore":
+            mode: int = 3 if index == 0 else 1 if index == release_index else 2
+            if not arm64_private_stack_pair(word, frame_size, item, mode, saved_offset,
+                                            index == link_save or index == link_restore):
+                return -1
+            if item.opcode == "stack.restore":
+                has_load = True
+            else:
+                preserved_arguments = count_arm64_store_arguments(item, 2, preserved_arguments)
+            continue
+        if item.opcode == "memory.store" or item.opcode == "memory.load":
+            if not arm64_private_stack_access(word, frame_size, item, saved_offset):
+                return -1
+            has_load = has_load or item.opcode == "memory.load"
+        elif not arm64_scalar_register_word(word) and not arm64_private_compare(word, item):
+            # A constant write to LR is harmless when the epilogue proves restoration.
+            if saved_offset < 0 or (word & 0xFF80001F) != 0xD280001E or item.opcode != "reg.move":
+                return -1
+        if item.opcode == "memory.store":
+            preserved_arguments = count_arm64_store_arguments(item, 1, preserved_arguments)
+    if not has_load:
+        return -1
+    for block_index in range(len(function.blocks)):
+        allocation: int = 0 if block_index == 0 else -1
+        release: int = positions[release_index] if block_index == blocks[release_index] else -1
+        bind: int = positions[bind_index] if bind_index >= 0 and block_index == blocks[bind_index] else -1
+        restore: int = positions[link_restore] if link_restore >= 0 and block_index == blocks[link_restore] else -1
+        apply_stack_local_promotion(function.blocks[block_index], allocation, release, bind, restore)
+    return preserved_arguments

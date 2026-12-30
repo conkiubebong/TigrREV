@@ -3,7 +3,7 @@
 ## Package a reconstructed Dalvik method
 
 ```powershell
-.\scripts\package-dex-scalar.ps1 -InputPath work\app.apk -DexMember classes2.dex -CodeOffset 400 -ProjectDir work\dex-package -OutputPath work\libscalar.so
+.\tools\package-dex-scalar.ps1 -InputPath work\app.apk -DexMember classes2.dex -CodeOffset 400 -ProjectDir work\dex-package -OutputPath work\libscalar.so
 ```
 
 Omit `-DexMember` for a standalone DEX. Get the decimal method offset from
@@ -32,7 +32,7 @@ harness then calls the checked callback, which must return status `1`
 and leave the result buffer unchanged.
 
 ```text
-python3 scripts/candidate_abi_harness.py --cases SO FUNCTION CONTRACT ARITY CSV
+python3 tools/candidate_abi_harness.py --cases SO FUNCTION CONTRACT ARITY CSV
 ```
 
 This packaging path uses the Linux x86-64 ELF target. The installed
@@ -41,7 +41,7 @@ DaoMai 0.2.29 rejects Android shared-library emission.
 ## Compare reconstructed code on Android ARM64
 
 ```powershell
-.\scripts\test-android-arm64-reconstruction.ps1 -DeviceSerial SERIAL
+.\tools\test-android-arm64-reconstruction.ps1 -DeviceSerial SERIAL
 ```
 
 The replay uses an ARM64 Android device, DaoMai, ADB and the WSL AArch64 GNU
@@ -71,7 +71,7 @@ functions:
 
 ```text
 tigrrev package-candidate CANDIDATE FUNCTION ARITY PROJECT_DIR
-scripts\package-tigr-candidate.ps1 \
+tools\package-tigr-candidate.ps1 \
   -CandidatePath work\candidate.tg \
   -FunctionName identity -Arity 0 \
   -ProjectDir work\pack-identity \
@@ -95,7 +95,7 @@ package the resulting Tigr with the declared arity of two.
 
 ```powershell
 .\out\tigrrev.exe export-tigr work\reference-x64.so 4368 work\arithmetic.tg
-.\scripts\package-tigr-candidate.ps1 -CandidatePath work\arithmetic.tg `
+.\tools\package-tigr-candidate.ps1 -CandidatePath work\arithmetic.tg `
   -FunctionName arithmetic -Arity 2 -ProjectDir work\arithmetic-package `
   -OutputPath work\arithmetic.so
 ```
@@ -133,7 +133,7 @@ packaging plus a real WSL `ctypes` call. It supports arity 0–4 when integer
 arguments are supplied as a comma-separated list:
 
 ```powershell
-.\scripts\test-tigr-candidate-abi.ps1 `
+.\tools\test-tigr-candidate-abi.ps1 `
   -CandidatePath work\identity.tg `
   -FunctionName identity -Arity 0 `
   -ProjectDir work\pack-identity-current `
@@ -196,7 +196,7 @@ mixed-width stores and frame-external accesses.
 Run the five source-backed RV64 reconstruction fixtures from Windows with:
 
 ```powershell
-.\scripts\test-riscv-reconstruction.ps1
+.\tools\test-riscv-reconstruction.ps1
 ```
 
 The gate requires DaoMai on Windows and GNU RISC-V Binutils, QEMU user mode
@@ -239,7 +239,7 @@ fails unless `trace-compare` reports matching calls, effects and ABI register
 checkpoints:
 
 ```powershell
-.\scripts\validate-tigr-candidate.ps1 `
+.\tools\validate-tigr-candidate.ps1 `
   -CandidatePath work\candidate.tg `
   -FunctionName identity -Arity 0 `
   -ProjectDir work\pack-identity `
@@ -259,7 +259,7 @@ equivalence.
 For an independent post-build ABI check, run:
 
 ```powershell
-.\scripts\verify-shared-library-abi.ps1 `
+.\tools\verify-shared-library-abi.ps1 `
   -ArtifactPath work\identity.so `
   -Target linux-x64 `
   -ExpectedExport identity,tigr_i64_contract,tigr_i64_call_0

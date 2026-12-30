@@ -1,12 +1,12 @@
 """Function-seed discovery tests for direct calls and executable ranges."""
 
-from architectures.arm64 import decode_block
-from engine.binary import SectionInfo
-from engine.functions import (FunctionInfo, add_unwind_functions,
+from tigrrev.architectures.arm64 import decode_block
+from tigrrev.engine.binary import SectionInfo
+from tigrrev.engine.functions import (FunctionInfo, add_unwind_functions,
                               discover_functions)
-from engine.functions import add_symbol_functions
-from engine.ir import IrInstruction, lift_arm64_block
-from engine.symbols import SymbolInfo
+from tigrrev.engine.functions import add_symbol_functions
+from tigrrev.engine.ir import IrInstruction, lift_arm64_block
+from tigrrev.engine.symbols import SymbolInfo
 
 
 def test_function_seeds() -> None:

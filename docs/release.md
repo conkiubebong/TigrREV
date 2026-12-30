@@ -3,7 +3,7 @@
 Run the release gate from the repository root:
 
 ```powershell
-.\scripts\release-check.ps1
+.\tools\release-check.ps1
 ```
 
 It runs the portable/target test gate, builds the native DaoMaiUI desktop
@@ -30,9 +30,9 @@ identifies the CLI role because the same target also has a desktop artifact.
 To verify the Windows CLI from an existing release directory, run:
 
 ```powershell
-.\scripts\test-release-windows.ps1 -ArtifactDirectory out |
+.\tools\test-release-windows.ps1 -ArtifactDirectory out |
     ConvertTo-Json | Set-Content -Encoding UTF8 work/windows-x64-receipt.json
-.\scripts\verify-release-runtime-receipt.ps1 -ManifestPath out/release-manifest.json `
+.\tools\verify-release-runtime-receipt.ps1 -ManifestPath out/release-manifest.json `
     -ReceiptPath work/windows-x64-receipt.json
 ```
 
@@ -45,12 +45,12 @@ on macOS require separate evidence.
 [Apple XNU CodeDirectory format](https://github.com/apple-oss-distributions/xnu/blob/main/osfmk/kern/cs_blobs.h)
 
 To gather runtime evidence, copy the artifact and
-`scripts/test-release-posix.sh` to a matching macOS environment, then run
+`tools/test-release-posix.sh` to a matching macOS environment, then run
 the appropriate command:
 
 ```sh
-sh scripts/test-release-posix.sh out macos-arm64 > macos-arm64-receipt.json
-sh scripts/test-release-posix.sh out macos-x64 > macos-x64-receipt.json
+sh tools/test-release-posix.sh out macos-arm64 > macos-arm64-receipt.json
+sh tools/test-release-posix.sh out macos-x64 > macos-x64-receipt.json
 ```
 
 Back with the original build, verify each receipt against both the manifest
@@ -58,7 +58,7 @@ and the local artifact bytes. The command takes an existing manifest, so the
 artifact can be verified after transfer without rebuilding.
 
 ```powershell
-.\scripts\verify-release-runtime-receipt.ps1 -ManifestPath out/release-manifest.json -ReceiptPath work/macos-arm64-receipt.json
+.\tools\verify-release-runtime-receipt.ps1 -ManifestPath out/release-manifest.json -ReceiptPath work/macos-arm64-receipt.json
 ```
 
 With `-AndroidDeviceSerial SERIAL`, the gate stages both Android CLI
@@ -74,10 +74,10 @@ The full gate requires a device supporting both `arm64-v8a` and
 `-Target` and export the receipt using `-PassThru`:
 
 ```powershell
-.\scripts\test-release-android.ps1 -DeviceSerial SERIAL -ArtifactDirectory out `
+.\tools\test-release-android.ps1 -DeviceSerial SERIAL -ArtifactDirectory out `
     -Target android-arm64 -PassThru |
     ConvertTo-Json | Set-Content -Encoding UTF8 work/android-arm64-receipt.json
-.\scripts\verify-release-runtime-receipt.ps1 -ManifestPath out/release-manifest.json `
+.\tools\verify-release-runtime-receipt.ps1 -ManifestPath out/release-manifest.json `
     -ReceiptPath work/android-arm64-receipt.json
 ```
 
@@ -91,7 +91,7 @@ entries have build and header verification.
 `-SkipTests` rebuilds the same matrix and retains the runtime smoke checks.
 It skips the full regression suite and records `full_test_suite=false`.
 To inspect a copy of the matrix or recompute its digests, run
-`.\scripts\verify-release-artifacts.ps1 -ArtifactDirectory PATH` and compare
+`.\tools\verify-release-artifacts.ps1 -ArtifactDirectory PATH` and compare
 the returned records with the manifest from the build. The verifier uses
 the locally built CLI to read the copy as data. Both commands work locally
 and create no Git tags or remote release.

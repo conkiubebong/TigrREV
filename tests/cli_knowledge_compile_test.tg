@@ -1,6 +1,6 @@
 """Compile-time contract for the CLI knowledge command."""
 
-from engine.re_knowledge import selected_re_skills
+from tigrrev.engine.re_knowledge import selected_re_skills
 
 
 def test_cli_knowledge_contract() -> None:

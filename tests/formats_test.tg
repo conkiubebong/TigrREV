@@ -1,8 +1,8 @@
 """Format facade smoke tests."""
 
-from formats.elf import inspect as inspect_elf
-from formats.pe import inspect as inspect_pe
-from formats.dex import inspect as inspect_dex
+from tigrrev.formats.elf import inspect as inspect_elf
+from tigrrev.formats.pe import inspect as inspect_pe
+from tigrrev.formats.dex import inspect as inspect_dex
 
 
 def test_facades() -> None:

@@ -1,0 +1,186 @@
+"""Function range inference with explicit evidence and confidence."""
+
+from tigrrev.engine.binary import SectionInfo
+from tigrrev.engine.cfg import is_branch
+from tigrrev.engine.functions import (FunctionInfo, contains_address, executable_address,
+                               is_executable, macho_start_index, same_executable_section)
+from tigrrev.engine.ir import IrInstruction
+
+
+class FunctionRange:
+    start: int
+    end: int
+    name: str
+    source: str
+    confidence: str
+    end_source: str
+
+    def __init__(self, start: int, end: int, name: str, source: str,
+                 confidence: str, end_source: str) -> None:
+        self.start = start
+        self.end = end
+        self.name = name
+        self.source = source
+        self.confidence = confidence
+        self.end_source = end_source
+
+
+def next_function_start(functions: list[FunctionInfo], address: int,
+                         sections: list[SectionInfo]) -> int:
+    next_address: int = 0
+    for function in functions:
+        if function.address > address \
+                and same_executable_section(sections, address,
+                                            function.address) \
+                and (next_address == 0 or function.address < next_address):
+            next_address = function.address
+    return next_address
+
+
+def executable_end(sections: list[SectionInfo], address: int) -> int:
+    for section in sections:
+        if is_executable(section) and contains_address(section, address):
+            return section.address + section.size
+    return 0
+
+
+def covered_by_sized_function(functions: list[FunctionInfo],
+                              address: int) -> bool:
+    for owner in functions:
+        if owner.size > 0 and address > owner.address \
+                and address < owner.address + owner.size:
+            return True
+    return False
+
+
+def infer_ranges(functions: list[FunctionInfo],
+                 sections: list[SectionInfo],
+                 linker_starts: list[int] = []) -> list[FunctionRange]:
+    result: list[FunctionRange] = []
+    for function in functions:
+        if not executable_address(sections, function.address):
+            continue
+        if function.size == 0 and covered_by_sized_function(functions,
+                                                             function.address):
+            # Prologue/call evidence inside a symbol-sized function is not a
+            # new function boundary; retaining it would create overlapping
+            # ranges and corrupt the selected decompilation window.
+            continue
+        if function.size > 0:
+            result.append(FunctionRange(function.address,
+                                         function.address + function.size,
+                                         function.name, function.source,
+                                         "high", "declared-size"))
+            continue
+        following: int = 0
+        index: int = macho_start_index(linker_starts, function.address)
+        if index < len(linker_starts) and linker_starts[index] == function.address:
+            if index + 1 < len(linker_starts) \
+                    and same_executable_section(sections, function.address, linker_starts[index + 1]):
+                following = linker_starts[index + 1]
+        else:
+            following = next_function_start(functions, function.address, sections)
+        if following > function.address:
+            result.append(FunctionRange(function.address, following,
+                                         function.name, function.source,
+                                         "medium", "next-seed"))
+            continue
+        section_end: int = executable_end(sections, function.address)
+        if section_end > function.address:
+            result.append(FunctionRange(function.address, section_end,
+                                         function.name, function.source,
+                                         "low", "section-end"))
+    return result
+
+
+def last_return_end(instructions: list[IrInstruction], start: int,
+                    limit: int) -> int:
+    """Return the end of the last observed return before a seed boundary."""
+    result: int = 0
+    for instruction in instructions:
+        if instruction.address >= start and instruction.address < limit \
+                and instruction.opcode == "control.return":
+            candidate: int = instruction.address + instruction.size
+            if candidate > result:
+                result = candidate
+    return result
+
+
+def reachable_return_end(instructions: list[IrInstruction], indices: dict[int, int],
+                         start: int, limit: int) -> int:
+    """Find the end of a closed decoded region reached from a linker start."""
+    pending: list[int] = [start]
+    reached: dict[int, bool] = {}
+    cursor: int = 0
+    end: int = start
+    saw_return: bool = False
+    while cursor < len(pending):
+        address: int = pending[cursor]
+        cursor = cursor + 1
+        if address in reached:
+            continue
+        if address < start or address >= limit or address not in indices or indices[address] < 0:
+            return 0
+        reached[address] = True
+        instruction: IrInstruction = instructions[indices[address]]
+        opcode: str = instruction.opcode
+        if instruction.size <= 0 or instruction.size > limit - address \
+                or opcode == "unknown" or opcode.startswith("data.") \
+                or opcode == "control.indirect_jump" or opcode == "control.indirect_call" \
+                or opcode == "system.call":
+            return 0
+        fallthrough: int = address + instruction.size
+        if fallthrough > end:
+            end = fallthrough
+        if opcode == "control.return":
+            saw_return = True
+        else:
+            if opcode == "control.jump" or is_branch(opcode):
+                pending.append(instruction.target)
+            elif opcode == "control.call" and instruction.target >= start and instruction.target < limit:
+                pending.append(instruction.target)
+            if opcode != "control.jump":
+                pending.append(fallthrough)
+    return end if saw_return else 0
+
+
+def instruction_address_index(instructions: list[IrInstruction]) -> dict[int, int]:
+    indices: dict[int, int] = {}
+    for index in range(len(instructions)):
+        address: int = instructions[index].address
+        indices[address] = -1 if address in indices else index
+    return indices
+
+
+def infer_ranges_from_instructions(functions: list[FunctionInfo],
+                                   sections: list[SectionInfo],
+                                   instructions: list[IrInstruction],
+                                   linker_starts: list[int] = []) \
+        -> list[FunctionRange]:
+    """Refine unsized ranges only when decoded return evidence is bounded."""
+    result: list[FunctionRange] = infer_ranges(functions, sections, linker_starts)
+    instruction_indices: dict[int, int] = {}
+    if len(linker_starts) > 0:
+        instruction_indices = instruction_address_index(instructions)
+    for function_range in result:
+        linker_index: int = macho_start_index(linker_starts, function_range.start)
+        if linker_index < len(linker_starts) and linker_starts[linker_index] == function_range.start:
+            if function_range.end_source != "declared-size":
+                reachable_end: int = reachable_return_end(instructions, instruction_indices,
+                                                          function_range.start, function_range.end)
+                if reachable_end > function_range.start:
+                    function_range.end = reachable_end
+                    function_range.confidence = "medium"
+                    function_range.end_source = "reachable-return"
+            continue
+        if function_range.confidence != "low":
+            continue
+        return_end: int = last_return_end(instructions,
+                                          function_range.start,
+                                          function_range.end)
+        if return_end > function_range.start \
+                and return_end < function_range.end:
+            function_range.end = return_end
+            function_range.confidence = "medium"
+            function_range.end_source = "decoded-return"
+    return result

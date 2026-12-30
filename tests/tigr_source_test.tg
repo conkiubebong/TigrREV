@@ -1,13 +1,13 @@
 """Tigr source candidate emission tests."""
 
-from architectures.arm64 import decode_block
-from architectures.riscv import decode_block as decode_riscv
-from architectures.x86_64 import decode_block as decode_x86
-from engine.cfg import build_cfg
-from engine.ir import lift_arm64_block, lift_block, lift_riscv_block
-from engine.ssa import SsaBlock, SsaFunction, SsaInstruction, build_ssa
-from engine.symbols import SymbolInfo
-from engine.tigr_source import (normalize_value, render_tigr_source,
+from tigrrev.architectures.arm64 import decode_block
+from tigrrev.architectures.riscv import decode_block as decode_riscv
+from tigrrev.architectures.x86_64 import decode_block as decode_x86
+from tigrrev.engine.cfg import build_cfg
+from tigrrev.engine.ir import lift_arm64_block, lift_block, lift_riscv_block
+from tigrrev.engine.ssa import SsaBlock, SsaFunction, SsaInstruction, build_ssa
+from tigrrev.engine.symbols import SymbolInfo
+from tigrrev.engine.tigr_source import (normalize_value, render_tigr_source,
                                  render_register_leaf,
                                  render_tigr_source_named_symbols,
                                  structured_tigr_lines, tigr_line,

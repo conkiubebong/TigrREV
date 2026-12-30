@@ -1,0 +1,60 @@
+"""Bounded Mach-O function body recovery for byte comparisons."""
+
+from tigrrev.architectures.arm64 import decode_block as decode_arm64_block
+from tigrrev.architectures.x86_64 import decode_block as decode_x86_block
+from tigrrev.engine.binary import BinaryInfo
+from tigrrev.engine.functions import executable_file_offset, macho_start_index
+from tigrrev.engine.ir import IrInstruction, lift_arm64_block, lift_block
+from tigrrev.engine.ranges import executable_end, instruction_address_index, reachable_return_end
+from tigrrev.engine.symbols import SymbolInfo
+
+
+def macho_body_size(data: list[int], info: BinaryInfo, address: int) -> int:
+    start_index: int = macho_start_index(info.function_starts, address)
+    if start_index >= len(info.function_starts) or info.function_starts[start_index] != address:
+        return 0
+    limit: int = executable_end(info.sections, address)
+    if start_index + 1 < len(info.function_starts) and info.function_starts[start_index + 1] < limit:
+        limit = info.function_starts[start_index + 1]
+    size: int = min(limit - address, 4096)
+    if info.machine == "arm64":
+        if address % 4 != 0:
+            return 0
+        size = size - size % 4
+    offset: int = executable_file_offset(info, address, size, len(data))
+    if offset < 0:
+        return 0
+    instructions: list[IrInstruction] = []
+    if info.machine == "arm64":
+        instructions = lift_arm64_block(decode_arm64_block(data, offset, address, size // 4))
+    else:
+        instructions = lift_block(decode_x86_block(data, offset, address, size, size))
+    indices: dict[int, int] = instruction_address_index(instructions)
+    end: int = reachable_return_end(instructions, indices, address, address + size)
+    return end - address if end > address else 0
+
+
+def supports_macho_body_recovery(info: BinaryInfo) -> bool:
+    return info.format == "Mach-O" and (info.machine == "arm64" or info.machine == "x86-64")
+
+
+def cached_macho_body_size(data: list[int], info: BinaryInfo, address: int,
+                           sizes: dict[int, int]) -> int:
+    if address not in sizes:
+        sizes[address] = macho_body_size(data, info, address)
+    return sizes[address]
+
+
+def recover_macho_body_sizes(data: list[int], info: BinaryInfo,
+                            symbols: list[SymbolInfo]) -> dict[int, int]:
+    sizes: dict[int, int] = {}
+    if not supports_macho_body_recovery(info):
+        return sizes
+    for index in range(len(symbols)):
+        symbol: SymbolInfo = symbols[index]
+        if not symbol.defined or symbol.kind != "func" or symbol.size != 0:
+            continue
+        size: int = cached_macho_body_size(data, info, symbol.address, sizes)
+        if size > 0:
+            symbols[index].size = size
+    return sizes

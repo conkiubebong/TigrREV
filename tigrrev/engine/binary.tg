@@ -1,0 +1,824 @@
+"""Bounded binary format inspection for the TigrRev core."""
+
+from tigrrev.formats.wasm_leb import read_wasm_u32
+
+
+class SectionInfo:
+    name: str
+    address: int
+    size: int
+    file_offset: int
+    file_size: int
+    flags: int
+    source_index: int
+
+    def __init__(self, name: str, address: int, size: int, file_offset: int,
+                 file_size: int, flags: int, source_index: int = 0) -> None:
+        self.name = name
+        self.address = address
+        self.size = size
+        self.file_offset = file_offset
+        self.file_size = file_size
+        self.flags = flags
+        self.source_index = source_index
+
+
+class BinaryInfo:
+    format: str
+    bits: int
+    machine: str
+    entry: int
+    sections: list[SectionInfo]
+    function_starts: list[int]
+    function_starts_source: str
+    function_starts_error: str
+    elf_section_headers: bool
+
+    def __init__(self, format: str, bits: int, machine: str, entry: int,
+                 sections: list[SectionInfo]) -> None:
+        self.format = format
+        self.bits = bits
+        self.machine = machine
+        self.entry = entry
+        self.sections = sections
+        self.function_starts = []
+        self.function_starts_source = "macho-function-start"
+        self.function_starts_error = ""
+        self.elf_section_headers = False
+
+
+def unknown() -> BinaryInfo:
+    return BinaryInfo("unknown", 0, "unknown", 0, [])
+
+
+def read_u16(data: list[int], offset: int) -> int:
+    if offset < 0 or offset + 2 > len(data):
+        return -1
+    return data[offset] + data[offset + 1] * 256
+
+
+def read_u32(data: list[int], offset: int) -> int:
+    if offset < 0 or offset + 4 > len(data):
+        return -1
+    return (data[offset] + data[offset + 1] * 256
+            + data[offset + 2] * 65536 + data[offset + 3] * 16777216)
+
+
+def read_u64(data: list[int], offset: int) -> int:
+    low: int = read_u32(data, offset)
+    high: int = read_u32(data, offset + 4)
+    if low < 0 or high < 0:
+        return -1
+    return low + high * 4294967296
+
+
+def read_nonnegative_u64(data: list[int], offset: int) -> int:
+    """Read a file offset or address representable by the engine's int type."""
+    if offset < 0 or offset > len(data) - 8:
+        return -1
+    high: int = read_u32(data, offset + 4)
+    if high >= 2147483648:
+        return -1
+    return read_u32(data, offset) + high * 4294967296
+
+
+def read_uleb(data: list[int], offset: int, limit: int) -> int:
+    """Read a bounded unsigned LEB128 value, or -1 when malformed."""
+    if offset < 0 or limit <= 0 or offset >= len(data):
+        return -1
+    result: int = 0
+    shift: int = 0
+    cursor: int = offset
+    while cursor < len(data) and cursor < offset + limit and shift <= 63:
+        byte: int = data[cursor]
+        result = result + (byte & 0x7F) * (2 ** shift)
+        cursor = cursor + 1
+        if byte & 0x80 == 0:
+            return result
+        shift = shift + 7
+    return -1
+
+
+def read_ascii(data: list[int], offset: int, width: int) -> str:
+    result: str = ""
+    for i in range(width):
+        value: int = data[offset + i]
+        if value == 0:
+            return result
+        if value < 32 or value > 126:
+            return ""
+        result = result + chr(value)
+    return result
+
+
+def elf_section_name(data: list[int], string_offset: int,
+                     string_size: int, name_offset: int) -> str:
+    if string_offset < 0 or string_size <= 0 or name_offset < 0 \
+            or name_offset >= string_size:
+        return ""
+    return read_ascii(data, string_offset + name_offset,
+                      string_size - name_offset)
+
+
+def pe_sections_valid(data: list[int], table: int, count: int,
+                      entry: int, dll: bool) -> bool:
+    entry_ok: bool = dll and entry == 0 and count > 0
+    for i in range(count):
+        header: int = table + i * 40
+        size: int = read_u32(data, header + 8)
+        address: int = read_u32(data, header + 12)
+        raw_size: int = read_u32(data, header + 16)
+        file_offset: int = read_u32(data, header + 20)
+        flags: int = read_u32(data, header + 36)
+        if size < 0 or address < 0 or raw_size < 0 or file_offset < 0 or flags < 0:
+            return False
+        if size == 0:
+            return False
+        if raw_size == 0:
+            if file_offset != 0:
+                return False
+        elif file_offset + raw_size > len(data):
+            return False
+        if entry >= address and entry < address + size and flags & 0x20000000 != 0:
+            entry_ok = True
+    return entry_ok
+
+
+def inspect_pe(data: list[int]) -> BinaryInfo:
+    if len(data) < 64 or data[0] != 0x4D or data[1] != 0x5A:
+        return unknown()
+    pe_offset: int = read_u32(data, 0x3C)
+    if pe_offset < 0 or pe_offset + 24 > len(data):
+        return unknown()
+    if read_u32(data, pe_offset) != 0x00004550:
+        return unknown()
+    machine_code: int = read_u16(data, pe_offset + 4)
+    section_count: int = read_u16(data, pe_offset + 6)
+    optional_size: int = read_u16(data, pe_offset + 20)
+    optional: int = pe_offset + 24
+    if optional_size < 20 or optional + optional_size > len(data):
+        return unknown()
+    magic: int = read_u16(data, optional)
+    bits: int = 64 if magic == 0x20B else 32 if magic == 0x10B else 0
+    if bits == 0:
+        return unknown()
+    machine: str = "unknown"
+    if machine_code == 0x8664:
+        machine = "x86-64"
+    elif machine_code == 0x14C:
+        machine = "x86"
+    elif machine_code == 0x1C0:
+        machine = "arm"
+    elif machine_code == 0xAA64:
+        machine = "arm64"
+    entry: int = read_u32(data, optional + 16)
+    if entry < 0 or section_count < 0 or section_count > 96:
+        return unknown()
+    table: int = optional + optional_size
+    if table + section_count * 40 > len(data):
+        return unknown()
+    dll: bool = read_u16(data, pe_offset + 22) & 0x2000 != 0
+    if not pe_sections_valid(data, table, section_count, entry, dll):
+        return unknown()
+    sections: list[SectionInfo] = []
+    for i in range(section_count):
+        header: int = table + i * 40
+        name: str = read_ascii(data, header, 8)
+        if name == "":
+            name = "<unnamed>"
+        sections.append(SectionInfo(name, read_u32(data, header + 12),
+            read_u32(data, header + 8), read_u32(data, header + 20),
+            read_u32(data, header + 16), read_u32(data, header + 36)))
+    return BinaryInfo("PE", bits, machine, entry, sections)
+
+
+def elf_program_table(data: list[int], bits: int) -> tuple[int, int, int]:
+    """Return the bounded program header table's file offset, stride and count."""
+    if bits != 32 and bits != 64:
+        return -1, 0, 0
+    program_offset: int = read_nonnegative_u64(data, 32) if bits == 64 \
+        else read_u32(data, 28)
+    program_entry_size: int = read_u16(data, 54) if bits == 64 \
+        else read_u16(data, 42)
+    program_count: int = read_u16(data, 56) if bits == 64 \
+        else read_u16(data, 44)
+    minimum_entry: int = 56 if bits == 64 else 32
+    if program_offset < (64 if bits == 64 else 52) or program_entry_size < minimum_entry \
+            or program_count <= 0 or program_count > 512 \
+            or program_offset > len(data) - program_entry_size * program_count:
+        return -1, 0, 0
+    return program_offset, program_entry_size, program_count
+
+
+def elf_program_sections(data: list[int], bits: int, machine: str,
+                         entry: int) -> BinaryInfo:
+    """Recover loadable regions when a stripped ELF has no section table."""
+    program_offset, program_entry_size, program_count = elf_program_table(data, bits)
+    if program_count == 0:
+        return unknown()
+    sections: list[SectionInfo] = []
+    address_limit: int = 4294967296 if bits == 32 else 9223372036854775807
+    for index in range(program_count):
+        header: int = program_offset + index * program_entry_size
+        program_type: int = read_u32(data, header)
+        if program_type != 1:
+            continue
+        if bits == 64:
+            flags: int = read_u32(data, header + 4)
+            file_offset: int = read_nonnegative_u64(data, header + 8)
+            address: int = read_nonnegative_u64(data, header + 16)
+            file_size: int = read_nonnegative_u64(data, header + 32)
+            memory_size: int = read_nonnegative_u64(data, header + 40)
+        else:
+            file_offset = read_u32(data, header + 4)
+            address = read_u32(data, header + 8)
+            file_size = read_u32(data, header + 16)
+            memory_size = read_u32(data, header + 20)
+            flags = read_u32(data, header + 24)
+        if file_offset < 0 or file_size < 0 or memory_size < file_size \
+                or file_offset > len(data) - file_size or address < 0 \
+                or memory_size <= 0 or address > address_limit - memory_size:
+            continue
+        mapped_flags: int = 0
+        if flags & 4 != 0:
+            mapped_flags = mapped_flags | 1
+        if flags & 2 != 0:
+            mapped_flags = mapped_flags | 2
+        if flags & 1 != 0:
+            mapped_flags = mapped_flags | 4
+        sections.append(SectionInfo("LOAD#" + str(index), address,
+                                    memory_size, file_offset, file_size,
+                                    mapped_flags))
+    if len(sections) == 0:
+        return unknown()
+    return BinaryInfo("ELF", bits, machine, entry, sections)
+
+
+def elf_section_table(data: list[int], bits: int) -> tuple[int, int, int]:
+    minimum_header: int = 64 if bits == 64 else 52
+    minimum_record: int = 64 if bits == 64 else 40
+    if (bits != 64 and bits != 32) or len(data) < minimum_header:
+        return -1, 0, 0
+    offset: int = read_nonnegative_u64(data, 40) if bits == 64 else read_u32(data, 32)
+    stride: int = read_u16(data, 58) if bits == 64 else read_u16(data, 46)
+    count: int = read_u16(data, 60) if bits == 64 else read_u16(data, 48)
+    if offset < minimum_header or stride < minimum_record or count <= 0 \
+            or offset > len(data) - stride * count:
+        return -1, 0, 0
+    return offset, stride, count
+
+
+def inspect_elf(data: list[int]) -> BinaryInfo:
+    if len(data) < 20 or data[0] != 0x7F or data[1] != 0x45 or data[2] != 0x4C or data[3] != 0x46:
+        return unknown()
+    elf_class: int = data[4]
+    endian: int = data[5]
+    if endian != 1:
+        return unknown()
+    bits: int = 64 if elf_class == 2 else 32 if elf_class == 1 else 0
+    if bits == 0:
+        return unknown()
+    machine_code: int = read_u16(data, 18)
+    machine: str = "unknown"
+    if machine_code == 62:
+        machine = "x86-64"
+    elif machine_code == 183:
+        machine = "arm64"
+    elif machine_code == 40:
+        machine = "arm"
+    elif machine_code == 243:
+        machine = "riscv"
+    entry: int = read_nonnegative_u64(data, 24) if bits == 64 else read_u32(data, 24)
+    if entry < 0:
+        return unknown()
+    section_offset, section_entry_size, section_count = elf_section_table(data, bits)
+    string_table_index: int = read_u16(data, 62) if bits == 64 else read_u16(data, 50)
+    if section_count == 0:
+        return elf_program_sections(data, bits, machine, entry)
+    string_offset: int = -1
+    string_size: int = -1
+    if string_table_index >= 0 and string_table_index < section_count:
+        string_header: int = section_offset \
+            + string_table_index * section_entry_size
+        if bits == 64:
+            string_offset = read_nonnegative_u64(data, string_header + 24)
+            string_size = read_nonnegative_u64(data, string_header + 32)
+        else:
+            string_offset = read_u32(data, string_header + 16)
+            string_size = read_u32(data, string_header + 20)
+        if string_offset < 0 or string_size < 0 \
+                or string_offset > len(data) - string_size:
+            string_offset = -1
+            string_size = -1
+    sections: list[SectionInfo] = []
+    address_limit: int = 4294967296 if bits == 32 else 9223372036854775807
+    for i in range(section_count):
+        header: int = section_offset + i * section_entry_size
+        section_name_offset: int = read_u32(data, header)
+        if bits == 64:
+            address: int = read_nonnegative_u64(data, header + 16)
+            size: int = read_nonnegative_u64(data, header + 32)
+            file_offset: int = read_nonnegative_u64(data, header + 24)
+            flags: int = read_nonnegative_u64(data, header + 8)
+        else:
+            address = read_u32(data, header + 12)
+            size = read_u32(data, header + 20)
+            file_offset = read_u32(data, header + 16)
+            flags = read_u32(data, header + 8)
+        if flags < 0:
+            flags = 0
+        name: str = elf_section_name(data, string_offset, string_size,
+                                     section_name_offset)
+        if name == "":
+            name = "section#" + str(i)
+        section_type: int = read_u32(data, header + 4)
+        file_size: int = 0 if section_type == 8 else size  # SHT_NOBITS
+        if size < 0 or address < 0 or address > address_limit - size \
+                or file_offset < 0 or (file_size > 0 and file_offset > len(data) - file_size):
+            return elf_program_sections(data, bits, machine, entry)
+        sections.append(SectionInfo(name, address, size, file_offset, file_size, flags))
+    info: BinaryInfo = BinaryInfo("ELF", bits, machine, entry, sections)
+    info.elf_section_headers = True
+    return info
+
+
+def inspect_wasm(data: list[int]) -> BinaryInfo:
+    if len(data) < 8 or data[0] != 0 or data[1] != 0x61 \
+            or data[2] != 0x73 or data[3] != 0x6D \
+            or data[4] != 1 or data[5] != 0 or data[6] != 0 or data[7] != 0:
+        return unknown()
+    sections: list[SectionInfo] = []
+    cursor: int = 8
+    seen: dict[int, bool] = {}
+    while cursor < len(data):
+        section_id: int = data[cursor]
+        payload_size, payload_start = read_wasm_u32(data, cursor + 1, len(data))
+        if payload_start < 0 or payload_size > len(data) - payload_start:
+            return unknown()
+        payload_end: int = payload_start + payload_size
+        name: str = "section#" + str(section_id)
+        if section_id == 0:
+            name_size, name_cursor = read_wasm_u32(data, payload_start, payload_end)
+            if name_cursor < 0 or name_size > payload_end - name_cursor:
+                return unknown()
+            parsed_name: str = read_ascii(data, name_cursor, name_size)
+            if parsed_name != "":
+                name = parsed_name
+        else:
+            if section_id in seen:
+                return unknown()
+            seen[section_id] = True
+        sections.append(SectionInfo(name, payload_start, payload_size,
+                                    payload_start, payload_size, section_id))
+        cursor = payload_end
+    return BinaryInfo("WASM", 32, "wasm32", 0, sections)
+
+
+def macho_span_fits(start: int, size: int, lower: int, capacity: int) -> bool:
+    return lower >= 0 and capacity >= 0 and start >= lower and size >= 0 \
+        and start - lower <= capacity and size <= capacity - (start - lower)
+
+
+def macho_segment_sections(data: list[int], cursor: int, command_bytes: int,
+                           is64: bool, next_index: int, sections: list[SectionInfo]) -> int:
+    """Append a segment's actual sections and return the next Mach-O ordinal."""
+    header_size: int = 72 if is64 else 56
+    section_size: int = 80 if is64 else 68
+    if command_bytes < header_size:
+        return -1
+    segment_name: str = read_ascii(data, cursor + 8, 16)
+    vmaddr: int = read_u64(data, cursor + 24) if is64 else read_u32(data, cursor + 24)
+    vmsize: int = read_u64(data, cursor + 32) if is64 else read_u32(data, cursor + 28)
+    file_offset: int = read_u64(data, cursor + 40) if is64 else read_u32(data, cursor + 32)
+    file_size: int = read_u64(data, cursor + 48) if is64 else read_u32(data, cursor + 36)
+    protections: int = read_u32(data, cursor + (60 if is64 else 44))
+    count: int = read_u32(data, cursor + (64 if is64 else 48))
+    if vmaddr < 0 or vmsize < 0 or vmsize > 9223372036854775807 - vmaddr \
+            or not macho_span_fits(file_offset, file_size, 0, len(data)) \
+            or file_size > vmsize or count * section_size != command_bytes - header_size:
+        return -1
+    if count == 0:
+        if segment_name == "":
+            segment_name = "segment"
+        sections.append(SectionInfo(segment_name, vmaddr, vmsize, file_offset, file_size,
+                                    protections & 3))
+        return next_index
+
+    for index in range(count):
+        record: int = cursor + header_size + index * section_size
+        name: str = read_ascii(data, record, 16)
+        owner: str = read_ascii(data, record + 16, 16)
+        address: int = read_u64(data, record + 32) if is64 else read_u32(data, record + 32)
+        size: int = read_u64(data, record + 40) if is64 else read_u32(data, record + 36)
+        offset: int = read_u32(data, record + (48 if is64 else 40))
+        attributes: int = read_u32(data, record + (64 if is64 else 56))
+        section_type: int = attributes & 255
+        if name == "" or owner == "" or (segment_name != "" and owner != segment_name) \
+                or not macho_span_fits(address, size, vmaddr, vmsize):
+            return -1
+        size_on_disk: int = size
+        flags: int = protections & 3
+        if section_type == 1 or section_type == 12 or section_type == 18:
+            offset = 0
+            size_on_disk = 0
+        elif not macho_span_fits(offset, size, file_offset, file_size):
+            return -1
+        elif size > 0 and (attributes & 0x80000400) != 0:
+            flags = flags | 4
+        sections.append(SectionInfo(owner + "," + name, address, size, offset, size_on_disk,
+                                    flags, next_index + index))
+    return next_index + count
+
+
+def macho_machine(cpu: int) -> str:
+    if cpu == 0x01000007:
+        return "x86-64"
+    if cpu == 0x0100000C:
+        return "arm64"
+    if cpu == 7:
+        return "x86"
+    if cpu == 12:
+        return "arm"
+    return "unknown"
+
+
+def macho_start_in_code(info: BinaryInfo, address: int) -> bool:
+    instruction_width: int = 4 if info.machine == "arm64" else 1
+    if address % instruction_width != 0:
+        return False
+    matches: int = 0
+    for section in info.sections:
+        if section.flags & 4 != 0 \
+                and macho_span_fits(address, instruction_width, section.address, section.file_size):
+            matches = matches + 1
+    return matches == 1
+
+
+def decode_macho_starts(data: list[int], info: BinaryInfo, base: int,
+                        offset: int, size: int) -> str:
+    linkedit_matches: int = 0
+    for section in info.sections:
+        if section.name == "__LINKEDIT" and section.source_index == 0 \
+                and macho_span_fits(offset, size, section.file_offset, section.file_size):
+            linkedit_matches = linkedit_matches + 1
+    if base < 0 or size <= 0 or linkedit_matches != 1 \
+            or not macho_span_fits(offset, size, 0, len(data)):
+        return "function-start table is outside __LINKEDIT or has no __TEXT base"
+    starts: list[int] = []
+    limit: int = offset + size
+    cursor: int = offset
+    address: int = base
+    terminated: bool = False
+    while cursor < limit:
+        delta: int = 0
+        shift: int = 0
+        while True:
+            if cursor >= limit or shift > 56:
+                return "invalid function-start ULEB128"
+            byte: int = data[cursor]
+            cursor = cursor + 1
+            delta = delta | ((byte & 127) << shift)
+            if byte < 128:
+                break
+            shift = shift + 7
+        if delta == 0:
+            for padding in range(cursor, limit):
+                if data[padding] != 0:
+                    return "nonzero padding after function-start terminator"
+            terminated = True
+            break
+        if delta > 9223372036854775807 - address:
+            return "function-start address overflow"
+        address = address + delta
+        if not macho_start_in_code(info, address):
+            return "function-start address is outside unique file-backed code"
+        if len(starts) >= 1000000:
+            return "function-start count exceeds limit"
+        starts.append(address)
+    if not terminated:
+        return "missing function-start terminator"
+    info.function_starts = starts
+    return ""
+
+
+def collect_macho_unwind_page(data: list[int], info: BinaryInfo, starts: list[int],
+                              page: int, end: int, first: int, next: int,
+                              base: int, common: int, common_count: int) -> int:
+    if end - page < 8:
+        return -1
+    kind: int = read_u32(data, page)
+    header_size: int = 8 if kind == 2 else 12
+    if (kind != 2 and kind != 3) or end - page < header_size or first >= next:
+        return -1
+    count: int = read_u16(data, page + 6)
+    entries: int = page + read_u16(data, page + 4)
+    stride: int = 8 if kind == 2 else 4
+    if count == 0 or not macho_span_fits(entries, count * stride, page + header_size, end - page - header_size):
+        return -1
+    local: int = 0
+    local_count: int = 0
+    if kind == 3:
+        local = page + read_u16(data, page + 8)
+        local_count = read_u16(data, page + 10)
+        if local_count > 256 - common_count \
+                or (local_count > 0 and (not macho_span_fits(local, local_count * 4, page + header_size, end - page - header_size) \
+                    or (local < entries + count * stride and entries < local + local_count * 4))):
+            return -1
+    previous: int = first - 1
+    for index in range(count):
+        record: int = entries + index * stride
+        raw: int = read_u32(data, record)
+        offset: int = raw
+        encoding: int = 0
+        if kind == 2:
+            encoding = read_u32(data, record + 4)
+        else:
+            offset = first + (raw & 0xFFFFFF)
+            slot: int = raw >> 24
+            if slot >= common_count + local_count:
+                return -1
+            encoding = read_u32(data, common + slot * 4) if slot < common_count \
+                else read_u32(data, local + (slot - common_count) * 4)
+        if offset <= previous or offset >= next or (index == 0 and offset != first):
+            return -1
+        previous = offset
+        if encoding != 0 and (encoding & 0x80000000) == 0:
+            if offset > 9223372036854775807 - base or not macho_start_in_code(info, base + offset):
+                return -1
+            starts.append(base + offset)
+    return count
+
+
+def decode_macho_unwind_starts(data: list[int], info: BinaryInfo, base: int,
+                               section: SectionInfo) -> str:
+    begin: int = section.file_offset
+    size: int = section.file_size
+    if size < 28 or base < 0 or not macho_span_fits(begin, size, 0, len(data)) \
+            or read_u32(data, begin) != 1:
+        return "invalid Mach-O compact unwind header"
+    common: int = read_u32(data, begin + 4)
+    common_count: int = read_u32(data, begin + 8)
+    personalities: int = read_u32(data, begin + 12)
+    personality_count: int = read_u32(data, begin + 16)
+    table: int = read_u32(data, begin + 20)
+    index_count: int = read_u32(data, begin + 24)
+    if index_count < 2 or index_count > 1000001 or common_count > 256 \
+            or not macho_span_fits(table, index_count * 12, 28, size - 28) \
+            or (common_count > 0 and not macho_span_fits(common, common_count * 4, 28, table - 28)) \
+            or (personality_count > 0 and not macho_span_fits(personalities, personality_count * 4, 28, table - 28)) \
+            or (common_count > 0 and personality_count > 0 and common < personalities + personality_count * 4 \
+                and personalities < common + common_count * 4):
+        return "invalid Mach-O compact unwind index"
+    sentinel: int = begin + table + (index_count - 1) * 12
+    pages_min: int = read_u32(data, sentinel + 8)
+    if read_u32(data, sentinel + 4) != 0 or pages_min < table + index_count * 12 or pages_min > size:
+        return "invalid Mach-O compact unwind sentinel"
+    starts: list[int] = []
+    total: int = 0
+    for index in range(index_count - 1):
+        record: int = begin + table + index * 12
+        page_offset: int = read_u32(data, record + 4)
+        next_page: int = size if index == index_count - 2 else read_u32(data, record + 16)
+        if page_offset < pages_min or page_offset >= next_page or next_page > size:
+            return "invalid Mach-O compact unwind page offsets"
+        count: int = collect_macho_unwind_page(data, info, starts, begin + page_offset,
+            begin + min(next_page, page_offset + 4096), read_u32(data, record), read_u32(data, record + 12),
+            base, begin + common, common_count)
+        if count < 0 or count > 1000000 - total:
+            return "invalid Mach-O compact unwind page entries"
+        total = total + count
+    info.function_starts = starts
+    info.function_starts_source = "macho-compact-unwind"
+    return ""
+
+
+def macho_unwind_fallback(data: list[int], info: BinaryInfo, base: int) -> str:
+    index: int = -1
+    for position in range(len(info.sections)):
+        if info.sections[position].name == "__TEXT,__unwind_info":
+            if index >= 0:
+                return "ambiguous Mach-O compact unwind section"
+            index = position
+    return decode_macho_unwind_starts(data, info, base, info.sections[index]) if index >= 0 else ""
+
+
+def macho_unixthread_entry(data: list[int], cursor: int, command_size: int, machine: str) -> int:
+    """Read the PC from one matching general-purpose state in LC_UNIXTHREAD."""
+    flavor: int = 6 if machine == "arm64" else 4
+    state_words: int = 68 if machine == "arm64" else 42
+    pc_offset: int = 256 if machine == "arm64" else 128
+    end: int = cursor + command_size
+    record: int = cursor + 8
+    entry: int = -1
+    while record < end:
+        if end - record < 8:
+            return -1
+        kind: int = read_u32(data, record)
+        count: int = read_u32(data, record + 4)
+        record = record + 8
+        if count == 0 or count > (end - record) // 4:
+            return -1
+        if kind == flavor:
+            if count != state_words or entry >= 0:
+                return -1
+            entry = read_u64(data, record + pc_offset)
+            if entry <= 0:
+                return -1
+        record = record + count * 4
+    return entry
+
+
+def inspect_macho(data: list[int]) -> BinaryInfo:
+    if len(data) < 28:
+        return unknown()
+    if read_u32(data, 0) != 0xFEEDFACF and read_u32(data, 0) != 0xFEEDFACE:
+        return unknown()
+    is64: bool = read_u32(data, 0) == 0xFEEDFACF
+    bits: int = 64 if is64 else 32
+    machine: str = macho_machine(read_u32(data, 4))
+    file_type: int = read_u32(data, 12)
+    supports_unixthread: bool = is64 and file_type == 2 and (machine == "x86-64" or machine == "arm64")
+    command_count: int = read_u32(data, 16)
+    command_size: int = read_u32(data, 20)
+    cursor: int = 32 if is64 else 28
+    if command_count > 4096 or not macho_span_fits(cursor, command_size, 0, len(data)):
+        return unknown()
+    limit: int = cursor + command_size
+    alignment: int = 8 if is64 else 4
+    segment_command: int = 0x19 if is64 else 1
+    entry_offset: int = -1
+    thread_entry: int = -1
+    text_base: int = -1
+    text_file_size: int = 0
+    starts_offset: int = -1
+    starts_size: int = 0
+    starts_error: str = ""
+    next_index: int = 1
+    sections: list[SectionInfo] = []
+    for _i in range(command_count):
+        if limit - cursor < 8:
+            return unknown()
+        command: int = read_u32(data, cursor)
+        command_bytes: int = read_u32(data, cursor + 4)
+        if command_bytes < 8 or command_bytes % alignment != 0 or command_bytes > limit - cursor:
+            return unknown()
+        if command == 0x80000028:
+            if command_bytes != 24 or entry_offset >= 0:
+                return unknown()
+            entry_offset = read_u64(data, cursor + 8)
+            if entry_offset < 0:
+                return unknown()
+        elif command == 5 and supports_unixthread:
+            if thread_entry >= 0:
+                return unknown()
+            thread_entry = macho_unixthread_entry(data, cursor, command_bytes, machine)
+            if thread_entry < 0:
+                return unknown()
+        elif command == 0x26:
+            if command_bytes != 16 or starts_offset >= 0:
+                starts_error = "invalid or duplicate LC_FUNCTION_STARTS command"
+            else:
+                starts_offset = read_u32(data, cursor + 8)
+                starts_size = read_u32(data, cursor + 12)
+        elif command == segment_command:
+            next_index = macho_segment_sections(data, cursor, command_bytes, is64, next_index, sections)
+            if next_index < 0:
+                return unknown()
+            if read_ascii(data, cursor + 8, 16) == "__TEXT":
+                if text_base >= 0:
+                    return unknown()
+                text_base = read_u64(data, cursor + 24) if is64 else read_u32(data, cursor + 24)
+                text_file_size = read_u64(data, cursor + 48) if is64 else read_u32(data, cursor + 36)
+                text_offset: int = read_u64(data, cursor + 40) if is64 else read_u32(data, cursor + 32)
+                if text_offset != 0:
+                    text_file_size = 0
+        cursor = cursor + command_bytes
+    if cursor != limit:
+        return unknown()
+    entry: int = 0
+    if entry_offset >= 0:
+        if thread_entry >= 0 or text_base < 0 or entry_offset >= text_file_size:
+            return unknown()
+        entry = text_base + entry_offset
+        entry_matches: int = 0
+        for section in sections:
+            if section.flags & 4 != 0 and section.name.find("__TEXT,") == 0 \
+                    and macho_span_fits(entry, 1, section.address, section.file_size) \
+                    and section.file_offset + (entry - section.address) == entry_offset:
+                entry_matches = entry_matches + 1
+        if entry_matches != 1:
+            return unknown()
+    elif thread_entry >= 0:
+        entry = thread_entry
+    info: BinaryInfo = BinaryInfo("Mach-O", bits, machine, entry, sections)
+    if thread_entry >= 0 and not macho_start_in_code(info, thread_entry):
+        return unknown()
+    if starts_error == "" and starts_offset >= 0 and starts_size != 0:
+        starts_error = decode_macho_starts(data, info, text_base, starts_offset, starts_size)
+    if starts_error == "" and len(info.function_starts) == 0 and text_file_size > 0 \
+            and (file_type == 2 or file_type == 6 or file_type == 8):
+        starts_error = macho_unwind_fallback(data, info, text_base)
+    info.function_starts_error = starts_error
+    return info
+
+
+def dex_range_valid(offset: int, size: int, file_size: int) -> bool:
+    return offset >= 0 and size >= 0 and offset <= file_size \
+        and size <= file_size - offset
+
+
+def inspect_dex(data: list[int]) -> BinaryInfo:
+    if len(data) < 112 or data[0] != 0x64 or data[1] != 0x65 \
+            or data[2] != 0x78 or data[3] != 0x0A \
+            or data[4] < 0x30 or data[4] > 0x39 \
+            or data[5] < 0x30 or data[5] > 0x39 \
+            or data[6] < 0x30 or data[6] > 0x39 or data[7] != 0:
+        return unknown()
+    file_size: int = read_u32(data, 32)
+    header_size: int = read_u32(data, 36)
+    endian_tag: int = read_u32(data, 40)
+    if file_size < 112 or file_size > len(data) or header_size != 112 \
+            or endian_tag != 0x12345678:
+        return unknown()
+    sections: list[SectionInfo] = []
+    string_count: int = read_u32(data, 56)
+    string_offset: int = read_u32(data, 60)
+    string_size: int = string_count * 4
+    if string_count > file_size // 4 \
+            or not dex_range_valid(string_offset, string_size, file_size):
+        return unknown()
+    if string_count > 0:
+        sections.append(SectionInfo("string_ids", string_offset, string_size,
+                                   string_offset, string_size, 0))
+    type_count: int = read_u32(data, 64)
+    type_offset: int = read_u32(data, 68)
+    type_size: int = type_count * 4
+    if type_count > file_size // 4 \
+            or not dex_range_valid(type_offset, type_size, file_size):
+        return unknown()
+    if type_count > 0:
+        sections.append(SectionInfo("type_ids", type_offset, type_size,
+                                   type_offset, type_size, 0))
+    proto_count: int = read_u32(data, 72)
+    proto_offset: int = read_u32(data, 76)
+    proto_size: int = proto_count * 12
+    if proto_count > file_size // 12 \
+            or not dex_range_valid(proto_offset, proto_size, file_size):
+        return unknown()
+    if proto_count > 0:
+        sections.append(SectionInfo("proto_ids", proto_offset, proto_size,
+                                   proto_offset, proto_size, 0))
+    field_count: int = read_u32(data, 80)
+    field_offset: int = read_u32(data, 84)
+    field_size: int = field_count * 8
+    if field_count > file_size // 8 \
+            or not dex_range_valid(field_offset, field_size, file_size):
+        return unknown()
+    if field_count > 0:
+        sections.append(SectionInfo("field_ids", field_offset, field_size,
+                                   field_offset, field_size, 0))
+    method_count: int = read_u32(data, 88)
+    method_offset: int = read_u32(data, 92)
+    method_size: int = method_count * 8
+    if method_count > file_size // 8 \
+            or not dex_range_valid(method_offset, method_size, file_size):
+        return unknown()
+    if method_count > 0:
+        sections.append(SectionInfo("method_ids", method_offset, method_size,
+                                   method_offset, method_size, 0))
+    class_count: int = read_u32(data, 96)
+    class_offset: int = read_u32(data, 100)
+    class_size: int = class_count * 32
+    if class_count > file_size // 32 \
+            or not dex_range_valid(class_offset, class_size, file_size):
+        return unknown()
+    if class_count > 0:
+        sections.append(SectionInfo("class_defs", class_offset, class_size,
+                                   class_offset, class_size, 0))
+    data_size: int = read_u32(data, 104)
+    data_offset: int = read_u32(data, 108)
+    if not dex_range_valid(data_offset, data_size, file_size):
+        return unknown()
+    if data_size > 0:
+        sections.append(SectionInfo("data", data_offset, data_size,
+                                   data_offset, data_size, 0))
+    return BinaryInfo("DEX", 32, "dex", 0, sections)
+
+
+def inspect_bytes(data: list[int]) -> BinaryInfo:
+    if len(data) >= 2 and data[0] == 0x4D and data[1] == 0x5A:
+        return inspect_pe(data)
+    if len(data) >= 4 and data[0] == 0x7F and data[1] == 0x45 and data[2] == 0x4C and data[3] == 0x46:
+        return inspect_elf(data)
+    if len(data) >= 4 and data[0] == 0 and data[1] == 0x61 \
+            and data[2] == 0x73 and data[3] == 0x6D:
+        return inspect_wasm(data)
+    if len(data) >= 4 and data[0] == 0x64 and data[1] == 0x65 \
+            and data[2] == 0x78 and data[3] == 0x0A:
+        return inspect_dex(data)
+    if len(data) >= 4 and ((data[0] == 0xCF and data[1] == 0xFA
+            and data[2] == 0xED and data[3] == 0xFE)
+            or (data[0] == 0xCE and data[1] == 0xFA
+            and data[2] == 0xED and data[3] == 0xFE)):
+        return inspect_macho(data)
+    return unknown()

@@ -1,0 +1,66 @@
+"""bulk_text_replace — apply an ordered set of literal string replacements to
+many files at once.
+
+Reusable repository-maintenance tool (used for the layout standardization that
+moved the core into `tigrrev/` and renamed the frontends). Pure Tigr per the
+project rule; run it with `daomai run`.
+
+Usage:
+    daomai run tools/bulk_text_replace.tg MAPPING_FILE FILE_MANIFEST
+
+    MAPPING_FILE   one rule per line, "old<TAB>new". Empty lines are skipped.
+                   Rules are applied top-to-bottom to each file, so order the
+                   most specific rule first (e.g. a full path before its
+                   parent directory) to avoid partial double-rewrites.
+    FILE_MANIFEST  one absolute file path per line (produce it however you
+                   like, e.g. a directory listing). Empty lines are skipped.
+
+Only files whose contents actually change are rewritten. Prints each changed
+path and a final `files_changed=N` line. Re-running with the same mapping is
+safe when every rule's output does not re-match an earlier rule's input.
+"""
+
+import fs
+import sys
+
+
+def load_rules(mapping_path: str) -> list[list[str]]:
+    rules: list[list[str]] = []
+    lines: list[str] = fs.read_text(mapping_path).split("\n")
+    for line in lines:
+        if line.strip() == "":
+            continue
+        parts: list[str] = line.split("\t")
+        if len(parts) != 2:
+            print("skip malformed rule (need old<TAB>new): " + line)
+            continue
+        rules.append([parts[0], parts[1]])
+    return rules
+
+
+def main() -> None:
+    if len(sys.argv) != 3:
+        print("usage: bulk_text_replace MAPPING_FILE FILE_MANIFEST")
+        sys.exit(2)
+    rules: list[list[str]] = load_rules(sys.argv[1])
+    if len(rules) == 0:
+        print("no rules loaded")
+        sys.exit(1)
+    files_changed: int = 0
+    paths: list[str] = fs.read_text(sys.argv[2]).split("\n")
+    for path in paths:
+        trimmed: str = path.strip()
+        if trimmed == "":
+            continue
+        text: str = fs.read_text(trimmed)
+        updated: str = text
+        for rule in rules:
+            updated = updated.replace(rule[0], rule[1])
+        if updated != text:
+            fs.write_text(trimmed, updated)
+            files_changed = files_changed + 1
+            print("changed: " + trimmed)
+    print("files_changed=" + str(files_changed))
+
+
+main()

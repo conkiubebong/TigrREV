@@ -19,7 +19,7 @@ tigrrev cache-show CACHE
 The helper computes the fingerprint without copying the input:
 
 ```powershell
-.\scripts\save-project.ps1 `
+.\tools\save-project.ps1 `
   -InputPath E:\path\to\authorized\lib.so `
   -ProjectPath E:\github\TigrREV\work\external\lib.tigrproj `
   -Address 1394216 -Name JNI_OnLoad -Section .text -MaxBytes 4096

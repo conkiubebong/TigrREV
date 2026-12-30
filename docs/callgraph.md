@@ -96,7 +96,7 @@ candidate site. Exit code `1` means no candidates or at least one
 indicates an invalid window or mapping identity.
 
 ```powershell
-.\scripts\test-android-dispatch-trace.ps1 -DeviceSerial SERIAL
+.\tools\test-android-dispatch-trace.ps1 -DeviceSerial SERIAL
 ```
 
 The device test builds a source-backed ARM64 PIE fixture with GNU binutils

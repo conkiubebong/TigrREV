@@ -1,0 +1,162 @@
+"""Conservative comparison of metadata-only call traces."""
+
+from tigrrev.engine.runtime_trace import (RuntimeTrace, runtime_call_sequence,
+                                  runtime_edge_keys, runtime_effect_sequence,
+                                  runtime_register_sequence,
+                                  runtime_code_digest_sequence)
+
+
+class TraceComparison:
+    exact_sequence: bool
+    same_edge_set: bool
+    exact_effect_sequence: bool
+    same_effect_set: bool
+    exact_register_sequence: bool
+    same_register_set: bool
+    exact_code_digest_sequence: bool
+    same_code_digest_set: bool
+    missing: list[str]
+    unexpected: list[str]
+    missing_effects: list[str]
+    unexpected_effects: list[str]
+    missing_registers: list[str]
+    unexpected_registers: list[str]
+    missing_code_digests: list[str]
+    unexpected_code_digests: list[str]
+
+    def __init__(self) -> None:
+        self.exact_sequence = True
+        self.same_edge_set = True
+        self.exact_effect_sequence = True
+        self.same_effect_set = True
+        self.exact_register_sequence = True
+        self.same_register_set = True
+        self.exact_code_digest_sequence = True
+        self.same_code_digest_set = True
+        self.missing = []
+        self.unexpected = []
+        self.missing_effects = []
+        self.unexpected_effects = []
+        self.missing_registers = []
+        self.unexpected_registers = []
+        self.missing_code_digests = []
+        self.unexpected_code_digests = []
+
+
+def contains(values: list[str], value: str) -> bool:
+    for item in values:
+        if item == value:
+            return True
+    return False
+
+
+def compare_runtime_calls(original: RuntimeTrace,
+                          rebuilt: RuntimeTrace) -> TraceComparison:
+    result: TraceComparison = TraceComparison()
+    expected: list[str] = runtime_call_sequence(original)
+    actual: list[str] = runtime_call_sequence(rebuilt)
+    if len(expected) != len(actual):
+        result.exact_sequence = False
+    else:
+        for index in range(len(expected)):
+            if expected[index] != actual[index]:
+                result.exact_sequence = False
+    expected_edges: list[str] = runtime_edge_keys(original)
+    actual_edges: list[str] = runtime_edge_keys(rebuilt)
+    for edge in expected_edges:
+        if not contains(actual_edges, edge):
+            result.missing.append(edge)
+            result.same_edge_set = False
+    for edge in actual_edges:
+        if not contains(expected_edges, edge):
+            result.unexpected.append(edge)
+            result.same_edge_set = False
+    expected_effects: list[str] = runtime_effect_sequence(original)
+    actual_effects: list[str] = runtime_effect_sequence(rebuilt)
+    if len(expected_effects) != len(actual_effects):
+        result.exact_effect_sequence = False
+    else:
+        for index in range(len(expected_effects)):
+            if expected_effects[index] != actual_effects[index]:
+                result.exact_effect_sequence = False
+    for effect in expected_effects:
+        if not contains(actual_effects, effect):
+            result.missing_effects.append(effect)
+            result.same_effect_set = False
+    for effect in actual_effects:
+        if not contains(expected_effects, effect):
+            result.unexpected_effects.append(effect)
+            result.same_effect_set = False
+    expected_registers: list[str] = runtime_register_sequence(original)
+    actual_registers: list[str] = runtime_register_sequence(rebuilt)
+    if len(expected_registers) != len(actual_registers):
+        result.exact_register_sequence = False
+    else:
+        for index in range(len(expected_registers)):
+            if expected_registers[index] != actual_registers[index]:
+                result.exact_register_sequence = False
+    for register in expected_registers:
+        if not contains(actual_registers, register):
+            result.missing_registers.append(register)
+            result.same_register_set = False
+    for register in actual_registers:
+        if not contains(expected_registers, register):
+            result.unexpected_registers.append(register)
+            result.same_register_set = False
+    expected_digests: list[str] = runtime_code_digest_sequence(original)
+    actual_digests: list[str] = runtime_code_digest_sequence(rebuilt)
+    if len(expected_digests) != len(actual_digests):
+        result.exact_code_digest_sequence = False
+    else:
+        for index in range(len(expected_digests)):
+            if expected_digests[index] != actual_digests[index]:
+                result.exact_code_digest_sequence = False
+    for digest in expected_digests:
+        if not contains(actual_digests, digest):
+            result.missing_code_digests.append(digest)
+            result.same_code_digest_set = False
+    for digest in actual_digests:
+        if not contains(expected_digests, digest):
+            result.unexpected_code_digests.append(digest)
+            result.same_code_digest_set = False
+    return result
+
+
+def render_trace_comparison(comparison: TraceComparison) -> str:
+    lines: list[str] = [
+        "exact_sequence=" + str(comparison.exact_sequence),
+        "same_edge_set=" + str(comparison.same_edge_set),
+        "exact_effect_sequence=" + str(comparison.exact_effect_sequence),
+        "same_effect_set=" + str(comparison.same_effect_set),
+        "exact_register_sequence=" + str(comparison.exact_register_sequence),
+        "same_register_set=" + str(comparison.same_register_set),
+        "exact_code_digest_sequence="
+        + str(comparison.exact_code_digest_sequence),
+        "same_code_digest_set=" + str(comparison.same_code_digest_set),
+        "missing=" + str(len(comparison.missing)),
+        "unexpected=" + str(len(comparison.unexpected)),
+        "missing_effects=" + str(len(comparison.missing_effects)),
+        "unexpected_effects=" + str(len(comparison.unexpected_effects)),
+        "missing_registers=" + str(len(comparison.missing_registers)),
+        "unexpected_registers=" + str(len(comparison.unexpected_registers)),
+        "missing_code_digests=" + str(len(comparison.missing_code_digests)),
+        "unexpected_code_digests="
+        + str(len(comparison.unexpected_code_digests)),
+    ]
+    for edge in comparison.missing:
+        lines.append("missing_edge=" + edge)
+    for edge in comparison.unexpected:
+        lines.append("unexpected_edge=" + edge)
+    for effect in comparison.missing_effects:
+        lines.append("missing_effect=" + effect)
+    for effect in comparison.unexpected_effects:
+        lines.append("unexpected_effect=" + effect)
+    for register in comparison.missing_registers:
+        lines.append("missing_register=" + register)
+    for register in comparison.unexpected_registers:
+        lines.append("unexpected_register=" + register)
+    for digest in comparison.missing_code_digests:
+        lines.append("missing_code_digest=" + digest)
+    for digest in comparison.unexpected_code_digests:
+        lines.append("unexpected_code_digest=" + digest)
+    return "\n".join(lines)

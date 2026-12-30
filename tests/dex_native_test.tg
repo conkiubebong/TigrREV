@@ -1,9 +1,9 @@
-from architectures.dex import Instruction, decode_block
-from engine.dex_calls import DexCall, read_dex_calls
-from engine.dex_decompiler import decode_dex_method
-from engine.dex_native import read_dex_native_declarations
-from engine.symbols import SymbolInfo, parse_symbols
-from formats.dex_code import DexCodeItem, read_dex_code_item
+from tigrrev.architectures.dex import Instruction, decode_block
+from tigrrev.engine.dex_calls import DexCall, read_dex_calls
+from tigrrev.engine.dex_decompiler import decode_dex_method
+from tigrrev.engine.dex_native import read_dex_native_declarations
+from tigrrev.engine.symbols import SymbolInfo, parse_symbols
+from tigrrev.formats.dex_code import DexCodeItem, read_dex_code_item
 from tests.fixtures.dex_native_fixture import native_dex_fixture, put_word
 
 

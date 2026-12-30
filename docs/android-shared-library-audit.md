@@ -49,7 +49,7 @@ daomai build: shared libraries are not supported for android-arm64
 ```
 
 Therefore the current release gate must continue to describe Android outputs
-as executables. `scripts\package-tigr-candidate.ps1` correctly defaults to
+as executables. `tools\package-tigr-candidate.ps1` correctly defaults to
 `linux-x64`, and `docs\repackaging.md` correctly documents the Android `.so`
 limitation.
 
@@ -61,11 +61,11 @@ Relevant TigrRev files:
   `/proc/<pid>/mem`, and `process_vm_readv` reads.
 - `platform/android_registers.tg` and `platform/android_trace.tg`: Android
   ptrace/register and trace support.
-- `apps/cli/android_memory.tg`: Android executable CLI entry point.
-- `scripts/test.ps1`: cross-compiles Android executable and compile-only tests.
-- `scripts/package-tigr-candidate.ps1`: packages only the currently supported
+- `cli/android_memory.tg`: Android executable CLI entry point.
+- `tools/test.ps1`: cross-compiles Android executable and compile-only tests.
+- `tools/package-tigr-candidate.ps1`: packages only the currently supported
   library target unless a future toolchain adds Android library output.
-- `scripts/verify-shared-library-abi.ps1`: host-side `ET_DYN`, machine, export,
+- `tools/verify-shared-library-abi.ps1`: host-side `ET_DYN`, machine, export,
   hash and manifest verification for Linux artifacts and NDK-produced Android
   shims.
 - `docs/repackaging.md`: ABI and equivalence limitations.
@@ -88,7 +88,7 @@ unknown pointer/structure semantics must remain an explicit blocker.
 For a verified C ABI shim, TigrRev provides a bounded NDK wrapper:
 
 ```powershell
-.\scripts\package-android-shim.ps1 `
+.\tools\package-android-shim.ps1 `
   -SourcePath work\candidate-shim.c `
   -OutputPath work\android\arm64-v8a\libcandidate.so `
   -NdkRoot $env:ANDROID_NDK_HOME `
@@ -103,7 +103,7 @@ the executable explicitly with `-ClangPath` (this also avoids requiring
 `ANDROID_NDK_HOME`):
 
 ```powershell
-pwsh ./scripts/package-android-shim.ps1 `
+pwsh ./tools/package-android-shim.ps1 `
   -SourcePath work/candidate-shim.c `
   -OutputPath work/android/arm64-v8a/libcandidate.so `
   -ClangPath /opt/android-sdk/ndk/27.2.12479018/toolchains/llvm/prebuilt/linux-x86_64/bin/clang `

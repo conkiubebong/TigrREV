@@ -1,9 +1,9 @@
 """Shared analysis-session pipeline tests."""
 
-from engine.binary import BinaryInfo, SectionInfo
-from engine.ir import IrInstruction
-from engine.session import AnalysisSession, build_analysis_session
-from engine.symbols import SymbolInfo
+from tigrrev.engine.binary import BinaryInfo, SectionInfo
+from tigrrev.engine.ir import IrInstruction
+from tigrrev.engine.session import AnalysisSession, build_analysis_session
+from tigrrev.engine.symbols import SymbolInfo
 
 
 def test_shared_session() -> None:

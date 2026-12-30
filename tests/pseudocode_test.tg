@@ -1,15 +1,15 @@
 """Semantic pseudocode rendering tests."""
 
-from architectures.x86_64 import decode_block
-from engine.cfg import build_cfg
-from engine.ir import IrInstruction, lift_block
-from engine.pseudocode import (render_function, render_function_named,
+from tigrrev.architectures.x86_64 import decode_block
+from tigrrev.engine.cfg import build_cfg
+from tigrrev.engine.ir import IrInstruction, lift_block
+from tigrrev.engine.pseudocode import (render_function, render_function_named,
                                render_instruction,
                                render_instruction_with_symbols,
                                render_function_typed_named_symbols)
-from engine.symbols import SymbolInfo
-from engine.ssa import SsaBlock, SsaFunction, SsaInstruction, build_ssa
-from engine.structured import render_structured_function
+from tigrrev.engine.symbols import SymbolInfo
+from tigrrev.engine.ssa import SsaBlock, SsaFunction, SsaInstruction, build_ssa
+from tigrrev.engine.structured import render_structured_function
 
 
 def test_render() -> None:

@@ -1,11 +1,11 @@
 """ARM64 indirect-control and hint lifting tests."""
 
-from architectures.arm64 import decode_block
-from engine.cfg import build_cfg
-from engine.ir import IrInstruction, lift_arm64_block
-from engine.pseudocode import render_function
-from engine.ssa import build_ssa
-from engine.tigr_source import (TigrSourceResult, bind_arm64_tpidr_replay,
+from tigrrev.architectures.arm64 import decode_block
+from tigrrev.engine.cfg import build_cfg
+from tigrrev.engine.ir import IrInstruction, lift_arm64_block
+from tigrrev.engine.pseudocode import render_function
+from tigrrev.engine.ssa import build_ssa
+from tigrrev.engine.tigr_source import (TigrSourceResult, bind_arm64_tpidr_replay,
                                 render_register_leaf, render_tigr_source)
 
 

@@ -1,0 +1,69 @@
+"""Bounded, human-readable TigrRev analysis project manifest."""
+
+from tigrrev.sdk.version import PROJECT_FORMAT_VERSION
+
+
+class ProjectState:
+    valid: bool
+    version: int
+    binary_path: str
+    selected_address: int
+    selected_name: str
+    selected_section: str
+    analysis_limit: int
+    input_sha256: str
+
+    def __init__(self) -> None:
+        self.valid = False
+        self.version = 1
+        self.binary_path = ""
+        self.selected_address = 0
+        self.selected_name = ""
+        self.selected_section = ""
+        self.analysis_limit = 0
+        self.input_sha256 = ""
+
+
+def serialize_project(project: ProjectState) -> str:
+    return "TIGRREV_PROJECT " + str(PROJECT_FORMAT_VERSION) + "\n" \
+        + "binary=" + project.binary_path + "\n" \
+        + "address=" + str(project.selected_address) + "\n" \
+        + "name=" + project.selected_name + "\n" \
+        + "section=" + project.selected_section + "\n" \
+        + "analysis_limit=" + str(project.analysis_limit) + "\n" \
+        + "input_sha256=" + project.input_sha256 + "\n"
+
+
+def parse_project(text: str) -> ProjectState:
+    result: ProjectState = ProjectState()
+    lines: list[str] = text.split("\n")
+    if len(lines) == 0 or (lines[0] != "TIGRREV_PROJECT 1"
+            and lines[0] != "TIGRREV_PROJECT 2"
+            and lines[0] != "TIGRREV_PROJECT "
+            + str(PROJECT_FORMAT_VERSION)):
+        return result
+    result.version = PROJECT_FORMAT_VERSION if lines[0] \
+        == "TIGRREV_PROJECT " + str(PROJECT_FORMAT_VERSION) \
+        else (2 if lines[0] == "TIGRREV_PROJECT 2" else 1)
+    result.valid = True
+    for line in lines:
+        separator: int = line.find("=")
+        if separator <= 0:
+            continue
+        key: str = line[:separator]
+        value: str = line[separator + 1:]
+        if key == "binary":
+            result.binary_path = value
+        elif key == "address":
+            result.selected_address = int(value)
+        elif key == "name":
+            result.selected_name = value
+        elif key == "section":
+            result.selected_section = value
+        elif key == "analysis_limit":
+            result.analysis_limit = int(value)
+        elif key == "input_sha256":
+            result.input_sha256 = value
+    if result.binary_path == "":
+        result.valid = False
+    return result

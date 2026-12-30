@@ -39,7 +39,7 @@ if (-not (Test-Path -LiteralPath ($index + ".0.tg"))) {
 
 $wrappedIndex = Join-Path $outputDir "wrapped-index.txt"
 & powershell -NoProfile -ExecutionPolicy Bypass -File `
-    (Join-Path $repoRoot "scripts\export-tigr-index.ps1") `
+    (Join-Path $repoRoot "tools\export-tigr-index.ps1") `
     -InputPath $cli -OutputIndex $wrappedIndex -MaxFunctions 1 -MaxBytes 4096
 if ($LASTEXITCODE -ne 0) {
     throw "hashing export wrapper failed"

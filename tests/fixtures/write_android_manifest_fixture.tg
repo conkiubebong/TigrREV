@@ -1,6 +1,6 @@
 import fs
 import sys
-from engine.export_policy import is_export_path_allowed
+from tigrrev.engine.export_policy import is_export_path_allowed
 from tests.fixtures.android_manifest_fixture import binary_manifest_fixture
 
 

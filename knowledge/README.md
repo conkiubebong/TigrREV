@@ -24,7 +24,7 @@ New-Item -ItemType Directory -Force $work | Out-Null
 $wslRepo = (wsl.exe wslpath -a ($PWD.Path.Replace('\', '/'))).Trim()
 wsl.exe gcc -shared -nostdlib -o "$wslRepo/$work/original.so" "$wslRepo/tests/fixtures/x86-dword-sign-extension.s"
 .\out\tigrrev.exe decompile-name "$work/original.so" fixture_movsxd "$work/candidate.tg"
-.\scripts\package-tigr-candidate.ps1 -CandidatePath "$work/candidate.tg" `
+.\tools\package-tigr-candidate.ps1 -CandidatePath "$work/candidate.tg" `
     -FunctionName fixture_movsxd -Arity 1 -ProjectDir "$work/project" -OutputPath "$work/rebuilt.so"
 wsl.exe python3 "$wslRepo/tests/fixtures/x86-dword-sign-extension.py" "$wslRepo/$work/original.so" "$wslRepo/$work/rebuilt.so"
 ```

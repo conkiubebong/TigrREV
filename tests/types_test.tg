@@ -1,10 +1,10 @@
 """Type-recovery tests based on register semantics."""
 
-from architectures.x86_64 import decode_block
-from engine.cfg import build_cfg
-from engine.ir import IrInstruction, lift_block
-from engine.ssa import build_ssa
-from engine.types import TypeFact, infer_types
+from tigrrev.architectures.x86_64 import decode_block
+from tigrrev.engine.cfg import build_cfg
+from tigrrev.engine.ir import IrInstruction, lift_block
+from tigrrev.engine.ssa import build_ssa
+from tigrrev.engine.types import TypeFact, infer_types
 
 
 def find(facts: list[TypeFact], value: str) -> TypeFact:

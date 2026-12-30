@@ -1,6 +1,6 @@
 """Portable tests for map parsing and read-range authorization."""
 
-from engine.memory import (MemoryRange, RegisterSnapshot, RegisterValue,
+from tigrrev.engine.memory import (MemoryRange, RegisterSnapshot, RegisterValue,
                            can_read, parse_maps, parse_maps_line,
                            normalize_cli_argument,
                            render_memory_ranges, render_memory_read,

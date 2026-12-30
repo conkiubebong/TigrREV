@@ -1,10 +1,10 @@
 """Condition metadata preservation tests for semantic pseudocode."""
 
-from architectures.arm64 import Instruction
-from engine.cfg import build_cfg
-from engine.ir import IrInstruction, lift_arm64_instruction
-from engine.pseudocode import render_function
-from engine.ssa import build_ssa
+from tigrrev.architectures.arm64 import Instruction
+from tigrrev.engine.cfg import build_cfg
+from tigrrev.engine.ir import IrInstruction, lift_arm64_instruction
+from tigrrev.engine.pseudocode import render_function
+from tigrrev.engine.ssa import build_ssa
 
 
 def test_compare_condition() -> None:

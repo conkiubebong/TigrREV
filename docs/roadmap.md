@@ -25,12 +25,12 @@ work products under ignored paths; they are never milestone fixtures.
 
 | Scope | Implementation and documentation | Verification |
 | --- | --- | --- |
-| Repository and architecture | [Tigr engine, CLI, and desktop layout](../README.md), [research architecture](architecture/semantic-research.md), [MIT](../LICENSE-MIT) and [Apache-2.0](../LICENSE-APACHE) | [Repository hygiene](../scripts/verify-repository-hygiene.ps1) |
+| Repository and architecture | [Tigr engine, CLI, and desktop layout](../README.md), [research architecture](architecture/semantic-research.md), [MIT](../LICENSE-MIT) and [Apache-2.0](../LICENSE-APACHE) | [Repository hygiene](../tools/verify-repository-hygiene.ps1) |
 | PE/ELF loader and `inspect` | [Binary loader](../engine/binary.tg), [inspection contract](V0.1.md) | [Malformed binary fixtures](../tests/binary_test.tg), [ELF header fixtures](../tests/elf_program_headers_test.tg), portable CLI smoke |
 | x86-64 decoder | [Decoder](../architectures/x86_64.tg), [objdump comparison](objdump-comparison.md) | [x86-64 tests](../tests/x86_64_test.tg) and strict instruction-window comparison |
 | TigrIL, CFG, SSA, and function analysis | [TigrIL](tigril.md), [CFG](cfg.md), [SSA](ssa.md), [function boundaries](functions.md) | [IR](../tests/ir_test.tg), [CFG](../tests/cfg_test.tg), [SSA](../tests/ssa_test.tg), [function discovery](../tests/functions_test.tg) |
 | Decompiler | [Pseudocode](../engine/pseudocode.tg), [Tigr export](../engine/tigr_source.tg), [decompiler CLI](decompile-cli.md) | [Pseudocode](../tests/pseudocode_test.tg), [Tigr source](../tests/tigr_source_test.tg), [bounded behavioral replay](objdump-comparison.md#risc-v-reconstruction) |
-| DaoMaiUI and Plugin SDK | [Desktop shell](../apps/desktop/shell.tg), [MCP and UI replay](daomaiui-mcp-workflow.md), [Plugin SDK](plugins.md) | [Native UI replay](../scripts/test-daomaiui-debug.ps1), [plugin tests](../tests/plugin_test.tg) |
+| DaoMaiUI and Plugin SDK | [Desktop shell](../desktop/shell.tg), [MCP and UI replay](daomaiui-mcp-workflow.md), [Plugin SDK](plugins.md) | [Native UI replay](../tools/test-daomaiui-debug.ps1), [plugin tests](../tests/plugin_test.tg) |
 | ARM64/RISC-V, Mach-O/DEX/WASM, and binary diff | [ARM64](arm64-acceptance.md), [RISC-V](objdump-comparison.md#risc-v-reconstruction), [Mach-O](macho.md), [DEX](dex.md), [WASM](wasm-desktop.md), [TigrDiff](diff.md) | Architecture and format fixture tests plus [binary diff tests](../tests/diff_test.tg) in the portable suite |
 
 The [release gate](release.md) builds the CLI and Windows desktop from the
@@ -45,7 +45,7 @@ evidence-driven quality on real, authorized binaries:
 1. Expand function-boundary evidence without inventing ranges.
 2. Add architecture-specific acceptance windows against GNU `objdump` for
    every supported native decoder, keeping sampled inputs outside Git.
-   `scripts\validate-architecture-acceptance.ps1` verifies local sample hashes
+   `tools\validate-architecture-acceptance.ps1` verifies local sample hashes
    and invokes the comparator in strict-count mode.
 3. Improve register/memory data-flow joins and preserve uncertainty through
    decompilation.
@@ -54,7 +54,7 @@ evidence-driven quality on real, authorized binaries:
 5. Keep the external-fixture workflow compiling generated Tigr candidates.
 
 6. Record repeatable native loader/decoder/analysis baselines with
-   `scripts\benchmark.ps1`, always keyed by input SHA-256 and build target.
+   `tools\benchmark.ps1`, always keyed by input SHA-256 and build target.
 
 7. Keep optional LLM reconstruction evidence-first: graph context and
    runtime code-region observations are metadata-only, while raw snapshots
@@ -79,9 +79,9 @@ evidence-driven quality on real, authorized binaries:
 Acceptance commands:
 
 ```powershell
-.\scripts\test.ps1 -IncludeTargetSpecific -RunLinuxTarget
-.\scripts\verify-repository-hygiene.ps1
-.\scripts\analyze-external-fixture.ps1 -InputPath PATH -Symbol NAME
+.\tools\test.ps1 -IncludeTargetSpecific -RunLinuxTarget
+.\tools\verify-repository-hygiene.ps1
+.\tools\analyze-external-fixture.ps1 -InputPath PATH -Symbol NAME
 ```
 
 ## Verified workspace evidence
@@ -110,7 +110,7 @@ Acceptance commands:
   and RV64 fixtures and the 196-byte authorized `JNI_OnLoad` window.
 - Android shared-library emission remains an explicit toolchain gap in DaoMai;
   verified C ABI shims can be passed through
-  `scripts\package-android-shim.ps1` with Android NDK/Clang.
+  `tools\package-android-shim.ps1` with Android NDK/Clang.
 
 These are reproducibility and evidence gates, not claims that stripped or
 obfuscated native code has been recovered with source-level semantic

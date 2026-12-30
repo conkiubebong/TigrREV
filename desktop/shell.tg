@@ -1,0 +1,643 @@
+"""Immediate-mode DaoMaiUI shell for the TigrRev analysis workspace."""
+
+from daomaiui.core.context import Ui, DUI_SENSE_CLICK, DUI_SENSE_FOCUS, DUI_SENSE_HOVER
+from daomaiui.core.types import UiInput
+from daomaiui.containers.tabs import dct_tab_bar
+from daomaiui.text.labels import dui_hash_int, dui_hash_str
+from daomaiui.theme.style import UiStyle
+from daomaiui.theme.viewphone import dui_viewphone_light
+from desktop.comparison import ComparisonView
+from desktop.model import AnalysisSnapshot, FUNCTION_PAGE_SIZE
+
+
+WORKSPACE_CODE: int = 0
+WORKSPACE_REFERENCES: int = 1
+WORKSPACE_CONTROL_FLOW: int = 2
+WORKSPACE_BYTES: int = 3
+WORKSPACE_IMAGE: int = 4
+WORKSPACE_RUNTIME: int = 5
+
+
+class ShellState:
+    file_name: str
+    tab_paths: list[str]
+    active_tab: int
+    workspace_view: int
+    light_theme: bool
+    selected_function: str
+    status: str
+    machine: str
+    slice_choices: list[str]
+    selected_slice: int
+    section_lines: list[str]
+    strings_lines: list[str]
+    string_hex_previews: list[str]
+    string_page: int
+    hex_choice: int
+    import_lines: list[str]
+    export_lines: list[str]
+    relocation_lines: list[str]
+    jni_lines: list[str]
+    xref_lines: list[str]
+    xref_targets: list[int]
+    function_lines: list[str]
+    function_addresses: list[int]
+    function_offset: int
+    function_count: int
+    function_query: str
+    function_filter_input: str
+    assembly_lines: list[str]
+    pseudocode_lines: list[str]
+    abi_lines: list[str]
+    cfg_lines: list[str]
+    call_lines: list[str]
+    call_targets: list[int]
+    hex_lines: list[str]
+    memory_lines: list[str]
+    runtime_lines: list[str]
+    knowledge_lines: list[str]
+    action: str
+    analysis_busy: bool
+    can_navigate_back: bool
+    can_navigate_forward: bool
+    tigr_source: str
+    tigr_complete: bool
+    comparing: bool
+    compare_left: int
+    compare_right: int
+    compare_page: int
+    compare_busy: bool
+    comparison: ComparisonView
+
+    def __init__(self) -> None:
+        self.file_name = "No binary opened"
+        self.tab_paths = []
+        self.active_tab = 0
+        self.workspace_view = WORKSPACE_CODE
+        self.light_theme = False
+        self.selected_function = "JNI_OnLoad"
+        self.status = "Ready — analysis is read-only"
+        self.machine = "unknown"
+        self.slice_choices = []
+        self.selected_slice = -1
+        self.section_lines = []
+        self.strings_lines = []
+        self.string_hex_previews = []
+        self.string_page = 0
+        self.hex_choice = 0
+        self.import_lines = []
+        self.export_lines = []
+        self.relocation_lines = []
+        self.jni_lines = []
+        self.xref_lines = []
+        self.xref_targets = []
+        self.function_lines = []
+        self.function_addresses = []
+        self.function_offset = 0
+        self.function_count = 0
+        self.function_query = ""
+        self.function_filter_input = ""
+        self.assembly_lines = []
+        self.pseudocode_lines = []
+        self.abi_lines = []
+        self.cfg_lines = []
+        self.call_lines = []
+        self.call_targets = []
+        self.hex_lines = []
+        self.memory_lines = []
+        self.runtime_lines = []
+        self.knowledge_lines = []
+        self.action = ""
+        self.analysis_busy = False
+        self.can_navigate_back = False
+        self.can_navigate_forward = False
+        self.tigr_source = ""
+        self.tigr_complete = False
+        self.comparing = False
+        self.compare_left = 0
+        self.compare_right = 1
+        self.compare_page = 0
+        self.compare_busy = False
+        self.comparison = ComparisonView()
+
+    def apply_snapshot(self, value: AnalysisSnapshot) -> None:
+        self.file_name = value.file_name
+        self.machine = value.machine
+        self.slice_choices = value.slice_choices[:len(value.slice_choices)]
+        self.selected_slice = value.selected_slice
+        self.section_lines = value.section_lines[:len(value.section_lines)]
+        self.strings_lines = value.strings_lines[:len(value.strings_lines)]
+        self.string_hex_previews = value.string_hex_previews[:len(value.string_hex_previews)]
+        self.string_page = 0
+        self.hex_choice = 0
+        self.import_lines = value.import_lines[:len(value.import_lines)]
+        self.export_lines = value.export_lines[:len(value.export_lines)]
+        self.relocation_lines = value.relocation_lines[:len(value.relocation_lines)]
+        self.jni_lines = value.jni_lines[:len(value.jni_lines)]
+        self.xref_lines = value.xref_lines[:len(value.xref_lines)]
+        self.xref_targets = value.xref_targets[:len(value.xref_targets)]
+        self.function_lines = value.function_lines[:len(value.function_lines)]
+        self.function_addresses = value.function_addresses[:len(value.function_addresses)]
+        self.function_offset = value.function_offset
+        self.function_count = value.function_count
+        self.assembly_lines = value.assembly_lines[:len(value.assembly_lines)]
+        self.pseudocode_lines = value.pseudocode_lines[:len(value.pseudocode_lines)]
+        self.abi_lines = value.abi_lines[:len(value.abi_lines)]
+        self.cfg_lines = value.cfg_lines[:len(value.cfg_lines)]
+        self.call_lines = value.call_lines[:len(value.call_lines)]
+        self.call_targets = value.call_targets[:len(value.call_targets)]
+        self.hex_lines = value.hex_lines[:len(value.hex_lines)]
+        self.memory_lines = value.memory_lines[:len(value.memory_lines)]
+        self.runtime_lines = value.runtime_lines[:len(value.runtime_lines)]
+        self.knowledge_lines = value.knowledge_lines[:len(value.knowledge_lines)]
+        self.tigr_source = value.tigr_source
+        self.tigr_complete = value.tigr_complete
+        self.status = value.status
+
+    def clear_function_filter(self) -> None:
+        self.function_query = ""
+        self.function_filter_input = ""
+
+
+def shell_panel(ui: Ui, title: str, lines: list[str], empty: str) -> None:
+    ui.label("[" + title + "]")
+    if len(lines) == 0:
+        ui.label(empty)
+    for line in lines:
+        ui.label(line)
+
+
+def apply_workspace_palette(ui: Ui, light: bool) -> None:
+    palette = UiStyle()
+    if light:
+        palette = dui_viewphone_light()
+    ui.style.col_window = palette.col_window
+    ui.style.col_panel = palette.col_panel
+    ui.style.col_title = palette.col_title
+    ui.style.col_text = palette.col_text
+    ui.style.col_text2 = palette.col_text2
+    ui.style.col_text_dim = 0xFF695C5B if light else palette.col_text_dim
+    ui.style.col_widget = palette.col_widget
+    ui.style.col_widget_hover = palette.col_widget_hover
+    ui.style.col_widget_active = palette.col_widget_active
+    ui.style.col_accent = palette.col_accent
+    ui.style.col_focus = palette.col_focus
+    ui.style.col_border = palette.col_border
+    ui.style.col_line = palette.col_line
+    ui.style.col_field = palette.col_field
+    ui.style.col_select = palette.col_select
+    ui.style.col_tooltip = palette.col_tooltip
+    ui.style.col_surface = palette.col_surface
+    ui.style.col_on_accent = palette.col_on_accent
+    ui.style.col_icon = palette.col_icon
+    ui.style.col_hint = palette.col_hint
+    ui.style.col_warn = palette.col_warn
+
+
+def workspace_theme_button(ui: Ui, state: ShellState) -> None:
+    if ui.small_button("Dark theme" if state.light_theme else "Light theme"):
+        state.light_theme = not state.light_theme
+        ui.request_repaint(0)
+
+
+def draw_shell_frame(ui: Ui, input_state: UiInput, state: ShellState) -> int:
+    previous_theme: bool = state.light_theme
+    ui.begin_frame(input_state)
+    selected: int = shell_frame(ui, state)
+    ui.end_frame()
+    if state.light_theme != previous_theme:
+        apply_workspace_palette(ui, state.light_theme)
+    return selected
+
+
+def cfg_number(text: str) -> int:
+    prefix: str = "block_"
+    if text.startswith(prefix):
+        return int(text[len(prefix):])
+    return int(text)
+
+
+def cfg_has(values: list[int], value: int) -> bool:
+    for item in values:
+        if item == value:
+            return True
+    return False
+
+
+def cfg_graph(ui: Ui, lines: list[str]) -> None:
+    ui.label("[CFG Graph]")
+    ui.allocate(760, 220)
+    origin_x: int = ui.ax
+    origin_y: int = ui.ay
+    node_ids: list[int] = []
+    for line in lines:
+        arrow: int = line.find(" -> ")
+        if arrow >= 0:
+            node: int = cfg_number(line[:arrow])
+            if not cfg_has(node_ids, node) and len(node_ids) < 12:
+                node_ids.append(node)
+    node_x: list[int] = []
+    node_y: list[int] = []
+    for index in range(len(node_ids)):
+        node_x.append(origin_x + (index % 3) * 240 + 8)
+        node_y.append(origin_y + (index // 3) * 52 + 8)
+    has_candidate: bool = False
+    for line in lines:
+        arrow = line.find(" -> ")
+        if arrow < 0:
+            continue
+        source: int = cfg_number(line[:arrow])
+        if not cfg_has(node_ids, source):
+            continue
+        source_index: int = node_ids.index(source)
+        successors: str = line[arrow + 4:]
+        successor_values: list[str] = successors.split(", ")
+        for successor in successor_values:
+            if successor.startswith("("):
+                continue
+            target: int = int(successor)
+            if not cfg_has(node_ids, target):
+                continue
+            target_index: int = node_ids.index(target)
+            ui.paint_line(node_x[source_index] + 108,
+                          node_y[source_index] + 14,
+                          node_x[target_index], node_y[target_index] + 14,
+                          1, 0, ui.style.col_border)
+    for index in range(len(node_ids)):
+        ui.paint_rrect(node_x[index], node_y[index], 108, 28, 5,
+                       ui.style.col_panel)
+        ui.paint_text(node_x[index] + 6, node_y[index] + 7,
+                      "B" + str(node_ids[index]), ui.font,
+                      ui.style.col_text)
+
+
+def linked_panel(ui: Ui, title: str, lines: list[str], targets: list[int], empty: str, busy: bool) -> int:
+    ui.label("[" + title + "]")
+    if len(lines) == 0:
+        ui.label(empty)
+        return 0
+    selected: int = 0
+    ui.begin_scroll(title, 0, min(4, len(lines)) * 24 + 6)
+    for index in range(len(lines)):
+        if index < len(targets) and targets[index] > 0:
+            if ui.small_button(lines[index]) and not busy:
+                selected = targets[index]
+        else:
+            ui.label(lines[index])
+    ui.end_scroll()
+    return selected
+
+
+def call_graph(ui: Ui, lines: list[str], destinations: list[int], busy: bool) -> int:
+    if len(lines) == 0:
+        return 0
+    ui.label("[Call Graph Diagram]")
+    ui.allocate(760, 220)
+    origin_x: int = ui.ax
+    origin_y: int = ui.ay
+    node_ids: list[int] = []
+    for line in lines:
+        arrow: int = line.find(" -> ")
+        if arrow >= 0:
+            caller: int = int(line[:arrow])
+            if not cfg_has(node_ids, caller) and len(node_ids) < 12:
+                node_ids.append(caller)
+            target_end: int = line.find(" [", arrow + 4)
+            if target_end < 0:
+                target_end = len(line)
+            target_text: str = line[arrow + 4:target_end]
+            label_separator: int = target_text.find(" (")
+            if label_separator >= 0:
+                target_text = target_text[:label_separator]
+            if target_text == "unknown":
+                if not cfg_has(node_ids, 0) and len(node_ids) < 12:
+                    node_ids.append(0)
+            else:
+                target: int = int(target_text)
+                if not cfg_has(node_ids, target) and len(node_ids) < 12:
+                    node_ids.append(target)
+    node_x: list[int] = []
+    node_y: list[int] = []
+    for index in range(len(node_ids)):
+        node_x.append(origin_x + (index % 3) * 240 + 8)
+        node_y.append(origin_y + (index // 3) * 52 + 8)
+    for line in lines:
+        arrow = line.find(" -> ")
+        if arrow < 0:
+            continue
+        caller = int(line[:arrow])
+        target_end = line.find(" [", arrow + 4)
+        if target_end < 0:
+            target_end = len(line)
+        target_text = line[arrow + 4:target_end]
+        label_separator = target_text.find(" (")
+        if label_separator >= 0:
+            target_text = target_text[:label_separator]
+        target = 0 if target_text == "unknown" else int(target_text)
+        if not cfg_has(node_ids, caller) or not cfg_has(node_ids, target):
+            continue
+        caller_index: int = node_ids.index(caller)
+        target_index: int = node_ids.index(target)
+        candidate: bool = line.find("-ssa-candidate confidence=", target_end) >= 0
+        has_candidate = has_candidate or candidate
+        ui.paint_line(node_x[caller_index] + 108,
+                      node_y[caller_index] + 14,
+                      node_x[target_index], node_y[target_index] + 14,
+                      1, 0, ui.style.col_warn if candidate else ui.style.col_accent)
+        if candidate and caller_index != target_index:
+            ui.paint_text((node_x[caller_index] + 108 + node_x[target_index]) // 2,
+                          (node_y[caller_index] + node_y[target_index]) // 2 + 2,
+                          "SSA", ui.font, ui.style.col_warn)
+    selected: int = 0
+    for index in range(len(node_ids)):
+        address: int = node_ids[index]
+        color: int = ui.style.col_panel
+        if not busy and address > 0 and address in destinations:
+            widget: int = ui.make_id("Open callee " + str(address))
+            ui.interact(widget, node_x[index], node_y[index], 108, 28,
+                        DUI_SENSE_HOVER | DUI_SENSE_CLICK | DUI_SENSE_FOCUS, "button")
+            if ui.last.hovered or ui.last.focused:
+                color = ui.style.col_accent
+            if ui.last.clicked:
+                selected = address
+        ui.paint_rrect(node_x[index], node_y[index], 108, 28, 5, color)
+        node_label: str = "?" if node_ids[index] == 0 \
+            else "C" + str(node_ids[index])
+        ui.paint_text(node_x[index] + 6, node_y[index] + 7,
+                      node_label, ui.font,
+                      ui.style.col_text)
+    legend: str = "? = unresolved indirect target"
+    if has_candidate:
+        legend = legend + "   SSA = computed candidate"
+    ui.paint_text(origin_x + 8, origin_y + 205, legend, ui.font,
+                  ui.style.col_text)
+    return selected
+
+
+def comparison_frame(ui: Ui, state: ShellState) -> None:
+    ui.begin_row_wrapped()
+    ui.label("Binary comparison")
+    workspace_theme_button(ui, state)
+    ui.end_row()
+    ui.begin_row()
+    if ui.button("Back to analysis"):
+        state.comparing = False
+        state.action = "compare-cancel"
+    if state.compare_busy:
+        if ui.button("Cancel comparison"):
+            state.action = "compare-cancel"
+            state.comparison = ComparisonView()
+            state.comparison.status = "Comparison cancelled"
+            state.compare_page = 0
+    elif state.compare_left != state.compare_right and ui.button("Run comparison"):
+        state.action = "compare"
+    ui.end_row()
+    ui.set_next_width(560)
+    left: int = ui.combo("Left tab", state.compare_left, state.tab_paths)
+    ui.set_next_width(560)
+    right: int = ui.combo("Right tab", state.compare_right, state.tab_paths)
+    if left != state.compare_left or right != state.compare_right:
+        state.compare_left = left
+        state.compare_right = right
+        state.compare_page = 0
+        state.comparison = ComparisonView()
+        state.action = "compare-cancel"
+    if left == right:
+        ui.label("Choose two different tabs")
+        return
+    if state.comparison.left != "":
+        ui.label("Left · " + state.comparison.left)
+        ui.label("Right · " + state.comparison.right)
+    ui.label("Comparing binaries…" if state.compare_busy else state.comparison.status)
+    pages: int = state.comparison.pages
+    if pages > 1:
+        ui.begin_row()
+        if state.compare_page > 0 and ui.small_button("Previous page"):
+            state.compare_page = state.compare_page - 1
+            state.action = "compare-page"
+        if state.compare_page + 1 < pages and ui.small_button("Next page"):
+            state.compare_page = state.compare_page + 1
+            state.action = "compare-page"
+        ui.label("Page " + str(state.compare_page + 1) + " of " + str(pages))
+        ui.end_row()
+    if state.action != "compare-page":
+        for row in state.comparison.rows:
+            ui.label(row)
+
+
+def strings_and_hex(ui: Ui, state: ShellState) -> None:
+    page_size: int = 8
+    count: int = min(len(state.strings_lines), len(state.string_hex_previews))
+    page_count: int = (count + page_size - 1) // page_size
+    first: int = state.string_page * page_size
+    sources: list[str] = ["Function bytes"]
+    for index in range(first, min(first + page_size, count)):
+        sources.append(state.strings_lines[index])
+    ui.label("[Strings / Hex]" if count > 0 else "[Hex]")
+    if count > 0:
+        ui.begin_row()
+        ui.set_next_width(420)
+        state.hex_choice = ui.combo("Hex source", state.hex_choice, sources)
+        page: int = state.string_page
+        if page > 0 and ui.small_button("Previous strings"):
+            page = page - 1
+        if state.string_page + 1 < page_count and ui.small_button("Next strings"):
+            page = page + 1
+        if page_count > 1:
+            ui.label("Strings " + str(page + 1) + " / " + str(page_count))
+        ui.end_row()
+        if page != state.string_page:
+            state.string_page = page
+            state.hex_choice = 0
+            ui.out.request_repaint(0)
+    index: int = first + state.hex_choice - 1
+    if state.hex_choice > 0 and index < count:
+        preview: str = state.string_hex_previews[index]
+        rows: list[str] = preview.split("\n")
+        for row in rows:
+            ui.label(row)
+    elif len(state.hex_lines) > 0:
+        for row in state.hex_lines:
+            ui.label(row)
+    else:
+        ui.label("No bytes loaded")
+
+
+def workspace_panel(ui: Ui, state: ShellState) -> int:
+    views: list[str] = ["Code", "References", "Control flow", "Bytes", "Image", "Runtime"]
+    icons: list[int] = []
+    marks: list[int] = []
+    state.workspace_view = dct_tab_bar(ui, "Workspace views", views, icons, marks, state.workspace_view, 0, "")
+    if ui.inspect:
+        bar: int = ui.make_id("Workspace views")
+        for view in views:
+            ui.inspect_label(dui_hash_int(dui_hash_str(bar, view), 0), view)
+    if state.workspace_view == WORKSPACE_CODE:
+        # Leave room for the row gap before assigning the rest of the width to pseudocode.
+        half: int = max(1, (ui.available_width() * 1000 // ui.scale_permille - ui.style.spacing_pt) // 2)
+        ui.begin_row()
+        ui.begin_scroll("Assembly pane", half, 0)
+        shell_panel(ui, "Assembly", state.assembly_lines, "No decoded instructions")
+        ui.end_scroll()
+        ui.begin_scroll("Pseudocode pane", 0, 0)
+        shell_panel(ui, "Pseudocode", state.pseudocode_lines, "No semantic pseudocode")
+        shell_panel(ui, "ABI Evidence", state.abi_lines, "No ABI evidence")
+        ui.end_scroll()
+        ui.end_row()
+    elif state.workspace_view == WORKSPACE_REFERENCES:
+        return reference_panel(ui, state)
+    elif state.workspace_view == WORKSPACE_CONTROL_FLOW:
+        ui.begin_scroll("Control flow pane", 0, 0)
+        if len(state.cfg_lines) > 0:
+            cfg_graph(ui, state.cfg_lines)
+        shell_panel(ui, "Control flow edges", state.cfg_lines, "No control flow graph")
+        ui.end_scroll()
+    elif state.workspace_view == WORKSPACE_BYTES:
+        strings_and_hex(ui, state)
+    elif state.workspace_view == WORKSPACE_IMAGE:
+        ui.begin_scroll("Image metadata pane", 0, 0)
+        shell_panel(ui, "Sections", state.section_lines, "No section metadata")
+        shell_panel(ui, "Imports", state.import_lines, "No imports")
+        shell_panel(ui, "Exports", state.export_lines, "No exports")
+        shell_panel(ui, "Relocations", state.relocation_lines, "No relocation evidence")
+        shell_panel(ui, "JNI Evidence", state.jni_lines, "No JNI evidence")
+        ui.end_scroll()
+    elif state.workspace_view == WORKSPACE_RUNTIME:
+        ui.begin_scroll("Runtime pane", 0, 0)
+        shell_panel(ui, "Memory / Registers", state.memory_lines, "No memory snapshot")
+        shell_panel(ui, "Runtime Evidence", state.runtime_lines, "No runtime evidence")
+        shell_panel(ui, "RE Skills", state.knowledge_lines, "No evidence-driven RE skill selected")
+        ui.end_scroll()
+    return 0
+
+
+def reference_panel(ui: Ui, state: ShellState) -> int:
+    call: int = linked_panel(ui, "Call Graph", state.call_lines, state.call_targets,
+                             "No call edges", state.analysis_busy)
+    xref: int = linked_panel(ui, "Cross-references", state.xref_lines, state.xref_targets,
+                             "No direct cross-references", state.analysis_busy)
+    node: int = call_graph(ui, state.call_lines, state.call_targets, state.analysis_busy)
+    return node if node > 0 else xref if xref > 0 else call
+
+
+def shell_frame(ui: Ui, state: ShellState) -> int:
+    state.action = ""
+    if state.comparing:
+        comparison_frame(ui, state)
+        return 0
+    ui.begin_row_wrapped()
+    ui.label("TigrRev  |  Native Reverse Engineering Workspace")
+    workspace_theme_button(ui, state)
+    ui.end_row()
+    ui.begin_row_wrapped()
+    if ui.button("Open binary"):
+        state.action = "open"
+        state.status = "Opening native file dialog"
+    if ui.button("Analyze"):
+        state.action = "analyze"
+        state.status = "Analysis requested"
+    if len(state.tab_paths) > 1 and ui.button("Compare tabs"):
+        state.comparing = True
+        state.compare_right = state.active_tab
+        state.compare_left = 1 if state.active_tab == 0 else 0
+        state.compare_page = 0
+        state.comparison = ComparisonView()
+    if ui.button("Refresh memory"):
+        state.workspace_view = WORKSPACE_RUNTIME
+        state.action = "memory"
+        state.status = "Live memory refresh requested"
+    ui.begin_disabled(state.analysis_busy)
+    if ui.button("Export pseudocode"):
+        state.action = "export"
+        if state.tigr_source == "":
+            state.status = "No native Tigr source available"
+        elif state.tigr_complete:
+            state.status = "Tigr source ready for export"
+        else:
+            state.status = "Tigr source ready with semantic warnings"
+    ui.end_disabled()
+    ui.begin_disabled(state.analysis_busy or not state.can_navigate_back)
+    if ui.small_button("Back to function"):
+        state.action = "function-back"
+    ui.end_disabled()
+    ui.begin_disabled(state.analysis_busy or not state.can_navigate_forward)
+    if ui.small_button("Forward to function"):
+        state.action = "function-forward"
+    ui.end_disabled()
+    ui.end_row()
+    if len(state.tab_paths) > 0:
+        ui.begin_row_wrapped()
+        for tab_index in range(len(state.tab_paths)):
+            tab_label: str = "[" + str(tab_index + 1) + "] " \
+                + state.tab_paths[tab_index]
+            if tab_index == state.active_tab:
+                tab_label = "* " + tab_label
+            if ui.small_button(tab_label):
+                state.action = "tab:" + str(tab_index)
+                state.status = "Switching analysis tab"
+        ui.end_row()
+    ui.label("File: " + state.file_name + "  [" + state.machine + "]")
+    if len(state.slice_choices) > 0:
+        ui.begin_row()
+        ui.set_next_width(370)
+        current_slice: int = state.selected_slice + 1
+        choice: int = ui.combo("Architecture slice", current_slice, state.slice_choices)
+        if len(state.slice_choices) > 12:
+            if ui.small_button("Previous slice") and current_slice > 0:
+                choice = current_slice - 1
+            if ui.small_button("Next slice") and current_slice + 1 < len(state.slice_choices):
+                choice = current_slice + 1
+        if choice != current_slice:
+            state.action = "slice:" + str(choice - 1)
+        ui.end_row()
+    if len(state.knowledge_lines) > 0:
+        ui.label_wrap("[RE Skills] " + state.knowledge_lines[0], 0)
+    ui.begin_row_wrapped()
+    ui.label("[Function Explorer]")
+    if state.machine != "unknown" and state.machine != "universal":
+        ui.set_next_width(180)
+        state.function_filter_input = ui.text_edit_ex("Function filter", state.function_filter_input,
+                                                     "Name or address", 0)
+        submitted: bool = ui.last.submitted
+        if not state.analysis_busy:
+            apply_filter: bool = ui.small_button("Filter functions")
+            if submitted or apply_filter:
+                state.function_query = state.function_filter_input.strip().replace(chr(0), "")[:256]
+                state.function_filter_input = state.function_query
+                state.action = "filter-functions"
+            if state.function_query != "" and ui.small_button("Clear function filter"):
+                state.clear_function_filter()
+                state.action = "filter-functions"
+    if state.function_count > 0:
+        ui.label(str(min(state.function_offset + 1, state.function_count)) + "-"
+                 + str(min(state.function_offset + len(state.function_lines), state.function_count))
+                 + " of " + str(state.function_count))
+    if not state.analysis_busy:
+        if state.function_offset > 0 and ui.small_button("Previous functions"):
+            state.action = "functions:" + str(max(0, state.function_offset - FUNCTION_PAGE_SIZE))
+        if state.function_offset + len(state.function_lines) < state.function_count and ui.small_button("Next functions"):
+            state.action = "functions:" + str(state.function_offset + FUNCTION_PAGE_SIZE)
+    ui.end_row()
+    ui.begin_row_wrapped()
+    selected_address: int = 0
+    address_index: int = 0
+    if len(state.function_lines) == 0:
+        if state.function_count > 0:
+            ui.label("No functions on this page")
+        else:
+            ui.label("No matching functions" if state.function_query != "" else "No functions loaded")
+    for line in state.function_lines:
+        if address_index < len(state.function_addresses):
+            if ui.small_button(line) and not state.analysis_busy:
+                selected_address = state.function_addresses[address_index]
+        else:
+            ui.label(line)
+        address_index = address_index + 1
+    ui.end_row()
+    ui.label("Status: " + state.status)
+    reference: int = workspace_panel(ui, state)
+    if reference > 0:
+        selected_address = reference
+    if selected_address > 0:
+        state.workspace_view = WORKSPACE_CODE
+    return selected_address

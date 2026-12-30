@@ -1,5 +1,5 @@
-from engine.android_manifest import read_android_manifest
-from engine.binary import read_u32
+from tigrrev.engine.android_manifest import read_android_manifest
+from tigrrev.engine.binary import read_u32
 from tests.fixtures.android_manifest_fixture import binary_manifest_fixture, write32
 
 

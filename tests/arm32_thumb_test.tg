@@ -1,7 +1,7 @@
 """ARMv7 Thumb decoder tests."""
 
-from architectures.arm32_thumb import decode_block, decode_one
-from engine.ir import lift_arm32_block
+from tigrrev.architectures.arm32_thumb import decode_block, decode_one
+from tigrrev.engine.ir import lift_arm32_block
 
 
 def test_thumb_baseline() -> None:

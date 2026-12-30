@@ -1,8 +1,8 @@
 """Stack-slot data-flow tests for rbp-relative memory operands."""
 
-from architectures.x86_64 import decode_block
-from engine.ir import IrInstruction, lift_block
-from engine.stack import StackFact, analyze_stack
+from tigrrev.architectures.x86_64 import decode_block
+from tigrrev.engine.ir import IrInstruction, lift_block
+from tigrrev.engine.stack import StackFact, analyze_stack
 
 
 def test_stack_slots() -> None:

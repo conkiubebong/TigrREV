@@ -1,6 +1,6 @@
 """Native Windows register-reader error-path smoke test."""
 
-from platform.windows_memory import RegisterResult, read_thread_registers
+from tigrrev.platform.windows_memory import RegisterResult, read_thread_registers
 
 
 def main() -> None:

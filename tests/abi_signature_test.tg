@@ -1,7 +1,7 @@
-from engine.abi_signature import (AbiSignature, apply_known_abi_contract,
+from tigrrev.engine.abi_signature import (AbiSignature, apply_known_abi_contract,
                                   infer_abi_signature,
                                   render_abi_signature)
-from engine.ir import IrInstruction
+from tigrrev.engine.ir import IrInstruction
 
 
 def test_abi_signature_preserves_pointer_uncertainty() -> None:

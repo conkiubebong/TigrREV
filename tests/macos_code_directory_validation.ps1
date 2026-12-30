@@ -2,7 +2,7 @@ param([string]$ArtifactDirectory = "out")
 
 $ErrorActionPreference = "Stop"
 $repoRoot = Split-Path -Parent $PSScriptRoot
-$verifier = Join-Path $repoRoot "scripts\verify-macos-code-directory.ps1"
+$verifier = Join-Path $repoRoot "tools\verify-macos-code-directory.ps1"
 $root = (Resolve-Path -LiteralPath $ArtifactDirectory).Path
 
 function Read-BigEndianU32([byte[]]$Bytes, [int]$Offset) {

@@ -1,6 +1,6 @@
 """Bounded little-endian Mach-O LC_SYMTAB parser tests."""
 
-from engine.symbols import SymbolInfo, parse_symbols
+from tigrrev.engine.symbols import SymbolInfo, parse_symbols
 from tests.fixtures.macho_fixture import macho64_fixture, put_name, put_word
 
 

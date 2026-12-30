@@ -1,7 +1,7 @@
 """Native Windows smoke test for the explicit process-memory reader."""
 
 import mem
-from platform.windows_memory import (ReadResult, current_pid,
+from tigrrev.platform.windows_memory import (ReadResult, current_pid,
                                      executable_process_range, read_process,
                                      readable_maps, OpenProcess, CloseHandle)
 

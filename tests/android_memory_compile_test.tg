@@ -1,6 +1,6 @@
 """Android ARM64 compile smoke test for the bionic memory backend."""
 
-from platform.android_memory import (ReadResult, current_pid, read_process,
+from tigrrev.platform.android_memory import (ReadResult, current_pid, read_process,
                                      maps_buffer_complete)
 
 

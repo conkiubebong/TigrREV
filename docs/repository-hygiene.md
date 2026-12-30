@@ -12,7 +12,7 @@ such as `.so`, `.dylib`, `.a`, `.elf`, `.apk`, `.ipa`, `.core`, `.dump`, `.mem`,
 Before committing, run:
 
 ```powershell
-.\scripts\verify-repository-hygiene.ps1
+.\tools\verify-repository-hygiene.ps1
 git status --short
 git diff --check
 git ls-files --others --exclude-standard

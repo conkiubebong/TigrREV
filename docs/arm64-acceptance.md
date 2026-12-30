@@ -43,7 +43,7 @@ word once, tries the families in the original match order, and emits
 937-instruction windows in this document and 33,376 generated words.
 
 ```powershell
-.\scripts\test.ps1 -IncludeTargetSpecific -RunLinuxTarget
+.\tools\test.ps1 -IncludeTargetSpecific -RunLinuxTarget
 ```
 
 This gate builds the Android ARM64, Android ARMv7, and macOS ARM64
@@ -70,7 +70,7 @@ aarch64-linux-gnu-objdump -d -j .text \
   libmediapage.so
 ```
 
-On 2026-12-18, `scripts\analyze-external-fixture.ps1` ran TigrRev's bounded
+On 2026-12-18, `tools\analyze-external-fixture.ps1` ran TigrRev's bounded
 decompilation and strict comparator against this complete symbol window. The
 result was `instructions=937`, `boundaries and mnemonics: match`, and
 `system-register operands: match`. The generated decompilation still reports

@@ -1,4 +1,4 @@
-from engine.re_knowledge import (render_re_skills, re_skills,
+from tigrrev.engine.re_knowledge import (render_re_skills, re_skills,
                                   selected_re_skills,
                                   recommend_re_skills)
 

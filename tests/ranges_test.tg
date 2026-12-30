@@ -1,9 +1,9 @@
 """Function range inference tests."""
 
-from engine.binary import SectionInfo
-from engine.functions import FunctionInfo
-from engine.ir import IrInstruction
-from engine.ranges import (FunctionRange, infer_ranges,
+from tigrrev.engine.binary import SectionInfo
+from tigrrev.engine.functions import FunctionInfo
+from tigrrev.engine.ir import IrInstruction
+from tigrrev.engine.ranges import (FunctionRange, infer_ranges,
                             infer_ranges_from_instructions)
 
 

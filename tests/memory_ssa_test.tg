@@ -1,11 +1,11 @@
 """Memory data-flow resolution tests for stack slots."""
 
-from architectures.arm64 import decode_block
-from engine.cfg import build_cfg
-from engine.ir import IrInstruction, lift_arm64_block
-from engine.pseudocode import render_function
-from engine.ssa import SsaFunction, build_ssa
-from engine.tigr_source import render_tigr_source
+from tigrrev.architectures.arm64 import decode_block
+from tigrrev.engine.cfg import build_cfg
+from tigrrev.engine.ir import IrInstruction, lift_arm64_block
+from tigrrev.engine.pseudocode import render_function
+from tigrrev.engine.ssa import SsaFunction, build_ssa
+from tigrrev.engine.tigr_source import render_tigr_source
 
 
 def test_store_then_load() -> None:

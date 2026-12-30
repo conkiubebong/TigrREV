@@ -1,8 +1,8 @@
 """Metadata-only cache index tests."""
 
-from engine.binary import BinaryInfo, SectionInfo
-from engine.cache import (build_cache_index, parse_cache, serialize_cache)
-from engine.symbols import SymbolInfo
+from tigrrev.engine.binary import BinaryInfo, SectionInfo
+from tigrrev.engine.cache import (build_cache_index, parse_cache, serialize_cache)
+from tigrrev.engine.symbols import SymbolInfo
 
 
 info: BinaryInfo = BinaryInfo("ELF", 64, "AArch64", 4096, [

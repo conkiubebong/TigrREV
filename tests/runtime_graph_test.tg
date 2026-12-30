@@ -1,10 +1,10 @@
-from engine.binary import SectionInfo
-from engine.functions import FunctionInfo, add_unwind_functions
-from engine.memory import MemoryRange
-from engine.runtime_graph import (join_runtime_calls,
+from tigrrev.engine.binary import SectionInfo
+from tigrrev.engine.functions import FunctionInfo, add_unwind_functions
+from tigrrev.engine.memory import MemoryRange
+from tigrrev.engine.runtime_graph import (join_runtime_calls,
                                   render_runtime_call_matches)
-from engine.runtime_trace import RuntimeTrace, add_observation
-from engine.symbols import SymbolInfo
+from tigrrev.engine.runtime_trace import RuntimeTrace, add_observation
+from tigrrev.engine.symbols import SymbolInfo
 
 
 section: SectionInfo = SectionInfo(".text", 0x1000, 0x1000, 0, 0x1000, 5)

@@ -1,0 +1,1404 @@
+"""Bounded ELF symbol-table parsing for function and data provenance."""
+
+from tigrrev.engine.binary import (BinaryInfo, SectionInfo, dex_range_valid, elf_section_table, inspect_bytes, read_u16,
+                           read_u32, read_u64)
+from tigrrev.formats.dex_code import DexCodeItem, DexCursor, read_dex_code_item
+from tigrrev.engine.macho_exports import read_macho_exports
+
+
+class SymbolInfo:
+    name: str
+    address: int
+    size: int
+    kind: str
+    binding: str
+    defined: bool
+    link_slot: int
+    abi_arity: int
+    dex_method_index: int
+    dex_flags: int
+    source: str
+    pe_ordinal: int
+    pe_forwarder: str
+    pe_library: str
+
+    def __init__(self, name: str, address: int, size: int, kind: str,
+                 binding: str, defined: bool, link_slot: int = -1, abi_arity: int = -1,
+                 dex_method_index: int = -1, dex_flags: int = 0) -> None:
+        self.name = name
+        self.address = address
+        self.size = size
+        self.kind = kind
+        self.binding = binding
+        self.defined = defined
+        self.link_slot = link_slot
+        self.abi_arity = abi_arity
+        self.dex_method_index = dex_method_index
+        self.dex_flags = dex_flags
+        self.source = ""
+        self.pe_ordinal = -1
+        self.pe_forwarder = ""
+        self.pe_library = ""
+
+    def copy(self) -> SymbolInfo:
+        result: SymbolInfo = SymbolInfo(self.name, self.address, self.size, self.kind,
+                                       self.binding, self.defined, self.link_slot, self.abi_arity,
+                                       self.dex_method_index, self.dex_flags)
+        result.source = self.source
+        result.pe_ordinal = self.pe_ordinal
+        result.pe_forwarder = self.pe_forwarder
+        result.pe_library = self.pe_library
+        return result
+
+
+class RelocationInfo:
+    slot_address: int
+    relocation_type: int
+    symbol_name: str
+    addend: int
+    kind: str
+
+    def __init__(self, slot_address: int, relocation_type: int,
+                 symbol_name: str, addend: int, kind: str) -> None:
+        self.slot_address = slot_address
+        self.relocation_type = relocation_type
+        self.symbol_name = symbol_name
+        self.addend = addend
+        self.kind = kind
+
+    def copy(self) -> RelocationInfo:
+        return RelocationInfo(self.slot_address, self.relocation_type,
+                              self.symbol_name, self.addend, self.kind)
+
+
+class ElfSection:
+    section_type: int
+    offset: int
+    size: int
+    link: int
+    entry_size: int
+
+    def __init__(self, section_type: int, offset: int, size: int,
+                 link: int, entry_size: int) -> None:
+        self.section_type = section_type
+        self.offset = offset
+        self.size = size
+        self.link = link
+        self.entry_size = entry_size
+
+
+def read_cstring(data: list[int], offset: int, size: int) -> str:
+    if offset < 0 or size < 0 or offset >= len(data):
+        return ""
+    result: str = ""
+    limit: int = size
+    if offset + limit > len(data):
+        limit = len(data) - offset
+    for i in range(limit):
+        value: int = data[offset + i]
+        if value == 0:
+            return result
+        if value < 32 or value > 126:
+            return result
+        result = result + chr(value)
+    return result
+
+
+def symbol_kind(value: int) -> str:
+    kind: int = value & 0xF
+    if kind == 0:
+        return "notype"
+    if kind == 1:
+        return "object"
+    if kind == 2:
+        return "func"
+    if kind == 3:
+        return "section"
+    if kind == 4:
+        return "file"
+    if kind == 6:
+        return "tls"
+    return "other"
+
+
+def symbol_binding(value: int) -> str:
+    binding: int = (value >> 4) & 0xF
+    if binding == 0:
+        return "local"
+    if binding == 1:
+        return "global"
+    if binding == 2:
+        return "weak"
+    return "other"
+
+
+def macho_symbol_binding(value: int) -> str:
+    if value & 0x01 != 0:
+        return "global"
+    return "local"
+
+
+def elf_sections(data: list[int], info: BinaryInfo) -> list[ElfSection]:
+    if info.format != "ELF" or not info.elf_section_headers:
+        return []
+    section_offset, entry_size, count = elf_section_table(data, info.bits)
+    if count == 0 or count > 4096:
+        return []
+    result: list[ElfSection] = []
+    for i in range(count):
+        header: int = section_offset + i * entry_size
+        section_type: int = read_u32(data, header + 4)
+        if info.bits == 64:
+            offset: int = read_u64(data, header + 24)
+            size: int = read_u64(data, header + 32)
+            link: int = read_u32(data, header + 40)
+            symbol_entry_size: int = read_u64(data, header + 56)
+        else:
+            offset = read_u32(data, header + 16)
+            size = read_u32(data, header + 20)
+            link = read_u32(data, header + 24)
+            symbol_entry_size = read_u32(data, header + 36)
+        if section_type < 0 or offset < 0 or size < 0 or link < 0 \
+                or symbol_entry_size < 0:
+            return []
+        if size > 0 and offset > len(data) - size and section_type != 8:
+            return []
+        result.append(ElfSection(section_type, offset, size, link,
+                                 symbol_entry_size))
+    return result
+
+
+def duplicate_symbol(symbols: list[SymbolInfo], candidate: SymbolInfo) -> bool:
+    for symbol in symbols:
+        if symbol.name == candidate.name and symbol.address == candidate.address \
+                and symbol.kind == candidate.kind:
+            return True
+    return False
+
+
+def parse_symbol_section(data: list[int], info: BinaryInfo,
+                         sections: list[ElfSection], section_index: int,
+                         symbols: list[SymbolInfo], indexed: bool = False) -> None:
+    table: ElfSection = sections[section_index]
+    if table.section_type != 2 and table.section_type != 11:
+        return
+    if table.link < 0 or table.link >= len(sections):
+        return
+    strings: ElfSection = sections[table.link]
+    if strings.section_type != 3 or strings.offset + strings.size > len(data):
+        return
+    if table.entry_size == 0 or table.offset + table.size > len(data):
+        return
+    if info.bits == 64 and table.entry_size < 24:
+        return
+    if info.bits == 32 and table.entry_size < 16:
+        return
+    count: int = table.size // table.entry_size
+    if count > 1000000:
+        return
+    for i in range(count):
+        entry: int = table.offset + i * table.entry_size
+        if info.bits == 64:
+            name_offset: int = read_u32(data, entry)
+            kind_binding: int = data[entry + 4]
+            section_index_value: int = read_u16(data, entry + 6)
+            address: int = read_u64(data, entry + 8)
+            size: int = read_u64(data, entry + 16)
+        else:
+            name_offset = read_u32(data, entry)
+            address = read_u32(data, entry + 4)
+            size = read_u32(data, entry + 8)
+            kind_binding = data[entry + 12]
+            section_index_value = read_u16(data, entry + 14)
+        if name_offset < 0 or address < 0 or size < 0 \
+                or section_index_value < 0:
+            if indexed:
+                symbols.append(SymbolInfo("", 0, 0, "unknown", "", False))
+            continue
+        name: str = read_cstring(data, strings.offset + name_offset,
+                                 strings.size - name_offset)
+        candidate: SymbolInfo = SymbolInfo(name, address, size,
+                                            symbol_kind(kind_binding),
+                                            symbol_binding(kind_binding),
+                                            section_index_value != 0)
+        if indexed or not duplicate_symbol(symbols, candidate):
+            symbols.append(candidate)
+
+
+def elf_virtual_to_file(data: list[int], info: BinaryInfo, address: int,
+                        size: int) -> int:
+    """Map a virtual address through a load segment recovered from ELF PHDRs."""
+    if address < 0 or size < 0:
+        return -1
+    for section in info.sections:
+        if address < section.address or address > section.address + section.file_size:
+            continue
+        delta: int = address - section.address
+        if delta < 0 or delta > section.file_size \
+                or size > section.file_size - delta:
+            continue
+        offset: int = section.file_offset + delta
+        if offset >= 0 and offset + size <= len(data):
+            return offset
+    return -1
+
+
+def parse_elf_dynamic_symbols(data: list[int], info: BinaryInfo,
+                              symbols: list[SymbolInfo], indexed: bool = False) -> None:
+    """Recover dynsym from PT_DYNAMIC when section headers were removed."""
+    if info.format != "ELF" or len(info.sections) == 0:
+        return
+    if info.bits == 64:
+        program_offset: int = read_u64(data, 32)
+        entry_size: int = read_u16(data, 54)
+        count: int = read_u16(data, 56)
+    elif info.bits == 32:
+        program_offset = read_u32(data, 28)
+        entry_size = read_u16(data, 42)
+        count = read_u16(data, 44)
+    else:
+        return
+    if program_offset < 0 or entry_size < (56 if info.bits == 64 else 32) \
+            or count <= 0 or count > 512 \
+            or program_offset + entry_size * count > len(data):
+        return
+
+    dynamic_offset: int = -1
+    dynamic_size: int = 0
+    for index in range(count):
+        header: int = program_offset + index * entry_size
+        kind: int = read_u32(data, header)
+        if kind != 2:
+            continue
+        if info.bits == 64:
+            file_offset: int = read_u64(data, header + 8)
+            file_size: int = read_u64(data, header + 32)
+        else:
+            file_offset = read_u32(data, header + 4)
+            file_size = read_u32(data, header + 16)
+        if file_offset >= 0 and file_size > 0 \
+                and file_offset + file_size <= len(data):
+            dynamic_offset = file_offset
+            dynamic_size = file_size
+            break
+    if dynamic_offset < 0 or dynamic_size < (16 if info.bits == 64 else 8):
+        return
+
+    string_address: int = -1
+    symbol_address: int = -1
+    string_size: int = -1
+    symbol_entry_size: int = 24 if info.bits == 64 else 16
+    hash_address: int = -1
+    gnu_hash_address: int = -1
+    cursor: int = dynamic_offset
+    limit: int = dynamic_offset + dynamic_size
+    dynamic_entry_size: int = 16 if info.bits == 64 else 8
+    while cursor + dynamic_entry_size <= limit:
+        tag: int = read_u64(data, cursor) if info.bits == 64 \
+            else read_u32(data, cursor)
+        value: int = read_u64(data, cursor + 8) if info.bits == 64 \
+            else read_u32(data, cursor + 4)
+        if tag < 0 or value < 0:
+            return
+        if tag == 0:
+            break
+        if tag == 4:
+            hash_address = value
+        elif tag == 0x6FFFFEF5:
+            gnu_hash_address = value
+        elif tag == 5:
+            string_address = value
+        elif tag == 6:
+            symbol_address = value
+        elif tag == 10:
+            string_size = value
+        elif tag == 11:
+            symbol_entry_size = value
+        cursor = cursor + dynamic_entry_size
+    if string_address < 0 or symbol_address < 0 or string_size <= 0 \
+            or symbol_entry_size < (24 if info.bits == 64 else 16):
+        return
+    strings_offset: int = elf_virtual_to_file(data, info, string_address,
+                                               string_size)
+    symbols_offset: int = elf_virtual_to_file(data, info, symbol_address,
+                                               symbol_entry_size)
+    if strings_offset < 0 or symbols_offset < 0:
+        return
+
+    symbol_count: int = 0
+    if hash_address >= 0:
+        hash_offset: int = elf_virtual_to_file(data, info, hash_address, 8)
+        if hash_offset >= 0:
+            symbol_count = read_u32(data, hash_offset + 4)
+    if symbol_count <= 0 and gnu_hash_address >= 0:
+        gnu_offset: int = elf_virtual_to_file(data, info, gnu_hash_address,
+                                               16)
+        if gnu_offset >= 0:
+            bucket_count: int = read_u32(data, gnu_offset)
+            symbol_offset: int = read_u32(data, gnu_offset + 4)
+            bloom_count: int = read_u32(data, gnu_offset + 8)
+            word_size: int = 8 if info.bits == 64 else 4
+            if bucket_count > 0 and bucket_count <= 1000000 \
+                    and bloom_count > 0 and bloom_count <= 1000000 \
+                    and symbol_offset >= 0:
+                bucket_offset: int = gnu_offset + 16 \
+                    + bloom_count * word_size
+                chain_offset: int = bucket_offset + bucket_count * 4
+                if chain_offset <= len(data):
+                    highest: int = symbol_offset - 1
+                    for bucket_index in range(bucket_count):
+                        bucket: int = read_u32(data,
+                                               bucket_offset + bucket_index * 4)
+                        if bucket < symbol_offset:
+                            continue
+                        chain_index: int = bucket - symbol_offset
+                        for _chain_step in range(1000000):
+                            chain_entry: int = chain_offset + chain_index * 4
+                            if chain_entry + 4 > len(data):
+                                break
+                            chain_value: int = read_u32(data, chain_entry)
+                            if bucket > highest:
+                                highest = bucket
+                            if (chain_value & 1) != 0:
+                                break
+                            bucket = bucket + 1
+                            chain_index = chain_index + 1
+                    if highest >= symbol_offset:
+                        symbol_count = highest + 1
+    if symbol_count <= 0:
+        return
+    if symbol_count > 1000000:
+        symbol_count = 1000000
+    for index in range(symbol_count):
+        entry: int = symbols_offset + index * symbol_entry_size
+        if entry < 0 or entry + symbol_entry_size > len(data):
+            break
+        if info.bits == 64:
+            name_offset: int = read_u32(data, entry)
+            kind_binding: int = data[entry + 4]
+            section_index_value: int = read_u16(data, entry + 6)
+            address: int = read_u64(data, entry + 8)
+            size: int = read_u64(data, entry + 16)
+        else:
+            name_offset = read_u32(data, entry)
+            address = read_u32(data, entry + 4)
+            size = read_u32(data, entry + 8)
+            kind_binding = data[entry + 12]
+            section_index_value = read_u16(data, entry + 14)
+        if name_offset < 0 or name_offset >= string_size \
+                or address < 0 or size < 0 or section_index_value < 0:
+            if indexed:
+                symbols.append(SymbolInfo("", 0, 0, "unknown", "", False))
+            continue
+        name: str = read_cstring(data, strings_offset + name_offset,
+                                 string_size - name_offset)
+        candidate: SymbolInfo = SymbolInfo(name, address, size,
+                                            symbol_kind(kind_binding),
+                                            symbol_binding(kind_binding),
+                                            section_index_value != 0)
+        if indexed or not duplicate_symbol(symbols, candidate):
+            symbols.append(candidate)
+
+
+def parse_macho_symbols(data: list[int], info: BinaryInfo, symbols: list[SymbolInfo]) -> None:
+    """Read the bounded LC_SYMTAB/nlist table from little-endian Mach-O."""
+    section_indices: dict[int, int] = {}
+    for index in range(len(info.sections)):
+        section: SectionInfo = info.sections[index]
+        if section.source_index > 0:
+            section_indices[section.source_index] = index
+    is64: bool = info.bits == 64
+    command_cursor: int = 32 if is64 else 28
+    command_count: int = read_u32(data, 16)
+    command_size: int = read_u32(data, 20)
+    if command_count < 0 or command_count > 4096 \
+            or command_cursor + command_size > len(data):
+        return
+    for _i in range(command_count):
+        if command_cursor + 8 > len(data):
+            return
+        command: int = read_u32(data, command_cursor)
+        command_bytes: int = read_u32(data, command_cursor + 4)
+        if command_bytes < 8 or command_cursor + command_bytes > len(data):
+            return
+        if command == 2 and command_bytes >= 24:
+            symbol_offset: int = read_u32(data, command_cursor + 8)
+            symbol_count: int = read_u32(data, command_cursor + 12)
+            string_offset: int = read_u32(data, command_cursor + 16)
+            string_size: int = read_u32(data, command_cursor + 20)
+            entry_size: int = 16 if is64 else 12
+            if symbol_count > 1000000 \
+                    or symbol_offset + symbol_count * entry_size > len(data) \
+                    or string_offset + string_size > len(data):
+                return
+            for symbol_index in range(symbol_count):
+                entry: int = symbol_offset + symbol_index * entry_size
+                name_offset: int = read_u32(data, entry)
+                kind_binding: int = data[entry + 4]
+                if is64:
+                    address: int = read_u64(data, entry + 8)
+                else:
+                    address = read_u32(data, entry + 8)
+                # N_STAB records can share the low kind bits of N_SECT.
+                ordinal: int = data[entry + 5]
+                if (kind_binding & 0xE0) != 0 or (kind_binding & 0x0E) != 0x0E \
+                        or name_offset >= string_size or ordinal not in section_indices:
+                    continue
+                section: SectionInfo = info.sections[section_indices[ordinal]]
+                if address < section.address or address - section.address >= section.size:
+                    continue
+                name: str = read_cstring(data, string_offset + name_offset,
+                                         string_size - name_offset)
+                if name == "":
+                    continue
+                kind: str = "func" if section.flags & 4 != 0 else "object"
+                candidate: SymbolInfo = SymbolInfo(
+                    name, address, 0, kind, macho_symbol_binding(kind_binding),
+                    True)
+                if not duplicate_symbol(symbols, candidate):
+                    symbols.append(candidate)
+        command_cursor = command_cursor + command_bytes
+
+
+def append_macho_export_symbols(data: list[int], info: BinaryInfo, symbols: list[SymbolInfo]) -> None:
+    exports = read_macho_exports(data, info)
+    if len(exports) == 0:
+        return
+    known: dict[str, bool] = {}
+    for symbol in symbols:
+        known[symbol.name] = True
+    for export in exports:
+        if export.name not in known:
+            candidate: SymbolInfo = SymbolInfo(export.name, export.address, 0, export.kind,
+                                               "weak" if export.weak else "global", True)
+            candidate.source = "macho-export-trie"
+            symbols.append(candidate)
+            known[export.name] = True
+
+
+def pe_rva_offset(data: list[int], info: BinaryInfo, rva: int,
+                  size: int, unique: bool = False, executable: bool = False) -> int:
+    if rva < 0 or size < 0:
+        return -1
+    mapped: int = -1
+    for section in info.sections:
+        if unique and rva < section.address + section.size and section.address < rva + size \
+                and (rva < section.address or size > section.size - (rva - section.address)):
+            return -1
+        if rva >= section.address and rva < section.address + section.size:
+            delta: int = rva - section.address
+            if delta <= section.file_size and size <= section.file_size - delta \
+                    and (not unique or size <= section.size - delta):
+                offset: int = section.file_offset + delta
+                if offset >= 0 and offset + size <= len(data):
+                    if not unique:
+                        return offset
+                    if mapped >= 0 or (executable and section.flags & 0x20000000 == 0):
+                        return -1
+                    mapped = offset
+    return mapped
+
+
+def pe_exception_table(data: list[int], info: BinaryInfo, stride: int) -> tuple[int, int]:
+    if info.format != "PE" or info.bits != 64:
+        return -1, 0
+    header: int = read_u32(data, 0x3C)
+    optional: int = header + 24
+    if read_u16(data, header + 20) < 144 or read_u32(data, optional + 108) < 4:
+        return -1, 0
+    table_rva: int = read_u32(data, optional + 136)
+    table_size: int = read_u32(data, optional + 140)
+    if table_rva <= 0 or table_rva % 4 != 0 \
+            or table_size <= 0 or table_size % stride != 0 or table_size > 262144 * stride:
+        return -1, 0
+    table_offset: int = pe_rva_offset(data, info, table_rva, table_size, True)
+    return table_offset, table_size // stride
+
+
+def pe_x64_runtime_sizes(data: list[int], info: BinaryInfo) -> dict[int, int]:
+    """Read non-overlapping executable ranges from the PE x64 exception directory."""
+    sizes: dict[int, int] = {}
+    if info.machine != "x86-64":
+        return sizes
+    table_offset, count = pe_exception_table(data, info, 12)
+    if table_offset < 0:
+        return sizes
+    previous_end: int = 0
+    for index in range(count):
+        entry: int = table_offset + index * 12
+        start: int = read_u32(data, entry)
+        end: int = read_u32(data, entry + 4)
+        unwind_rva: int = read_u32(data, entry + 8)
+        unwind_offset: int = pe_rva_offset(data, info, unwind_rva, 4, True)
+        if start <= 0 or start < previous_end or end <= start or unwind_rva <= 0 \
+                or unwind_rva % 4 != 0 or unwind_offset < 0:
+            return {}
+        if pe_rva_offset(data, info, start, end - start, True, True) < 0:
+            return {}
+        previous_end = end
+        version: int = data[unwind_offset] & 7
+        flags: int = data[unwind_offset] >> 3
+        if (version != 1 and version != 2) or flags & ~3 != 0:
+            # Chained unwind entries describe fragments rather than complete functions.
+            continue
+        codes: int = data[unwind_offset + 2]
+        unwind_size: int = 4 + ((codes + 1) & ~1) * 2 + (4 if flags & 3 != 0 else 0)
+        if pe_rva_offset(data, info, unwind_rva, unwind_size, True) < 0:
+            return {}
+        sizes[start] = end - start
+    return sizes
+
+
+def pe_ascii_rva(data: list[int], info: BinaryInfo, rva: int, max_size: int) -> str:
+    offset: int = pe_rva_offset(data, info, rva, 1, True)
+    if offset < 0:
+        return ""
+    limit: int = min(4096, min(max_size, len(data) - offset))
+    result: str = ""
+    for index in range(limit):
+        value: int = data[offset + index]
+        if value == 0:
+            return result if pe_rva_offset(data, info, rva, index + 1, True) == offset else ""
+        if value < 32 or value > 126:
+            return ""
+        result = result + chr(value)
+    return ""
+
+
+def append_pe_export(data: list[int], info: BinaryInfo, symbols: list[SymbolInfo],
+                     runtime_sizes: dict[int, int], export_rva: int, export_end: int,
+                     name: str, rva: int, ordinal: int) -> None:
+    if rva <= 0:
+        return
+    if rva >= export_rva and rva < export_end:
+        forwarder: str = pe_ascii_rva(data, info, rva, export_end - rva)
+        if forwarder != "":
+            reference: SymbolInfo = SymbolInfo(name, rva, 0, "forwarder", "global", False)
+            reference.pe_ordinal = ordinal
+            reference.pe_forwarder = forwarder
+            symbols.append(reference)
+        return
+    if pe_rva_offset(data, info, rva, 1, True) < 0:
+        return
+    size: int = runtime_sizes[rva] if rva in runtime_sizes else 0
+    kind: str = "func" if pe_rva_offset(data, info, rva, 1, True, True) >= 0 else "object"
+    candidate: SymbolInfo = SymbolInfo(name, rva, size, kind, "global", True)
+    candidate.pe_ordinal = ordinal
+    symbols.append(candidate)
+
+
+def parse_pe_symbols(data: list[int], symbols: list[SymbolInfo]) -> None:
+    """Read bounded address and name tables from a little-endian PE image."""
+    info: BinaryInfo = inspect_bytes(data)
+    if info.format != "PE":
+        return
+    pe_offset: int = read_u32(data, 0x3C)
+    optional: int = pe_offset + 24
+    directory_offset: int = optional + (112 if info.bits == 64 else 96)
+    if directory_offset + 8 > optional + read_u16(data, pe_offset + 20) \
+            or read_u32(data, directory_offset - 4) < 1:
+        return
+    export_rva: int = read_u32(data, directory_offset)
+    export_size: int = read_u32(data, directory_offset + 4)
+    export_end: int = export_rva + export_size
+    if export_rva <= 0 or export_size < 40 or export_end > 4294967296:
+        return
+    export_offset: int = pe_rva_offset(data, info, export_rva, export_size, True)
+    if export_offset < 0:
+        return
+    ordinal_base: int = read_u32(data, export_offset + 16)
+    function_count: int = read_u32(data, export_offset + 20)
+    name_count: int = read_u32(data, export_offset + 24)
+    functions_rva: int = read_u32(data, export_offset + 28)
+    names_rva: int = read_u32(data, export_offset + 32)
+    ordinals_rva: int = read_u32(data, export_offset + 36)
+    if name_count > 1000000 or function_count <= 0 or function_count > 1000000 \
+            or ordinal_base + function_count > 4294967296:
+        return
+    functions_offset: int = pe_rva_offset(data, info, functions_rva, function_count * 4, True)
+    if functions_offset < 0:
+        return
+    names_offset: int = 0
+    ordinals_offset: int = 0
+    if name_count > 0:
+        names_offset = pe_rva_offset(data, info, names_rva, name_count * 4, True)
+        ordinals_offset = pe_rva_offset(data, info, ordinals_rva, name_count * 2, True)
+        if names_offset < 0 or ordinals_offset < 0:
+            return
+    runtime_sizes: dict[int, int] = pe_x64_runtime_sizes(data, info)
+    named_slots: dict[int, bool] = {}
+    written: dict[str, bool] = {}
+    public_names: dict[str, bool] = {}
+    for i in range(name_count):
+        name_rva: int = read_u32(data, names_offset + i * 4)
+        slot: int = read_u16(data, ordinals_offset + i * 2)
+        if slot < 0 or slot >= function_count:
+            continue
+        name: str = pe_ascii_rva(data, info, name_rva, 4096)
+        if name == "":
+            continue
+        public_names[name] = True
+        named_slots[slot] = True
+        key: str = str(slot) + ":" + name
+        if key not in written:
+            written[key] = True
+            rva: int = read_u32(data, functions_offset + slot * 4)
+            append_pe_export(data, info, symbols, runtime_sizes, export_rva, export_end,
+                             name, rva, ordinal_base + slot)
+    for slot in range(function_count):
+        if slot not in named_slots:
+            rva = read_u32(data, functions_offset + slot * 4)
+            ordinal: int = ordinal_base + slot
+            label: str = "#" + str(ordinal)
+            suffix: int = 0
+            while label in public_names:
+                label = "ordinal_" + str(ordinal) + "_" + str(suffix)
+                suffix = suffix + 1
+            append_pe_export(data, info, symbols, runtime_sizes, export_rva, export_end,
+                             label, rva, ordinal)
+
+
+class PeImportBudget:
+    remaining: int
+
+    def __init__(self) -> None:
+        self.remaining = 65536
+
+
+class PeImportDescriptor:
+    lookup: int
+    iat: int
+    name: int
+    va_base: int
+    source: str
+
+    def __init__(self) -> None:
+        self.lookup = 0
+        self.iat = 0
+        self.name = 0
+        self.va_base = 0
+        self.source = ""
+
+
+def read_pe_import_descriptor(data: list[int], info: BinaryInfo, offset: int,
+                              delayed: bool, image_base: int) -> PeImportDescriptor:
+    entry: PeImportDescriptor = PeImportDescriptor()
+    if delayed:
+        attributes: int = read_u32(data, offset)
+        if attributes == 0 and info.bits == 32 and image_base > 0:
+            entry.va_base = image_base
+        elif attributes != 1:
+            return entry
+        entry.name = read_u32(data, offset + 4) - entry.va_base
+        entry.iat = read_u32(data, offset + 12) - entry.va_base
+        entry.lookup = read_u32(data, offset + 16) - entry.va_base
+        entry.source = "pe-delay-import"
+    else:
+        entry.lookup = read_u32(data, offset)
+        entry.name = read_u32(data, offset + 12)
+        entry.iat = read_u32(data, offset + 16)
+        if entry.lookup == 0 and read_u32(data, offset + 4) == 0:
+            entry.lookup = entry.iat
+    return entry
+
+
+def read_pe_import_thunks(data: list[int], info: BinaryInfo, entry: PeImportDescriptor,
+                          library: str, budget: PeImportBudget) -> list[SymbolInfo]:
+    thunks: list[SymbolInfo] = []
+    pointer_size: int = 8 if info.bits == 64 else 4
+    offset: int = 0
+    while budget.remaining > 0:
+        budget.remaining = budget.remaining - 1
+        if max(entry.lookup, entry.iat) + offset > 4294967296 - pointer_size:
+            return []
+        pointer: int = pe_rva_offset(data, info, entry.lookup + offset, pointer_size, True)
+        if pointer < 0 or pe_rva_offset(data, info, entry.iat + offset, pointer_size, True) < 0:
+            return []
+        low: int = read_u32(data, pointer)
+        high: int = read_u32(data, pointer + 4) if pointer_size == 8 else 0
+        if low == 0 and high == 0:
+            return thunks
+        ordinal: int = -1
+        if high == 0x80000000 and low <= 65535:
+            ordinal = low
+        elif pointer_size == 4 and low & 0xFFFF0000 == 0x80000000:
+            ordinal = low & 65535
+        name: str = ""
+        if ordinal >= 0:
+            name = library + "!#" + str(ordinal)
+        else:
+            name_rva: int = low - entry.va_base
+            if high != 0 or low > 0x7FFFFFFF or name_rva <= 0 or name_rva > 0x7FFFFFFD \
+                    or pe_rva_offset(data, info, name_rva, 3, True) < 0:
+                return []
+            name = pe_ascii_rva(data, info, name_rva + 2, 4096)
+            if name == "":
+                return []
+        candidate: SymbolInfo = SymbolInfo(name, entry.iat + offset, pointer_size, "import", "global", False)
+        candidate.pe_library = library
+        candidate.pe_ordinal = ordinal
+        candidate.source = entry.source
+        thunks.append(candidate)
+        offset = offset + pointer_size
+    return []
+
+
+def pe_import_terminator(data: list[int], offset: int, stride: int) -> bool:
+    for field in range(offset, offset + stride, 4):
+        if read_u32(data, field) != 0:
+            return False
+    return True
+
+
+def read_pe_import_directory(data: list[int], info: BinaryInfo, delayed: bool,
+                             budget: PeImportBudget) -> list[SymbolInfo]:
+    pe_offset: int = read_u32(data, 0x3C)
+    optional: int = pe_offset + 24
+    directory_base: int = optional + (112 if info.bits == 64 else 96)
+    index: int = 13 if delayed else 1
+    directory_offset: int = directory_base + index * 8
+    if directory_offset + 8 > optional + read_u16(data, pe_offset + 20) \
+            or read_u32(data, directory_base - 4) <= index:
+        return []
+    import_rva: int = read_u32(data, directory_offset)
+    import_size: int = read_u32(data, directory_offset + 4)
+    stride: int = 32 if delayed else 20
+    if import_rva <= 0 or import_size < stride or import_rva + import_size > 4294967296:
+        return []
+    descriptor_offset: int = pe_rva_offset(data, info, import_rva, import_size, True)
+    if descriptor_offset < 0:
+        return []
+    image_base: int = read_u32(data, optional + 28) if info.bits == 32 else 0
+    staged: list[SymbolInfo] = []
+    for descriptor_index in range(min(import_size // stride, 65536)):
+        descriptor: int = descriptor_offset + descriptor_index * stride
+        if pe_import_terminator(data, descriptor, stride):
+            if budget.remaining > 0:
+                return staged
+            return []
+        entry: PeImportDescriptor = read_pe_import_descriptor(data, info, descriptor, delayed, image_base)
+        if entry.iat <= 0 or entry.name <= 0 or entry.lookup <= 0:
+            continue
+        library: str = pe_ascii_rva(data, info, entry.name, 4096)
+        if library == "":
+            continue
+        thunks: list[SymbolInfo] = read_pe_import_thunks(data, info, entry, library, budget)
+        for candidate in thunks:
+            staged.append(candidate.copy())
+    return []
+
+
+def parse_pe_import_symbols(data: list[int], symbols: list[SymbolInfo]) -> None:
+    """Read ordinary and delayed import lookup tables and their IAT RVAs."""
+    info: BinaryInfo = inspect_bytes(data)
+    if info.format != "PE":
+        return
+    budget: PeImportBudget = PeImportBudget()
+    staged: list[SymbolInfo] = read_pe_import_directory(data, info, False, budget)
+    delayed: list[SymbolInfo] = read_pe_import_directory(data, info, True, budget)
+    for symbol in delayed:
+        staged.append(symbol.copy())
+    slots: dict[int, int] = {}
+    for index in range(len(staged)):
+        address: int = staged[index].address
+        slots[address] = -1 if address in slots else index
+    for index in range(len(staged)):
+        symbol = staged[index]
+        if slots[symbol.address] == index:
+            symbols.append(symbol.copy())
+
+
+def dex_string(data: list[int], offset: int, data_start: int, data_end: int,
+               byte_limit: int = -1) -> str:
+    if offset < data_start or offset >= data_end:
+        return ""
+    cursor: DexCursor = DexCursor(offset, data_end)
+    length: int = cursor.uleb32(data)
+    if length < 0 or length >= data_end - cursor.offset:
+        return ""
+    available: int = data_end - cursor.offset
+    if byte_limit > 0 and available > byte_limit:
+        available = byte_limit
+    value: str = read_cstring(data, cursor.offset, available)
+    if byte_limit > 0 and len(value) == available:
+        return ""
+    return value
+
+
+def dex_type_descriptor(data: list[int], type_index: int) -> str:
+    """Read one descriptor from an inspected DEX."""
+    if type_index < 0 or type_index >= read_u32(data, 64):
+        return ""
+    string_index: int = read_u32(data, read_u32(data, 68) + type_index * 4)
+    if string_index >= read_u32(data, 56):
+        return ""
+    offset: int = read_u32(data, read_u32(data, 60) + string_index * 4)
+    data_start: int = read_u32(data, 108)
+    descriptor: str = dex_string(data, offset, data_start, data_start + read_u32(data, 104), 1024)
+    return descriptor if descriptor.startswith("L") and descriptor.endswith(";") else ""
+
+
+def dex_mapped_offsets(data: list[int], data_start: int, data_end: int) -> list[int]:
+    offsets: list[int] = []
+    map_offset: int = read_u32(data, 52)
+    if map_offset < data_start or not dex_range_valid(map_offset, 4, data_end):
+        return offsets
+    count: int = read_u32(data, map_offset)
+    if count > 65536 or not dex_range_valid(map_offset + 4, count * 12, data_end):
+        return offsets
+    for index in range(count):
+        entry: int = map_offset + 4 + index * 12
+        offset: int = read_u32(data, entry + 8)
+        if read_u32(data, entry + 4) > 0 and offset >= data_start and offset < data_end:
+            offsets.append(offset)
+    return offsets
+
+
+def dex_exception_limit(data: list[int], address: int, symbols: list[SymbolInfo]) -> int:
+    """Find the first indexed item or mapped section following this code item."""
+    data_start: int = read_u32(data, 108)
+    data_end: int = data_start + read_u32(data, 104)
+    end: int = data_end
+    for symbol in symbols:
+        if symbol.defined and symbol.address > address and symbol.address < end:
+            end = symbol.address
+    offsets: list[int] = dex_mapped_offsets(data, data_start, data_end)
+    for offset in offsets:
+        if offset > address and offset < end:
+            end = offset
+    return end
+
+
+def parse_dex_method_names(data: list[int]) -> list[str]:
+    """Return bounded class-qualified names for every DEX method_id."""
+    info: BinaryInfo = inspect_bytes(data)
+    if info.format != "DEX":
+        return []
+    file_size: int = read_u32(data, 32)
+    string_count: int = read_u32(data, 56)
+    string_offset: int = read_u32(data, 60)
+    type_count: int = read_u32(data, 64)
+    type_offset: int = read_u32(data, 68)
+    method_count: int = read_u32(data, 88)
+    method_offset: int = read_u32(data, 92)
+    if file_size < 0 or file_size > len(data) or string_count < 0 \
+            or type_count < 0 or method_count < 0:
+        return []
+    if string_count > 1000000 or type_count > 1000000 \
+            or method_count > 1000000:
+        return []
+    if string_offset < 0 or type_offset < 0 or method_offset < 0 \
+            or string_offset + string_count * 4 > file_size \
+            or type_offset + type_count * 4 > file_size \
+            or method_offset + method_count * 8 > file_size:
+        return []
+    strings: list[str] = []
+    data_start: int = read_u32(data, 108)
+    data_end: int = data_start + read_u32(data, 104)
+    for i in range(string_count):
+        string_data_offset: int = read_u32(data, string_offset + i * 4)
+        strings.append(dex_string(data, string_data_offset, data_start, data_end))
+    types: list[str] = []
+    for i in range(type_count):
+        string_index: int = read_u32(data, type_offset + i * 4)
+        types.append(strings[string_index] if string_index >= 0
+                     and string_index < len(strings) else "")
+    result: list[str] = []
+    for i in range(method_count):
+        class_index: int = read_u16(data, method_offset + i * 8)
+        name_index: int = read_u32(data, method_offset + i * 8 + 4)
+        class_name: str = types[class_index] if class_index >= 0 \
+            and class_index < len(types) else ""
+        method_name: str = strings[name_index] if name_index >= 0 \
+            and name_index < len(strings) else ""
+        if class_name != "" and method_name != "":
+            result.append(class_name + "->" + method_name)
+        else:
+            result.append(method_name)
+    return result
+
+
+def x86_import_slots(relocations: list[RelocationInfo]) -> dict[int, str]:
+    slots: dict[int, str] = {}
+    for relocation in relocations:
+        if (relocation.relocation_type != 6 and relocation.relocation_type != 7) \
+                or relocation.symbol_name == "" or relocation.addend != 0:
+            continue
+        slot: int = relocation.slot_address
+        if slot not in slots:
+            slots[slot] = relocation.symbol_name
+        elif slots[slot] != relocation.symbol_name:
+            slots[slot] = ""
+    return slots
+
+
+def append_x86_import_thunk(data: list[int], offset: int, stub: int, size: int,
+                            slots: dict[int, str], symbols: list[SymbolInfo]) -> None:
+    cursor: int = offset
+    end: int = offset + size
+    if size >= 4 and read_u32(data, cursor) == 0xFA1E0FF3:  # ENDBR64.
+        cursor = cursor + 4
+    if cursor < end and data[cursor] == 0xF2:  # Optional BND prefix.
+        cursor = cursor + 1
+    if cursor + 6 > end or data[cursor] != 0xFF or data[cursor + 1] != 0x25:
+        return
+    displacement: int = read_u32(data, cursor + 2)
+    if displacement >= 2147483648:
+        displacement = displacement - 4294967296
+    got: int = stub + cursor - offset + 6 + displacement
+    if got not in slots or slots[got] == "":
+        return
+    candidate: SymbolInfo = SymbolInfo(slots[got], stub, cursor + 6 - offset, "import", "global", False, got)
+    if not duplicate_symbol(symbols, candidate):
+        symbols.append(candidate)
+
+
+def append_x86_plt_imports(data: list[int], section: SectionInfo, entry_size: int,
+                           relocations: list[RelocationInfo], symbols: list[SymbolInfo]) -> None:
+    """Identify x86-64 PLT stubs by their encoded GOT jump and relocation."""
+    if (section.flags & 4) == 0 or section.file_offset < 0 or section.file_size < entry_size \
+            or section.file_size > len(data) - section.file_offset or (entry_size != 8 and entry_size != 16):
+        return
+    slots: dict[int, str] = x86_import_slots(relocations)
+    count: int = min(section.file_size, section.size) // entry_size
+    for index in range(count):
+        offset: int = section.file_offset + index * entry_size
+        stub: int = section.address + index * entry_size
+        append_x86_import_thunk(data, offset, stub, entry_size, slots, symbols)
+
+
+def append_sectionless_x86_imports(data: list[int], info: BinaryInfo, targets: list[int],
+                                   symbols: list[SymbolInfo]) -> None:
+    """Check only observed direct-call destinations when PLT sections are unavailable."""
+    if info.format != "ELF" or info.bits != 64 or info.machine != "x86-64" or len(targets) == 0:
+        return
+    sections: list[ElfSection] = elf_sections(data, info)
+    if len(sections) != 0:
+        return
+    relocations: list[RelocationInfo] = parse_elf_dynamic_relocations(data, info)
+    slots: dict[int, str] = x86_import_slots(relocations)
+    for target in targets:
+        for section in info.sections:
+            delta: int = target - section.address
+            if (section.flags & 4) == 0 or delta < 0 or delta >= section.file_size:
+                continue
+            size: int = min(16, section.file_size - delta)
+            offset: int = section.file_offset + delta
+            if offset >= 0 and offset + size <= len(data):
+                append_x86_import_thunk(data, offset, target, size, slots, symbols)
+            break
+
+
+def parse_elf_plt_symbols(data: list[int], symbols: list[SymbolInfo]) -> None:
+    """Map bounded ELF PLT relocation slots to imported function names."""
+    info: BinaryInfo = inspect_bytes(data)
+    if info.format != "ELF" or info.bits != 64 \
+            or (info.machine != "arm64" and info.machine != "x86-64"):
+        return
+    sections: list[ElfSection] = elf_sections(data, info)
+    if len(sections) != len(info.sections):
+        return
+    if info.machine == "x86-64":
+        relocations: list[RelocationInfo] = parse_elf_relocations(data)
+        for index in range(len(info.sections)):
+            section: SectionInfo = info.sections[index]
+            if section.name == ".plt" or section.name == ".plt.sec":
+                append_x86_plt_imports(data, section, 16, relocations, symbols)
+            elif section.name == ".plt.got":
+                entry_size: int = sections[index].entry_size
+                append_x86_plt_imports(data, section, entry_size if entry_size > 0 else 8, relocations, symbols)
+        return
+    plt_index: int = -1
+    rela_index: int = -1
+    dynsym_index: int = -1
+    for i in range(len(info.sections)):
+        section_name: str = info.sections[i].name
+        if section_name == ".plt":
+            plt_index = i
+        elif section_name == ".rela.plt" or section_name == ".rela.plt.sec":
+            rela_index = i
+        elif section_name == ".dynsym":
+            dynsym_index = i
+    if plt_index < 0 or rela_index < 0 or dynsym_index < 0:
+        return
+    plt: SectionInfo = info.sections[plt_index]
+    rela: ElfSection = sections[rela_index]
+    if rela.entry_size < 24 or rela.size < rela.entry_size \
+            or rela.offset + rela.size > len(data):
+        return
+    dyn_symbols: list[SymbolInfo] = []
+    parse_symbol_section(data, info, sections, dynsym_index, dyn_symbols, True)
+    relocation_count: int = rela.size // rela.entry_size
+    if relocation_count > 1000000:
+        return
+    for i in range(relocation_count):
+        relocation: int = rela.offset + i * rela.entry_size
+        symbol_index: int = read_u32(data, relocation + 12)
+        if symbol_index < 0 or symbol_index >= len(dyn_symbols):
+            continue
+        imported: SymbolInfo = dyn_symbols[symbol_index]
+        if imported.name == "" or imported.kind != "func":
+            continue
+        # AArch64 reserves 32 bytes for the resolver before the 16-byte slots.
+        slot_address: int = plt.address + 32 + i * 16
+        if slot_address < plt.address \
+                or slot_address + 16 > plt.address + plt.size:
+            continue
+        candidate: SymbolInfo = SymbolInfo(imported.name, slot_address, 16,
+                                            "func", imported.binding, True)
+        if not duplicate_symbol(symbols, candidate):
+            symbols.append(candidate)
+
+
+def parse_elf_got_symbols(data: list[int], symbols: list[SymbolInfo]) -> None:
+    """Map ELF RELA data relocations to function names at GOT slots."""
+    info: BinaryInfo = inspect_bytes(data)
+    if info.format != "ELF" or info.bits != 64 \
+            or (info.machine != "arm64" and info.machine != "x86-64"):
+        return
+    sections: list[ElfSection] = elf_sections(data, info)
+    if len(sections) != len(info.sections):
+        return
+    dynsym_index: int = -1
+    relocation_indices: list[int] = []
+    for i in range(len(info.sections)):
+        section_name: str = info.sections[i].name
+        if section_name == ".dynsym":
+            dynsym_index = i
+        elif section_name == ".rela.dyn" or section_name == ".rela.plt":
+            relocation_indices.append(i)
+    if dynsym_index < 0 or len(relocation_indices) == 0:
+        return
+    dyn_symbols: list[SymbolInfo] = []
+    parse_symbol_section(data, info, sections, dynsym_index, dyn_symbols, True)
+    for relocation_index in relocation_indices:
+        rela: ElfSection = sections[relocation_index]
+        if rela.entry_size < 24 or rela.size < rela.entry_size \
+                or rela.offset + rela.size > len(data):
+            continue
+        relocation_count: int = rela.size // rela.entry_size
+        if relocation_count > 1000000:
+            continue
+        for i in range(relocation_count):
+            relocation: int = rela.offset + i * rela.entry_size
+            slot_address: int = read_u64(data, relocation)
+            symbol_index: int = read_u32(data, relocation + 12)
+            if slot_address <= 0 or symbol_index < 0 \
+                    or symbol_index >= len(dyn_symbols):
+                continue
+            imported: SymbolInfo = dyn_symbols[symbol_index]
+            if imported.name == "" or imported.kind != "func":
+                continue
+            candidate: SymbolInfo = SymbolInfo(
+                imported.name, slot_address, 8, "import",
+                imported.binding, False)
+            if not duplicate_symbol(symbols, candidate):
+                symbols.append(candidate)
+
+
+def append_dynamic_rela_table(data: list[int], info: BinaryInfo,
+                              virtual_address: int, table_size: int,
+                              entry_size: int,
+                              dyn_symbols: list[SymbolInfo],
+                              result: list[RelocationInfo]) -> None:
+    if virtual_address < 0 or table_size <= 0 or entry_size < 24:
+        return
+    offset: int = elf_virtual_to_file(data, info, virtual_address,
+                                      table_size)
+    if offset < 0 or table_size < entry_size or table_size % entry_size != 0:
+        return
+    count: int = table_size // entry_size
+    if count > 1000000:
+        count = 1000000
+    for index in range(count):
+        entry: int = offset + index * entry_size
+        slot_address: int = read_u64(data, entry)
+        relocation_type: int = read_u32(data, entry + 8)
+        symbol_index: int = read_u32(data, entry + 12)
+        addend: int = read_u64(data, entry + 16)
+        if slot_address <= 0 or relocation_type < 0 or addend < 0:
+            continue
+        symbol_name: str = ""
+        if symbol_index >= 0 and symbol_index < len(dyn_symbols):
+            symbol_name = dyn_symbols[symbol_index].name
+        kind: str = "relative" if relocation_type == 1027 else "symbol"
+        duplicate: bool = False
+        for existing in result:
+            if existing.slot_address == slot_address \
+                    and existing.relocation_type == relocation_type:
+                duplicate = True
+                break
+        if not duplicate:
+            result.append(RelocationInfo(slot_address, relocation_type,
+                                         symbol_name, addend, kind))
+
+
+def append_relr_entry(data: list[int], info: BinaryInfo, slot_address: int,
+                      result: list[RelocationInfo]) -> None:
+    if slot_address <= 0:
+        return
+    slot_offset: int = elf_virtual_to_file(data, info, slot_address, 8)
+    if slot_offset < 0:
+        return
+    addend: int = read_u64(data, slot_offset)
+    if addend < 0:
+        return
+    for existing in result:
+        if existing.slot_address == slot_address \
+                and existing.kind == "relative":
+            return
+    # RELR has no architecture-specific relocation number. Keep a stable
+    # synthetic type so callers can distinguish compressed relative entries.
+    result.append(RelocationInfo(slot_address, 0x10000, "", addend,
+                                 "relative"))
+
+
+def append_dynamic_relr_table(data: list[int], info: BinaryInfo,
+                             virtual_address: int, table_size: int,
+                             result: list[RelocationInfo]) -> None:
+    if virtual_address < 0 or table_size <= 0 or table_size % 8 != 0:
+        return
+    offset: int = elf_virtual_to_file(data, info, virtual_address,
+                                      table_size)
+    if offset < 0:
+        return
+    count: int = table_size // 8
+    if count > 1000000:
+        count = 1000000
+    base: int = 0
+    for index in range(count):
+        entry_offset: int = offset + index * 8
+        entry_low: int = read_u32(data, entry_offset)
+        entry_high: int = read_u32(data, entry_offset + 4)
+        if entry_low < 0 or entry_high < 0:
+            continue
+        if (entry_low & 1) == 0:
+            direct_address: int = entry_low + entry_high * 4294967296
+            append_relr_entry(data, info, direct_address, result)
+            base = direct_address + 8
+            continue
+        for bit in range(1, 32):
+            if (entry_low & (2 ** bit)) != 0:
+                append_relr_entry(data, info, base + bit * 8, result)
+        for high_bit in range(0, 32):
+            if (entry_high & (2 ** high_bit)) != 0:
+                append_relr_entry(data, info, base + (high_bit + 32) * 8,
+                                  result)
+        base = base + 63 * 8
+
+
+def parse_elf_dynamic_relocations(data: list[int], info: BinaryInfo) \
+        -> list[RelocationInfo]:
+    """Read dynamic RELA tables when an ELF has no section table."""
+    if info.format != "ELF" or info.bits != 64 or len(info.sections) == 0:
+        return []
+    program_offset: int = read_u64(data, 32)
+    entry_size: int = read_u16(data, 54)
+    count: int = read_u16(data, 56)
+    if program_offset < 0 or entry_size < 56 or count <= 0 \
+            or count > 512 \
+            or program_offset + entry_size * count > len(data):
+        return []
+    dynamic_offset: int = -1
+    dynamic_size: int = 0
+    for index in range(count):
+        header: int = program_offset + index * entry_size
+        if read_u32(data, header) != 2:
+            continue
+        file_offset: int = read_u64(data, header + 8)
+        file_size: int = read_u64(data, header + 32)
+        if file_offset >= 0 and file_size > 0 \
+                and file_offset + file_size <= len(data):
+            dynamic_offset = file_offset
+            dynamic_size = file_size
+            break
+    if dynamic_offset < 0 or dynamic_size < 16:
+        return []
+    rela_address: int = -1
+    rela_size: int = 0
+    rela_entry_size: int = 24
+    rela_count: int = -1
+    jump_rela_address: int = -1
+    jump_rela_size: int = 0
+    jump_relocation_format: int = 7
+    relr_address: int = -1
+    relr_size: int = 0
+    relr_entry_size: int = 8
+    cursor: int = dynamic_offset
+    limit: int = dynamic_offset + dynamic_size
+    while cursor + 16 <= limit:
+        tag: int = read_u64(data, cursor)
+        value: int = read_u64(data, cursor + 8)
+        if tag < 0 or value < 0:
+            return []
+        if tag == 0:
+            break
+        if tag == 7:
+            rela_address = value
+        elif tag == 8:
+            rela_size = value
+        elif tag == 9:
+            rela_entry_size = value
+        elif tag == 0x6FFFFFF9:
+            rela_count = value
+        elif tag == 23:
+            jump_rela_address = value
+        elif tag == 2:
+            jump_rela_size = value
+        elif tag == 20:
+            jump_relocation_format = value
+        elif tag == 36:
+            relr_address = value
+        elif tag == 35:
+            relr_size = value
+        elif tag == 37:
+            relr_entry_size = value
+        cursor = cursor + 16
+    if rela_entry_size < 24 or relr_entry_size != 8:
+        return []
+    if rela_count >= 0 and rela_size > 0 \
+            and rela_count > rela_size // rela_entry_size:
+        return []
+    dyn_symbols: list[SymbolInfo] = []
+    parse_elf_dynamic_symbols(data, info, dyn_symbols, True)
+    result: list[RelocationInfo] = []
+    append_dynamic_rela_table(data, info, rela_address, rela_size,
+                              rela_entry_size,
+                              dyn_symbols, result)
+    if jump_relocation_format == 7:
+        append_dynamic_rela_table(data, info, jump_rela_address, jump_rela_size,
+                                  rela_entry_size,
+                                  dyn_symbols, result)
+    if relr_entry_size == 8:
+        append_dynamic_relr_table(data, info, relr_address, relr_size, result)
+    return result
+
+
+def parse_elf_relocations(data: list[int]) -> list[RelocationInfo]:
+    """Return bounded ELF RELA entries, including internal relative addends."""
+    info: BinaryInfo = inspect_bytes(data)
+    if info.format != "ELF" or info.bits != 64:
+        return []
+    sections: list[ElfSection] = elf_sections(data, info)
+    if len(sections) == 0:
+        return parse_elf_dynamic_relocations(data, info)
+    if len(sections) != len(info.sections):
+        return []
+    dynsym_index: int = -1
+    relocation_indices: list[int] = []
+    for i in range(len(info.sections)):
+        section_name: str = info.sections[i].name
+        if section_name == ".dynsym":
+            dynsym_index = i
+        elif section_name == ".rela.dyn" or section_name == ".rela.plt":
+            relocation_indices.append(i)
+    dyn_symbols: list[SymbolInfo] = []
+    if dynsym_index >= 0:
+        parse_symbol_section(data, info, sections, dynsym_index, dyn_symbols, True)
+    result: list[RelocationInfo] = []
+    for relocation_index in relocation_indices:
+        rela: ElfSection = sections[relocation_index]
+        if rela.section_type != 4 or rela.entry_size < 24 or rela.offset + rela.size > len(data):
+            continue
+        count: int = rela.size // rela.entry_size
+        if count > 1000000:
+            count = 1000000
+        for i in range(count):
+            offset: int = rela.offset + i * rela.entry_size
+            slot: int = read_u64(data, offset)
+            relocation_type: int = read_u32(data, offset + 8)
+            symbol_index: int = read_u32(data, offset + 12)
+            addend: int = read_u64(data, offset + 16)
+            if slot <= 0 or relocation_type < 0 or addend < 0:
+                continue
+            symbol_name: str = ""
+            if rela.link == dynsym_index and symbol_index >= 0 and symbol_index < len(dyn_symbols):
+                symbol_name = dyn_symbols[symbol_index].name
+            kind: str = "relative" if relocation_type == 1027 \
+                else "symbol"
+            result.append(RelocationInfo(slot, relocation_type, symbol_name,
+                                         addend, kind))
+    return result
+
+
+def parse_dex_symbols(data: list[int], symbols: list[SymbolInfo]) -> None:
+    """Read DEX method definitions with validated file-backed code items."""
+    names: list[str] = parse_dex_method_names(data)
+    if len(names) == 0:
+        return
+    types: int = read_u32(data, 64)
+    methods: int = read_u32(data, 92)
+    class_count: int = read_u32(data, 96)
+    classes: int = read_u32(data, 100)
+    data_start: int = read_u32(data, 108)
+    data_end: int = data_start + read_u32(data, 104)
+    if data_start < 112:
+        return
+    budget: int = 1000000
+    seen: dict[int, bool] = {}
+    for class_index in range(class_count):
+        class_def: int = classes + class_index * 32
+        class_type: int = read_u32(data, class_def)
+        offset: int = read_u32(data, class_def + 24)
+        if offset < data_start or offset >= data_end or class_type >= types:
+            continue
+        cursor: DexCursor = DexCursor(offset, data_end)
+        static_fields: int = cursor.uleb32(data)
+        instance_fields: int = cursor.uleb32(data)
+        direct_methods: int = cursor.uleb32(data)
+        virtual_methods: int = cursor.uleb32(data)
+        if static_fields < 0 or instance_fields < 0 or direct_methods < 0 or virtual_methods < 0:
+            continue
+        budget = budget - static_fields - instance_fields - direct_methods - virtual_methods
+        if budget < 0:
+            return
+        if not cursor.skip_fields(data, static_fields + instance_fields):
+            continue
+        malformed: bool = False
+        for method_list in range(2):
+            if malformed:
+                break
+            count: int = direct_methods if method_list == 0 else virtual_methods
+            method_index: int = 0
+            for index in range(count):
+                delta: int = cursor.uleb32(data)
+                flags: int = cursor.uleb32(data)
+                code: int = cursor.uleb32(data)
+                if delta < 0 or flags < 0 or code < 0 or (index > 0 and delta == 0):
+                    malformed = True
+                    break
+                method_index = method_index + delta
+                if method_index >= len(names) or read_u16(data, methods + method_index * 8) != class_type:
+                    malformed = True
+                    break
+                if code < data_start or flags & 0x500 != 0 or names[method_index] == "" or method_index in seen:
+                    continue
+                item: DexCodeItem = read_dex_code_item(data, code, data_end)
+                if item.units > 0:
+                    seen[method_index] = True
+                    symbols.append(SymbolInfo(names[method_index], code, 16 + item.units * 2,
+                                              "func", "global", True, -1, -1, method_index, flags))
+
+
+def parse_symbols(data: list[int]) -> list[SymbolInfo]:
+    info: BinaryInfo = inspect_bytes(data)
+    sections: list[ElfSection] = elf_sections(data, info)
+    result: list[SymbolInfo] = []
+    if info.format == "PE":
+        parse_pe_symbols(data, result)
+        parse_pe_import_symbols(data, result)
+        return result
+    if info.format == "DEX":
+        parse_dex_symbols(data, result)
+        return result
+    if info.format == "Mach-O":
+        parse_macho_symbols(data, info, result)
+        append_macho_export_symbols(data, info, result)
+        return result
+    for i in range(len(sections)):
+        parse_symbol_section(data, info, sections, i, result)
+    if info.format == "ELF" and len(sections) == 0:
+        parse_elf_dynamic_symbols(data, info, result)
+    parse_elf_plt_symbols(data, result)
+    parse_elf_got_symbols(data, result)
+    return result

@@ -1,5 +1,5 @@
-from engine.memory import MemoryRange
-from engine.runtime_regions import (discover_runtime_regions,
+from tigrrev.engine.memory import MemoryRange
+from tigrrev.engine.runtime_regions import (discover_runtime_regions,
                                     render_runtime_regions,
                                     discover_dual_mapped_aliases,
                                     render_runtime_aliases)

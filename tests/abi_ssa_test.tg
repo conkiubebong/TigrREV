@@ -1,8 +1,8 @@
 """ABI argument seeding tests for entry SSA."""
 
-from engine.cfg import build_cfg
-from engine.ir import IrInstruction
-from engine.ssa import SsaFunction, build_ssa
+from tigrrev.engine.cfg import build_cfg
+from tigrrev.engine.ir import IrInstruction
+from tigrrev.engine.ssa import SsaFunction, build_ssa
 
 
 def test_arm64_argument_seed() -> None:
