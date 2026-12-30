@@ -1,0 +1,335 @@
+"""Verify RISC-V M multiplication under QEMU and against Linux x64 candidates.
+
+Pure-Tigr port of verify-riscv-multiply.py (no Python, no ctypes, no subprocess).
+It runs the statically linked RISC-V fixture under qemu-riscv{bits} (tigr_process),
+feeding packed operand pairs on stdin and reading the packed results on stdout,
+and compares every result to a pure-Tigr formula. With --candidate-dir it also
+loads each rv_*.so host candidate through dlopen/dlsym and an indirect @extern.
+
+Native build only (FFI + process spawn):
+  daomai build verify-riscv-multiply.tg --path modules/tigr_process \
+      --path modules/tigr_posix -o OUT
+  ./OUT ORIGINAL_ELF [--bits 32|64] [--candidate-dir DIR]
+
+64-bit products are 128-bit: the formula uses Tigr's i128/u128 wideint so the
+high words (mulh/mulhsu/mulhu) never overflow. Unsigned 64-bit values are built
+from the two 32-bit halves of the operand's bit pattern (no trapping cast of a
+negative to u64). Native sys.argv excludes the program name.
+"""
+
+import sys
+from proc_command import ProcCommand, ProcResult
+from proc_linux import proc_run
+from posix import posix_cstr, posix_free
+
+
+@extern("C", dll="libdl.so.2", name="dlopen")
+def c_dlopen(path: int, flags: i32) -> int:
+    pass
+
+
+@extern("C", dll="libdl.so.2", name="dlsym")
+def c_dlsym(handle: int, name: int) -> int:
+    pass
+
+
+@extern("C", indirect=True)
+def call_i64_i64(code: int, a: i64, b: i64) -> i64:
+    pass
+
+
+# ---- wideint constants ------------------------------------------------------
+I64W: i128 = i128(4294967296) * i128(4294967296)
+I63W: i128 = i128(4294967296) * i128(2147483648)
+I32W: i128 = i128(4294967296)
+U64W: u128 = u128(4294967296) * u128(4294967296)
+U63W: u128 = u128(4294967296) * u128(2147483648)
+U32W: u128 = u128(4294967296)
+MIN64: int = -9223372036854775807 - 1
+
+
+def lo32(x: int) -> int:
+    return x & 4294967295
+
+
+def hi32(x: int) -> int:
+    return (x >> 32) & 4294967295
+
+
+def uval(x: int) -> u128:
+    return u128(hi32(x)) * U32W + u128(lo32(x))
+
+
+def sgn_i64(v: i128) -> int:
+    m: i128 = v - (v // I64W) * I64W
+    if m >= I63W:
+        return int(m - I63W) + MIN64
+    return int(m)
+
+
+def sgn_u64(v: u128) -> int:
+    if v >= U63W:
+        return int(v - U63W) + MIN64
+    return int(v)
+
+
+def sgn32(v: int) -> int:
+    m: int = v & 4294967295
+    if m >= 2147483648:
+        return m - 4294967296
+    return m
+
+
+# ---- byte helpers -----------------------------------------------------------
+def push_i64(out: list[int], v: int) -> None:
+    i: int = 0
+    while i < 8:
+        out.append((v >> (8 * i)) & 255)
+        i += 1
+
+
+def push_i32(out: list[int], v: int) -> None:
+    i: int = 0
+    while i < 4:
+        out.append((v >> (8 * i)) & 255)
+        i += 1
+
+
+def read_i64(b: list[int], off: int) -> int:
+    buf: bytearray = bytearray(8)
+    buf.write_u32_le(0, b[off] | (b[off + 1] << 8) | (b[off + 2] << 16) | (b[off + 3] << 24))
+    buf.write_u32_le(4, b[off + 4] | (b[off + 5] << 8) | (b[off + 6] << 16) | (b[off + 7] << 24))
+    return int(buf.read_i64_le(0))
+
+
+def read_i32(b: list[int], off: int) -> int:
+    buf: bytearray = bytearray(4)
+    buf.write_u32_le(0, b[off] | (b[off + 1] << 8) | (b[off + 2] << 16) | (b[off + 3] << 24))
+    return int(buf.read_i32_le(0))
+
+
+# ---- the formula ------------------------------------------------------------
+def expected64(a: int, b: int) -> list[int]:
+    aS: i128 = i128(a)
+    bS: i128 = i128(b)
+    p: i128 = aS * bS
+    au: u128 = uval(a)
+    bu: u128 = uval(b)
+    mul: int = sgn_i64(p)
+    mulh: int = sgn_i64(p // I64W)
+    mulhsu: int = sgn_i64((aS * i128(bu)) // I64W)
+    mulhu: int = sgn_u64((au * bu) // U64W)
+    m32: i128 = p - (p // I32W) * I32W
+    mulw: int = 0
+    if m32 >= i128(2147483648):
+        mulw = int(m32) - 4294967296
+    else:
+        mulw = int(m32)
+    return [mul, mulh, mulhsu, mulhu, mulw]
+
+
+def _red32(v: i128) -> int:
+    m: i128 = v - (v // I32W) * I32W
+    if m >= i128(2147483648):
+        return int(m - I32W)
+    return int(m)
+
+
+def expected32(a: int, b: int) -> list[int]:
+    aS: i128 = i128(a)
+    bS: i128 = i128(b)
+    au: i128 = i128(a & 4294967295)
+    bu: i128 = i128(b & 4294967295)
+    p: i128 = aS * bS
+    mul: int = _red32(p)
+    mulh: int = _red32(p // I32W)
+    mulhsu: int = _red32((aS * bu) // I32W)
+    mulhu: int = _red32((au * bu) // I32W)
+    return [mul, mulh, mulhsu, mulhu]
+
+
+def expected(a: int, b: int, bits: int) -> list[int]:
+    if bits == 64:
+        return expected64(a, b)
+    return expected32(a, b)
+
+
+# ---- edges + cases ----------------------------------------------------------
+def raw_edges() -> list[int]:
+    # verify-riscv-multiply.py EDGES, already reduced to signed 64-bit.
+    return [MIN64, MIN64 + 1, -9223372032559808513,
+            -4294967297, -4294967296, -2147483649, -2147483648,
+            -2147483647, -3, -2, -1, 0, 1, 2, 3, 65535, 65536,
+            2147483647, 2147483648, 4294967295, 4294967296, 4294967297,
+            4611686020574871553, 9223372032559808513, 9223372036854775807]
+
+
+def build_edges(bits: int) -> list[int]:
+    seen: list[int] = []
+    for v in raw_edges():
+        s: int = v
+        if bits == 32:
+            s = sgn32(v)
+        found: bool = False
+        for e in seen:
+            if e == s:
+                found = True
+        if not found:
+            seen.append(s)
+    return seen
+
+
+def next_rng(state: list[int]) -> int:
+    state[0] = (state[0] * 1103515245 + 12345) & 4294967295
+    return state[0]
+
+
+def random_value(state: list[int], bits: int) -> int:
+    lower: int = next_rng(state)
+    if bits == 32:
+        return sgn32(lower)
+    upper: int = next_rng(state)
+    buf: bytearray = bytearray(8)
+    buf.write_u32_le(0, lower)
+    buf.write_u32_le(4, upper)
+    return int(buf.read_i64_le(0))
+
+
+# ---- FFI candidate ----------------------------------------------------------
+def load_symbol(path: str, symbol: str) -> int:
+    p: int = posix_cstr(path)
+    handle: int = c_dlopen(p, i32(2))   # RTLD_NOW
+    posix_free(p)
+    if handle == 0:
+        eprint("dlopen failed: " + path)
+        sys.exit(1)
+    s: int = posix_cstr(symbol)
+    address: int = c_dlsym(handle, s)
+    posix_free(s)
+    if address == 0:
+        eprint("dlsym failed: " + symbol + " in " + path)
+        sys.exit(1)
+    return address
+
+
+def fail(msg: str) -> None:
+    eprint(msg)
+    sys.exit(1)
+
+
+def main() -> None:
+    argv: list[str] = sys.argv
+    original: str = ""
+    bits: int = 64
+    candidate_dir: str = ""
+    have_original: bool = False
+    i: int = 0
+    while i < len(argv):
+        a: str = argv[i]
+        if a == "--bits":
+            i += 1
+            bits = int(argv[i])
+        elif a.startswith("--bits="):
+            bits = int(a[7:])
+        elif a == "--candidate-dir":
+            i += 1
+            candidate_dir = argv[i]
+        elif a.startswith("--candidate-dir="):
+            candidate_dir = a[16:]
+        else:
+            original = a
+            have_original = True
+        i += 1
+    if not have_original:
+        fail("usage: verify-riscv-multiply ORIGINAL [--bits 32|64] [--candidate-dir DIR]")
+
+    all_symbols: list[str] = ["rv_mul", "rv_mulh", "rv_mulhsu", "rv_mulhu", "rv_mulw"]
+    nsym: int = 5
+    if bits == 32:
+        nsym = 4
+    symbols: list[str] = []
+    for s in range(nsym):
+        symbols.append(all_symbols[s])
+
+    edges: list[int] = build_edges(bits)
+    lefts: list[int] = []
+    rights: list[int] = []
+    for a1 in edges:
+        for b1 in edges:
+            lefts.append(a1)
+            rights.append(b1)
+    state: list[int] = [5002764]   # 0x4D554C
+    r: int = 0
+    while r < 256:
+        lefts.append(random_value(state, bits))
+        rights.append(random_value(state, bits))
+        r += 1
+    ncases: int = len(lefts)
+
+    # pack stdin
+    payload: list[int] = []
+    c: int = 0
+    while c < ncases:
+        if bits == 64:
+            push_i64(payload, lefts[c])
+            push_i64(payload, rights[c])
+        else:
+            push_i32(payload, lefts[c])
+            push_i32(payload, rights[c])
+        c += 1
+
+    emu: str = "qemu-riscv64"
+    if bits == 32:
+        emu = "qemu-riscv32"
+    res: ProcResult = proc_run(ProcCommand(emu).arg(original).input(payload).timeout(60000))
+    if not res.success():
+        fail("qemu failed: " + res.status_text())
+    out: list[int] = res.stdout
+
+    word: int = 8
+    if bits == 32:
+        word = 4
+    rec: int = nsym * word
+    if len(out) != ncases * rec:
+        fail("unexpected QEMU output length: " + str(len(out)) + " bytes")
+
+    # optional candidates
+    candidates: list[int] = []
+    if candidate_dir != "":
+        for sym in symbols:
+            candidates.append(load_symbol(candidate_dir + "/" + sym + ".so", sym))
+
+    c = 0
+    while c < ncases:
+        left: int = lefts[c]
+        right: int = rights[c]
+        model: list[int] = expected(left, right, bits)
+        base: int = c * rec
+        k: int = 0
+        while k < nsym:
+            if bits == 64:
+                reference: int = read_i64(out, base + k * 8)
+            else:
+                reference = read_i32(out, base + k * 4)
+            if reference != model[k]:
+                fail(symbols[k] + "(" + str(left) + ", " + str(right) + "): QEMU="
+                     + str(reference) + ", expected=" + str(model[k]))
+            if len(candidates) > 0:
+                cand: int = int(call_i64_i64(candidates[k], i64(left), i64(right)))
+                cand_expected: int = reference
+                if bits != 64:
+                    cand_expected = reference & 4294967295
+                if cand != cand_expected:
+                    fail(symbols[k] + "(" + str(left) + ", " + str(right) + "): candidate="
+                         + str(cand) + ", QEMU=" + str(reference))
+            k += 1
+        c += 1
+
+    compared: str = "QEMU and Python"
+    if len(candidates) > 0:
+        compared = "QEMU, Python and candidates"
+    print("RV" + str(bits) + ": " + compared + " agree on " + str(ncases)
+          + " operand pairs and " + str(ncases * nsym) + " results")
+
+
+main()

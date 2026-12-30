@@ -1,0 +1,198 @@
+"""Compare the RV64 memory fixtures against their bound Tigr exports.
+
+Pure-Tigr port of the `verify` action of verify-rv64-memory.py (no Python, no
+ctypes). It reads the reference results grid (<IIq> records), loads the host
+candidate .so through dlopen/dlsym, calls the exported indexed_load/sum_calls
+(i64,i64)->i64 through an indirect @extern for every (base, index) pair, and
+checks each result against QEMU's reference and a pure-Tigr formula. It then
+exercises tigr_i64_call_0 to confirm the bound adapter rejects a read outside
+its fixture word buffer.
+
+Native build only (FFI):
+  daomai build verify-rv64-memory.tg --path modules/tigr_process \
+      --path modules/tigr_posix -o OUT
+  ./OUT verify RESULTS.bin LIBRARY.so [--function indexed_load|sum_calls]
+
+NOT PORTED: the `bind` action. In the Python original it is an ast.parse /
+ast.walk / ast.unparse source-to-source rewrite of a Python-syntax candidate
+(injecting the memory adapter and splicing out the private ABI frame). That
+needs a full Python parser+unparser and cannot be reproduced in pure Tigr; the
+action is refused here with a clear message. Native sys.argv excludes the
+program name.
+"""
+
+import sys
+import fs
+import mem
+from posix import posix_cstr, posix_free, posix_alloc
+
+
+@extern("C", dll="libdl.so.2", name="dlopen")
+def c_dlopen(path: int, flags: i32) -> int:
+    pass
+
+
+@extern("C", dll="libdl.so.2", name="dlsym")
+def c_dlsym(handle: int, name: int) -> int:
+    pass
+
+
+@extern("C", indirect=True)
+def call_i64_i64(code: int, a: i64, b: i64) -> i64:
+    pass
+
+
+@extern("C", indirect=True)
+def call_cb(code: int, a: i64, b: i64, ptr: int, n: i32) -> i32:
+    pass
+
+
+GUEST_BASE: int = 4294967296      # 0x100000000
+MASK: int = 4294967295            # 0xFFFFFFFF
+
+
+def fixture_word(index: int) -> int:
+    edges: list[int] = [0, 1, 2147483647, 2147483648, 2147483649, 4294967294, 4294967295]
+    if index < 7:
+        return edges[index]
+    return ((index * 2654435769) ^ 2164195584) & MASK
+
+
+def expected_indexed(base: int, index: int) -> int:
+    e: int = (fixture_word(base + index) + 1) & MASK
+    if e >= 2147483648:
+        e -= 4294967296
+    return e
+
+
+def expected_sum(base: int, index: int) -> int:
+    s: int = 0
+    entry: int = base
+    while entry < base + index:
+        s += (fixture_word(entry) ^ 5) + 1
+        entry += 1
+    s = s & MASK
+    if s >= 2147483648:
+        s -= 4294967296
+    return s
+
+
+def read_u32(b: list[int], off: int) -> int:
+    return b[off] | (b[off + 1] << 8) | (b[off + 2] << 16) | (b[off + 3] << 24)
+
+
+def read_i64(b: list[int], off: int) -> int:
+    buf: bytearray = bytearray(8)
+    buf.write_u32_le(0, read_u32(b, off))
+    buf.write_u32_le(4, read_u32(b, off + 4))
+    return int(buf.read_i64_le(0))
+
+
+def load_symbol(handle: int, symbol: str) -> int:
+    s: int = posix_cstr(symbol)
+    address: int = c_dlsym(handle, s)
+    posix_free(s)
+    if address == 0:
+        eprint("dlsym failed: " + symbol)
+        sys.exit(1)
+    return address
+
+
+def fail(msg: str) -> None:
+    eprint(msg)
+    sys.exit(1)
+
+
+def verify(results_path: str, library_path: str, function: str) -> None:
+    data: list[int] = fs.read_bytes(results_path)
+    nrec: int = len(data) // 16
+    # the full reference grid: base in range(16), index in range(16)
+    if nrec != 256:
+        fail("expected the complete reference input grid")
+    bases: list[int] = []
+    indices: list[int] = []
+    refs: list[int] = []
+    c: int = 0
+    while c < nrec:
+        base: int = read_u32(data, c * 16)
+        index: int = read_u32(data, c * 16 + 4)
+        reference: int = read_i64(data, c * 16 + 8)
+        if base != c // 16 or index != c % 16:
+            fail("expected the complete reference input grid")
+        bases.append(base)
+        indices.append(index)
+        refs.append(reference)
+        c += 1
+
+    lp: int = posix_cstr(library_path)
+    handle: int = c_dlopen(lp, i32(2))   # RTLD_NOW
+    posix_free(lp)
+    if handle == 0:
+        fail("could not load candidate library: " + library_path)
+    candidate: int = load_symbol(handle, function)
+
+    c = 0
+    while c < nrec:
+        base = bases[c]
+        index = indices[c]
+        reference = refs[c]
+        if function == "sum_calls":
+            expected: int = expected_sum(base, index)
+        else:
+            expected = expected_indexed(base, index)
+        actual: int = int(call_i64_i64(candidate, i64(GUEST_BASE + 4 * base), i64(index)))
+        if actual != reference or actual != expected:
+            fail("base=" + str(base) + " index=" + str(index) + ": RV64=" + str(reference)
+                 + ", Tigr=" + str(actual) + ", expected=" + str(expected))
+        c += 1
+
+    # the bound adapter must reject a read outside its fixture word buffer
+    cb: int = load_symbol(handle, "tigr_i64_call_0")
+    buf: int = posix_alloc(8)
+    i: int = 0
+    while i < 8:
+        mem.write_u8(buf + i, 165)   # 0xA5
+        i += 1
+    rc: int = int(call_cb(cb, i64(GUEST_BASE + 128), i64(1), buf, i32(8)))
+    unchanged: bool = True
+    i = 0
+    while i < 8:
+        if mem.read_u8(buf + i) != 165:
+            unchanged = False
+        i += 1
+    posix_free(buf)
+    if rc != 1 or not unchanged:
+        fail("the bound adapter did not reject a read outside its fixture buffer")
+
+    print("RV64 " + function + ": " + str(nrec) + " pairs matched")
+
+
+def main() -> None:
+    argv: list[str] = sys.argv
+    positional: list[str] = []
+    function: str = "indexed_load"
+    i: int = 0
+    while i < len(argv):
+        a: str = argv[i]
+        if a == "--function":
+            i += 1
+            function = argv[i]
+        elif a.startswith("--function="):
+            function = a[11:]
+        else:
+            positional.append(a)
+        i += 1
+    if len(positional) < 3:
+        fail("usage: verify-rv64-memory {verify|bind} INPUT OUTPUT [--function indexed_load|sum_calls]")
+    action: str = positional[0]
+    inp: str = positional[1]
+    outp: str = positional[2]
+    if action == "verify":
+        verify(inp, outp, function)
+    else:
+        fail("the 'bind' action is not ported to Tigr: it is an ast.parse/ast.unparse "
+             + "source rewrite of a Python-syntax candidate and needs a full Python "
+             + "parser+unparser. Use the Python original for 'bind'.")
+
+
+main()

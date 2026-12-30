@@ -1,0 +1,309 @@
+"""Verify the QEMU RV64 M division oracle, optionally against Linux x64 candidates.
+
+Pure-Tigr port of verify-rv64-division.py (no Python, ctypes or subprocess). Runs
+the statically linked RV64 fixture under qemu-riscv64 (tigr_process), feeding
+packed (dividend, divisor) i64 pairs on stdin and reading eight i64 results per
+case on stdout, and compares every result to a pure-Tigr formula. With
+--candidate-dir it loads each rv_*.so host candidate via dlopen/dlsym + an
+indirect @extern and checks it too.
+
+Native build only (FFI + process spawn):
+  daomai build verify-rv64-division.tg --path modules/tigr_process \
+      --path modules/tigr_posix -o OUT
+  ./OUT ORIGINAL_ELF [--candidate-dir DIR]
+
+Unsigned 64-bit division uses Tigr's u128 wideint on the operands' bit patterns
+(built from their 32-bit halves, never a trapping cast of a negative to u64);
+signed division reproduces RISC-V truncating division (abs//abs with sign fix).
+Native sys.argv excludes the program name.
+"""
+
+import sys
+from proc_command import ProcCommand, ProcResult
+from proc_linux import proc_run
+from posix import posix_cstr, posix_free
+
+
+@extern("C", dll="libdl.so.2", name="dlopen")
+def c_dlopen(path: int, flags: i32) -> int:
+    pass
+
+
+@extern("C", dll="libdl.so.2", name="dlsym")
+def c_dlsym(handle: int, name: int) -> int:
+    pass
+
+
+@extern("C", indirect=True)
+def call_i64_i64(code: int, a: i64, b: i64) -> i64:
+    pass
+
+
+# ---- wideint constants ------------------------------------------------------
+I64W: i128 = i128(4294967296) * i128(4294967296)
+I63W: i128 = i128(4294967296) * i128(2147483648)
+U32W: u128 = u128(4294967296)
+U64W: u128 = u128(4294967296) * u128(4294967296)
+U63W: u128 = u128(4294967296) * u128(2147483648)
+MIN64: int = -9223372036854775807 - 1
+
+
+def lo32(x: int) -> int:
+    return x & 4294967295
+
+
+def hi32(x: int) -> int:
+    return (x >> 32) & 4294967295
+
+
+def uval(x: int) -> u128:
+    return u128(hi32(x)) * U32W + u128(lo32(x))
+
+
+def sgn_i64(v: i128) -> int:
+    m: i128 = v - (v // I64W) * I64W
+    if m >= I63W:
+        return int(m - I63W) + MIN64
+    return int(m)
+
+
+def sgn_u64(v: u128) -> int:
+    if v >= U63W:
+        return int(v - U63W) + MIN64
+    return int(v)
+
+
+def sgn32(v: int) -> int:
+    m: int = v & 4294967295
+    if m >= 2147483648:
+        return m - 4294967296
+    return m
+
+
+def i128_abs(v: i128) -> i128:
+    if v < i128(0):
+        return i128(0) - v
+    return v
+
+
+# ---- byte helpers -----------------------------------------------------------
+def push_i64(out: list[int], v: int) -> None:
+    i: int = 0
+    while i < 8:
+        out.append((v >> (8 * i)) & 255)
+        i += 1
+
+
+def read_i64(b: list[int], off: int) -> int:
+    buf: bytearray = bytearray(8)
+    buf.write_u32_le(0, b[off] | (b[off + 1] << 8) | (b[off + 2] << 16) | (b[off + 3] << 24))
+    buf.write_u32_le(4, b[off + 4] | (b[off + 5] << 8) | (b[off + 6] << 16) | (b[off + 7] << 24))
+    return int(buf.read_i64_le(0))
+
+
+# ---- the formula ------------------------------------------------------------
+def div64_signed(left: int, right: int) -> list[int]:
+    if right == 0:
+        return [-1, left]
+    lS: i128 = i128(left)
+    rS: i128 = i128(right)
+    qmag: i128 = i128_abs(lS) // i128_abs(rS)
+    q: i128 = qmag
+    if (left < 0) != (right < 0):
+        q = i128(0) - qmag
+    rem: i128 = lS - q * rS
+    return [sgn_i64(q), sgn_i64(rem)]
+
+
+def div64_unsigned(left: int, right: int) -> list[int]:
+    lu: u128 = uval(left)
+    ru: u128 = uval(right)
+    if ru == u128(0):
+        return [-1, sgn_u64(lu)]
+    q: u128 = lu // ru
+    rem: u128 = lu - q * ru
+    return [sgn_u64(q), sgn_u64(rem)]
+
+
+def div32_signed(left: int, right: int) -> list[int]:
+    l: int = sgn32(left)
+    r: int = sgn32(right)
+    if r == 0:
+        return [-1, sgn32(l)]
+    la: int = l
+    if la < 0:
+        la = -la
+    ra: int = r
+    if ra < 0:
+        ra = -ra
+    qmag: int = la // ra
+    q: int = qmag
+    if (l < 0) != (r < 0):
+        q = -qmag
+    rem: int = l - q * r
+    return [sgn32(q), sgn32(rem)]
+
+
+def div32_unsigned(left: int, right: int) -> list[int]:
+    l: int = left & 4294967295
+    r: int = right & 4294967295
+    if r == 0:
+        return [-1, sgn32(l)]
+    q: int = l // r
+    rem: int = l - q * r
+    return [sgn32(q), sgn32(rem)]
+
+
+def expected(left: int, right: int) -> list[int]:
+    d64: list[int] = div64_signed(left, right)
+    u64r: list[int] = div64_unsigned(left, right)
+    d32: list[int] = div32_signed(left, right)
+    u32r: list[int] = div32_unsigned(left, right)
+    return [d64[0], u64r[0], d64[1], u64r[1], d32[0], u32r[0], d32[1], u32r[1]]
+
+
+# ---- edges + cases ----------------------------------------------------------
+def raw_edges() -> list[int]:
+    # verify-rv64-division.py EDGES (all within signed 64-bit range).
+    return [MIN64, MIN64 + 1, -4294967296, -2147483649,
+            -2147483648, -2147483647, -7, -3, -2, -1, 0, 1, 2, 3, 7,
+            2147483647, 2147483648, 4294967295, 4294967296, 4294967298,
+            9223372036854775807]
+
+
+def build_edges() -> list[int]:
+    seen: list[int] = []
+    for v in raw_edges():
+        found: bool = False
+        for e in seen:
+            if e == v:
+                found = True
+        if not found:
+            seen.append(v)
+    return seen
+
+
+def next_rng(state: list[int]) -> int:
+    state[0] = (state[0] * 1103515245 + 12345) & 4294967295
+    return state[0]
+
+
+def random_value(state: list[int]) -> int:
+    lower: int = next_rng(state)
+    upper: int = next_rng(state)
+    buf: bytearray = bytearray(8)
+    buf.write_u32_le(0, lower)
+    buf.write_u32_le(4, upper)
+    return int(buf.read_i64_le(0))
+
+
+# ---- FFI candidate ----------------------------------------------------------
+def load_symbol(path: str, symbol: str) -> int:
+    p: int = posix_cstr(path)
+    handle: int = c_dlopen(p, i32(2))   # RTLD_NOW
+    posix_free(p)
+    if handle == 0:
+        eprint("dlopen failed: " + path)
+        sys.exit(1)
+    s: int = posix_cstr(symbol)
+    address: int = c_dlsym(handle, s)
+    posix_free(s)
+    if address == 0:
+        eprint("dlsym failed: " + symbol + " in " + path)
+        sys.exit(1)
+    return address
+
+
+def fail(msg: str) -> None:
+    eprint(msg)
+    sys.exit(1)
+
+
+def main() -> None:
+    argv: list[str] = sys.argv
+    original: str = ""
+    candidate_dir: str = ""
+    have_original: bool = False
+    i: int = 0
+    while i < len(argv):
+        a: str = argv[i]
+        if a == "--candidate-dir":
+            i += 1
+            candidate_dir = argv[i]
+        elif a.startswith("--candidate-dir="):
+            candidate_dir = a[16:]
+        else:
+            original = a
+            have_original = True
+        i += 1
+    if not have_original:
+        fail("usage: verify-rv64-division ORIGINAL [--candidate-dir DIR]")
+
+    symbols: list[str] = ["rv_div", "rv_divu", "rv_rem", "rv_remu",
+                          "rv_divw", "rv_divuw", "rv_remw", "rv_remuw"]
+    nsym: int = 8
+
+    edges: list[int] = build_edges()
+    lefts: list[int] = []
+    rights: list[int] = []
+    for a1 in edges:
+        for b1 in edges:
+            lefts.append(a1)
+            rights.append(b1)
+    state: list[int] = [1381124660]   # 0x52563634
+    r: int = 0
+    while r < 256:
+        lefts.append(random_value(state))
+        rights.append(random_value(state))
+        r += 1
+    ncases: int = len(lefts)
+
+    payload: list[int] = []
+    c: int = 0
+    while c < ncases:
+        push_i64(payload, lefts[c])
+        push_i64(payload, rights[c])
+        c += 1
+
+    res: ProcResult = proc_run(ProcCommand("qemu-riscv64").arg(original).input(payload).timeout(60000))
+    if not res.success():
+        fail("qemu failed: " + res.status_text())
+    out: list[int] = res.stdout
+
+    rec: int = nsym * 8
+    if len(out) != ncases * rec:
+        fail("unexpected QEMU output length: " + str(len(out)) + " bytes")
+
+    candidates: list[int] = []
+    if candidate_dir != "":
+        for sym in symbols:
+            candidates.append(load_symbol(candidate_dir + "/" + sym + ".so", sym))
+
+    c = 0
+    while c < ncases:
+        left: int = lefts[c]
+        right: int = rights[c]
+        model: list[int] = expected(left, right)
+        base: int = c * rec
+        k: int = 0
+        while k < nsym:
+            reference: int = read_i64(out, base + k * 8)
+            if reference != model[k]:
+                fail(symbols[k] + "(" + str(left) + ", " + str(right) + "): QEMU="
+                     + str(reference) + ", expected=" + str(model[k]))
+            if len(candidates) > 0:
+                cand: int = int(call_i64_i64(candidates[k], i64(left), i64(right)))
+                if cand != reference:
+                    fail(symbols[k] + "(" + str(left) + ", " + str(right) + "): candidate="
+                         + str(cand) + ", QEMU=" + str(reference))
+            k += 1
+        c += 1
+
+    compared: str = "QEMU and Python"
+    if len(candidates) > 0:
+        compared = "QEMU, Python and candidates"
+    print(compared + " agree on " + str(ncases) + " operand pairs and "
+          + str(ncases * nsym) + " results")
+
+
+main()
