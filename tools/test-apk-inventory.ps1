@@ -929,8 +929,9 @@ try {
                     throw 'RV64 fixture no longer has the verified private frame and direct call'
                 }
             }
-            $runOracle = 'import pathlib, subprocess, sys; pathlib.Path(sys.argv[2]).write_bytes(subprocess.check_output(sys.argv[3:]))'
-            & wsl.exe -- python3 -c $runOracle _ "$wslWork/sum-results.bin" qemu-riscv64 "$wslWork/rv64-sum-original"
+            # Capture qemu-riscv64 stdout to the results file via shell redirection
+            # (no Python; bash preserves the raw bytes a PowerShell pipe would mangle).
+            & wsl.exe -- bash -lc "qemu-riscv64 '$wslWork/rv64-sum-original' > '$wslWork/sum-results.bin'"
             if ($LASTEXITCODE -ne 0) { throw 'native RV64 sum reference failed under QEMU' }
             # `bind` ported to pure Tigr: a self-contained Python-subset parser
             # + line-surgery in verify-rv64-memory.tg reproduces the ast rewrite
@@ -943,11 +944,14 @@ try {
             if ($LASTEXITCODE -ne 0) { throw 'sum runtime adapter rejected the candidate' }
             $altered = $source.Replace('memory[x2, 24]', 'memory[x2, 20]')
             [IO.File]::WriteAllText((Join-Path $work 'bad-frame.tg'), $altered)
-            $expectFrameReject = 'import subprocess, sys; result = subprocess.run(sys.argv[2:], capture_output=True, text=True); sys.exit(0 if result.returncode == 1 and sys.argv[1] in result.stderr else 1)'
-            & wsl.exe -- python3 -c $expectFrameReject 'sum_calls no longer has the verified private frame' `
-                $rv64Verify bind "$wslWork/bad-frame.tg" `
-                "$wslWork/bad-runtime.tg" --function sum_calls
-            if ($LASTEXITCODE -ne 0 -or (Test-Path -LiteralPath (Join-Path $work 'bad-runtime.tg'))) {
+            # Expect reject: run bind on the altered frame, require exit 1 + the
+            # specific stderr message and no output file (no Python; bash captures
+            # stderr to a temp file, PowerShell checks it).
+            $frameReject = & wsl.exe -- bash -lc "$rv64Verify bind '$wslWork/bad-frame.tg' '$wslWork/bad-runtime.tg' --function sum_calls 1>/dev/null 2>/tmp/fr_err; echo rc=`$?; cat /tmp/fr_err"
+            $frameRejectText = ($frameReject -join "`n")
+            if ($frameRejectText -notmatch 'rc=1' -or
+                    $frameRejectText -notmatch 'sum_calls no longer has the verified private frame' -or
+                    (Test-Path -LiteralPath (Join-Path $work 'bad-runtime.tg'))) {
                 throw 'sum runtime adapter did not report the expected frame rejection'
             }
             & daomai build --strict --release cli/main.tg --path . -o out/tigrrev.exe
