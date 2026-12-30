@@ -1,0 +1,134 @@
+"""Compare A32 or RV64 fixture results to the packaged Tigr export (pure Tigr port).
+
+Pure-Tigr port of verify-compiler-arithmetic.py. Loads a candidate .so by runtime
+path (dlopen/dlsym from libdl) and calls arithmetic(int64, int64)->int64 through an
+indirect extern, checking the qemu result record, the recomputed oracle and the
+candidate all agree over 1073 distinct input pairs. Native build only (FFI):
+`daomai build verify-compiler-arithmetic.tg -o OUT` then run `OUT a32|rv64 QEMU CAND.so`.
+
+Native Tigr sys.argv excludes the program name (unlike `daomai run` and Python), so
+argv[0] is the architecture and the three real arguments make len(sys.argv) == 3.
+
+`fs.read_bytes` returns one byte per element (a list[int]); the bytes are copied into a
+bytearray so the little-endian accessors (read_u32_le / read_i64_le) can parse records,
+and a 64-bit expected value is read as its exact bit pattern without an overflow trap.
+"""
+
+import fs
+import sys
+
+
+@extern("C", dll="libdl.so.2", name="dlopen")
+def dlopen(path: list[u8], flags: i32) -> int:
+    pass
+
+
+@extern("C", dll="libdl.so.2", name="dlsym")
+def dlsym(handle: int, symbol: list[u8]) -> int:
+    pass
+
+
+@extern("C", indirect=True)
+def call_arithmetic(code: int, left: i64, right: i64) -> i64:
+    pass
+
+
+def fail(message: str) -> None:
+    print(message)
+    sys.exit(1)
+
+
+def load_symbol(path: str, symbol: str) -> int:
+    handle: int = dlopen(path.encode_utf8z(), i32(2))  # RTLD_NOW
+    if handle == 0:
+        fail("dlopen failed: " + path)
+    address: int = dlsym(handle, symbol.encode_utf8z())
+    if address == 0:
+        fail("dlsym failed: " + symbol + " in " + path)
+    return address
+
+
+def to_bytearray(raw: list[int]) -> bytearray:
+    buffer: bytearray = bytearray(len(raw))
+    index: int = 0
+    while index < len(raw):
+        buffer[index] = u8(raw[index])
+        index += 1
+    return buffer
+
+
+def has_duplicate(keys: list[int]) -> bool:
+    count: int = len(keys)
+    i: int = 0
+    while i < count:
+        j: int = i + 1
+        while j < count:
+            if keys[i] == keys[j]:
+                return True
+            j += 1
+        i += 1
+    return False
+
+
+def main() -> None:
+    if len(sys.argv) != 3 or (sys.argv[0] != "a32" and sys.argv[0] != "rv64"):
+        fail("usage: verify-compiler-arithmetic.py a32|rv64 QEMU_RESULTS CANDIDATE.so")
+
+    architecture: str = sys.argv[0]
+    signed_result: bool = architecture == "rv64"
+    stride: int = 12
+    if signed_result:
+        stride = 16
+
+    data: bytearray = to_bytearray(fs.read_bytes(sys.argv[1]))
+    count: int = len(data) // stride
+
+    lefts: list[int] = []
+    rights: list[int] = []
+    expecteds: list[int] = []
+    keys: list[int] = []
+    key_buffer: bytearray = bytearray(8)
+    i: int = 0
+    while i < count:
+        base: int = i * stride
+        left: int = data.read_u32_le(base)
+        right: int = data.read_u32_le(base + 4)
+        expected: int = 0
+        if signed_result:
+            expected = data.read_i64_le(base + 8)
+        else:
+            expected = data.read_u32_le(base + 8)
+        key_buffer.write_u32_le(0, left)
+        key_buffer.write_u32_le(4, right)
+        lefts.append(left)
+        rights.append(right)
+        expecteds.append(expected)
+        keys.append(key_buffer.read_i64_le(0))
+        i += 1
+
+    if count != 1073 or has_duplicate(keys):
+        fail("expected 1073 distinct original input pairs")
+
+    address: int = load_symbol(sys.argv[2], "arithmetic")
+
+    i = 0
+    while i < count:
+        left = lefts[i]
+        right = rights[i]
+        expected = expecteds[i]
+        total: int = (left + right) & 0xFFFFFFFF
+        difference: int = (left - right) & 0xFFFFFFFF
+        oracle: int = (total ^ difference) & 0xFFFFFFFF
+        if signed_result and oracle >= 0x80000000:
+            oracle -= 0x100000000
+        actual: int = int(call_arithmetic(address, i64(left), i64(right)))
+        if expected != oracle or actual != expected:
+            fail("input " + str(left) + ", " + str(right) + ": "
+                 + architecture + "=" + str(expected)
+                 + ", Tigr=" + str(actual) + ", oracle=" + str(oracle))
+        i += 1
+
+    print(architecture + " to Tigr arithmetic: " + str(count) + " pairs matched")
+
+
+main()

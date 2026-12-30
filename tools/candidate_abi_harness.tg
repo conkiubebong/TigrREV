@@ -1,0 +1,266 @@
+"""WSL-only smoke harness for the narrow tigrrev-i64/1 ABI (pure Tigr port).
+
+Pure-Tigr port of candidate_abi_harness.py. Loads a candidate .so (dlopen/dlsym from
+libdl) and exercises the three exported symbols of the tigrrev-i64/1 packaging contract:
+
+  int64 FUNCTION(int64 args...)                       the named decompiled function
+  int64 tigr_i64_contract(char* out, int64 cap)       writes the contract, returns its length
+  int64 tigr_i64_call_0(int64 args..., char* out, int64 cap)
+        cap < 8 -> 255 (no write); exception -> 1 (no write); else write int64 result, 0
+
+Native build only (FFI): `daomai build candidate_abi_harness.tg -o OUT`. Native Tigr
+sys.argv excludes the program name (unlike `daomai run` and Python), so the first real
+argument is argv[0] and the six real arguments make len(sys.argv) == 6.
+
+Two modes, matching the Python oracle:
+  OUT SO FUNCTION EXPECTED CONTRACT ARITY ARGS
+  OUT --cases SO FUNCTION CONTRACT ARITY CSV
+
+One indirect extern is declared per C signature the harness calls: the function and the
+callback at each arity 0..4, plus the contract writer. A list[u8] (bytearray) is passed
+where C expects the char* out-buffer, and the result is read back with read_i64_le.
+"""
+
+import fs
+import sys
+
+
+@extern("C", dll="libdl.so.2", name="dlopen")
+def dlopen(path: list[u8], flags: i32) -> int:
+    pass
+
+
+@extern("C", dll="libdl.so.2", name="dlsym")
+def dlsym(handle: int, symbol: list[u8]) -> int:
+    pass
+
+
+@extern("C", indirect=True)
+def call_fn_0(code: int) -> i64:
+    pass
+
+
+@extern("C", indirect=True)
+def call_fn_1(code: int, a0: i64) -> i64:
+    pass
+
+
+@extern("C", indirect=True)
+def call_fn_2(code: int, a0: i64, a1: i64) -> i64:
+    pass
+
+
+@extern("C", indirect=True)
+def call_fn_3(code: int, a0: i64, a1: i64, a2: i64) -> i64:
+    pass
+
+
+@extern("C", indirect=True)
+def call_fn_4(code: int, a0: i64, a1: i64, a2: i64, a3: i64) -> i64:
+    pass
+
+
+@extern("C", indirect=True)
+def call_contract(code: int, out: list[u8], capacity: i64) -> i64:
+    pass
+
+
+@extern("C", indirect=True)
+def call_cb_0(code: int, out: list[u8], capacity: i64) -> i64:
+    pass
+
+
+@extern("C", indirect=True)
+def call_cb_1(code: int, a0: i64, out: list[u8], capacity: i64) -> i64:
+    pass
+
+
+@extern("C", indirect=True)
+def call_cb_2(code: int, a0: i64, a1: i64, out: list[u8], capacity: i64) -> i64:
+    pass
+
+
+@extern("C", indirect=True)
+def call_cb_3(code: int, a0: i64, a1: i64, a2: i64, out: list[u8], capacity: i64) -> i64:
+    pass
+
+
+@extern("C", indirect=True)
+def call_cb_4(code: int, a0: i64, a1: i64, a2: i64, a3: i64, out: list[u8], capacity: i64) -> i64:
+    pass
+
+
+def fail(message: str) -> None:
+    print(message)
+    sys.exit(1)
+
+
+def load_symbol(path: str, symbol: str) -> int:
+    handle: int = dlopen(path.encode_utf8z(), i32(2))  # RTLD_NOW
+    if handle == 0:
+        fail("dlopen failed: " + path)
+    address: int = dlsym(handle, symbol.encode_utf8z())
+    if address == 0:
+        fail("dlsym failed: " + symbol + " in " + path)
+    return address
+
+
+def call_function(code: int, arity: int, args: list[int]) -> int:
+    if arity == 0:
+        return int(call_fn_0(code))
+    if arity == 1:
+        return int(call_fn_1(code, i64(args[0])))
+    if arity == 2:
+        return int(call_fn_2(code, i64(args[0]), i64(args[1])))
+    if arity == 3:
+        return int(call_fn_3(code, i64(args[0]), i64(args[1]), i64(args[2])))
+    return int(call_fn_4(code, i64(args[0]), i64(args[1]), i64(args[2]), i64(args[3])))
+
+
+def call_callback(code: int, arity: int, args: list[int], out: bytearray, capacity: int) -> int:
+    if arity == 0:
+        return int(call_cb_0(code, out, i64(capacity)))
+    if arity == 1:
+        return int(call_cb_1(code, i64(args[0]), out, i64(capacity)))
+    if arity == 2:
+        return int(call_cb_2(code, i64(args[0]), i64(args[1]), out, i64(capacity)))
+    if arity == 3:
+        return int(call_cb_3(code, i64(args[0]), i64(args[1]), i64(args[2]), out, i64(capacity)))
+    return int(call_cb_4(code, i64(args[0]), i64(args[1]), i64(args[2]), i64(args[3]), out, i64(capacity)))
+
+
+def contract_matches(buffer: bytearray, contract: str) -> bool:
+    length: int = len(contract)
+    index: int = 0
+    while index < length:
+        if int(buffer[index]) != ord(contract[index]):
+            return False
+        index += 1
+    return True
+
+
+def is_sentinel(buffer: bytearray) -> bool:
+    index: int = 0
+    while index < 8:
+        if int(buffer[index]) != 0xA5:
+            return False
+        index += 1
+    return True
+
+
+def repr_int_list(args: list[int]) -> str:
+    text: str = "["
+    index: int = 0
+    while index < len(args):
+        if index > 0:
+            text = text + ", "
+        text = text + str(args[index])
+        index += 1
+    return text + "]"
+
+
+def bind_abi(path: str, name: str, contract: str, arity: int) -> list[int]:
+    if arity < 0 or arity > 4:
+        fail("unsupported i64 arity")
+    function_address: int = load_symbol(path, name)
+    contract_address: int = load_symbol(path, "tigr_i64_contract")
+    callback_address: int = load_symbol(path, "tigr_i64_call_0")
+    length: int = len(contract)
+    buffer: bytearray = bytearray(length)
+    written: int = int(call_contract(contract_address, buffer, i64(length)))
+    if written != length or not contract_matches(buffer, contract):
+        fail("contract mismatch")
+    bound: list[int] = []
+    bound.append(function_address)
+    bound.append(callback_address)
+    return bound
+
+
+def check_call(function_address: int, callback_address: int, arity: int,
+               args: list[int], exceptional: bool, expected: int) -> None:
+    if not exceptional:
+        observed: int = call_function(function_address, arity, args)
+        if observed != expected:
+            fail("exported function returned an unexpected value for " + repr_int_list(args))
+    result_buffer: bytearray = bytearray(8)
+    result_buffer.fill(0xA5)
+    status: int = call_callback(callback_address, arity, args, result_buffer, 7)
+    if status != 255 or not is_sentinel(result_buffer):
+        fail("callback did not reject an undersized result buffer")
+    status = call_callback(callback_address, arity, args, result_buffer, 8)
+    if exceptional:
+        if status != 1 or not is_sentinel(result_buffer):
+            fail("exceptional call must return status 1 without writing its result")
+        return
+    result: int = result_buffer.read_i64_le(0)
+    if status != 0 or result != expected:
+        fail("callback mismatch status=" + str(status) + " result=" + str(result))
+
+
+def parse_arguments(args_text: str) -> list[int]:
+    result: list[int] = []
+    if args_text == "-":
+        return result
+    for piece in args_text.split(","):
+        result.append(int(piece))
+    return result
+
+
+def run_cases() -> None:
+    path: str = sys.argv[1]
+    name: str = sys.argv[2]
+    contract: str = sys.argv[3]
+    arity: int = int(sys.argv[4])
+    bound: list[int] = bind_abi(path, name, contract, arity)
+    function_address: int = bound[0]
+    callback_address: int = bound[1]
+    count: int = 0
+    text: str = fs.read_text(sys.argv[5]).replace("\r\n", "\n").replace("\r", "\n")
+    for line in text.split("\n"):
+        if line == "":
+            continue
+        row: list[str] = line.split(",")
+        if len(row) != arity + 1:
+            fail("CSV row must contain the arguments followed by the expected result")
+        arguments: list[int] = []
+        k: int = 0
+        while k < arity:
+            arguments.append(int(row[k]))
+            k += 1
+        last: str = row[arity]
+        exceptional: bool = last == "ArithmeticException"
+        expected: int = 0
+        if not exceptional:
+            expected = int(last)
+        check_call(function_address, callback_address, arity, arguments, exceptional, expected)
+        count += 1
+    if count == 0:
+        fail("empty ABI comparison corpus")
+    print("candidate ABI corpus: ok contract=" + contract + " cases=" + str(count))
+
+
+def run_single() -> None:
+    path: str = sys.argv[0]
+    name: str = sys.argv[1]
+    expected: int = int(sys.argv[2])
+    contract: str = sys.argv[3]
+    arity: int = int(sys.argv[4])
+    arguments: list[int] = parse_arguments(sys.argv[5])
+    if len(arguments) != arity:
+        fail("argument count does not match arity")
+    bound: list[int] = bind_abi(path, name, contract, arity)
+    check_call(bound[0], bound[1], arity, arguments, False, expected)
+    print("candidate ABI call: ok contract=" + contract + " value=" + str(expected))
+
+
+def main() -> None:
+    if len(sys.argv) != 6:
+        fail("usage: candidate_abi_harness.py SO FUNCTION EXPECTED CONTRACT ARITY ARGS\n"
+             + "       candidate_abi_harness.py --cases SO FUNCTION CONTRACT ARITY CSV")
+    if sys.argv[0] == "--cases":
+        run_cases()
+        return
+    run_single()
+
+
+main()
