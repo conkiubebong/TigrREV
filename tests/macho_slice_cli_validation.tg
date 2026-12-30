@@ -1,0 +1,757 @@
+"""Compare direct universal analysis with the corresponding thin images.
+
+Pure-Tigr port of macho_slice_cli_validation.py. Spawns the tigrrev CLI with
+tigr_process (no FFI of the target itself, but proc_run uses the OS through FFI,
+so this oracle is a NATIVE build: `daomai build macho_slice_cli_validation.tg
+-o OUT` then `OUT CLI THIN_DIR [--stripped] [--range-fixtures DIR]`). On a
+Windows native build sys.argv[0] is the executable path and the user arguments
+follow, so argv matches Python's layout.
+
+Text output is parsed with tigr_regex. The Python `assert`s become explicit
+checks that print a diagnostic and exit 1, so a good run prints the final
+success line and exits 0 while any failure exits non-zero without it — the same
+verdict as the Python oracle.
+
+pack_fixture is embedded here (a small pure-byte generator copied from the
+already-ported tests/fixtures/macho_universal_fixture.tg) to keep the native
+build self-contained; it can be switched to an import of that module later.
+"""
+
+import fs
+import sys
+import regex
+from proc_command import ProcCommand, ProcResult
+from proc_windows import proc_run
+
+
+# --------------------------------------------------------------- byte helpers
+
+def read_u32_le(data: list[int], offset: int) -> int:
+    return (data[offset] + data[offset + 1] * 256
+            + data[offset + 2] * 65536 + data[offset + 3] * 16777216)
+
+
+def put_u32_le(data: list[int], offset: int, value: int) -> None:
+    data[offset] = value & 255
+    data[offset + 1] = (value >> 8) & 255
+    data[offset + 2] = (value >> 16) & 255
+    data[offset + 3] = (value >> 24) & 255
+
+
+def append_be(buf: list[int], value: int, width: int) -> None:
+    index: int = 0
+    while index < width:
+        buf.append((value >> (8 * (width - index - 1))) & 255)
+        index += 1
+
+
+def pack_fixture(images: list[list[int]], wide: bool) -> list[int]:
+    magic: int = 0xCAFEBABF if wide else 0xCAFEBABE
+    table: list[int] = []
+    append_be(table, magic, 4)
+    append_be(table, len(images), 4)
+    payload: list[int] = []
+    alignment: int = 14
+    stride: int = 32 if wide else 20
+    table_size: int = 8 + len(images) * stride
+    for image in images:
+        thin_magic: int = read_u32_le(image, 0)
+        cpu: int = read_u32_le(image, 4)
+        subtype: int = read_u32_le(image, 8)
+        if thin_magic != 0xFEEDFACF:
+            print("fixture requires little-endian 64-bit Mach-O files")
+            sys.exit(1)
+        current: int = table_size + len(payload)
+        padding: int = (16384 - (current % 16384)) % 16384
+        offset: int = current + padding
+        if wide:
+            append_be(table, cpu, 4)
+            append_be(table, subtype, 4)
+            append_be(table, offset, 8)
+            append_be(table, len(image), 8)
+            append_be(table, alignment, 4)
+            append_be(table, 0, 4)
+        else:
+            append_be(table, cpu, 4)
+            append_be(table, subtype, 4)
+            append_be(table, offset, 4)
+            append_be(table, len(image), 4)
+            append_be(table, alignment, 4)
+        pad: int = 0
+        while pad < padding:
+            payload.append(0)
+            pad += 1
+        payload.extend(image)
+    result: list[int] = []
+    result.extend(table)
+    result.extend(payload)
+    return result
+
+
+def copy_bytes(data: list[int]) -> list[int]:
+    out: list[int] = []
+    out.extend(data)
+    return out
+
+
+def sub_bytes(data: list[int], start: int, end: int) -> list[int]:
+    out: list[int] = []
+    i: int = start
+    while i < end:
+        out.append(data[i])
+        i += 1
+    return out
+
+
+def find_sub(hay: list[int], needle: list[int]) -> int:
+    n: int = len(needle)
+    if n == 0:
+        return 0
+    first: int = needle[0]
+    limit: int = len(hay) - n
+    i: int = 0
+    while i <= limit:
+        if hay[i] == first:
+            j: int = 1
+            ok: bool = True
+            while j < n:
+                if hay[i + j] != needle[j]:
+                    ok = False
+                    break
+                j += 1
+            if ok:
+                return i
+        i += 1
+    return -1
+
+
+def count_sub(hay: list[int], needle: list[int]) -> int:
+    count: int = 0
+    n: int = len(needle)
+    if n == 0:
+        return 0
+    limit: int = len(hay) - n
+    i: int = 0
+    while i <= limit:
+        j: int = 0
+        ok: bool = True
+        while j < n:
+            if hay[i + j] != needle[j]:
+                ok = False
+                break
+            j += 1
+        if ok:
+            count += 1
+            i += n
+        else:
+            i += 1
+    return count
+
+
+def replace_all_sub(hay: list[int], old: list[int], new: list[int]) -> list[int]:
+    out: list[int] = []
+    n: int = len(old)
+    i: int = 0
+    total: int = len(hay)
+    while i < total:
+        matched: bool = False
+        if n > 0 and i + n <= total:
+            j: int = 0
+            matched = True
+            while j < n:
+                if hay[i + j] != old[j]:
+                    matched = False
+                    break
+                j += 1
+        if matched:
+            out.extend(new)
+            i += n
+        else:
+            out.append(hay[i])
+            i += 1
+    return out
+
+
+def bytes_of_str(text: str) -> list[int]:
+    z: list[u8] = text.encode_utf8z()
+    out: list[int] = []
+    i: int = 0
+    n: int = len(z) - 1
+    while i < n:
+        out.append(int(z[i]))
+        i += 1
+    return out
+
+
+# -------------------------------------------------------------- text helpers
+
+def splitlines(text: str) -> list[str]:
+    out: list[str] = []
+    cur: str = ""
+    for ch in text:
+        if ch == "\n":
+            if cur.endswith("\r"):
+                cur = cur[:len(cur) - 1]
+            out.append(cur)
+            cur = ""
+        else:
+            cur += ch
+    if cur != "":
+        if cur.endswith("\r"):
+            cur = cur[:len(cur) - 1]
+        out.append(cur)
+    return out
+
+
+def read_raw(path: str) -> str:
+    text: str = fs.read_text(path)
+    out: str = ""
+    for ch in text:
+        if ch != "\r":
+            out += ch
+    return out
+
+
+def contains_line(lines: list[str], target: str) -> bool:
+    for line in lines:
+        if line == target:
+            return True
+    return False
+
+
+def any_startswith(lines: list[str], prefix: str) -> bool:
+    for line in lines:
+        if line.startswith(prefix):
+            return True
+    return False
+
+
+def first_startswith(lines: list[str], prefix: str, what: str) -> str:
+    for line in lines:
+        if line.startswith(prefix):
+            return line
+    fail("missing line starting with '" + prefix + "' (" + what + ")")
+    return ""
+
+
+def first_containing(lines: list[str], needle: str, what: str) -> str:
+    for line in lines:
+        if needle in line:
+            return line
+    fail("missing line containing '" + needle + "' (" + what + ")")
+    return ""
+
+
+def lists_equal(a: list[str], b: list[str]) -> bool:
+    if len(a) != len(b):
+        return False
+    i: int = 0
+    while i < len(a):
+        if a[i] != b[i]:
+            return False
+        i += 1
+    return True
+
+
+def with_provenance(provenance: str, lines: list[str]) -> list[str]:
+    out: list[str] = [provenance]
+    out.extend(lines)
+    return out
+
+
+def fail(message: str) -> None:
+    print(message)
+    sys.exit(1)
+
+
+def join(dir: str, name: str) -> str:
+    return dir + "\\" + name
+
+
+# ----------------------------------------------------------------- the CLI
+
+def run_raw(cli: str, args: list[str]) -> ProcResult:
+    cmd: ProcCommand = ProcCommand(cli)
+    cmd.add_args(args)
+    cmd.timeout(120000)
+    return proc_run(cmd)
+
+
+def run_ok(cli: str, args: list[str]) -> list[str]:
+    r: ProcResult = run_raw(cli, args)
+    if (not r.started) or r.timed_out or r.code != 0:
+        fail("command failed (" + r.status_text() + "): " + arg_text(args)
+             + "\n" + r.out_text())
+    return splitlines(r.out_text())
+
+
+def run_err(cli: str, args: list[str], error: str) -> None:
+    r: ProcResult = run_raw(cli, args)
+    if r.code == 0 or (error not in r.out_text()):
+        fail("expected error '" + error + "' from: " + arg_text(args)
+             + "\ncode=" + str(r.code) + "\n" + r.out_text())
+
+
+def arg_text(args: list[str]) -> str:
+    out: str = ""
+    for a in args:
+        out += " " + a
+    return out
+
+
+def scoped(cli: str, prefix: list[str], command: str, path: str,
+           extra: list[str]) -> list[str]:
+    a: list[str] = []
+    a.extend(prefix)
+    a.append(command)
+    a.append(path)
+    a.extend(extra)
+    return run_ok(cli, a)
+
+
+def thin_cmd(cli: str, command: str, path: str, extra: list[str]) -> list[str]:
+    a: list[str] = [command, path]
+    a.extend(extra)
+    return run_ok(cli, a)
+
+
+def compare_export(thin_path: str, scoped_path: str, provenance: str) -> None:
+    thin_lines: list[str] = splitlines(read_raw(thin_path))
+    scoped_lines: list[str] = splitlines(read_raw(scoped_path))
+    expected: list[str] = with_provenance("# " + provenance, thin_lines)
+    if not lists_equal(scoped_lines, expected):
+        fail("export mismatch: " + scoped_path)
+
+
+# ------------------------------------------------------------- artifacts dir
+
+def ensure_clean_dir(path: str) -> None:
+    mk: ProcCommand = ProcCommand("cmd")
+    mk.arg("/c").arg("mkdir").arg(path).timeout(20000)
+    proc_run(mk)
+    names: list[str] = fs.list_dir(path)
+    for name in names:
+        fs.remove(join(path, name))
+
+
+# ---------------------------------------------------------------- the check
+
+def check(cli: str, inputs: str, artifacts: str, stripped: bool,
+          range_dir: str, has_range: bool) -> None:
+    slices: list[str] = [join(inputs, "x86_64.macho"), join(inputs, "arm64.macho")]
+    images: list[list[int]] = []
+    for path in slices:
+        images.append(fs.read_bytes(path))
+
+    machines: list[str] = ["x86-64", "arm64"]
+    section_re = regex.compile("address=(\\d+).*file=(\\d+) ")
+    file_re = regex.compile(" file=(\\d+) ")
+    addr_re = regex.compile("address=(\\d+) ")
+    sym_addr_re = regex.compile(" address=(\\d+) ")
+
+    wide_values: list[bool] = [False, True]
+    for wide in wide_values:
+        table_bits: int = 64 if wide else 32
+        universal: str = join(artifacts, "universal" + str(table_bits) + ".macho")
+        packed: list[int] = pack_fixture(images, wide)
+        fs.write_bytes(universal, packed)
+        inventory: list[str] = run_ok(cli, ["inspect", universal])
+        if not contains_line(inventory, "table_bits=" + str(table_bits)):
+            fail("missing table_bits=" + str(table_bits))
+
+        index: int = 0
+        while index < 2:
+            thin: str = slices[index]
+            machine: str = machines[index]
+            prefix: list[str] = ["--slice", str(index)]
+            stem: str = "fat" + str(table_bits) + "-" + str(index)
+            info: list[str] = run_ok(cli, ["inspect", thin])
+            entry_line: str = first_startswith(info, "entry=", "entry " + stem)
+            entry: str = entry_line[len("entry="):]
+            section: str = first_startswith(info, "section=__TEXT,__text ", "section " + stem)
+            ms = section_re.find(section)
+            if not ms.matched:
+                fail("section regex failed: " + section)
+            address: str = ms.group(1)
+            offset: str = ms.group(2)
+            provenance: str = first_startswith(inventory, "slice=" + str(index) + " ", "provenance")
+            if ("machine=" + machine + " ") not in provenance:
+                fail("machine mismatch: " + provenance)
+            pos: int = find_sub(packed, images[index])
+            if ("offset=" + str(pos) + " ") not in provenance:
+                fail("offset mismatch: " + provenance)
+            if ("size=" + str(len(images[index])) + " ") not in provenance:
+                fail("size mismatch: " + provenance)
+
+            commands: list[str] = ["inspect", "symbols", "function-starts",
+                                   "function-starts", "disasm", "analyze",
+                                   "analyze-section", "callgraph", "decompile"]
+            extras: list[list[str]] = [[], [], [], ["--page", "0", "1"],
+                                       [offset, "3", address],
+                                       [offset, "3", address],
+                                       ["__TEXT,__text"], [], [entry]]
+            if not stripped:
+                commands.append("decompile-name")
+                extras.append(["_main"])
+            ci: int = 0
+            while ci < len(commands):
+                command: str = commands[ci]
+                extra: list[str] = extras[ci]
+                got: list[str] = scoped(cli, prefix, command, universal, extra)
+                want: list[str] = with_provenance(provenance, thin_cmd(cli, command, thin, extra))
+                if not lists_equal(got, want):
+                    fail("scoped mismatch: " + stem + " " + command)
+                ci += 1
+
+            page_args: list[str] = []
+            page_args.extend(prefix)
+            page_args.append("function-starts")
+            page_args.append(universal)
+            page_args.extend(["--page", "0", "0"])
+            run_err(cli, page_args, "expected a nonnegative page offset and a positive page count")
+
+            thin_source: str = join(artifacts, stem + "-thin.tg")
+            scoped_source: str = join(artifacts, stem + "-scoped.tg")
+            run_ok(cli, ["export-tigr", thin, entry, thin_source])
+            export_args: list[str] = []
+            export_args.extend(prefix)
+            export_args.extend(["export-tigr", universal, entry, scoped_source])
+            run_ok(cli, export_args)
+            compare_export(thin_source, scoped_source, provenance)
+
+            thin_index: str = join(artifacts, stem + "-thin.txt")
+            scoped_index: str = join(artifacts, stem + "-scoped.txt")
+            run_ok(cli, ["export-tigr-index", thin, thin_index, "3"])
+            index_args: list[str] = []
+            index_args.extend(prefix)
+            index_args.extend(["export-tigr-index", universal, scoped_index, "3"])
+            run_ok(cli, index_args)
+            thin_manifest: str = read_raw(thin_index)
+            if stripped:
+                start_re = regex.compile("(?m)^function=.* source=macho-function-start ")
+                hits = start_re.find_all(thin_manifest, -1)
+                if len(hits) != 3:
+                    fail("expected 3 function starts: " + stem)
+            expected: str = thin_manifest.replace(thin_index, scoped_index)
+            expected = expected.replace("input=" + thin + "\n",
+                                        "input=" + universal + "\n" + provenance + "\n")
+            if read_raw(scoped_index) != expected:
+                fail("index mismatch: " + scoped_index)
+
+            thin_base: str = stem + "-thin.txt"
+            candidates: list[str] = []
+            for name in fs.list_dir(artifacts):
+                if name.startswith(thin_base + ".") and name.endswith(".tg"):
+                    candidates.append(name)
+            if len(candidates) == 0:
+                fail("no candidates for " + thin_index)
+            for name in candidates:
+                suffix: str = name[len(thin_base):]
+                compare_export(join(artifacts, name), scoped_index + suffix, provenance)
+
+            disasm_oob: list[str] = []
+            disasm_oob.extend(prefix)
+            disasm_oob.extend(["disasm", universal, str(len(images[index])), "1"])
+            run_err(cli, disasm_oob, "outside selected Mach-O slice")
+            analyze_oob: list[str] = []
+            analyze_oob.extend(prefix)
+            analyze_oob.extend(["analyze", universal, str(len(images[index])), "1"])
+            run_err(cli, analyze_oob, "outside selected Mach-O slice")
+            index += 1
+
+        run_err(cli, ["--slice", "2", "symbols", universal], "invalid Mach-O slice index")
+        run_err(cli, ["--slice", "-1", "symbols", universal], "invalid Mach-O slice index")
+        run_err(cli, ["--slice", "0", "inspect", universal, "1"], "either --slice or a positional")
+        run_err(cli, ["--slice", "0", "version", universal], "does not support --slice")
+        truncated: str = join(artifacts, "truncated" + str(table_bits) + ".macho")
+        fs.write_bytes(truncated, sub_bytes(packed, 0, len(packed) - 1))
+        run_err(cli, ["--slice", "0", "symbols", truncated], "error=")
+
+    run_err(cli, ["--slice", "0", "symbols", slices[0]], "not a Mach-O universal file")
+
+    left: str = join(artifacts, "universal32.macho")
+    right: str = join(artifacts, "reordered64.macho")
+    x86_info: list[str] = run_ok(cli, ["inspect", slices[0]])
+    text: str = first_startswith(x86_info, "section=__TEXT,__text ", "x86 text")
+    mf = file_re.find(text)
+    if not mf.matched:
+        fail("file offset regex failed: " + text)
+    code_offset: int = int(mf.group(1))
+    changed_x86: list[int] = copy_bytes(images[0])
+    changed_x86[code_offset] = changed_x86[code_offset] ^ 1
+    changed_thin: str = join(artifacts, "changed-x86.macho")
+    fs.write_bytes(changed_thin, changed_x86)
+    reorder: list[list[int]] = [images[1], changed_x86]
+    fs.write_bytes(right, pack_fixture(reorder, True))
+
+    arm_diff: list[str] = run_ok(cli, ["diff", left, right, "--right-slice", "0",
+                                       "--match-functions", "--left-slice", "1"])
+    if not contains_line(arm_diff, "file_content=equal"):
+        fail("expected file_content=equal in arm diff")
+    if not any_startswith(arm_diff, "left_slice=1 machine=arm64 "):
+        fail("missing left_slice=1 arm64")
+    if not any_startswith(arm_diff, "right_slice=0 machine=arm64 "):
+        fail("missing right_slice=0 arm64")
+    arm_thin: list[str] = run_ok(cli, ["diff", slices[1], slices[1], "--match-functions"])
+    if not lists_equal(diff_body(arm_diff), arm_thin):
+        fail("arm diff body mismatch")
+
+    x86_diff: list[str] = run_ok(cli, ["diff", left, right, "--left-slice", "0",
+                                       "--right-slice", "1"])
+    if not contains_line(x86_diff, "file_content=different"):
+        fail("expected file_content=different in x86 diff")
+    found_section: bool = False
+    for line in x86_diff:
+        if line.startswith("section_change=changed name=__TEXT,__text ") and line.endswith(" content=different"):
+            found_section = True
+    if not found_section:
+        fail("missing section_change for __TEXT,__text")
+    x86_thin: list[str] = run_ok(cli, ["diff", slices[0], changed_thin])
+    if not lists_equal(diff_body(x86_diff), x86_thin):
+        fail("x86 diff body mismatch")
+    left_changed: list[str] = run_ok(cli, ["diff", left, changed_thin, "--left-slice", "0"])
+    if not lists_equal(diff_body(left_changed), diff_body(x86_diff)):
+        fail("left-slice diff body mismatch")
+    right_changed: list[str] = run_ok(cli, ["diff", slices[0], right, "--right-slice", "1"])
+    if not lists_equal(diff_body(right_changed), diff_body(x86_diff)):
+        fail("right-slice diff body mismatch")
+
+    run_err(cli, ["diff", left, right, "--left-slice", "0", "--left-slice", "1"], "repeated diff option")
+    run_err(cli, ["diff", left, right, "--right-slice"], "missing Mach-O slice index")
+    run_err(cli, ["diff", left, right, "--right-slice", "-1"], "invalid Mach-O slice index")
+    run_err(cli, ["diff", left, right, "--left-slice", "2"], "error_input=left")
+    run_err(cli, ["diff", slices[0], join(artifacts, "truncated64.macho"),
+                  "--right-slice", "0"], "error_input=right")
+
+    if not has_range:
+        return
+    check_range(cli, artifacts, range_dir)
+
+
+def diff_body(lines: list[str]) -> list[str]:
+    out: list[str] = []
+    for line in lines:
+        if not (line.startswith("left_slice=") or line.startswith("right_slice=")):
+            out.append(line)
+    return out
+
+
+# ------------------------------------------------------- range fixtures (opt)
+
+def check_range(cli: str, artifacts: str, range_dir: str) -> None:
+    section_re = regex.compile("address=(\\d+).*file=(\\d+) ")
+    file_re = regex.compile(" file=(\\d+) ")
+    addr_re = regex.compile("address=(\\d+) ")
+    sym_addr_re = regex.compile(" address=(\\d+) ")
+    archs: list[str] = ["x86_64", "arm64"]
+    sizes: list[int] = [16, 20]
+    imm_offsets: list[int] = [5, 4]
+    imm_masks: list[int] = [1, 0x20]
+    ai: int = 0
+    while ai < 2:
+        arch: str = archs[ai]
+        size: int = sizes[ai]
+        immediate_offset: int = imm_offsets[ai]
+        immediate_mask: int = imm_masks[ai]
+
+        original: str = join(range_dir, arch + "-paths.macho")
+        info: list[str] = run_ok(cli, ["inspect", original])
+        text: str = first_startswith(info, "section=__TEXT,__text ", "range text")
+        ms = section_re.find(text)
+        if not ms.matched:
+            fail("range section regex failed: " + text)
+        address: int = int(ms.group(1))
+        file_offset: int = int(ms.group(2))
+        symbols: list[str] = run_ok(cli, ["symbols", original])
+        branch: str = first_startswith(symbols, "symbol=_fixture_branch ", "branch symbol")
+        mb = sym_addr_re.find(branch)
+        if not mb.matched:
+            fail("branch address regex failed: " + branch)
+        branch_address: int = int(mb.group(1))
+        body_offset: int = file_offset + branch_address - address
+        original_bytes: list[int] = fs.read_bytes(original)
+        changed: str = join(artifacts, arch + "-changed.macho")
+        changed_bytes: list[int] = copy_bytes(original_bytes)
+        changed_bytes[body_offset + immediate_offset] = changed_bytes[body_offset + immediate_offset] ^ immediate_mask
+        fs.write_bytes(changed, changed_bytes)
+        changes: list[str] = run_ok(cli, ["diff", original, changed])
+        branch_change: str = first_containing(changes, "name=_fixture_branch ", "branch change")
+        if not branch_change.startswith("change=changed "):
+            fail("branch change not changed: " + branch_change)
+        if ("left_size=" + str(size) + " right_size=" + str(size) + " ") not in branch_change:
+            fail("branch change size mismatch: " + branch_change)
+        if "content=different left_size_source=reachable-return right_size_source=reachable-return" not in branch_change:
+            fail("branch change source mismatch: " + branch_change)
+        indirect: str = first_containing(changes, "name=_fixture_indirect ", "indirect change")
+        if ("left_size=0 right_size=0 " not in indirect) or (not indirect.endswith("content=unavailable")):
+            fail("indirect change mismatch: " + indirect)
+
+        renamed: str = join(artifacts, arch + "-renamed.macho")
+        branch_tag: list[int] = bytes_of_str("_fixture_branch")
+        branch_tag.append(0)
+        if count_sub(original_bytes, branch_tag) != 1:
+            fail("expected one _fixture_branch tag")
+        new_tag: list[int] = bytes_of_str("_renamed_branch")
+        new_tag.append(0)
+        renamed_bytes: list[int] = replace_all_sub(original_bytes, branch_tag, new_tag)
+        renamed_bytes[body_offset + size] = renamed_bytes[body_offset + size] ^ 1
+        fs.write_bytes(renamed, renamed_bytes)
+        matches: list[str] = run_ok(cli, ["diff", original, renamed, "--match-functions"])
+        match: str = first_startswith(matches, "function_match=identical-bytes ", "function match")
+        if "left_name=_fixture_branch right_name=_renamed_branch " not in match:
+            fail("function match names mismatch: " + match)
+        if not match.endswith("size=" + str(size) + " left_size_source=reachable-return right_size_source=reachable-return"):
+            fail("function match tail mismatch: " + match)
+
+        stripped_image: str = join(range_dir, arch + "-paths-stripped.macho")
+        stripped_info: list[str] = run_ok(cli, ["inspect", stripped_image])
+        stripped_section: str = first_startswith(stripped_info, "section=__TEXT,__text ", "stripped section")
+        msf = file_re.find(stripped_section)
+        if not msf.matched:
+            fail("stripped file regex failed: " + stripped_section)
+        stripped_offset: int = int(msf.group(1))
+        branch_offset: int = branch_address - address
+        stripped_bytes: list[int] = fs.read_bytes(stripped_image)
+        pos: int = stripped_offset + branch_offset + immediate_offset
+        stripped_bytes[pos] = stripped_bytes[pos] ^ immediate_mask
+        stripped_changed: str = join(artifacts, arch + "-stripped-changed.macho")
+        fs.write_bytes(stripped_changed, stripped_bytes)
+        anonymous: list[str] = run_ok(cli, ["diff", stripped_image, stripped_changed, "--match-functions"])
+        if not any_contains(anonymous, "entries=0"):
+            fail("expected entries=0")
+        if not any_contains(anonymous, "linker_entries=3"):
+            fail("expected linker_entries=3")
+        if not any_contains(anonymous, "function_matches=0"):
+            fail("expected function_matches=0")
+        changed_entry: str = first_startswith(anonymous, "linker_entry=different ", "changed entry")
+        if ("section=__TEXT,__text section_offset=" + str(branch_offset) + " ") not in changed_entry:
+            fail("changed entry offset mismatch: " + changed_entry)
+        if ("left_size=" + str(size) + " right_size=" + str(size) + " ") not in changed_entry:
+            fail("changed entry size mismatch: " + changed_entry)
+        if not changed_entry.endswith("left_size_source=reachable-return right_size_source=reachable-return"):
+            fail("changed entry tail mismatch: " + changed_entry)
+        equal_count: int = 0
+        for line in anonymous:
+            if line.startswith("linker_entry=equal "):
+                equal_count += 1
+        if equal_count != 1:
+            fail("expected one linker_entry=equal")
+        unresolved: str = first_startswith(anonymous, "linker_entry=unavailable ", "unavailable entry")
+        if "left_size=0 right_size=0 " not in unresolved:
+            fail("unavailable entry mismatch: " + unresolved)
+        mixed: list[str] = run_ok(cli, ["diff", original, stripped_image])
+        if not any_contains(mixed, "linker_entries=3"):
+            fail("expected linker_entries=3 in mixed")
+        mixed_equal: int = 0
+        for line in mixed:
+            if line.startswith("linker_entry=equal "):
+                mixed_equal += 1
+        if mixed_equal != 2:
+            fail("expected two linker_entry=equal in mixed")
+        if any_startswith(changes, "linker_entry="):
+            fail("named diff should not report linker entries")
+
+        without_starts: str = join(artifacts, arch + "-no-starts.macho")
+        image: list[int] = fs.read_bytes(stripped_image)
+        command: int = 32
+        command_count: int = read_u32_le(image, 16)
+        found_lc: bool = False
+        c: int = 0
+        while c < command_count:
+            kind: int = read_u32_le(image, command)
+            command_size: int = read_u32_le(image, command + 4)
+            if kind == 0x26:
+                put_u32_le(image, command, 0x7FFFFFFF)
+                found_lc = True
+                break
+            command += command_size
+            c += 1
+        if not found_lc:
+            fail("range fixture is missing LC_FUNCTION_STARTS")
+        fs.write_bytes(without_starts, image)
+        unavailable_starts: list[str] = run_ok(cli, ["diff", stripped_image, without_starts])
+        if not any_contains(unavailable_starts, "file_content=different"):
+            fail("expected file_content=different without starts")
+        if any_startswith(unavailable_starts, "linker_"):
+            fail("unexpected linker_ line without starts")
+
+        ma = addr_re.find(stripped_section)
+        if not ma.matched:
+            fail("stripped address regex failed: " + stripped_section)
+        stripped_address: int = int(ma.group(1))
+        first: int = stripped_offset + branch_offset
+        second: int = first + 32
+        source_bytes: list[int] = fs.read_bytes(stripped_image)
+        moved: str = join(artifacts, arch + "-stripped-moved.macho")
+        moved_bytes: list[int] = []
+        moved_bytes.extend(sub_bytes(source_bytes, 0, first))
+        moved_bytes.extend(sub_bytes(source_bytes, second, second + 32))
+        moved_bytes.extend(sub_bytes(source_bytes, first, second))
+        moved_bytes.extend(sub_bytes(source_bytes, second + 32, len(source_bytes)))
+        fs.write_bytes(moved, moved_bytes)
+        if any_startswith(run_ok(cli, ["diff", stripped_image, moved]), "linker_match="):
+            fail("unexpected linker_match without --match-functions")
+        moved_comparison: list[str] = run_ok(cli, ["diff", stripped_image, moved, "--match-functions"])
+        expected_line: str = ("linker_match=identical-bytes left_address=" + str(stripped_address + branch_offset)
+                              + " right_address=" + str(stripped_address + branch_offset + 32)
+                              + " size=" + str(size) + " size_source=reachable-return")
+        if (not any_contains(moved_comparison, "linker_matches=1")) or (not contains_line(moved_comparison, expected_line)):
+            fail("moved comparison mismatch")
+        if not contains_line(run_ok(cli, ["diff", original, moved, "--match-functions"]), expected_line):
+            fail("original/moved comparison mismatch")
+
+        duplicate: str = join(artifacts, arch + "-stripped-duplicate.macho")
+        dup_bytes: list[int] = []
+        dup_bytes.extend(sub_bytes(source_bytes, 0, second))
+        dup_bytes.extend(sub_bytes(source_bytes, first, second))
+        dup_bytes.extend(sub_bytes(source_bytes, second + 32, len(source_bytes)))
+        fs.write_bytes(duplicate, dup_bytes)
+        pairs_l: list[str] = [stripped_image, duplicate, original, stripped_image]
+        pairs_r: list[str] = [duplicate, stripped_image, stripped_image, stripped_image]
+        pi: int = 0
+        while pi < 4:
+            if any_startswith(run_ok(cli, ["diff", pairs_l[pi], pairs_r[pi], "--match-functions"]), "linker_match="):
+                fail("unexpected linker_match for duplicate pair")
+            pi += 1
+        ai += 1
+
+
+def any_contains(lines: list[str], needle: str) -> bool:
+    for line in lines:
+        if needle in line:
+            return True
+    return False
+
+
+# ------------------------------------------------------------------- main
+
+def main() -> None:
+    argv: list[str] = sys.argv
+    if len(argv) < 3:
+        fail("usage: macho_slice_cli_validation CLI THIN_DIR [--stripped] [--range-fixtures DIR]")
+    cli: str = argv[1]
+    inputs: str = argv[2]
+    stripped: bool = False
+    range_dir: str = ""
+    has_range: bool = False
+    i: int = 3
+    while i < len(argv):
+        a: str = argv[i]
+        if a == "--stripped":
+            stripped = True
+            i += 1
+        elif a == "--range-fixtures":
+            if i + 1 >= len(argv):
+                fail("--range-fixtures needs a directory")
+            range_dir = argv[i + 1]
+            has_range = True
+            i += 2
+        else:
+            fail("unexpected argument: " + a)
+    artifacts: str = join(inputs, "artifacts")
+    ensure_clean_dir(artifacts)
+    check(cli, inputs, artifacts, stripped, range_dir, has_range)
+    print("Mach-O slice CLI validation passed for FAT32/FAT64, x86-64 and ARM64")
+
+
+main()
